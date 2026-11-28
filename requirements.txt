@@ -56,6 +56,10 @@ pendulum
 # Our surface is narrow enough that it might well be fine, but a major bump is
 # its own project with its own testing, not a pin edit.
 # See docs/hikari-lightbulb-versions.md.
+#
+# 3.10.0 and 4.0.0 both raise KeyError 'districts' when the API sends a
+# clanCapital object without a districts list (seen since 2026-11-25).
+# utils/coc_compat.py patches Clan._from_data; keep it until upstream fixes.
 coc.py==3.10.0
 
 # Image processing library (resize, convert, etc.)

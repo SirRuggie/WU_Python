@@ -10,6 +10,8 @@ from pathlib import Path
 
 import coc
 
+from utils import coc_compat
+
 
 COMMANDS_ROOT = Path("extensions/commands")
 
@@ -147,6 +149,7 @@ def create_clash_client(*, loop: asyncio.AbstractEventLoop | None = None) -> coc
     installed a loop, and a future Python release will make it an error.
     """
     active_loop = loop or asyncio.get_running_loop()
+    coc_compat.apply()
     return coc.Client(
         loop=active_loop,
         base_url="https://api.clashofclans.com/v1",
