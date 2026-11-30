@@ -2241,3 +2241,10 @@ D5: Grouping is always on, with no schema, endpoint, or apply-contract change.
 Auto-preview adds `split: [{tag, reason}]`, sorted by tag; Balance returns an empty list. Reasons are `locked_split`, `weight_rule`, or `full`, in that priority. The exact per-account split rule marks every newly placed account whose member also occupies another clan in that pool, including accounts in the first clan. Placements and apply payloads remain unchanged.
 
 Validation scope: isolated backend grouping, anchors, capacity/weight splits, existing locks, pools, determinism, preview/apply revision checks and undo; frontend split labels and Build roster help. Narrow/wide fixture review and full regression evidence are recorded in the batch review artifact. No live notification delivery is tested.
+
+## Assign panel weight ranges (2026-11-30)
+D1: Each hosting clan card in Assign selected accounts shows "Range: <min>–<max>" (or "Any weight") first on the meta line. Ranges come from the season lineup rules Auto-place uses.
+D2: The intro line shows the selected weight: one account "Assign <name> · 176k", several "Assign N accounts · <low>–<high>", plus "· N no weight".
+D3: An amber "Outside weight range" / "N of M outside range" tag marks clans whose range excludes incoming selected accounts. Manual assignment stays allowed. Clan order does not change.
+Fix: Assign panel warnings use the amber warning token, not gold.
+Later: sort fitting clans first; confirm step for out-of-range manual assignment.
