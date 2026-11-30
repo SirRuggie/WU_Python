@@ -404,7 +404,7 @@ edge treatment.
 - Compact missing-weight queue: TH icon and name open Details; TH/tag/pool/source metadata stays readable at 12px. Desktop controls sit beside identity; phone controls sit below it.
 - One queue-level `Enter weights as: Loot | Full` switch sits below search, defaults to Loot and controls every missing-weight input; rows have no unit toggle. Switching reinterprets unsaved text and updates each full-weight hint without changing saved weights. Reuse `parseManualWeight` and inline validation. Never save on typing or unit changes; explicit Save only, then focus the next editable row. Details keeps its own `CompactWeightField` unit control and explicit Save/clear-to-source behavior. The unit conversion and save payload are unchanged.
 - Render 50 rows and Load more. Search covers all missing accounts; keep unsaved drafts even when rows are filtered out, and retain the app's leave guard.
-- Clan-weight-managed accounts have no manual input. Share the `clan_weights`-permission-gated link in queue and Details, using the app's normal guarded navigation. Otherwise show the staff-access guidance.
+- Missing weights gives every account an inline weight input and explicit Save, including FWA players. FWA players appear first with a muted "Saves to <clan> in Clan weights" line and no Clan weights link. Saves use the shared ledger and existing revision and `clan_weights` permission checks. Details retains its Clan weights link. The Build roster tab names missing Lazy counts first in bold and Main counts in muted text, hiding zero pools. Counts cover the whole season.
 - Header: Needs weight count, primitive Refresh button with Lucide icon, full-width search, and one muted note about preserving placements/manual weights.
 
 ## Finalize roster
@@ -1142,7 +1142,7 @@ and generation checks remain the storage contract.
 ### Toolbar follow-up — 2026-11-20 (batch 262)
 
 Compare clans and Hosting clans use Main/Lazy scope; Missing weights uses local
-All/Main/Lazy scope (default All), full-width search and Highest TH first/Name A–Z/Pool
+All/Main/Lazy scope with missing counts (default Lazy when Lazy has missing weights, else All), full-width search and Highest TH first/Name A–Z/Pool
 sort. Add signup stays at the end of each Build roster toolbar with the existing
 permissions and gold button. Hosting's Add hosting clan precedes it and becomes a
 labelled 44px Plus button on phones. Compare's Select clans and shown count sit

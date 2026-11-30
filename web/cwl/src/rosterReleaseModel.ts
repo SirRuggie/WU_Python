@@ -274,6 +274,16 @@ export function deriveRosterRelease(
   return {
     matches: accounts.filter((account) => matches(account, filters, full)),
     facets,
+    globalMissingWeightByPool: {
+      main: accounts.filter(
+        (account) =>
+          account.pool === "main" && account.effective_weight === null,
+      ).length,
+      lazy: accounts.filter(
+        (account) =>
+          account.pool === "lazy" && account.effective_weight === null,
+      ).length,
+    },
     globalMissingWeightCount: accounts.filter(
       (account) => account.effective_weight === null,
     ).length,

@@ -987,7 +987,38 @@ export default function RosterWorkspace({
       setBusy(false);
     }
   };
-  const globalMissingWeight = releaseResult?.globalMissingWeightCount ?? 0;
+  const missingWeightByPool = releaseResult?.globalMissingWeightByPool ?? {
+    main: 0,
+    lazy: 0,
+  };
+  const missingWeightName = [
+    "Missing weights",
+    ...(missingWeightByPool.lazy ? [`Lazy ${missingWeightByPool.lazy}`] : []),
+    ...(missingWeightByPool.main ? [`Main ${missingWeightByPool.main}`] : []),
+  ].join(", ");
+  const missingWeightLabel = (
+    <span
+      aria-label={missingWeightName}
+      style={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      Missing weights
+      {missingWeightByPool.lazy > 0 && (
+        <>
+          {" "}
+          ·{" "}
+          <strong style={{ color: "var(--roster-text)" }}>
+            Lazy {missingWeightByPool.lazy}
+          </strong>
+        </>
+      )}
+      {missingWeightByPool.main > 0 && (
+        <span style={{ color: "var(--roster-text-muted)" }}>
+          {" "}
+          · Main {missingWeightByPool.main}
+        </span>
+      )}
+    </span>
+  );
 
   const clanName = (tag: string | null) =>
     roster?.clans.find((clan) => clan.tag === tag)?.name || tag || "Unplaced";
@@ -1169,7 +1200,7 @@ export default function RosterWorkspace({
             : mode === "rules"
               ? "Hosting clans"
               : mode === "weights"
-                ? `Missing weights · ${globalMissingWeight}`
+                ? missingWeightName
                 : "Accounts & signups"
         }
         seasonId={seasonId}
@@ -1365,7 +1396,7 @@ export default function RosterWorkspace({
                     { id: "rules", label: "Hosting clans" },
                     {
                       id: "weights",
-                      label: `Missing weights · ${globalMissingWeight}`,
+                      label: missingWeightLabel,
                     },
                   ] as const
                 ).map((item) => {
@@ -1390,7 +1421,6 @@ export default function RosterWorkspace({
               <WeightQueue
                 toolbarActions={signupToolbarTarget}
                 onOrderChange={setDetailsOrder}
-                onClanWeights={onClanWeights}
                 onDirty={setWeightsDirty}
                 onDirtyCount={setWeightsDirtyCount}
                 resetToken={discardToken}
@@ -1400,6 +1430,7 @@ export default function RosterWorkspace({
                 }}
                 key={`weights:${seasonId}`}
                 accounts={roster.accounts}
+                clans={roster.clans}
                 busy={busy}
                 onRefresh={() => void refreshWeights()}
                 archived={!!archived}

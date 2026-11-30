@@ -17,7 +17,7 @@ const accounts = Array.from(
     ({
       tag: `#P${i}Y`,
       player_name: `Player ${i}`,
-      pool: i % 2 ? "lazy" : "main",
+      pool: "main",
       town_hall: 16,
       effective_weight: null,
       manual_weight: null,
@@ -32,7 +32,11 @@ const rows = () => [
 const input = (i = 0) => rows()[i].querySelector<HTMLInputElement>("input")!;
 const button = (text: string, scope: ParentNode = host) =>
   [...scope.querySelectorAll<HTMLButtonElement>("button")].find(
-    (e) => e.textContent === text || e.getAttribute("aria-label") === text,
+    (e) =>
+      e.textContent === text ||
+      e.getAttribute("aria-label") === text ||
+      (["All", "Main", "Lazy"].includes(text) &&
+        e.textContent?.startsWith(text + " ")),
   )!;
 async function type(element: HTMLInputElement, value: string) {
   await act(async () => {
@@ -326,7 +330,7 @@ it("opens Details in archived seasons but blocks the name while busy", async () 
   await render({ archived: true, busy: true, onEdit });
   expect(button("Player 0", rows()[0]).disabled).toBe(true);
 });
-it("focus after Save skips clan-weight-managed rows", async () => {
+it("focus after Save reaches the next row in the rendered group order", async () => {
   function Harness() {
     const [items, setItems] = useState([
       accounts[0],
@@ -366,7 +370,7 @@ it("focus after Save skips clan-weight-managed rows", async () => {
 
 import { DashboardPermissions } from "./DashboardPermissions";
 import { mergeRosterMetadata } from "./roster";
-it("keeps the FWA split and link through unavailable metadata and updates when known", async () => {
+it("keeps the FWA split and inline input through unavailable metadata and updates when known", async () => {
   const member = {
     ...accounts[0],
     current_clan_tag: "#FWA",
@@ -390,8 +394,8 @@ it("keeps the FWA split and link through unavailable metadata and updates when k
       ),
     );
   await show();
-  expect(host.textContent).toContain("Set in Clan weights ›");
-  expect(host.querySelector(".weight-queue-row input")).toBeNull();
+  expect(host.textContent).toContain("Saves to #FWA in Clan weights");
+  expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
   const unknown = {
     ...snapshot,
     accounts: [
@@ -406,7 +410,7 @@ it("keeps the FWA split and link through unavailable metadata and updates when k
   await show();
   expect(host.textContent).toContain("FWA players");
   expect(host.textContent).toContain("Showing last known groups");
-  expect(host.querySelector(".weight-queue-row input")).toBeNull();
+  expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
   snapshot = mergeRosterMetadata(snapshot, {
     ...unknown,
     accounts: [{ ...unknown.accounts[0], current_fwa_status: "current" }],
@@ -453,15 +457,15 @@ it("routes cold departed lineup players through metadata merge and later reads",
   };
   let snapshot = { revision: 1, accounts: [cold], clans: [], undo: null };
   await render({ accounts: snapshot.accounts });
-  expect(host.querySelector(".weight-queue-row input")).toBeNull();
-  expect(host.textContent).toContain("Set in Clan weights");
+  expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
+  expect(host.textContent).toContain("Saves to #FWA in Clan weights");
   const { weight_lineup_clan_tag: _, ...unknown } = cold;
   snapshot = retainRosterFwa(snapshot, {
     ...snapshot,
     accounts: [unknown],
   }) as typeof snapshot;
   await render({ accounts: snapshot.accounts });
-  expect(host.querySelector(".weight-queue-row input")).toBeNull();
+  expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
   expect(snapshot.accounts[0].weight_lineup_clan_tag).toBe("#FWA");
   const without = {
     ...snapshot,
@@ -472,7 +476,7 @@ it("routes cold departed lineup players through metadata merge and later reads",
     accounts: [cold],
   }) as typeof snapshot;
   await render({ accounts: snapshot.accounts });
-  expect(host.querySelector(".weight-queue-row input")).toBeNull();
+  expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
   expect(snapshot.accounts[0].weight_lineup_clan_tag).toBe("#FWA");
   expect(usesClanWeights({ weight_lineup_clan_tag: "#FWA" })).toBe(true);
   snapshot = mergeRosterMetadata(snapshot, {
@@ -485,14 +489,20 @@ it("routes cold departed lineup players through metadata merge and later reads",
   expect(host.querySelector(".weight-queue-row input")).not.toBeNull();
 });
 
-it("defaults to All, scopes missing counts, sorts and retains filtered drafts without saving", async () => {
+it("defaults to Lazy, scopes missing counts, sorts and retains filtered drafts without saving", async () => {
   const props = await render({
     accounts: [
       { ...accounts[0], tag: "#Z", player_name: "Zed", town_hall: 15 },
-      { ...accounts[1], tag: "#A", player_name: "Ada", town_hall: 17 },
+      {
+        ...accounts[1],
+        tag: "#A",
+        player_name: "Ada",
+        town_hall: 17,
+        pool: "lazy",
+      },
     ],
   });
-  expect(button("All").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Lazy").getAttribute("aria-pressed")).toBe("true");
   expect(rows()[0].textContent).toContain("Ada");
   await type(input(), "25000");
   await click(button("Main"));
@@ -551,4 +561,87 @@ it("keeps view-only scope and sort available in archived seasons", async () => {
   await click(button("Main"));
   expect(rows().every((row) => row.textContent?.includes("Main"))).toBe(true);
   expect(props.onSave).not.toHaveBeenCalled();
+});
+
+it("shows scoped missing counts before search, preserves chosen scope as counts change", async () => {
+  const mixed = [
+    accounts[0],
+    { ...accounts[1], pool: "lazy" as const },
+    { ...accounts[2], effective_weight: 170000 },
+  ];
+  const props = await render({ accounts: mixed });
+  expect(button("All 2")).toBeDefined();
+  expect(button("Main 1")).toBeDefined();
+  expect(button("Lazy 1").getAttribute("aria-pressed")).toBe("true");
+  await type(host.querySelector('input[type="search"]')!, "absent");
+  expect(button("Lazy 1")).toBeDefined();
+  await type(host.querySelector('input[type="search"]')!, "");
+  await click(button("Main 1"));
+  await render({
+    ...props,
+    accounts: [...mixed, { ...accounts[3], pool: "lazy" }],
+  });
+  expect(button("Main 1").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Lazy 2")).toBeDefined();
+});
+
+it("edits FWA weights in place and focuses the next FWA input after saving", async () => {
+  const first = {
+    ...accounts[0],
+    current_fwa_clan_tag: "#FWA",
+    current_clan_name: "Family",
+    current_clan_tag: "#FWA",
+  };
+  const second = {
+    ...accounts[1],
+    clan_weight_managed: true,
+    clan_weight_clan_tag: "#OLD",
+    clan_weight_clan_name: "Saved family",
+  };
+  const onSave = vi.fn();
+  function Harness() {
+    const [items, setItems] = useState([first, second]);
+    return (
+      <WeightQueue
+        accounts={items}
+        busy={false}
+        onEdit={() => {}}
+        onRefresh={() => {}}
+        onSave={async (tag, weight) => {
+          onSave(tag, weight);
+          setItems((current) => current.filter((item) => item.tag !== tag));
+          return true;
+        }}
+      />
+    );
+  }
+  await act(async () => root.render(<Harness />));
+  expect(host.textContent).toContain("FWA players");
+  expect(host.textContent).toContain("Saves to Family in Clan weights");
+  expect(host.textContent).toContain("Saves to Saved family in Clan weights");
+  expect(host.querySelector('a[href*="clan-weights"]')).toBeNull();
+  expect(host.textContent).not.toContain(
+    "Saved player · current FWA membership not confirmed",
+  );
+  await type(input(), "25000");
+  await click(button("Save", rows()[0]));
+  expect(onSave).toHaveBeenCalledExactlyOnceWith(first.tag, 125000);
+  expect(document.activeElement).toBe(input());
+  expect(input().getAttribute("aria-label")).toBe("Loot for Player 1");
+});
+
+it("uses the lineup clan name and falls back to its tag or generic Clan weights", async () => {
+  const props = await render({
+    accounts: [{ ...accounts[0], weight_lineup_clan_tag: "#LINEUP" }],
+    clans: [{ tag: "#LINEUP", name: "War family" } as never],
+  });
+  expect(host.textContent).toContain("Saves to War family in Clan weights");
+  await render({ ...props, clans: [] });
+  expect(host.textContent).toContain("Saves to #LINEUP in Clan weights");
+  await render({
+    ...props,
+    clans: [],
+    accounts: [{ ...accounts[0], clan_weight_managed: true }],
+  });
+  expect(host.textContent).toContain("Saves to Clan weights");
 });

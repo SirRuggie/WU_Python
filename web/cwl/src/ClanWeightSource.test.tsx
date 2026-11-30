@@ -39,7 +39,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 it.each(["queue", "details"])(
-  "%s: permission-gated link uses guarded app navigation and Details keeps the linked editor",
+  "%s: queue permits inline weights and Details keeps its permission-gated link",
   async (surface) => {
     const navigate = vi.fn();
     const render = async (permissions: string[]) =>
@@ -53,7 +53,6 @@ it.each(["queue", "details"])(
                 onEdit={() => {}}
                 onSave={vi.fn()}
                 onRefresh={() => {}}
-                onClanWeights={navigate}
               />
             ) : (
               <RosterPlayerDialog
@@ -70,12 +69,25 @@ it.each(["queue", "details"])(
         ),
       );
     await render(["cwl_roster", "clan_weights"]);
+    if (surface === "queue") {
+      expect(host.querySelector('a[href^="/clan-weights"]')).toBeNull();
+      expect(host.textContent).toContain("Saves to Clan weights");
+      expect(
+        host.querySelector<HTMLInputElement>(".weight-queue-row input")
+          ?.disabled,
+      ).toBe(false);
+      await render(["cwl_roster"]);
+      expect(
+        host.querySelector<HTMLInputElement>(".weight-queue-row input")
+          ?.disabled,
+      ).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+      return;
+    }
     const link = document.querySelector<HTMLAnchorElement>(
       'a[href^="/clan-weights"]',
     )!;
-    expect(link.textContent).toBe(
-      surface === "details" ? "Also on Clan weights ›" : "Open Clan weights",
-    );
+    expect(link.textContent).toBe("Also on Clan weights ›");
     const click = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
@@ -89,19 +101,8 @@ it.each(["queue", "details"])(
     expect(
       document.querySelector(".compact-weight-controls, .manual-weight-fields"),
     ).toBeNull();
-    if (surface === "queue")
-      expect(
-        host.querySelector(
-          '.weight-queue-row input, .weight-queue-row button[type="submit"]',
-        ),
-      ).toBeNull();
     await render(["cwl_roster"]);
     expect(document.querySelector('a[href^="/clan-weights"]')).toBeNull();
-    if (surface === "queue")
-      expect(document.body.textContent).toContain(
-        "Weight comes from Clan weights. Ask a staff member with Clan weights access.",
-      );
-    else
-      expect(document.querySelector(".linked-weight-field input")).toBeNull();
+    expect(document.querySelector(".linked-weight-field input")).toBeNull();
   },
 );
