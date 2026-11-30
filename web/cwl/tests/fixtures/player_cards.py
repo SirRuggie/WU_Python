@@ -83,6 +83,11 @@ baseline = None
 async def qa(request, handler):
     if request.path.startswith('/api/'):
         requests.append({'at': datetime.now(timezone.utc).isoformat(), 'method': request.method, 'path': request.path_qs})
+    if app['dev_fixture'] and request.method == 'GET' and request.path == '/api/cwl/town-halls':
+        return web.json_response([
+            {'level': level, 'emoji_url': f'https://cdn.discordapp.com/emojis/{100000000000000000 + level}.webp?size=64'}
+            for level in range(1, 20)
+        ])
     if request.path.endswith('/arrival-check') and mode['fail']:
         return web.json_response({'error': 'Isolated lookup failure'}, status=503)
     if request.path.endswith('/staff-signup-members'):
