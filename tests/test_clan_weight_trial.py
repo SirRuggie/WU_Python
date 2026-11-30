@@ -286,3 +286,48 @@ class WeightTrialTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 409)
         self.assertEqual([dict(row) for row in self.app["store"].rows("SELECT * FROM clan_player_weights")], before)
         self.assertEqual([dict(row) for row in self.app["store"].rows("SELECT * FROM clan_player_weight_history")], history)
+
+
+    async def test_roster_save_matches_displayed_current_family_lineup_over_newer_former_clan(self):
+        sid = await self.prepare_roster_weight()
+        ledger = self.app["clan_weight_trial"]
+        for clan, end_time in (("#R2Y", "20261021T070000.000Z"), ("#J2Y", "20261022T070000.000Z")):
+            ledger.remember_lineup(clan, {"state": "warEnded", "end_time": end_time, "order": {"#P2Y": 1}})
+        self.providers.players["#P2Y"]["current_clan_tag"] = "#J2Y"
+        self.providers.players["#P2Y"]["current_clan_name"] = "Former family"
+        response = await self.call("GET", f"/seasons/{sid}/roster", self.owner)
+        self.assertEqual(response.status, 200)
+        account = (await response.json())["accounts"][0]
+        self.assertIsNone(account["current_fwa_clan_tag"])
+        self.assertEqual(account["weight_lineup_clan_tag"], "#R2Y")
+        response = await self.roster_weight(sid)
+        self.assertEqual(response.status, 200, await response.text())
+        saved = self.app["store"].one("SELECT * FROM clan_player_weights WHERE tag='#P2Y'")
+        self.assertEqual(saved["last_clan_tag"], account["weight_lineup_clan_tag"])
+        self.assertEqual(saved["last_clan_name"], "Family")
+        history = self.app["store"].one("SELECT * FROM clan_player_weight_history WHERE tag='#P2Y'")
+        self.assertEqual(history["clan_tag"], account["weight_lineup_clan_tag"])
+
+    async def test_roster_save_with_confirmed_empty_family_keeps_previous_clan(self):
+        sid = await self.prepare_roster_weight()
+        ledger = self.app["clan_weight_trial"]
+        ledger.remember_lineup("#J2Y", {"state": "warEnded", "end_time": "20261022T070000.000Z", "order": {"#P2Y": 1}})
+        with self.app["store"].tx() as db:
+            ClanWeightStore.save_roster(db, sid, "#P2Y", {"weight": 170000, "revision": 0}, "owner",
+                                       clan={"tag": "#G2Y", "name": "Previous family"})
+        self.providers.family_clans = AsyncMock(return_value={"clans": []})
+        response = await self.roster_weight(sid, weight_revision=1)
+        self.assertEqual(response.status, 200, await response.text())
+        saved = ledger.all()[0]
+        self.assertEqual((saved["last_clan_tag"], saved["last_clan_name"]), ("#G2Y", "Previous family"))
+
+    async def test_roster_save_with_confirmed_empty_family_and_no_previous_clan_uses_empty_clan(self):
+        sid = await self.prepare_roster_weight()
+        self.app["clan_weight_trial"].remember_lineup("#J2Y", {
+            "state": "warEnded", "end_time": "20261022T070000.000Z", "order": {"#P2Y": 1}
+        })
+        self.providers.family_clans = AsyncMock(return_value={"clans": []})
+        response = await self.roster_weight(sid)
+        self.assertEqual(response.status, 200, await response.text())
+        saved = self.app["clan_weight_trial"].all()[0]
+        self.assertEqual((saved["last_clan_tag"], saved["last_clan_name"]), ("", ""))

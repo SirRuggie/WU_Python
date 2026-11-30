@@ -6,7 +6,7 @@ Later: Signup Activity Fill spot: keep the tray open when a discard prompt is ca
 
 ## Missing weights by pool and in-place FWA saves (2026-11-30)
 
-- D1 (Ruggie 2026-11-30 17:45 UTC, "approve option 1"): Missing weights saves every account's weight, FWA players included; the roster save writes the shared Clan weights ledger and the server records the player's FWA clan (live FWA clan → newest saved war lineup clan → previous saved clan → none). This supersedes "FWA players · set in Clan weights" and the Clan weights hand-off in the queue.
+- D1 (Ruggie 2026-11-30 17:45 UTC, "approve option 1"): Missing weights saves every account's weight, FWA players included; the roster save writes the shared Clan weights ledger and the server records the player's FWA clan (live FWA clan → newest saved war lineup among current-family clans (newest overall only when family lookup fails) → previous saved clan → none). This supersedes "FWA players · set in Clan weights" and the Clan weights hand-off in the queue.
 - D2: tab label `Missing weights · Lazy N · Main N`, Lazy first and bold, Main muted, 0 hidden.
 - D3: Missing weights segments show counts and open on Lazy when Lazy has missing weights, else All. Only this tab. This supersedes the batch 262 "local All/Main/Lazy" default of All. RosterHeader "no weight" unchanged.
 - D4: groups `FWA players` / `Non-FWA accounts`; FWA rows show "Saves to <clan> in Clan weights".

@@ -119,7 +119,7 @@ it("retains banner on refetch, scopes it to roster tabs and labels only placemen
     await click(tab);
     expect(banner()).not.toBeNull();
   }
-  await click("Missing weights · 0");
+  await click("Missing weights");
   expect(banner()?.textContent).toContain(
     "Members see v1 Oct 27 · Draft changes unpublished",
   );

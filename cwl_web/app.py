@@ -1490,15 +1490,18 @@ async def update_roster_account(request):
         location = {"tag": player_tag}
         try:
             clans = await asyncio.wait_for(weight_family(request), timeout=3)
-            await enrich_locations(request, [location])
         except (ProviderUnavailable, TimeoutError):
-            clans = []
-        family = {clan["tag"]: clan for clan in clans}
+            clans = None
+        if clans is not None:
+            await enrich_locations(request, [location])
+        family = {clan["tag"]: clan for clan in clans or []}
         current_tag = location.get("current_clan_tag")
         if location.get("current_clan_status") == "current" and current_tag in family:
             weight_clan = {"tag": current_tag, "name": family[current_tag].get("name") or current_tag}
         else:
-            lineup_tag = request.app["clan_weight_trial"].lineup_assignments([player_tag]).get(player_tag)
+            lineup_tag = request.app["clan_weight_trial"].lineup_assignments(
+                [player_tag], set(family) if clans is not None else None
+            ).get(player_tag)
             if lineup_tag:
                 name = family.get(lineup_tag, {}).get("name")
                 if not name:
