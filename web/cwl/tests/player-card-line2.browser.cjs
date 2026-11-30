@@ -143,10 +143,11 @@ assert(Number.isInteger(port) && port >= 8900 && port <= 8999);
             ),
           );
           await page
-            .getByRole("button", { name: "Compare clans", exact: true })
+            .getByRole("tab", { name: "Compare clans", exact: true })
             .click();
           await page
-            .getByRole("button", { name: "Lazy CWL", exact: true })
+            .getByRole("group", { name: "CWL group", exact: true })
+            .getByRole("button", { name: "Lazy", exact: true })
             .click();
         }
         const card = page
