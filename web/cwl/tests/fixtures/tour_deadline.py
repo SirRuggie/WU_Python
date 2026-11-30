@@ -103,6 +103,11 @@ baseline = counts()
 async def log_requests(request, handler):
     if request.path.startswith('/api/'):
         requests.append({'method': request.method, 'path': request.path_qs})
+    if app['dev_fixture'] and request.method == 'GET' and request.path == '/api/cwl/town-halls':
+        return web.json_response([
+            {'level': level, 'emoji_url': f'https://cdn.discordapp.com/emojis/{100000000000000000 + level}.webp?size=64'}
+            for level in range(1, 20)
+        ])
     return await handler(request)
 
 app.middlewares.insert(0, log_requests)

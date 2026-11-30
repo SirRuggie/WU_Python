@@ -161,11 +161,38 @@ const base = `http://127.0.0.1:${port}`;
               );
             });
           assert(real && ring, `Missing ring at ${width} step ${step}`);
-          for (const key of ["x", "y", "width", "height"])
+          const oversized =
+            width <= 900 && real.height > measured.card.top - 18;
+          for (const key of ["x", "y", "width"])
             assert(
               Math.abs(real[key] - ring[key]) <= 2,
               `Ring mismatch ${key} step ${step}`,
             );
+          const expectedHeight = oversized
+            ? Math.min(real.y + real.height, measured.card.top - 18) - real.y
+            : real.height;
+          assert(
+            Math.abs(expectedHeight - ring.height) <= 2,
+            `Ring mismatch height step ${step}`,
+          );
+          if (oversized) {
+            const topInset = await page
+              .locator(`[data-tour-target="${targetIds[step]}"]`)
+              .evaluate((node) =>
+                Math.max(
+                  0,
+                  Number.parseFloat(
+                    getComputedStyle(node).getPropertyValue("--wu-topbar-h"),
+                  ) || 0,
+                ),
+              );
+            assert(
+              real.y >= topInset,
+              "Oversized target must start below the sticky topbar",
+            );
+            assert(ring.y >= topInset);
+            assert(ring.y + ring.height <= measured.card.top);
+          }
         }
         if (step >= 4 && step <= 7) {
           if ([360, 1440].includes(width) && step === 6) {
@@ -300,6 +327,42 @@ const base = `http://127.0.0.1:${port}`;
             type: "jpeg",
             quality: 80,
           });
+        if (width === 360 && height === 640 && step === 6) {
+          const reviewTitle = await page.locator("#tour-title").textContent();
+          await page.locator(".tour-back").click();
+          await page.waitForTimeout(900);
+          assert.equal(
+            await page.locator("#tour-title").textContent(),
+            "That one! Pick an account.",
+          );
+          await page.locator(".tour-next").click();
+          await page.waitForTimeout(900);
+          assert.equal(
+            await page.locator("#tour-title").textContent(),
+            reviewTitle,
+          );
+          await page.locator(".tour-back").focus();
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(900);
+          assert.equal(
+            await page.locator("#tour-title").textContent(),
+            "That one! Pick an account.",
+          );
+          await page.locator(".tour-next").focus();
+          await page.keyboard.press("Space");
+          await page.waitForTimeout(900);
+          assert.equal(
+            await page.locator("#tour-title").textContent(),
+            reviewTitle,
+          );
+          await page.locator(".tour-spotlight").focus();
+          assert.equal(
+            await page
+              .locator(".tour-spotlight")
+              .evaluate((node) => document.activeElement === node),
+            true,
+          );
+        }
         if (step === 7) {
           const title = await page.locator("#tour-title").textContent();
           await page

@@ -514,3 +514,89 @@ it("hides offscreen rings and remeasures the real target after drawer transition
     (document.querySelector(".tour-spotlight") as HTMLElement).style.left,
   ).toBe("10px");
 });
+
+it.each([
+  [50, 0],
+  [-28.03125, 0],
+  [50, 64],
+])(
+  "keeps an oversized phone target visible from top %s below inset %s and clips its spotlight above the card",
+  async (initialTop, topInset) => {
+    vi.stubGlobal("innerWidth", 360);
+    vi.stubGlobal("innerHeight", 640);
+    let top = initialTop;
+    vi.spyOn(window, "scrollBy").mockImplementation((_x, y) => {
+      top -= Number(y);
+    });
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function (this: HTMLElement) {
+        const review = this.dataset.tourTarget === "signup-review";
+        const card = this.classList.contains("tour-card");
+        const y = card ? 360 : review ? top : 10;
+        const height = card ? 270 : review ? 400 : 44;
+        return {
+          top: y,
+          bottom: y + height,
+          left: 16,
+          right: 344,
+          width: 328,
+          height,
+          x: 16,
+          y,
+          toJSON() {
+            return {};
+          },
+        };
+      },
+    );
+    await render();
+    document
+      .querySelector<HTMLElement>('[data-tour-target="signup-review"]')!
+      .style.setProperty("--wu-topbar-h", `${topInset}px`);
+    for (let step = 0; step < 6; step++) await click(".tour-next");
+    const ring = document.querySelector<HTMLElement>(".tour-spotlight");
+    const expectedTop = initialTop - Math.floor(initialTop - topInset);
+    expect(top).toBe(expectedTop);
+    expect(top).toBeGreaterThanOrEqual(topInset);
+    expect(ring?.style.top).toBe(`${expectedTop}px`);
+    expect(ring?.style.height).toBe(`${342 - expectedTop}px`);
+    expect(Number.parseFloat(ring!.style.height)).toBeLessThan(360);
+  },
+  20_000,
+);
+
+it("preserves the existing phone placement for a target that fits above the card", async () => {
+  vi.stubGlobal("innerWidth", 360);
+  vi.stubGlobal("innerHeight", 640);
+  let top = 400;
+  vi.spyOn(window, "scrollBy").mockImplementation((_x, y) => {
+    top -= Number(y);
+  });
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      const review = this.dataset.tourTarget === "signup-review";
+      const card = this.classList.contains("tour-card");
+      const y = card ? 360 : review ? top : 10;
+      const height = card ? 270 : 44;
+      return {
+        top: y,
+        bottom: y + height,
+        left: 16,
+        right: 344,
+        width: 328,
+        height,
+        x: 16,
+        y,
+        toJSON() {
+          return {};
+        },
+      };
+    },
+  );
+  await render();
+  for (let step = 0; step < 6; step++) await click(".tour-next");
+  const ring = document.querySelector<HTMLElement>(".tour-spotlight");
+  expect(top).toBe(248);
+  expect(ring?.style.top).toBe("248px");
+  expect(ring?.style.height).toBe("44px");
+}, 20_000);

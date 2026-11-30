@@ -172,8 +172,19 @@ const base = `http://127.0.0.1:${port}`;
         }
         if (scenario === "prior-back") {
           // The signup draft is deliberately dirty: allow the normal leave prompt.
-          page.on("dialog", (dialog) => dialog.accept());
           await page.goBack();
+          const confirmation = page.getByRole("dialog", {
+            name: "Confirm change",
+            exact: true,
+          });
+          await confirmation.waitFor({ state: "visible" });
+          assert.match(
+            await confirmation.innerText(),
+            /Leave without submitting your CWL selections\?/,
+          );
+          await confirmation
+            .getByRole("button", { name: "Discard and continue", exact: true })
+            .click();
           await page.waitForTimeout(300);
           assert.equal(
             new URL(page.url()).pathname,
