@@ -1,3 +1,7 @@
+## Details and view changes, November 30, 2026
+
+Bug: with Details open on desktop, selecting another Build roster tab left the Missing weights list on screen, because WeightQueue and RosterPlayerDialog shared `key={seasonId}`. Decisions (Ruggie): D1 a view change closes Details (rejected: keep open, keep only if listed, keep with label); D2 the Details discard prompt runs first, Cancel changes nothing, focus goes to the selected tab, `?account=` is cleared; D3 the Back label names the opener view. Frontend only. Later: none.
+
 ## Backend audit Part L, batch 3 — pure content media helpers (239L)
 
 Status: bounded implementation for review, stacked on L2 head

@@ -1,7 +1,7 @@
 import { countLabel } from "./countLabel";
 import useWorkspacePreference from "./useWorkspacePreference";
 import EmptyState from "./EmptyState";
-import SectionTabs, { SectionTabPanel } from "./SectionTabs";
+import SectionTabs, { SectionTabPanel, sectionTabId } from "./SectionTabs";
 import { useRefreshTime } from "./RefreshControl";
 import CwlNextLink from "./CwlNextLink";
 import { retainRosterFwa } from "./roster";
@@ -128,6 +128,7 @@ export default function RosterWorkspace({
   const archived = season?.status === "archived";
   const [detailsOrder, setDetailsOrder] = useState<string[]>([]);
   const [editingTag, setEditingTag] = useState<string | null>(null);
+  const [detailsBackLabel, setDetailsBackLabel] = useState("‹ Build roster");
   const [roster, setRoster] = useState<RosterSnapshot | null>(null);
   const [now] = useLocationNow();
   const [loading, setLoading] = useState(false);
@@ -278,6 +279,8 @@ export default function RosterWorkspace({
   const [signupReviewOpen, setSignupReviewOpen] = useState(false);
   const [signupOpen, setSignupOpen] = useState(false);
   const working = busy || signupBusy || hostingBusy;
+  const workingRef = useRef(working);
+  workingRef.current = working;
   const uiLocked = working || signupReviewOpen || signupOpen || !!panel;
   const dirty =
     !!panel ||
@@ -314,7 +317,7 @@ export default function RosterWorkspace({
     working: boolean;
   }>(null);
   const requestLeave = (action: () => void, requiresDiscard = dirty) => {
-    if (working) {
+    if (workingRef.current) {
       setPendingLeave({ action: () => {}, working: true });
       return false;
     }
@@ -333,7 +336,104 @@ export default function RosterWorkspace({
       ),
     );
   };
-  const mayLeaveEditor = (action: () => void) => requestLeave(action);
+  const mayLeaveEditor = (action: () => void, requiresDiscard = dirty) =>
+    requestLeave(action, requiresDiscard);
+  const openDetails = (tag: string) => {
+    let openerMode = new URLSearchParams(location.search).has("tab")
+      ? parsePageParam("roster", "tab", location.search)
+      : mode;
+    if (!appliedInitialReadiness.current && initialReadiness !== "all")
+      openerMode =
+        initialReadiness === "missing_weight"
+          ? "weights"
+          : initialReadiness === "over_capacity"
+            ? "compare"
+            : "assign";
+    if (!editingTag)
+      setDetailsBackLabel(
+        openerMode === "assign"
+          ? "‹ Accounts & signups"
+          : openerMode === "compare"
+            ? "‹ Compare clans"
+            : openerMode === "weights"
+              ? "‹ Missing weights"
+              : "‹ Build roster",
+      );
+    setEditingTag(tag);
+  };
+  const pendingViewChange = useRef<null | (() => void)>(null);
+  useEffect(() => () => pendingViewChange.current?.(), [seasonId]);
+  const changeView = (
+    next: typeof mode,
+    extra?: () => void,
+    focusTab = false,
+  ) => {
+    if (workingRef.current) {
+      requestLeave(() => {});
+      return;
+    }
+    if (pendingViewChange.current) return;
+    requestDetailsNavigation(() =>
+      mayLeaveEditor(
+        () => {
+          const applyView = () => {
+            extra?.();
+            setMode(next);
+            if (focusTab)
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  document
+                    .getElementById(
+                      sectionTabId("roster-workspace-views", next),
+                    )
+                    ?.focus({ preventScroll: true }),
+                ),
+              );
+          };
+          const marker = history.state?.wuActionPanel;
+          if (
+            editingTag &&
+            typeof marker === "string" &&
+            marker.startsWith("details:") &&
+            !history.state?.wuActionPanelSpent
+          ) {
+            // Let the normal Details close consume its history entry before a new
+            // view or action panel replaces that entry's URL or pushes another.
+            const source = new URL(location.href);
+            source.searchParams.delete("account");
+            source.searchParams.delete("tab");
+            pendingViewChange.current?.();
+            let timeout = 0;
+            const cleanup = () => {
+              window.removeEventListener("popstate", afterClose, true);
+              window.clearTimeout(timeout);
+              pendingViewChange.current = null;
+            };
+            const afterClose = () => {
+              const destination = new URL(location.href);
+              cleanup();
+              if (destination.searchParams.has("account")) return;
+              destination.searchParams.delete("tab");
+              if (destination.href === source.href) applyView();
+            };
+            pendingViewChange.current = cleanup;
+            window.addEventListener("popstate", afterClose, true);
+            timeout = window.setTimeout(cleanup, 1500);
+            setEditingTag(null);
+          } else {
+            setEditingTag(null);
+            applyView();
+          }
+        },
+        !!panel ||
+          rulesDirty ||
+          weightsDirty ||
+          signupDirty ||
+          signupReviewOpen ||
+          selectedTags.length > 0,
+      ),
+    );
+  };
   const listHeading = useRef<HTMLDivElement>(null);
   const focusListHeading = () =>
     requestAnimationFrame(() =>
@@ -698,7 +798,7 @@ export default function RosterWorkspace({
   const matchingTags = filtered.map((account) => account.tag);
   useStaffDetailsPage({
     seasonId,
-    openDirect: (tag) => setEditingTag(tag),
+    openDirect: openDetails,
   });
   const navigationTags = mode === "assign" ? matchingTags : detailsOrder;
   const hiddenTags = selectedTags.filter(
@@ -1094,12 +1194,11 @@ export default function RosterWorkspace({
         onRefresh={refreshRoster}
         onAutoPlace={(trigger) => {
           if (mode !== "assign") {
-            mayLeaveEditor(() => {
+            changeView("assign", () => {
               setReleasePreferences((current) => ({
                 ...current,
                 pool: viewPool,
               }));
-              setMode("assign");
               openPanel("auto", trigger);
             });
           } else {
@@ -1112,7 +1211,7 @@ export default function RosterWorkspace({
             requestLeave(() => {});
             return false;
           }
-          requestSignupNavigation(() => {
+          changeView("compare", () => {
             const pool = item.from_pool === "lazy" ? "lazy" : "main";
             try {
               if (item.assigned_clan_tag) {
@@ -1141,8 +1240,6 @@ export default function RosterWorkspace({
             setPoolFilter(pool);
             setSelectedTags([]);
             setCompareJump((value) => value + 1);
-            setMode("compare");
-            setEditingTag(null);
           });
           return true;
         }}
@@ -1155,7 +1252,7 @@ export default function RosterWorkspace({
           requestSignupNavigation(() => {
             setSelectedTags([]);
             setFeedback(null);
-            setEditingTag(tag);
+            openDetails(tag);
           });
           return true;
         }}
@@ -1164,16 +1261,14 @@ export default function RosterWorkspace({
           if (uiLocked && !working) return;
           const clan = roster?.clans.find((item) => item.tag === tag);
           if (!clan) return;
-          mayLeaveEditor(() => {
+          changeView("rules", () => {
             setPoolFilter(clan.pool || "main");
             setFocusClanTag(tag);
             setFocusClanRequest((value) => value + 1);
-            setMode("rules");
           });
         }}
         onStatusFilter={(status) => {
           const action = () => {
-            setMode("assign");
             setReleasePreferences((current) => ({
               ...current,
               pool: status === "missing_weight" ? "all" : viewPool,
@@ -1185,8 +1280,8 @@ export default function RosterWorkspace({
               assignedClanTags: [],
             }));
           };
-          if (mode !== "assign") mayLeaveEditor(action);
-          else action();
+          if (mode === "assign") action();
+          else changeView("assign", action);
         }}
         signupAttention={signupAttention}
         signupControls={
@@ -1279,11 +1374,7 @@ export default function RosterWorkspace({
                 value={mode}
                 onChange={(next) => {
                   if (next === mode) return;
-                  const action = () => {
-                    setMode(next);
-                    setSelectedTags([]);
-                  };
-                  mayLeaveEditor(action);
+                  changeView(next, () => setSelectedTags([]), true);
                 }}
                 disabled={uiLocked && !working}
                 revealSelection
@@ -1305,9 +1396,9 @@ export default function RosterWorkspace({
                 resetToken={discardToken}
                 onEdit={(tag) => {
                   setFeedback(null);
-                  requestDetailsNavigation(() => setEditingTag(tag));
+                  requestDetailsNavigation(() => openDetails(tag));
                 }}
-                key={seasonId}
+                key={`weights:${seasonId}`}
                 accounts={roster.accounts}
                 busy={busy}
                 onRefresh={() => void refreshWeights()}
@@ -1330,7 +1421,7 @@ export default function RosterWorkspace({
               <ClanSettings
                 toolbarScope={rosterPoolControl}
                 toolbarActions={signupToolbarTarget}
-                key={`${seasonId}:${discardToken}`}
+                key={`rules:${seasonId}:${discardToken}`}
                 focusClanTag={focusClanTag}
                 focusClanRequest={focusClanRequest}
                 onFocusHandled={() => setFocusClanTag(null)}
@@ -1370,7 +1461,8 @@ export default function RosterWorkspace({
                   onClanWeights={onClanWeights}
                   rosterUi
                   onDirty={setPlayerDirty}
-                  key={seasonId}
+                  backLabel={detailsBackLabel}
+                  key={`details:${seasonId}`}
                   previous={
                     navigationTags.indexOf(editingTag) > 0
                       ? () =>
@@ -1428,14 +1520,14 @@ export default function RosterWorkspace({
                 onOrderChange={setDetailsOrder}
                 memory={comparisonMemory}
                 refreshKey={refreshEpoch}
-                key={`${seasonId}:${compareJump}`}
+                key={`compare:${seasonId}:${compareJump}`}
                 pool={poolFilter}
                 seasonId={seasonId}
                 roster={roster}
                 busy={busy}
                 onEdit={(tag) => {
                   setFeedback(null);
-                  requestDetailsNavigation(() => setEditingTag(tag));
+                  requestDetailsNavigation(() => openDetails(tag));
                 }}
               />
             )}
@@ -1706,7 +1798,7 @@ export default function RosterWorkspace({
                           onDetails={() => {
                             setFeedback(null);
                             requestDetailsNavigation(() =>
-                              setEditingTag(account.tag),
+                              openDetails(account.tag),
                             );
                           }}
                           onAssign={(trigger) =>
