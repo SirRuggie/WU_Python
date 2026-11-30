@@ -133,7 +133,7 @@ fs.mkdirSync(out, { recursive: true });
             );
             if (width === 1440) {
               const title = await page
-                .locator(".member-status-line strong")
+                .locator(".member-assignments .cwl-page-header-title")
                 .boundingBox();
               assert.equal(
                 await page.locator(".member-status-line p").count(),
@@ -141,14 +141,14 @@ fs.mkdirSync(out, { recursive: true });
                 "Member version detail stays removed",
               );
               const refresh = await page
-                .locator(".member-status-line")
+                .locator(".member-assignments .cwl-page-header")
                 .getByRole("button", { name: "Refresh", exact: true })
                 .boundingBox();
               assert(
                 Math.abs(
                   title.y + title.height / 2 - (refresh.y + refresh.height / 2),
                 ) < 3,
-                "Desktop title and Refresh must be inline",
+                "Desktop page title block and header Refresh must align",
               );
             }
             results.push({ width, openClan: box });
