@@ -127,7 +127,22 @@ it.each([
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
-  vi.spyOn(history, "back").mockImplementation(() => {});
+  const entries: { state: unknown; url: string }[] = [];
+  const pushState = history.pushState.bind(history);
+  vi.spyOn(history, "pushState").mockImplementation((state, unused, url) => {
+    entries.push({ state: history.state, url: location.href });
+    pushState(state, unused, url);
+  });
+  vi.spyOn(history, "back").mockImplementation(() => {
+    const entry = entries.pop();
+    if (!entry) return;
+    queueMicrotask(() => {
+      history.replaceState(entry.state, "", entry.url);
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: entry.state }),
+      );
+    });
+  });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

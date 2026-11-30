@@ -33,6 +33,7 @@ type Props = {
   fillerQueue?: FillerMarkQueue;
   seasonId?: string;
   onFillerChanged?: (saved?: FillerSaveResult) => Promise<void>;
+  backLabel?: string;
   previous?: () => void;
   next?: () => void;
   onClanWeights?: (player?: string, clan?: string) => void;
@@ -87,6 +88,7 @@ export default function RosterPlayerDialog({
   account,
   previous,
   next,
+  backLabel,
   onClanWeights,
   clans,
   roster,
@@ -242,6 +244,7 @@ export default function RosterPlayerDialog({
       onClose={onClose}
       previous={previous}
       next={next}
+      backLabel={backLabel}
     >
       <section className="roster-player-dialog roster-ui" aria-busy={busy}>
         <header className="details-player-heading">
