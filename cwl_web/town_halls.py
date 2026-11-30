@@ -46,9 +46,13 @@ def document(doc, item=None, *, readonly=False, can_weight=True, can_bases=False
     for level in levels:
         weight = doc['levels'][str(level)].get('weight')
         meta = (f'{weight["min"] / 1000:g}k – {weight["max"] / 1000:g}k' if weight else 'No weight range')
+        role_id = roles['roles'].get(str(level))
+        role_name = 'No role'
+        if role_id:
+            role_name = 'Role details unavailable' if role_names is None else role_names.get(role_id, 'Deleted role')
         records.append(dict(id=str(level), label=f'Town Hall {level}', endpoint=f'{PATH}/{level}',
                             list_role='level', list_group='fwa' if level >= lowest else 'other',
-                            meta=meta, role_name=(role_names or {}).get(roles['roles'].get(str(level)), 'Deleted role') if roles['roles'].get(str(level)) else 'No role',
+                            meta=meta, role_name=role_name,
                             emoji_url=emoji_url(registry.emoji_markup(doc, level))))
     if not can_weight:
         records = [record for record in records if record.get('list_role') != 'add' and record.get('list_group') != 'other']
@@ -89,7 +93,9 @@ def document(doc, item=None, *, readonly=False, can_weight=True, can_bases=False
                   lowest_fwa_town_hall=lowest)
     result['fields'] = [field('emoji', 'Town Hall emoji', registry.emoji_markup(doc, level), 'emoji',
                               options_endpoint='/manage/town-halls/emojis', group='Town Hall')]
-    result['fields'].append(field('role', 'Discord role', roles['roles'].get(item, ''), 'role', options=role_options or [], group='Town Hall', description='Members get this role when they select this Town Hall.'))
+    result['fields'].append(field('role', 'Discord role', roles['roles'].get(item, ''), 'role',
+                                  **({'options': role_options} if role_options is not None else {}),
+                                  group='Town Hall', description='Members get this role when they select this Town Hall.'))
     if level >= lowest:
         weight = doc['levels'][item].get('weight', {})
         result['fields'] += [field(key, label, weight.get(key), 'number', min=1, max=500000, group='Town Hall')
@@ -122,7 +128,7 @@ async def read(request):
         roles = await registry.load_roles(db, shared.GUILD_ID)
         can_weight, can_bases = await bases.permissions(actor, db)
     # Bases-only users do not need a Discord role-management preflight.
-    role_options, role_names = await role_choices(request, actor) if can_weight else ([], {})
+    role_options, role_names = await role_choices(request, actor) if can_weight else (None, None)
     return web.json_response(document(doc, request.match_info.get('item'),
                                       readonly=not (can_weight or can_bases),
                                       can_weight=can_weight, can_bases=can_bases, role_options=role_options, role_names=role_names, roles=roles))
@@ -154,7 +160,7 @@ async def save(request):
     item = request.match_info.get('item')
     if not isinstance(body, dict) or type(body.get('revision')) is not int or not isinstance(body.get('values'), dict):
         raise web.HTTPBadRequest(text='Review the Town Hall fields before saving.')
-    role_options, role_names = await role_choices(request, actor) if 'role' in body['values'] else ([], {})
+    role_options, role_names = None, None
     if body.get('request_id') is not None:
         try:
             UUID(body['request_id'])
@@ -180,14 +186,20 @@ async def save(request):
             base_values = {key[len(bases.PREFIX):]: value for key, value in values.items() if key.startswith(bases.PREFIX)}
             admin_values = {key: value for key, value in values.items() if not key.startswith(bases.PREFIX)}
             role_change = {'role': admin_values.pop('role')} if 'role' in admin_values else {}
+            if (admin_values or role_change) and not can_weight or base_values and not can_bases:
+                raise web.HTTPForbidden(text='You cannot change these Town Hall fields.')
             if role_change:
                 if type(body.get('role_revision')) is not int:
                     raise ValueError('Review the Town Hall role revision before saving.')
+                if not isinstance(role_change['role'], str):
+                    raise ValueError(ROLE_ERROR)
+                if role_change['role'] == current_roles['roles'].get(item, ''):
+                    role_change = {}
+            if role_change:
+                role_options, role_names = await role_choices(request, actor)
                 if role_change['role'] and role_change['role'] not in {entry['value'] for entry in role_options}:
                     raise ValueError(ROLE_ERROR)
                 await registry.proposed_role_changes(db, shared.GUILD_ID, current, current_roles, {item: role_change['role']})
-            if (admin_values or role_change) and not can_weight or base_values and not can_bases:
-                raise web.HTTPForbidden(text='You cannot change these Town Hall fields.')
             originals = body.get('originals', {})
             if not isinstance(originals, dict) or set(originals) != {bases.PREFIX + key for key in base_values}:
                 raise ValueError('Review the original base values before saving.')

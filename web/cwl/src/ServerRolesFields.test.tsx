@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { beforeEach, afterEach, expect, it } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import ServerRolesFields from "./ServerRolesFields";
 import type { ManagementField } from "./serverManagement";
 let root: Root;
@@ -61,6 +61,10 @@ function Sample({
   );
 }
 it("shows counters and changes order/removal only in draft", async () => {
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    callback(0);
+    return 1;
+  });
   await act(async () => root.render(<Sample />));
   expect(host.textContent).toContain("2 of 25 roles");
   expect(host.textContent).toContain("12/40");
@@ -74,6 +78,9 @@ it("shows counters and changes order/removal only in draft", async () => {
     "44",
   ]);
   expect(rows.map((row: { order: number }) => row.order)).toEqual([0, 1]);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "VC Participant moved to position 1 of 2.",
+  );
   await act(async () =>
     (
       host.querySelector('[aria-label="Remove Voice"]') as HTMLButtonElement
@@ -84,6 +91,7 @@ it("shows counters and changes order/removal only in draft", async () => {
   expect(host.querySelectorAll('input[name][autocomplete="off"]')).toHaveLength(
     2,
   );
+  vi.restoreAllMocks();
 });
 it("distinguishes the empty state with a visible Add role control", async () => {
   await act(async () => root.render(<Sample empty />));

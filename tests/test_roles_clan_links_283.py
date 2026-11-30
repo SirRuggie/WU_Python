@@ -105,6 +105,18 @@ def test_zero_permission_dashboard_grant_role_is_excluded_at_http_save(monkeypat
     with pytest.raises(web.HTTPBadRequest): run(api.require_safe_roles(object(),{},['44']))
 
 
+def test_discord_role_adapter_preserves_safe_color_for_role_choices(monkeypatch):
+    from cwl_web import manage_roles, server_roles as api
+    role = manage_roles.role({'id': '44', 'name': 'Builder', 'color': 0x123456})
+    monkeypatch.setattr(api, 'hierarchy', AsyncMock(return_value=({44: role}, object(), object(), object())))
+    monkeypatch.setattr(api, 'role_is_self_selectable', lambda *_: True)
+    monkeypatch.setattr(api, 'actor_can_manage_role', lambda *_: True)
+    monkeypatch.setattr(api, 'dashboard_grant_roles', AsyncMock(return_value=set()))
+    assert run(api.role_choices(object(), {}))[0][0]['color'] == 0x123456
+    for invalid in (True, None, -1, 0x1000000, '123'):
+        assert manage_roles.role({'id': '44', 'name': 'Builder', 'color': invalid}).color == 0
+
+
 def transport(monkeypatch, *, held=(17,18,999), selected=('17','18','19'), fail=None, protected=(), kind='th'):
     from datetime import timedelta
     from utils.component_state import utcnow

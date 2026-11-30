@@ -243,6 +243,24 @@ export default function ServerManagement({
       leaving.current = false;
     }
   };
+  async function hydrateDocumentFields(
+    result: ManagementDocument,
+    previous?: ManagementDocument,
+  ) {
+    const fields = (result.fields || []).map((field) =>
+      result.id === "town_halls" &&
+      field.key === "role" &&
+      field.options === undefined
+        ? {
+            ...field,
+            options:
+              previous?.fields.find((item) => item.key === "role")?.options ||
+              [],
+          }
+        : field,
+    );
+    return hydrateFields(fields);
+  }
   const open = async (
     section: ManagementSection,
     keepDocuments = false,
@@ -330,7 +348,7 @@ export default function ServerManagement({
           );
           setDocument(null);
         } else {
-          const fields = await hydrateFields(result.fields || []);
+          const fields = await hydrateDocumentFields(result);
           if (turn !== sequence.current) return;
           setDocument({ ...result, fields });
           setDraft(fieldValues(fields));
@@ -494,6 +512,13 @@ export default function ServerManagement({
             })),
           )
         : changes;
+    if (
+      document.id === "town_halls" &&
+      values.role ===
+        document.fields.find((field) => field.key === "role")?.value
+    ) {
+      delete values.role;
+    }
     const requestKey = requestIds.current.key(
       endpoint(selected),
       document.revision,
@@ -543,10 +568,13 @@ export default function ServerManagement({
         requestIds.current.complete(requestKey);
         setDocument({
           ...result,
-          fields: (await hydrateFields(result.fields || [])).map((field) =>
-            result.partial_result && field.key === "role"
-              ? { ...field, error: result.partial_result.role_error }
-              : field,
+          fields: (await hydrateDocumentFields(result, document)).map(
+            (field) => ({
+              ...field,
+              ...(result.partial_result && field.key === "role"
+                ? { error: result.partial_result.role_error }
+                : {}),
+            }),
           ),
         });
         setDraft({
@@ -578,13 +606,13 @@ export default function ServerManagement({
           setActionResult({ message: "Saved." });
       }
     } catch (error) {
-      if (
+      const roleValidation =
         (document.id === "town_halls" &&
           (message(error).includes("Select an unmanaged role") ||
             message(error) === "This role is already a server role.")) ||
         (document.id === "server_roles" &&
-          message(error) === "This role is already used for a Town Hall.")
-      ) {
+          message(error) === "This role is already used for a Town Hall.");
+      if (roleValidation) {
         setDocument({
           ...document,
           fields: document.fields.map((field) =>
@@ -600,11 +628,13 @@ export default function ServerManagement({
       }
       setConflict(error instanceof ApiError && error.status === 409);
       setError(
-        error instanceof ApiError &&
-          error.status === 409 &&
-          !["town_halls", "server_roles"].includes(document.id)
-          ? "Someone changed these settings. Your edits are still here. Keep a copy of your edits before refreshing."
-          : message(error),
+        roleValidation
+          ? ""
+          : error instanceof ApiError &&
+              error.status === 409 &&
+              !["town_halls", "server_roles"].includes(document.id)
+            ? "Someone changed these settings. Your edits are still here. Keep a copy of your edits before refreshing."
+            : message(error),
       );
     } finally {
       writing.current = false;
@@ -1004,7 +1034,7 @@ export default function ServerManagement({
                 );
                 setDocument({
                   ...result,
-                  fields: await hydrateFields(result.fields || []),
+                  fields: await hydrateDocumentFields(result),
                 });
                 setDraft(fieldValues(result.fields || []));
                 setPreview(result.preview || null);

@@ -17,8 +17,10 @@ def member(data, guild_id=GUILD_ID):
 
 
 def role(data):
+    color = data.get('color', 0)
     return NS(id=int(data['id']), name=data['name'], position=int(data.get('position', 0)),
-              permissions=int(data.get('permissions', 0)), is_managed=data.get('managed', False))
+              permissions=int(data.get('permissions', 0)), is_managed=data.get('managed', False),
+              color=color if type(color) is int and 0 <= color <= 0xffffff else 0)
 
 
 def sid(value):

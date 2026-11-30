@@ -79,6 +79,17 @@ export default function ManagementEditorForm({
           ? Number(value)
           : value;
     setDraft((current) => ({ ...current, [key]: normalized }));
+    setDocument(
+      (current) =>
+        current && {
+          ...current,
+          fields: current.fields.map((field) =>
+            field.key === key && field.error
+              ? { ...field, error: undefined }
+              : field,
+          ),
+        },
+    );
     setNotice("");
   }
   function renderField(field: ManagementField) {

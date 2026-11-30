@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import RolePicker, { roleOption } from "./RolePicker";
 import type { ManagementField } from "./serverManagement";
@@ -23,6 +23,7 @@ export default function ServerRolesFields({
   disabled: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const [positionNotice, setPositionNotice] = useState("");
   let rows: Entry[] = [];
   try {
     rows = JSON.parse(value);
@@ -42,6 +43,15 @@ export default function ServerRolesFields({
     const next = [...rows];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     update(next);
+    const moved = rows[index];
+    setPositionNotice(
+      `${moved.label} moved to position ${index + offset + 1} of ${rows.length}.`,
+    );
+    window.requestAnimationFrame(() => {
+      container.current
+        ?.querySelector<HTMLInputElement>(`#server-role-label-${moved.role_id}`)
+        ?.focus();
+    });
   };
   const remove = (index: number) => {
     const next = rows[index + 1] || rows[index - 1];
@@ -62,6 +72,9 @@ export default function ServerRolesFields({
       {field.error && <p role="alert">{field.error}</p>}
       <p className="muted" aria-live="polite">
         {rows.length} of 25 roles
+      </p>
+      <p className="manage-sr-only" role="status">
+        {positionNotice}
       </p>
       {!rows.length && (
         <p>
@@ -108,6 +121,7 @@ export default function ServerRolesFields({
                   onClick={() => remove(index)}
                 >
                   <X size={18} aria-hidden="true" />
+                  Remove
                 </button>
               </div>
             </div>
