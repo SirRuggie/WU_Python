@@ -10,18 +10,18 @@ import ActionPanel from "./ActionPanel";
 import { Button } from "./rosterUi/primitives";
 import { compactWeightState } from "./CompactWeightField";
 import type { ManualWeightDraft } from "./manualWeight";
-import type { RosterAccount } from "./roster";
+import type { RosterAccount, RosterClan } from "./roster";
 import WeightQueueRow from "./WeightQueueRow";
 import "./WeightQueue.css";
 
 type Props = {
   toolbarActions?: ReactNode;
   onOrderChange?: (tags: string[]) => void;
-  onClanWeights?: (player?: string, clan?: string) => void;
   onDirty?: (dirty: boolean) => void;
   onDirtyCount?: (count: number) => void;
   resetToken?: number;
   accounts: RosterAccount[];
+  clans?: RosterClan[];
   busy: boolean;
   archived?: boolean;
   onEdit: (tag: string) => void;
@@ -34,7 +34,7 @@ export default function WeightQueue({
   toolbarActions,
   accounts,
   onOrderChange,
-  onClanWeights,
+  clans = [],
   busy,
   archived = false,
   onEdit,
@@ -45,7 +45,13 @@ export default function WeightQueue({
   resetToken,
 }: Props) {
   const [search, setSearch] = useState("");
-  const [scope, setScope] = useState<"all" | "main" | "lazy">("all");
+  const [scope, setScope] = useState<"all" | "main" | "lazy">(() =>
+    accounts.some(
+      (account) => account.pool === "lazy" && account.effective_weight === null,
+    )
+      ? "lazy"
+      : "all",
+  );
   const [sort, setSort] = useState<"th" | "name" | "pool">("th");
   const [sortOpen, setSortOpen] = useState(false);
   const sortTrigger = useRef<HTMLButtonElement>(null);
@@ -125,8 +131,7 @@ export default function WeightQueue({
   }, [disabled, focusTarget, accounts]);
 
   async function save(account: RosterAccount) {
-    if (disabled || !canWeight || pending.current || usesClanWeights(account))
-      return;
+    if (disabled || !canWeight || pending.current) return;
     const state = compactWeightState({
       ...(drafts[account.tag] || emptyDraft),
       unit,
@@ -136,7 +141,7 @@ export default function WeightQueue({
     const next = [
       ...matching.slice(index + 1),
       ...matching.slice(0, index).reverse(),
-    ].find((item) => !usesClanWeights(item));
+    ][0];
     pending.current = true;
     setSaving(true);
     try {
@@ -211,9 +216,15 @@ export default function WeightQueue({
             mode="segmented"
             label="Missing weight pool"
             items={[
-              { id: "all", label: "All" },
-              { id: "main", label: "Main" },
-              { id: "lazy", label: "Lazy" },
+              { id: "all", label: `All ${missing.length}` },
+              {
+                id: "main",
+                label: `Main ${missing.filter((account) => account.pool === "main").length}`,
+              },
+              {
+                id: "lazy",
+                label: `Lazy ${missing.filter((account) => account.pool === "lazy").length}`,
+              },
             ]}
             value={scope}
             onChange={(next) => {
@@ -303,11 +314,7 @@ export default function WeightQueue({
           {([true, false] as const).map((fwa) => (
             <div key={String(fwa)}>
               {shown.some((account) => usesClanWeights(account) === fwa) && (
-                <h3>
-                  {fwa
-                    ? "FWA players · set in Clan weights ›"
-                    : "Non-FWA accounts"}
-                </h3>
+                <h3>{fwa ? "FWA players" : "Non-FWA accounts"}</h3>
               )}
               {shown
                 .filter((account) => usesClanWeights(account) === fwa)
@@ -315,7 +322,7 @@ export default function WeightQueue({
                   <WeightQueueRow
                     key={account.tag}
                     account={account}
-                    onClanWeights={onClanWeights}
+                    clans={clans}
                     value={{ ...(drafts[account.tag] || emptyDraft), unit }}
                     onChange={(value) => {
                       setDrafts((current) => ({

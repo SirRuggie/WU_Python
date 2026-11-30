@@ -1482,6 +1482,31 @@ async def update_roster_account(request):
     except ValueError:
         _fail(400, "Invalid player tag")
     sid = _sid(request)
+    weight_clan = None
+    if "manual_weight" in body:
+        from .clan_weight_trial import family as weight_family
+        from .roster_locations import enrich as enrich_locations
+
+        location = {"tag": player_tag}
+        try:
+            clans = await asyncio.wait_for(weight_family(request), timeout=3)
+            await enrich_locations(request, [location])
+        except (ProviderUnavailable, TimeoutError):
+            clans = []
+        family = {clan["tag"]: clan for clan in clans}
+        current_tag = location.get("current_clan_tag")
+        if location.get("current_clan_status") == "current" and current_tag in family:
+            weight_clan = {"tag": current_tag, "name": family[current_tag].get("name") or current_tag}
+        else:
+            lineup_tag = request.app["clan_weight_trial"].lineup_assignments([player_tag]).get(player_tag)
+            if lineup_tag:
+                name = family.get(lineup_tag, {}).get("name")
+                if not name:
+                    saved = _store(request).one(
+                        "SELECT name FROM clans WHERE tag=?", (lineup_tag,)
+                    )
+                    name = saved["name"] if saved else None
+                weight_clan = {"tag": lineup_tag, "name": name or lineup_tag}
     revision: object
     def _update_roster_account_transaction_1(db):
         nonlocal revision
@@ -1525,7 +1550,7 @@ async def update_roster_account(request):
             try:
                 weight_changed = ClanWeightStore.save_roster(
                     db, sid, player_tag, change, session["user_id"],
-                    session.get("display_name") or session.get("username"))
+                    session.get("display_name") or session.get("username"), clan=weight_clan)
             except WeightConflict as exc:
                 _fail(409, str(exc))
             except ValueError as exc:

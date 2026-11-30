@@ -200,6 +200,11 @@
   }
 }
 
+.weight-queue-managed {
+  margin-top: var(--wu-space-1);
+  overflow-wrap: anywhere;
+}
+
 .weight-queue-toolbar {
   margin-block: var(--wu-space-2);
 }

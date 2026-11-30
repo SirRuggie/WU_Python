@@ -411,7 +411,7 @@ class ClanWeightStore:
             return dict(row), changed
 
     @classmethod
-    def save_roster(cls, db, season_id, player_tag, change, actor, actor_name=None):
+    def save_roster(cls, db, season_id, player_tag, change, actor, actor_name=None, *, clan=None):
         """Write through the caller's roster transaction, never a nested connection.
 
         Signup existence is a creation boundary. Placement undo remains separate;
@@ -430,7 +430,7 @@ class ClanWeightStore:
             {**change, "tag": player_tag},
             current,
             {"name": member["player_name"], "town_hall": member["town_hall"]},
-            {
+            clan if clan is not None else {
                 "tag": current["last_clan_tag"] if current else "",
                 "name": current["last_clan_name"] if current else "",
             },

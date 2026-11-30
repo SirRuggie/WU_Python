@@ -1,14 +1,13 @@
 import { usesClanWeights } from "./clanWeightPolicy";
 import type { Ref } from "react";
-import ClanWeightSource from "./ClanWeightSource";
 import TownHallIcon from "./TownHallIcon";
 import CompactWeightField from "./CompactWeightField";
 import type { ManualWeightDraft } from "./manualWeight";
-import type { RosterAccount } from "./roster";
+import type { RosterAccount, RosterClan } from "./roster";
 
 export default function WeightQueueRow({
   account,
-  onClanWeights,
+  clans,
   value,
   onChange,
   disabled,
@@ -19,7 +18,7 @@ export default function WeightQueueRow({
   error,
 }: {
   account: RosterAccount;
-  onClanWeights?: (player?: string, clan?: string) => void;
+  clans: RosterClan[];
   value: ManualWeightDraft;
   onChange: (value: ManualWeightDraft) => void;
   disabled: boolean;
@@ -29,6 +28,17 @@ export default function WeightQueueRow({
   inputRef: Ref<HTMLInputElement>;
   error?: string;
 }) {
+  const clanTag =
+    account.current_fwa_clan_tag ||
+    account.weight_lineup_clan_tag ||
+    account.clan_weight_clan_tag;
+  const clanName =
+    clans.find((clan) => clan.tag === clanTag)?.name ||
+    (clanTag === account.current_clan_tag ? account.current_clan_name : null) ||
+    (clanTag === account.clan_weight_clan_tag
+      ? account.clan_weight_clan_name
+      : null) ||
+    clanTag;
   return (
     <form
       className="weight-queue-row"
@@ -56,25 +66,23 @@ export default function WeightQueueRow({
             ? " · FWA source unavailable"
             : ""}
         </div>
+        {usesClanWeights(account) && (
+          <div className="weight-queue-managed">
+            {clanName
+              ? `Saves to ${clanName} in Clan weights`
+              : "Saves to Clan weights"}
+          </div>
+        )}
       </div>
-      {usesClanWeights(account) ? (
-        <div className="weight-queue-managed">
-          {account.clan_weight_managed && !account.current_fwa_clan_tag && (
-            <small>Saved player · current FWA membership not confirmed</small>
-          )}
-          <ClanWeightSource account={account} onNavigate={onClanWeights} />
-        </div>
-      ) : (
-        <CompactWeightField
-          value={value}
-          onChange={onChange}
-          disabled={disabled}
-          inputRef={inputRef}
-          name={account.player_name}
-          error={error}
-          showUnitToggle={false}
-        />
-      )}
+      <CompactWeightField
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        inputRef={inputRef}
+        name={account.player_name}
+        error={error}
+        showUnitToggle={false}
+      />
     </form>
   );
 }

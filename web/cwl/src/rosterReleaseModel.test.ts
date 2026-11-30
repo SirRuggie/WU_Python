@@ -431,3 +431,14 @@ it("counts and filters outside family using only the shared outside-family-and-h
     ).matches,
   ).toEqual([]);
 });
+
+it("counts missing weights for both pools across filters and keeps the total", () => {
+  const snapshot = deriveRosterRelease(
+    accounts,
+    [],
+    filters({ search: "absent" }),
+  );
+  expect(snapshot.globalMissingWeightByPool).toEqual({ main: 1, lazy: 1 });
+  expect(snapshot.globalMissingWeightCount).toBe(2);
+  expect(snapshot.matches).toHaveLength(0);
+});

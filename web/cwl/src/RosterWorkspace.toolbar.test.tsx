@@ -187,3 +187,98 @@ it("keeps one header Refresh that actually rereads the roster", async () => {
     mock.api.mockReset();
   }
 });
+
+it.each([
+  [
+    2,
+    1,
+    "Missing weights, Lazy 2, Main 1",
+    "Missing weights · Lazy 2 · Main 1",
+  ],
+  [2, 0, "Missing weights, Lazy 2", "Missing weights · Lazy 2"],
+  [0, 1, "Missing weights, Main 1", "Missing weights · Main 1"],
+  [0, 0, "Missing weights", "Missing weights"],
+])(
+  "shows whole-season missing counts Lazy %i Main %i with accessible names",
+  async (lazy, main, accessible, visible) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.clear();
+    sessionStorage.clear();
+    history.replaceState({}, "", "/cwl/roster?tab=assign");
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      () =>
+        ({
+          matches: false,
+          addEventListener() {},
+          removeEventListener() {},
+        }) as any,
+    );
+    Element.prototype.scrollIntoView = vi.fn();
+    const base = {
+      tag: "#P2Y",
+      player_name: "Fixture",
+      pool: "main",
+      user_id: "",
+      town_hall: 18,
+      assigned_clan_tag: null,
+      effective_weight: null,
+      source_weight: null,
+      source_status: "missing",
+      source_name: "Local",
+      source_checked_at: null,
+      source_modified_at: null,
+      manual_weight: null,
+      kept: false,
+      prefer_crystal_1_or_lower: false,
+    };
+    const accounts = [
+      ...Array.from({ length: lazy }, (_, i) => ({
+        ...base,
+        tag: "#L" + i,
+        pool: "lazy",
+      })),
+      ...Array.from({ length: main }, (_, i) => ({ ...base, tag: "#M" + i })),
+    ];
+    mock.api.mockResolvedValue({
+      revision: 1,
+      undo: null,
+      clans: [],
+      accounts,
+    });
+    const host = document.createElement("div"),
+      root = createRoot(host);
+    document.body.append(host);
+    try {
+      await act(async () =>
+        root.render(
+          <RosterWorkspace
+            seasonId="1"
+            seasons={[
+              { id: 1, label: "November", status: "draft", signup_open: true },
+            ]}
+            onSeasonChange={() => {}}
+          />,
+        ),
+      );
+      const label = host.querySelector(
+        '[role="tab"] span[aria-label^="Missing weights"]',
+      )!;
+      expect(label.getAttribute("aria-label")).toBe(accessible);
+      expect(label.textContent?.replace(/\s+/g, " ")).toBe(visible);
+      expect(label.querySelector("strong")?.textContent ?? "").toBe(
+        lazy ? "Lazy " + lazy : "",
+      );
+      expect((label as HTMLElement).style.fontVariantNumeric).toBe(
+        "tabular-nums",
+      );
+      expect(
+        mock.api.mock.calls.every((call) => !call[1] || call[1] === "GET"),
+      ).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.restoreAllMocks();
+      mock.api.mockReset();
+    }
+  },
+);
