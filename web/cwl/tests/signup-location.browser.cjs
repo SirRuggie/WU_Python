@@ -66,9 +66,31 @@ fs.mkdirSync(out, { recursive: true });
               .count(),
             0,
           );
+          const savedAccounts = page.locator(".saved-signup-card");
+          await savedAccounts.last().waitFor();
+          assert.equal(await savedAccounts.count(), 2);
+          assert.deepEqual(
+            await savedAccounts.evaluateAll((cards) =>
+              cards
+                .map((card) => ({
+                  name: card.querySelector(".signed-up-name > span:last-child")
+                    .textContent,
+                  account: card.querySelector(".saved-signup-account small")
+                    .textContent,
+                }))
+                .sort((left, right) =>
+                  left.account.localeCompare(right.account),
+                ),
+            ),
+            [
+              { name: "Aurora 032", account: "#P222222Y · Main CWL" },
+              { name: "Ace", account: "#Q222222Y · Lazy CWL" },
+            ],
+          );
           assert.equal(
             await page.locator(".member-signup-success li").count(),
-            2,
+            0,
+            "Saved account cards replace the duplicate summary list",
           );
           if (season === 2)
             assert.equal(
