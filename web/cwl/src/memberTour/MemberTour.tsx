@@ -256,13 +256,29 @@ export default function MemberTour({
         return;
       }
       let rect = target.getBoundingClientRect();
+      let spotlightBottom = rect.bottom;
       if (!sidebarStep && window.innerWidth <= 900 && card.current) {
         const panelTop = card.current.getBoundingClientRect().top;
         const gap = Math.max(18, Math.min(68, panelTop - rect.height - 64));
         const availableBottom = panelTop - gap;
-        if (rect.bottom > availableBottom) {
+        if (rect.height > availableBottom) {
+          const topInset = Math.max(
+            0,
+            Number.parseFloat(
+              getComputedStyle(target).getPropertyValue("--wu-topbar-h"),
+            ) || 0,
+          );
+          const scroll = Math.floor(rect.top - topInset);
+          if (scroll) window.scrollBy(0, scroll);
+          rect = target.getBoundingClientRect();
+          spotlightBottom = Math.min(
+            rect.bottom,
+            card.current.getBoundingClientRect().top - gap,
+          );
+        } else if (rect.bottom > availableBottom) {
           window.scrollBy(0, rect.bottom - availableBottom);
           rect = target.getBoundingClientRect();
+          spotlightBottom = rect.bottom;
         }
       }
       if (
@@ -271,7 +287,8 @@ export default function MemberTour({
         rect.left < 0 ||
         rect.top < 0 ||
         rect.right > window.innerWidth + 1 ||
-        rect.bottom > window.innerHeight + 1
+        spotlightBottom > window.innerHeight + 1 ||
+        spotlightBottom <= rect.top
       ) {
         setBox(null);
         return;
@@ -288,16 +305,16 @@ export default function MemberTour({
       const spaceBelow =
         Math.min(
           window.innerHeight,
-          panelTop > rect.bottom ? panelTop : window.innerHeight,
+          panelTop > spotlightBottom ? panelTop : window.innerHeight,
         ) -
-        rect.bottom -
+        spotlightBottom -
         8;
       setGloveScale(Math.max(0.15, Math.min(1, spaceBelow / 68)));
       setBox({
         top: rect.top,
         left: rect.left,
         width: rect.width,
-        height: rect.height,
+        height: spotlightBottom - rect.top,
       });
     };
     const frame = requestAnimationFrame(() => {

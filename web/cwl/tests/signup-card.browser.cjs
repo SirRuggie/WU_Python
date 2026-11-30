@@ -85,7 +85,12 @@ const base = `http://127.0.0.1:${port}`;
         await page
           .getByRole("button", { name: "Open local test session" })
           .click();
+        page.on("request", (r) => {
+          if (!["GET", "HEAD"].includes(r.method()))
+            writes.push(r.method() + " " + r.url());
+        });
         try {
+          await page.locator(".home-signup-summary > summary").click();
           await page.locator(".member-signup-success").waitFor();
         } catch (error) {
           console.error(
@@ -99,15 +104,18 @@ const base = `http://127.0.0.1:${port}`;
           );
           throw error;
         }
-        page.on("request", (r) => {
-          if (!["GET", "HEAD"].includes(r.method()))
-            writes.push(r.method() + " " + r.url());
-        });
         for (const path of ["/", "/my-signups"]) {
           if (path !== "/") await page.goto(base + path);
           await page.locator(".member-signup-success").waitFor();
-          const red = page.locator(".member-signup-remaining");
+          const red = page.locator(
+            ".member-signup-remaining:not(.account-summary-neutral)",
+          );
           assert.equal(await red.count(), !closed && count > 0 ? 1 : 0);
+          if (scenario === "all" && path === "/my-signups")
+            assert.equal(
+              await page.locator(".account-summary-neutral h2").innerText(),
+              "All linked accounts are signed up",
+            );
           const summary = page.locator(".member-signup-summary");
           await summary.scrollIntoViewIfNeeded();
           assert(
