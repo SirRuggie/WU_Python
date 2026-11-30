@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -24,6 +25,8 @@ from botocore.exceptions import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from utils.dashboard_local_store import DashboardLocalStore, completion_path, local_path
 HOME = Path.home()
 STATE = HOME / '.local/state/wu-backup'
 CONFIG = HOME / '.config/wu-backup'
@@ -32,19 +35,21 @@ RESTIC = HOME / '.local/bin/restic'
 MONGO_TOOLS = HOME / '.local/opt/wu-backup-tools'
 
 
-def sqlite_check(path):
+def sqlite_check(path, *, local=False):
+    if local:
+        DashboardLocalStore(path, readonly=True)
     with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise RuntimeError('SQLite integrity check failed')
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise RuntimeError('SQLite foreign-key check failed')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        if 'seasons' not in tables or 'signups' not in tables:
+        if not local and ('seasons' not in tables or 'signups' not in tables):
             raise RuntimeError('Expected CWL tables missing')
         return {t: db.execute('SELECT COUNT(*) FROM "' + t.replace('"', '""') + '"').fetchone()[0] for t in tables}
 
 
-def snapshot(source, target):
+def snapshot(source, target, *, local=False):
     """Read-only source URI prevents missing files becoming empty databases."""
     if not source.is_file() or source.stat().st_size == 0:
         raise RuntimeError('Live SQLite database missing or empty; refusing backup')
@@ -53,11 +58,45 @@ def snapshot(source, target):
         with sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True) as src:
             with sqlite3.connect(temporary) as dst:
                 src.backup(dst, pages=256, sleep=0.05)
-        counts = sqlite_check(temporary)
+        counts = sqlite_check(temporary, local=local)
         os.replace(temporary, target)
         return counts
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def snapshot_local(main_source, main_target):
+    """Back up a completed local ledger and its independent completion receipt."""
+    store = DashboardLocalStore.open_completed(main_source, readonly=True)
+    target = local_path(main_target)
+    receipt = completion_path(main_target)
+    if store is None:
+        target.unlink(missing_ok=True)
+        receipt.unlink(missing_ok=True)
+        return None
+    counts = snapshot(local_path(main_source), target, local=True)
+    os.chmod(target, 0o600)
+    DashboardLocalStore(target).write_completion_receipt(main_target)
+    DashboardLocalStore.open_completed(main_target, required=True, readonly=True)
+    return {
+        'counts': counts, 'sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+        'receipt_sha256': hashlib.sha256(receipt.read_bytes()).hexdigest(),
+    }
+
+
+def verify_local(main_path, manifest):
+    if manifest is None:
+        if local_path(main_path).exists() or completion_path(main_path).exists():
+            raise RuntimeError('Unexpected local storage in legacy backup')
+        return
+    path = local_path(main_path)
+    receipt = completion_path(main_path)
+    if (hashlib.sha256(path.read_bytes()).hexdigest() != manifest['sha256']
+            or hashlib.sha256(receipt.read_bytes()).hexdigest() != manifest['receipt_sha256']):
+        raise RuntimeError('Restored local storage checksum mismatch')
+    DashboardLocalStore.open_completed(main_path, required=True, readonly=True)
+    if sqlite_check(path, local=True) != manifest['counts']:
+        raise RuntimeError('Restored local table counts mismatch')
 
 
 def command(args, env=None, capture=False):
@@ -210,9 +249,11 @@ def backup(kind):
         web_env = ROOT / '.local/cwl-web.env'
         source = Path(dotenv_values(web_env)['CWL_WEB_DB_PATH'])
         counts = snapshot(source, stage / 'cwl.sqlite')
+        local_storage = snapshot_local(source, stage / 'cwl.sqlite')
         artwork_status = protect_artwork(stage)
         manifest = {'created_at': datetime.now(timezone.utc).isoformat(), 'counts': counts,
-                    'sha256': hashlib.sha256((stage / 'cwl.sqlite').read_bytes()).hexdigest()}
+                    'sha256': hashlib.sha256((stage / 'cwl.sqlite').read_bytes()).hexdigest(),
+                    'local_storage': local_storage}
         (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         shutil.copy2(web_env, stage / 'cwl-web.env')
         # Preserve the VAPID identity so restored phone subscriptions still work.
@@ -287,6 +328,7 @@ def verify(remote=False):
         print(f'Restored dashboard artwork verified: {verify_images(recovered)} images',flush=True)
         if sqlite_check(database) != manifest['counts']:
             raise RuntimeError('Restored table counts mismatch')
+        verify_local(database, manifest.get('local_storage'))
     mongo_snapshots = json.loads(restic('snapshots', '--tag', 'mongo', '--latest', '1', '--json', remote=remote, capture=True))
     if not mongo_snapshots:
         raise RuntimeError('No Mongo snapshot available for recovery check')

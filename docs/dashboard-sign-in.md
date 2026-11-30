@@ -62,3 +62,16 @@ disabled. `null` shows nothing; the server decides on save.
 
 `tests/test_cwl_non_member_sign_in.py` and
 `web/cwl/src/App.serverJoin.test.tsx`.
+
+## Local session compatibility (239 A2 Part 1)
+
+After the A2 completed-migration marker or its independent receipt exists,
+sessions use the local sibling ledger described in
+[Dashboard local tables](dashboard-local-tables.md). The existing 30-day cookie,
+expiry pruning, CSRF and membership checks keep their behavior. Logout revokes the
+local session first, then removes any requested durable push subscription and its
+local claims. A cleanup error explicitly reports that sign-out succeeded.
+
+An unavailable or damaged local ledger after completion stops dashboard startup.
+Restore its verified SQLite backup and completion receipt before restarting.
+Part 1 retains legacy session storage until the separately released migration.

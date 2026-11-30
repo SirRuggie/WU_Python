@@ -20,7 +20,7 @@ MAX_REMINDER_TIMES = 5
 FRESH_ACCOUNTS_TIMEOUT = 20
 FRESH_VIEW_TIMEOUT = 20
 FRESH_CHECK_TIMEOUT = 75
-SCHEMA = '''
+SUBSCRIPTION_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS push_subscriptions (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subscription TEXT NOT NULL,
  enabled INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL, war INTEGER NOT NULL,
@@ -28,12 +28,15 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
  test_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS push_owner ON push_subscriptions(user_id);
+'''
+DELIVERY_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS push_deliveries (
  subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id) ON DELETE CASCADE,
  event TEXT NOT NULL, offset INTEGER NOT NULL, expires_at INTEGER NOT NULL,
  PRIMARY KEY(subscription_id,event,offset)
 );
 '''
+SCHEMA = SUBSCRIPTION_SCHEMA + DELIVERY_SCHEMA
 
 
 def config():
@@ -134,9 +137,13 @@ async def save(request):
         count = db.execute('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?', (uid,)).fetchone()[0]
         if not existing and count >= 10:
             raise web.HTTPBadRequest(text='Remove an old device before adding another')
+        if not existing and request.app['store'].local is not None:
+            request.app['store'].local.delete_subscription_claims(sid)
         db.execute('INSERT INTO push_subscriptions(id,user_id,subscription,enabled,tags,war,cwl,offsets,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subscription=excluded.subscription,enabled=excluded.enabled,tags=excluded.tags,war=excluded.war,cwl=excluded.cwl,offsets=excluded.offsets,updated_at=excluded.updated_at',
                    (sid, uid, json.dumps(sub), int(body['enabled']), json.dumps(sorted(set(tags))), int(body['war']), int(body['cwl']), json.dumps(sorted(set(offsets), reverse=True)), int(time.time())))
         row = db.execute('SELECT * FROM push_subscriptions WHERE id=?', (sid,)).fetchone()
+        if not existing:
+            request.app['store'].subscription_recreated(sid)
     await request.app['store'].run_tx(_save_transaction_1)
     return web.json_response(_public(row))
 
@@ -144,9 +151,7 @@ async def save(request):
 async def remove(request):
     from .app import _require
     uid = _require(request)['user_id']
-    def _remove_transaction_1(db):
-        db.execute('DELETE FROM push_subscriptions WHERE id=? AND user_id=?', (request.match_info['sid'], uid))
-    await request.app['store'].run_tx(_remove_transaction_1)
+    await request.app['store'].remove_push_subscription(request.match_info['sid'], uid)
     return web.json_response({'ok': True})
 
 
@@ -181,20 +186,20 @@ async def test(request):
         raise web.HTTPServiceUnavailable(text='Notifications are not configured yet')
     now = int(time.time())
     row: object
+    generation: object
     def _test_transaction_1(db):
-        nonlocal row
+        nonlocal row, generation
         row = db.execute('SELECT * FROM push_subscriptions WHERE id=? AND user_id=?', (request.match_info['sid'], uid)).fetchone()
         if not row:
             raise web.HTTPNotFound(text='Device subscription not found')
         if now - row['test_at'] < 60:
             raise web.HTTPTooManyRequests(text='Wait a minute before another test')
         db.execute('UPDATE push_subscriptions SET test_at=? WHERE id=?', (now, row['id']))
+        generation = request.app['store'].subscription_generation(row['id'])
     await request.app['store'].run_tx(_test_transaction_1)
     result = await asyncio.to_thread(send, json.loads(row['subscription']), {'title': 'Warriors United reminders', 'body': 'Notifications are ready. Tap to open Tasks.', 'url': '/tasks', 'tag': 'wu-push-test'})
     if result == 'expired':
-        def _test_transaction_2(db):
-            db.execute('DELETE FROM push_subscriptions WHERE id=?', (row['id'],))
-        await request.app['store'].run_tx(_test_transaction_2)
+        await request.app['store'].remove_push_subscription(row['id'], uid, expected={**dict(row), 'test_at': now}, generation=generation)
     if result != 'sent':
         raise web.HTTPServiceUnavailable(text='Notification could not be delivered. Re-enable reminders on this device.')
     return web.json_response({'ok': True})
@@ -313,17 +318,14 @@ async def process_user(app, uid):
     subscriptions: object
     def _process_user_transaction_2(db):
         nonlocal subscriptions
-        subscriptions = db.execute('SELECT * FROM push_subscriptions WHERE user_id=? AND enabled=1', (uid,)).fetchall()
+        subscriptions = [
+            (dict(row), app['store'].subscription_generation(row['id']))
+            for row in db.execute('SELECT * FROM push_subscriptions WHERE user_id=? AND enabled=1', (uid,))
+        ]
     await app['store'].run_tx(_process_user_transaction_2)
-    for sub in subscriptions:
+    for sub, generation in subscriptions:
         for item in plan(snapshot, sub, now):
-            def claim(db):
-                current = db.execute('SELECT * FROM push_subscriptions WHERE id=? AND enabled=1', (sub['id'],)).fetchone()
-                if not current or dict(current) != dict(sub):
-                    return None
-                cursor = db.execute('INSERT OR IGNORE INTO push_deliveries VALUES (?,?,?,?)', (sub['id'], item['event'], item['offset'], item['expires_at']))
-                return bool(cursor.rowcount)
-            claimed = await app['store'].run_tx(claim)
+            claimed = await app['store'].claim_push_delivery(sub, item, generation=generation)
             if claimed is None:
                 break
             if not claimed:
@@ -333,9 +335,7 @@ async def process_user(app, uid):
             if result == 'failed':
                 LOG.warning('Push clan reminder delivery failed; claim retained to avoid duplicate notification')
             if result == 'expired':
-                def _process_user_transaction_3(db):
-                    db.execute('DELETE FROM push_subscriptions WHERE id=?', (sub['id'],))
-                await persist_delivery_result(app['store'].run_tx(_process_user_transaction_3))
+                await persist_delivery_result(app['store'].remove_push_subscription(sub['id'], uid, expected=sub, generation=generation))
                 break
             # Claim before delivery prevents duplicate alerts after process restart.
             # Do not retry ambiguous failures: delivery may already have succeeded.
@@ -344,12 +344,7 @@ async def process_user(app, uid):
 async def worker(app):
     while True:
         try:
-            users: object
-            def _worker_transaction_1(db):
-                nonlocal users
-                db.execute('DELETE FROM push_deliveries WHERE expires_at<?', (int(time.time()) - 86400,))
-                users = [row[0] for row in db.execute('SELECT DISTINCT user_id FROM push_subscriptions WHERE enabled=1')]
-            await app['store'].run_tx(_worker_transaction_1)
+            users = await app['store'].push_worker_users(int(time.time()))
             sem = asyncio.Semaphore(3)
             async def one(uid):
                 async with sem:

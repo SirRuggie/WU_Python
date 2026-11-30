@@ -1964,6 +1964,30 @@ Phases (each its own branch and draft PR): #352 A, #355 B, #354 C, #357 D,
 remaining channel retries, human-readable App.tsx and DiscordPreview source, and
 the shared rules in `docs/roster-ui-patterns.md`. Frontend only, except decision 2.
 
+## Backend audit 239 A2/D9 local tables, November 30, 2026
+
+Ruggie approved the local session and push-claim design and its three remaining
+choices. Logout revokes the local session first, then performs requested durable
+subscription cleanup and local claim cleanup, with an explicit partial-failure
+error. Release uses two PRs in order, with verified compatibility code live before
+the one-time migration. Missing or invalid local storage after completion stops
+startup pending verified local restore. The independent local completion receipt
+preserves that expectation across an old Mongo restore.
+
+Part 1 implements compatibility with completed local storage and moves zero rows.
+Other dashboard tables remain durable. Part 2 owns the row move and legacy-table
+removal and requires the separate owner instruction `release 290 part 2` before
+production release. Later E/L unchanged.
+
+290 Part 1 review corrections (Shaka 1433): partial logout uses JSON 503 with a
+`signed_out: true` marker, clears the cookie and reuses signed-out browser cleanup
+while showing the notification cleanup message. A process-local subscription
+generation captured inside the serialized writer rejects stale claim and expired
+send cleanup after deletion/recreation, including identical same-second rows.
+Before Part 2 READY, verify that the scheduled backup job runs the updated root
+checkout script at the merged revision. Existing systemd configuration stays in
+place.
+
 ## Backend audit239 Part M — background observation (2026-11-17)
 
 Decisions D15/D16 and Shaka1075: named jobs retain successful completion times in

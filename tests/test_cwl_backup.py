@@ -421,3 +421,47 @@ def test_unknown_provider_code_cannot_leak_into_warning_or_status(tmp_path, monk
     assert capsys.readouterr().out == (
         'Dashboard artwork skipped after 1 tries (ClientError:UnknownCode); previous copy kept: 1 images\n')
     assert 'secret' not in (tmp_path / 'cwl-status.json').read_text()
+
+
+def test_local_backup_uses_online_snapshot_and_keeps_independent_receipt(tmp_path):
+    from test_dashboard_local_store import completed, session
+    from utils.dashboard_local_store import completion_path, local_path
+    source = tmp_path / 'main.sqlite'
+    target = tmp_path / 'backup.sqlite'
+    store = completed(source)
+    store.create_session(session(), now=100)
+    store.claim_delivery('sub', 'event', 60, 200)
+    with sqlite3.connect(store.path) as live:
+        live.execute("INSERT INTO push_deliveries VALUES('other','event',60,200)")
+        live.commit()
+        manifest = backup.snapshot_local(source, target)
+        assert manifest['counts'] == {'sessions': 1, 'push_deliveries': 2, 'migration_complete': 1}
+        assert local_path(target).stat().st_mode & 0o777 == 0o600
+        assert completion_path(target).stat().st_mode & 0o777 == 0o600
+        backup.verify_local(target, manifest)
+        live.execute("DELETE FROM push_deliveries")
+        live.commit()
+        assert backup.sqlite_check(local_path(target), local=True)['push_deliveries'] == 2
+
+
+def test_local_backup_refuses_missing_completed_ledger(tmp_path):
+    from test_dashboard_local_store import completed
+    from utils.dashboard_local_store import LocalStoreUnavailable, local_path
+    source = tmp_path / 'main.sqlite'
+    completed(source)
+    local_path(source).unlink()
+    with pytest.raises(LocalStoreUnavailable):
+        backup.snapshot_local(source, tmp_path / 'backup.sqlite')
+    assert not local_path(source).exists()
+
+
+def test_legacy_backup_removes_stale_local_artifacts(tmp_path):
+    from utils.dashboard_local_store import completion_path, local_path
+    source = tmp_path / 'main.sqlite'
+    target = tmp_path / 'backup.sqlite'
+    local_path(target).write_bytes(b'stale')
+    completion_path(target).write_bytes(b'stale')
+    assert backup.snapshot_local(source, target) is None
+    assert not local_path(target).exists()
+    assert not completion_path(target).exists()
+    backup.verify_local(target, None)
