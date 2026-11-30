@@ -1,11 +1,16 @@
 import { countLabel } from "./countLabel";
 import { rosterCapacity } from "./rosterCapacity";
 import { useMemo, useRef, useState } from "react";
-import { Input, ProgressBar } from "./rosterUi/primitives";
+import { Input, ProgressBar, StatusPill } from "./rosterUi/primitives";
 import { ChevronRight, Search, Unlink } from "lucide-react";
 import ActionPanel from "./ActionPanel";
 import type { RosterAccount, RosterClan, RosterSnapshot } from "./roster";
 import { formattedRosterWeight } from "./rosterTotalWeight";
+import {
+  comparisonWeightRange,
+  outsideComparisonRange,
+} from "./comparePresentation";
+import { compactRosterWeight } from "./rosterCompactWeight";
 import "./RosterAssignPanel.css";
 
 type Props = {
@@ -101,6 +106,17 @@ export default function RosterAssignPanel({
   const canUnassign = selectedAccounts.some(
     (account) => account.assigned_clan_tag !== null,
   );
+  const selectedWeights = selectedAccounts
+    .map((account) => account.effective_weight)
+    .filter((weight): weight is number => weight !== null);
+  const missingWeights = selectedAccounts.length - selectedWeights.length;
+  const lowestWeight = Math.min(...selectedWeights);
+  const highestWeight = Math.max(...selectedWeights);
+  const selectedWeightLabel = selectedWeights.length
+    ? `${compactRosterWeight(lowestWeight)}${lowestWeight === highestWeight ? "" : `–${compactRosterWeight(highestWeight)}`}${missingWeights ? ` · ${missingWeights} no weight` : ""}`
+    : selectedAccounts.length === 1
+      ? "no weight"
+      : "no weights";
   const unavailable =
     busy ||
     submitting ||
@@ -148,7 +164,12 @@ export default function RosterAssignPanel({
     >
       <div className="roster-assign-panel">
         <p className="roster-assign-intro">
-          Assign {countLabel(selectedAccounts.length, "account")}
+          Assign{" "}
+          {selectedAccounts.length === 1
+            ? selectedAccounts[0].player_name
+            : countLabel(selectedAccounts.length, "account")}
+          {" · "}
+          {selectedWeightLabel}
           {" · "}manual assignment locks placement
         </p>
         {pool !== null && (
@@ -160,7 +181,7 @@ export default function RosterAssignPanel({
               value={search}
               disabled={busy || submitting}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Name or clan tag"
+              placeholder="Name or clan tag…"
             />
           </label>
         )}
@@ -232,6 +253,12 @@ export default function RosterAssignPanel({
                     currentCount + regularIncoming > clan.effective_capacity;
                   const unavailableDestination =
                     currentlyFull || projectedOverCapacity;
+                  const range = comparisonWeightRange(clan);
+                  const outsideCount = selectedAccounts.filter(
+                    (account) =>
+                      account.assigned_clan_tag !== clan.tag &&
+                      outsideComparisonRange(account.effective_weight, clan),
+                  ).length;
                   const unchanged = incomingCount === 0;
                   const disabled =
                     unavailable || unavailableDestination || unchanged;
@@ -267,23 +294,54 @@ export default function RosterAssignPanel({
                           </span>
                         </span>
                         <span className="roster-assign-clan-meta">
+                          <span>Range: {range || "Any weight"}</span>
+                          <span className="roster-assign-visually-hidden">
+                            ,{" "}
+                          </span>
                           <span>
                             {currentTotalWeight === null
                               ? "Current total: no weights yet"
                               : `Current total ${formattedRosterWeight(currentTotalWeight)}`}
                           </span>
                           {currentKnownWeights < currentCount && (
-                            <span>
-                              {currentKnownWeights}/{currentCount} weighed
-                            </span>
+                            <>
+                              <span className="roster-assign-visually-hidden">
+                                ,{" "}
+                              </span>
+                              <span>
+                                {currentKnownWeights}/{currentCount} weighed
+                              </span>
+                            </>
                           )}
                           {clan.capacity === null && (
-                            <span>Default clan size</span>
+                            <>
+                              <span className="roster-assign-visually-hidden">
+                                ,{" "}
+                              </span>
+                              <span>Default clan size</span>
+                            </>
                           )}
                           {reason && (
-                            <span className="roster-assign-warning">
-                              {reason}
-                            </span>
+                            <>
+                              <span className="roster-assign-visually-hidden">
+                                ,{" "}
+                              </span>
+                              <span className="roster-assign-warning">
+                                {reason}
+                              </span>
+                            </>
+                          )}
+                          {range && outsideCount > 0 && !unchanged && (
+                            <>
+                              <span className="roster-assign-visually-hidden">
+                                ,{" "}
+                              </span>
+                              <StatusPill tone="warning">
+                                {selectedAccounts.length === 1
+                                  ? "Outside weight range"
+                                  : `${outsideCount} of ${incomingCount} outside range`}
+                              </StatusPill>
+                            </>
                           )}
                         </span>
                         <ProgressBar

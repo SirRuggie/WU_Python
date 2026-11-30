@@ -5,12 +5,13 @@
   min-height: 44px;
 }
 .roster-assign-intro {
+  font-variant-numeric: tabular-nums;
   margin: 0 0 12px;
   line-height: 1.4;
   font-size: var(--wu-text-sm);
 }
 .roster-assign-warning {
-  color: var(--wu-accent-hover);
+  color: var(--roster-warning);
 }
 .roster-assign-error {
   color: var(--wu-danger);
@@ -135,11 +136,13 @@
   font-variant-numeric: tabular-nums;
 }
 .roster-assign-clan-meta {
+  font-variant-numeric: tabular-nums;
   color: var(--wu-text-muted);
   font-size: var(--wu-text-xs);
 }
 .roster-assign-clan-meta .roster-assign-warning {
-  color: var(--wu-accent-hover);
+  color: var(--roster-warning);
+  -webkit-text-fill-color: currentColor;
   font-weight: var(--wu-weight-medium);
 }
 .roster-assign-review {
@@ -166,7 +169,7 @@
   color: var(--wu-text-muted);
 }
 .roster-assign-accounts .roster-assign-hidden {
-  color: var(--wu-accent-hover);
+  color: var(--roster-warning);
 }
 .roster-assign-visually-hidden {
   position: absolute;

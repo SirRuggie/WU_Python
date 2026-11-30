@@ -1,0 +1,189 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import RosterAssignPanel from "./RosterAssignPanel";
+import type { RosterAccount, RosterClan, RosterSnapshot } from "./roster";
+
+vi.mock("./ActionPanel", () => ({
+  default: ({ children }: { children: ReactNode }) => (
+    <section>{children}</section>
+  ),
+}));
+
+const clans = [
+  { tag: "#X", name: "Alpha", min_weight: 172000, max_weight: 179000 },
+  { tag: "#Y", name: "Bravo", min_weight: null, max_weight: null },
+  { tag: "#Z", name: "Charlie", min_weight: 150000, max_weight: null },
+  { tag: "#W", name: "Delta", min_weight: null, max_weight: 170000 },
+].map((clan) => ({
+  ...clan,
+  pool: "main",
+  capacity: 30,
+  effective_capacity: 30,
+  assigned_count: 0,
+  archived: false,
+})) as RosterClan[];
+
+const account = (
+  weight: number | null,
+  tag = "#A",
+  assigned: string | null = null,
+): RosterAccount =>
+  ({
+    tag,
+    player_name: `Player ${tag}`,
+    pool: "main",
+    assigned_clan_tag: assigned,
+    effective_weight: weight,
+    kept: false,
+  }) as RosterAccount;
+
+let root: Root | undefined;
+let host: HTMLDivElement;
+const onAssign = vi.fn(async () => true);
+
+async function render(selected: RosterAccount[], hiddenTags: string[] = []) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const roster = {
+    revision: 7,
+    accounts: selected,
+    clans,
+    undo: null,
+  } as RosterSnapshot;
+  await act(async () => {
+    root!.render(
+      <RosterAssignPanel
+        roster={roster}
+        selectedAccounts={selected}
+        hiddenTags={hiddenTags}
+        busy={false}
+        trigger={null}
+        onClose={() => {}}
+        onAssign={onAssign}
+      />,
+    );
+  });
+}
+const card = (name: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>(".roster-assign-clan")].find(
+    (button) => button.querySelector("strong")?.textContent === name,
+  )!;
+const intro = () => host.querySelector(".roster-assign-intro")!.textContent;
+
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = undefined;
+  host?.remove();
+  onAssign.mockClear();
+});
+
+it("places bounded, unrestricted and one-sided ranges before totals with readable separators", async () => {
+  await render([account(176000)]);
+  for (const [name, range] of [
+    ["Alpha", "172k–179k"],
+    ["Bravo", "Any weight"],
+    ["Charlie", "150k+"],
+    ["Delta", "up to 170k"],
+  ]) {
+    const meta = card(name).querySelector(".roster-assign-clan-meta")!;
+    expect(meta.firstElementChild!.textContent).toBe(`Range: ${range}`);
+    expect(meta.textContent).toContain(`Range: ${range}, Current total`);
+  }
+  expect(host.querySelector("input")!.placeholder).toBe("Name or clan tag…");
+});
+
+it.each([
+  [[176000], "Assign Player #0 · 176k"],
+  [[null], "Assign Player #0 · no weight"],
+  [[150000, 176000, 179000], "Assign 3 accounts · 150k–179k"],
+  [[176000, 176000], "Assign 2 accounts · 176k"],
+  [[150000, null, 179000], "Assign 3 accounts · 150k–179k · 1 no weight"],
+  [[176000, null, null], "Assign 3 accounts · 176k · 2 no weight"],
+  [[null, null], "Assign 2 accounts · no weights"],
+] as [Array<number | null>, string][])(
+  "summarizes selected weights %j",
+  async (weights, expected) => {
+    await render(
+      weights.map((weight, index) => account(weight, `#${index}`)),
+      ["#0"],
+    );
+    expect(intro()).toBe(`${expected} · manual assignment locks placement`);
+    expect(
+      host.querySelector(".roster-assign-intro")!.hasAttribute("aria-live"),
+    ).toBe(false);
+  },
+);
+
+it("marks out-of-range weight without disabling manual assignment or changing clan order", async () => {
+  await render([account(180000)]);
+  expect(card("Alpha").textContent).toContain("Outside weight range");
+  expect(card("Bravo").textContent).not.toContain("Outside weight range");
+  expect(card("Alpha").disabled).toBe(false);
+  expect(
+    [...host.querySelectorAll(".roster-assign-clan-name strong")].map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+  await act(async () => card("Alpha").click());
+  expect(onAssign).toHaveBeenCalledExactlyOnceWith("#X");
+});
+
+it.each([172000, 179000, null])(
+  "does not flag inclusive boundary or unknown weight %s",
+  async (weight) => {
+    await render([account(weight)]);
+    expect(card("Alpha").textContent).not.toContain("Outside weight range");
+  },
+);
+
+it("counts only incoming accounts in the multi-selection warning", async () => {
+  await render([account(150000), account(180000, "#B"), account(176000, "#C")]);
+  expect(card("Alpha").textContent).toContain("2 of 3 outside range");
+});
+
+it("excludes accounts already at the destination from both warning counts", async () => {
+  await render([
+    account(150000, "#A", "#X"),
+    account(180000, "#B"),
+    account(176000, "#C"),
+  ]);
+  expect(card("Alpha").textContent).toContain("1 of 2 outside range");
+  expect(card("Alpha").textContent).not.toContain("2 of 3 outside range");
+});
+
+it("omits range warning for an already assigned selection", async () => {
+  await render([account(180000, "#A", "#X")]);
+  expect(card("Alpha").textContent).toContain("Already assigned");
+  expect(card("Alpha").textContent).not.toContain("Outside weight range");
+  expect(card("Alpha").disabled).toBe(true);
+});
+
+it("uses amber tokens for all three warning selectors and keeps numerical summaries tabular", () => {
+  const css = readFileSync("src/RosterAssignPanel.css", "utf8");
+  for (const selector of [
+    ".roster-assign-warning",
+    ".roster-assign-clan-meta .roster-assign-warning",
+    ".roster-assign-accounts .roster-assign-hidden",
+  ]) {
+    const rule = css.split(`${selector} {`)[1]?.split("}")[0];
+    expect(rule).toContain("color: var(--roster-warning)");
+    expect(rule).not.toContain("--wu-accent-hover");
+    if (selector === ".roster-assign-clan-meta .roster-assign-warning") {
+      expect(rule).toContain("-webkit-text-fill-color: currentColor");
+    }
+  }
+  for (const selector of [
+    ".roster-assign-intro",
+    ".roster-assign-clan-meta",
+    ".roster-assign-clan-count",
+  ]) {
+    expect(css.split(`${selector} {`).at(-1)?.split("}")[0]).toContain(
+      "font-variant-numeric: tabular-nums",
+    );
+  }
+});
