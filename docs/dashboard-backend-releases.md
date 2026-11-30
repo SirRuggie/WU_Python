@@ -764,3 +764,29 @@ Rollback code target for frontend/backend/bot:
 `.local/command-triggers-release-evidence/activate.py rollback` only while the
 current revision matches its guard. Never restore production data for code rollback.
 PR attachment UI failed with an MCP error; GitHub merge/release evidence is intact.
+
+## A2 local sessions and push claims, compatibility release
+
+Release 290 in two steps. Part 1 is the compatibility release and moves zero rows.
+Verify it live before preparing the separately authorized Part 2 migration.
+Part 2 requires Ruggie's quoted `release 290 part 2` instruction as well as the
+current full-head approval. Record the verified Part 1 release as the only
+supported code rollback target after migration.
+
+The updated CWL backup script includes the completed local ledger at
+`<main>.local.sqlite3` and its 0600 `<main>.local.sqlite3.complete` receipt.
+It uses SQLite's online backup API, records local table counts and verifies both
+artifact hashes during recovery checks. Before a migration, retain a verified
+main backup. After completion, retain the ledger and receipt together and verify
+the marker and expected session/claim counts before allowing the dashboard to run.
+
+An absent or invalid completed local ledger blocks startup with a restore message.
+Restore the verified ledger/receipt pair to the recorded paths while the dashboard
+is stopped. Code rollback keeps the ledger and uses the verified compatibility
+release. See [Dashboard local tables](dashboard-local-tables.md) for storage,
+logout and claim behavior.
+
+Before Part 2 READY, verify that the installed scheduled backup job executes this
+updated script from the root checkout and that the main checkout is at the merged
+revision. Record that proof in the Part 2 review. This uses the existing systemd
+configuration.

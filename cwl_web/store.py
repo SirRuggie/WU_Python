@@ -7,11 +7,20 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-from .push import SCHEMA as PUSH_SCHEMA
+from .push import SUBSCRIPTION_SCHEMA, DELIVERY_SCHEMA
+from utils.dashboard_local_store import DashboardLocalStore
 from utils.cwl_roster_image_store import SCHEMA as ROSTER_IMAGE_SCHEMA
 from utils.owner_prank_store import SCHEMA as OWNER_PRANK_SCHEMA
 
-SCHEMA = PUSH_SCHEMA + ROSTER_IMAGE_SCHEMA + OWNER_PRANK_SCHEMA + """
+SESSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL,
+ guild_owner INTEGER NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL,
+ display_name TEXT, avatar_url TEXT
+);
+"""
+
+SCHEMA = SUBSCRIPTION_SCHEMA + ROSTER_IMAGE_SCHEMA + OWNER_PRANK_SCHEMA + """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS roster_test_messages (
  id TEXT PRIMARY KEY, season_id INTEGER NOT NULL, pool TEXT NOT NULL,
@@ -41,11 +50,6 @@ CREATE TABLE IF NOT EXISTS lineup (
 );
 CREATE TABLE IF NOT EXISTS grants (
  user_id TEXT PRIMARY KEY, granted_by TEXT NOT NULL, granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS sessions (
- token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL,
- guild_owner INTEGER NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL,
- display_name TEXT, avatar_url TEXT
 );
 CREATE TABLE IF NOT EXISTS oauth_states (
 state_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
@@ -295,11 +299,16 @@ def signup_timestamps(db, season_id):
     return {row["tag"]: row["created_at"].replace(" ", "T") + "Z" for row in rows}
 
 
+class LogoutPushCleanupError(RuntimeError):
+    """The session was revoked but the requested notification cleanup failed."""
+
+
 class Store:
     def __init__(self, path: str, durability=None):
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-writer")
         self.durability = None
         self.role_dirty = False
+        self._subscription_generations = {}
         self.role_backup_error = None
         self.role_next_backup = 0
         self.role_recovery_error = None
@@ -309,8 +318,11 @@ class Store:
         self.role_last_contact = None
         self.path = str(Path(path).expanduser())
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.local = DashboardLocalStore.open_completed(self.path)
         with self.tx() as db:
             db.executescript(SCHEMA)
+            if self.local is None:
+                db.executescript(SESSION_SCHEMA + DELIVERY_SCHEMA)
             from utils.roster_player_marks import SCHEMA as MARK_SCHEMA
 
             db.executescript(MARK_SCHEMA)
@@ -350,15 +362,16 @@ class Store:
                 db.execute(
                     "ALTER TABLE roster_entries ADD COLUMN source_modified_at TEXT"
                 )
-            columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
-            if "display_name" not in columns:
-                db.execute("ALTER TABLE sessions ADD COLUMN display_name TEXT")
-            if "avatar_url" not in columns:
-                db.execute("ALTER TABLE sessions ADD COLUMN avatar_url TEXT")
-            if "is_bot" not in columns:
-                db.execute(
-                    "ALTER TABLE sessions ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0"
-                )
+            if self.local is None:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+                if "display_name" not in columns:
+                    db.execute("ALTER TABLE sessions ADD COLUMN display_name TEXT")
+                if "avatar_url" not in columns:
+                    db.execute("ALTER TABLE sessions ADD COLUMN avatar_url TEXT")
+                if "is_bot" not in columns:
+                    db.execute(
+                        "ALTER TABLE sessions ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0"
+                    )
             source_columns = {
                 row[1]
                 for row in db.execute("PRAGMA table_info(participation_source_results)")
@@ -423,7 +436,143 @@ class Store:
 
             initialize_pool_roles(db)
         self.durability = durability
+        if self.local is not None:
+            with self.read() as db:
+                parents = [row[0] for row in db.execute("SELECT id FROM push_subscriptions")]
+                self.local.remove_orphan_claims(parents)
         self._recover_role_progress()
+
+    def session(self, token_hash, now):
+        if self.durability:
+            self.durability.check()
+        if self.local is not None:
+            return self.local.session(token_hash, now)
+        return self.one("SELECT * FROM sessions WHERE token_hash=? AND expires_at>?", (token_hash, now))
+
+    def latest_session_name(self, user_id):
+        if self.durability:
+            self.durability.check()
+        if self.local is not None:
+            return self.local.latest_session_name(user_id)
+        row = self.one(
+            "SELECT COALESCE(NULLIF(display_name,''),username) AS name FROM sessions "
+            "WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", (user_id,),
+        )
+        return row["name"] if row else None
+
+    async def create_session(self, session, *, now, prune=True):
+        if self.local is not None:
+            def create():
+                if self.durability:
+                    self.durability.check()
+                self.local.create_session(session, now=now, prune=prune)
+            return await self.run_writer(create)
+
+        def create(db):
+            if prune:
+                db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
+            from utils.dashboard_local_store import SESSION_FIELDS
+            db.execute(
+                "INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at,"
+                "display_name,avatar_url,is_bot) VALUES (?,?,?,?,?,?,?,?,?)",
+                tuple(session[name] for name in SESSION_FIELDS),
+            )
+        return await self.run_tx(create)
+
+    def subscription_generation(self, subscription_id):
+        """Capture an identity inside the existing serialized writer callback."""
+        generation = self._subscription_generations.get(subscription_id)
+        if generation is None:
+            generation = object()
+            self._subscription_generations[subscription_id] = generation
+        return generation
+
+    def subscription_recreated(self, subscription_id):
+        """Give a newly inserted parent a distinct process-local identity."""
+        self._subscription_generations[subscription_id] = object()
+
+    def subscription_generation_matches(self, subscription_id, generation):
+        return self._subscription_generations.get(subscription_id) is generation
+
+    async def remove_push_subscription(self, subscription_id, user_id=None, *, expected=None, generation=None):
+        def remove():
+            with self.tx() as db:
+                row = db.execute("SELECT * FROM push_subscriptions WHERE id=?", (subscription_id,)).fetchone()
+                if row is not None and user_id is not None and row["user_id"] != user_id:
+                    return False
+                if expected is not None and (row is None or dict(row) != dict(expected)):
+                    return False
+                if generation is not None and not self.subscription_generation_matches(subscription_id, generation):
+                    return False
+                removed = db.execute("DELETE FROM push_subscriptions WHERE id=?", (subscription_id,)).rowcount
+            self._subscription_generations.pop(subscription_id, None)
+            if self.local is not None:
+                self.local.delete_subscription_claims(subscription_id)
+            return bool(removed)
+        return await self.run_writer(remove)
+
+    async def logout_session(self, token_hash, user_id, push_id=None):
+        if self.local is None:
+            def logout(db):
+                removed = 0
+                if push_id is not None:
+                    removed = db.execute("DELETE FROM push_subscriptions WHERE id=? AND user_id=?", (push_id, user_id)).rowcount
+                db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+                if removed:
+                    self._subscription_generations.pop(push_id, None)
+            return await self.run_tx(logout)
+
+        def logout():
+            if self.durability:
+                self.durability.check()
+            self.local.revoke_session(token_hash)
+            if push_id is None:
+                return
+            try:
+                with self.tx() as db:
+                    row = db.execute("SELECT user_id FROM push_subscriptions WHERE id=?", (push_id,)).fetchone()
+                    if row is not None and row["user_id"] != user_id:
+                        return
+                    db.execute("DELETE FROM push_subscriptions WHERE id=?", (push_id,))
+                self._subscription_generations.pop(push_id, None)
+                self.local.delete_subscription_claims(push_id)
+            except Exception as exc:
+                raise LogoutPushCleanupError from exc
+        return await self.run_writer(logout)
+
+    async def claim_push_delivery(self, captured, item, *, generation=None):
+        def claim(db):
+            current = db.execute("SELECT * FROM push_subscriptions WHERE id=? AND enabled=1", (captured["id"],)).fetchone()
+            if current is None or dict(current) != dict(captured):
+                return None
+            if generation is not None and not self.subscription_generation_matches(captured["id"], generation):
+                return None
+            if self.local is not None:
+                return self.local.claim_delivery(captured["id"], item["event"], item["offset"], item["expires_at"])
+            return bool(db.execute(
+                "INSERT OR IGNORE INTO push_deliveries VALUES (?,?,?,?)",
+                (captured["id"], item["event"], item["offset"], item["expires_at"]),
+            ).rowcount)
+        if self.local is None:
+            return await self.run_tx(claim)
+        def local_claim():
+            with self.read() as db:
+                return claim(db)
+        return await self.run_writer(local_claim)
+
+    async def push_worker_users(self, now):
+        def users(db):
+            if self.local is None:
+                db.execute("DELETE FROM push_deliveries WHERE expires_at<?", (now - 86400,))
+            else:
+                self.local.prune_claims(now - 86400)
+            return [row[0] for row in db.execute("SELECT DISTINCT user_id FROM push_subscriptions WHERE enabled=1")]
+        if self.local is None:
+            return await self.run_tx(users)
+        def local_users():
+            with self.read() as db:
+                return users(db)
+        return await self.run_writer(local_users)
 
     def recover_durability(self):
         """Reconcile a fenced writer without retrying any external side effect."""

@@ -110,11 +110,7 @@ def last_saved(request, clan_tag):
     if not name:
         from .app import _store
 
-        rows = _store(request).rows(
-            "SELECT COALESCE(NULLIF(display_name,''),username) AS name FROM sessions WHERE user_id=? ORDER BY expires_at DESC LIMIT 1",
-            (actor_id,),
-        )
-        name = rows[0]["name"] if rows else None
+        name = _store(request).latest_session_name(actor_id)
     return {
         "at": saved["updated_at"],
         "discord_id": actor_id,

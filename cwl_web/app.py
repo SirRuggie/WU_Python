@@ -27,7 +27,7 @@ from .staff_tag_signups import routes as staff_tag_signup_routes
 from .staff_signup_changes import routes as staff_signup_change_routes
 
 from .providers import FixtureProviders, LiveProviders, ProviderUnavailable, tag
-from .store import Store, signup_timestamps
+from .store import Store, LogoutPushCleanupError, signup_timestamps
 from .canonical_host import canonical_host
 from .placement_status import explain as explain_placement
 from .clan_metadata import enrich as enrich_clan_metadata
@@ -111,7 +111,7 @@ def _session(request):
     raw = request.cookies.get(COOKIE, "")
     if not raw:
         _fail(401, "Sign in required")
-    row = _store(request).one("SELECT * FROM sessions WHERE token_hash=? AND expires_at>?", (_hash(raw), int(time.time())))
+    row = _store(request).session(_hash(raw), int(time.time()))
     if not row:
         _fail(401, "Session expired")
     return row
@@ -482,15 +482,16 @@ async def auth_callback(request):
     guild = next((g for g in guilds if isinstance(g, dict) and str(g.get("id")) == GUILD_ID), None) or {}
     raw = secrets.token_urlsafe(48)
     csrf = secrets.token_urlsafe(32)
-    def _auth_callback_transaction_1(db):
-        db.execute("DELETE FROM sessions WHERE expires_at<=?", (int(time.time()),))
-        username = str(user.get("username") or user["id"])
-        global_name = user.get("global_name")
-        display_name = global_name.strip() if isinstance(global_name, str) and global_name.strip() else username
-        db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at,display_name,avatar_url,is_bot) VALUES (?,?,?,?,?,?,?,?,?)",
-                   (_hash(raw), str(user["id"]), username, int(guild.get("owner") is True), csrf,
-                    int(time.time()) + SESSION_SECONDS, display_name, _discord_avatar_url(user), int(user.get("bot") is True)))
-    await _store(request).run_tx(_auth_callback_transaction_1)
+    now = int(time.time())
+    username = str(user.get("username") or user["id"])
+    global_name = user.get("global_name")
+    display_name = global_name.strip() if isinstance(global_name, str) and global_name.strip() else username
+    await _store(request).create_session({
+        "token_hash": _hash(raw), "user_id": str(user["id"]), "username": username,
+        "guild_owner": int(guild.get("owner") is True), "csrf": csrf,
+        "expires_at": now + SESSION_SECONDS, "display_name": display_name,
+        "avatar_url": _discord_avatar_url(user), "is_bot": int(user.get("bot") is True),
+    }, now=now)
     response = web.HTTPFound(saved_login_destination(request) or request.app["after_login"])
     response.del_cookie(RETURN_COOKIE, path=API + "/auth")
     response.set_cookie(COOKIE, raw, max_age=SESSION_SECONDS, httponly=True, secure=request.app["secure_cookies"], samesite="Lax", path=API)
@@ -504,11 +505,18 @@ async def logout(request):
     invalidate(request.app, session["user_id"])
     body = await request.json() if request.can_read_body else {}
     push_id = body.get("push_id") if isinstance(body, dict) else None
-    def _logout_transaction_1(db):
-        if isinstance(push_id, str):
-            db.execute("DELETE FROM push_subscriptions WHERE id=? AND user_id=?", (push_id, session["user_id"]))
-        db.execute("DELETE FROM sessions WHERE token_hash=?", (_hash(request.cookies[COOKIE]),))
-    await _store(request).run_tx(_logout_transaction_1)
+    try:
+        await _store(request).logout_session(
+            _hash(request.cookies[COOKIE]), session["user_id"],
+            push_id if isinstance(push_id, str) else None,
+        )
+    except LogoutPushCleanupError:
+        response = web.json_response({
+            "error": "Sign-out worked, but notifications could not be turned off.",
+            "signed_out": True,
+        }, status=503)
+        response.del_cookie(COOKIE, path=API)
+        return response
     response = web.json_response({"ok": True})
     response.del_cookie(COOKIE, path=API)
     return response
@@ -524,12 +532,15 @@ async def dev_login(request):
         _fail(404, "Not found")
     identity = request.app["dev_identity"]
     raw, csrf = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
-    def _dev_login_transaction_1(db):
-        db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at,display_name,avatar_url,is_bot) VALUES (?,?,?,?,?,?,?,?,?)",
-                   (_hash(raw), identity["id"], identity["username"], int(identity.get("guild_owner", False)),
-                    csrf, int(time.time()) + SESSION_SECONDS, identity.get("display_name") or identity["username"],
-                    identity.get("avatar_url") or _discord_avatar_url(identity), int(identity.get("bot") is True)))
-    await _store(request).run_tx(_dev_login_transaction_1)
+    now = int(time.time())
+    await _store(request).create_session({
+        "token_hash": _hash(raw), "user_id": identity["id"], "username": identity["username"],
+        "guild_owner": int(identity.get("guild_owner", False)), "csrf": csrf,
+        "expires_at": now + SESSION_SECONDS,
+        "display_name": identity.get("display_name") or identity["username"],
+        "avatar_url": identity.get("avatar_url") or _discord_avatar_url(identity),
+        "is_bot": int(identity.get("bot") is True),
+    }, now=now, prune=False)
     response = web.json_response({"ok": True})
     response.set_cookie(COOKIE, raw, max_age=SESSION_SECONDS, httponly=True, secure=False, samesite="Lax", path=API)
     return response

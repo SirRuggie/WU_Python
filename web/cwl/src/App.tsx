@@ -1,3 +1,4 @@
+import { clearSnapshots } from "./snapshotCache";
 import { clearStartOperation } from "./seasonStartRecovery";
 import { sortSignupAccounts } from "./signup";
 import { countLabel } from "./countLabel";
@@ -1287,23 +1288,45 @@ function App() {
     setView("moderation");
   };
   const signOut = () => {
+    const finishSignOut = (warning = "") => {
+      signupRequest.current += 1;
+      setAccounts([]);
+      setSignups([]);
+      setDrafts({ main: {}, lazy: {} });
+      setCompletion(null);
+      setSession(null);
+      setCsrfToken("");
+      clearSnapshots();
+      setPrankReadyUser(null);
+      setPrankReplayAvailable(false);
+      setPrankReplaySignal(0);
+      setAuthError(warning);
+      setAuthState("signed-out");
+    };
     const proceed = () =>
       void run(
-        async () =>
-          api("/auth/logout", "POST", { push_id: await stopPushOnSignout() }),
-        "Signed out.",
         async () => {
-          signupRequest.current += 1;
-          setAccounts([]);
-          setSignups([]);
-          setDrafts({ main: {}, lazy: {} });
-          setCompletion(null);
-          setSession(null);
-          setPrankReadyUser(null);
-          setPrankReplayAvailable(false);
-          setPrankReplaySignal(0);
-          setAuthState("signed-out");
+          try {
+            await api("/auth/logout", "POST", {
+              push_id: await stopPushOnSignout(),
+            });
+          } catch (error) {
+            const outcome =
+              error instanceof ApiError ? error.responseData : null;
+            if (
+              error instanceof ApiError &&
+              error.status === 503 &&
+              outcome &&
+              typeof outcome === "object" &&
+              "signed_out" in outcome &&
+              outcome.signed_out === true
+            )
+              finishSignOut(message(error));
+            throw error;
+          }
         },
+        "Signed out.",
+        async () => finishSignOut(),
       );
     if (!canLeave(proceed)) return;
     proceed();
