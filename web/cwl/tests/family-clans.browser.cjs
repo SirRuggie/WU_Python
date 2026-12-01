@@ -85,8 +85,16 @@ fs.mkdirSync(out, { recursive: true });
       await p.getByRole("button", { name: "Remove clan", exact: true }).click();
       await snap("remove-confirm");
       await p.getByRole("button", { name: "Cancel", exact: true }).click();
-      if (width <= 800) await p.locator('.clan-section-toggle').filter({hasText:'War reminders'}).click();
-      else await p.getByRole('tab', {name:'War reminders', exact:true}).click();
+      if (width <= 800)
+        await p
+          .locator(".clan-section-toggle")
+          .filter({ hasText: "War reminders" })
+          .click();
+      else
+        await p
+          .getByRole("tablist", { name: "Clan settings", exact: true })
+          .getByRole("tab", { name: "War reminders", exact: true })
+          .click();
       await p.getByText("Test & history", { exact: true }).click();
       await p
         .getByText("Sample war reminder · 1h left", { exact: true })
@@ -100,12 +108,15 @@ fs.mkdirSync(out, { recursive: true });
       await snap("test-confirm");
       await p.getByRole("button", { name: "Cancel", exact: true }).click();
       await p
-        .getByRole("button", { name: "War reminders", exact: true })
-        .first()
+        .getByRole("tablist", { name: "Clan management views", exact: true })
+        .getByRole("tab", { name: "War reminders", exact: true })
         .click();
       await p.locator(".reminder-overview").waitFor();
       await snap("reminders");
-      await p.getByRole("button", { name: "History", exact: true }).click();
+      await p
+        .getByRole("tablist", { name: "Clan management views", exact: true })
+        .getByRole("tab", { name: "History", exact: true })
+        .click();
       await p.getByText("Leader role: Old leaders → Clan leaders").waitFor();
       await snap("history");
       await p.goto(origin + "/clans");

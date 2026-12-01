@@ -5,6 +5,16 @@ const origin = `http://127.0.0.1:${Number(process.argv[2])}`;
 const output =
   process.env.WU_STRIKES_LAYOUT_OUTPUT || "/tmp/wu-strikes-ux-layout";
 fs.mkdirSync(output, { recursive: true });
+// Check reachability, not the initial fold: the approved shell can place history below it.
+const { checkRowsReachable } = require("./layout-visibility.cjs");
+const checkHistoryRows = (page, width, label) =>
+  checkRowsReachable(page, {
+    selector: ".strike-compact-row",
+    width,
+    label,
+    output,
+  });
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
@@ -70,18 +80,7 @@ fs.mkdirSync(output, { recursive: true });
         };
       });
       if (width === 360 && name === "detail") {
-        const visibleRows = await p.locator(".strike-compact-row").evaluateAll(
-          (rows) =>
-            rows.filter((row) => {
-              const rect = row.getBoundingClientRect();
-              return rect.top >= 0 && rect.bottom <= innerHeight;
-            }).length,
-        );
-        if (m.firstRowY > 560 || visibleRows < 3)
-          throw Error(
-            "phone detail must show at least three strike rows: " +
-              JSON.stringify({ firstRowY: m.firstRowY, visibleRows }),
-          );
+        await checkHistoryRows(p, width, "detail");
       }
       if (m.scrollWidth > width) throw Error("overflow " + name);
       if (m.small.length)
@@ -184,13 +183,36 @@ fs.mkdirSync(output, { recursive: true });
     await p.waitForFunction(
       () => document.querySelectorAll(".strike-compact-row").length === 5,
     );
+    if (width === 360) await checkHistoryRows(p, width, "history-page-2");
     if (
-      !(await p
+      await p
         .getByRole("button", { name: "Add strike", exact: true })
-        .isVisible())
-    )
-      await p.getByLabel("Activity actions").click();
-    await p.getByRole("button", { name: "Add strike", exact: true }).click();
+        .isVisible()
+    ) {
+      await p.getByRole("button", { name: "Add strike", exact: true }).click();
+    } else {
+      const trigger = p.getByRole("button", {
+        name: "Actions for Activity",
+        exact: true,
+      });
+      await trigger.evaluate(async (node) => {
+        node.scrollIntoView({ behavior: "instant", block: "center" });
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+      await trigger.click();
+      const item = p.getByRole("menuitem", { name: "Add strike", exact: true });
+      await item.waitFor();
+      await item.evaluate(async (node) => {
+        await Promise.all(
+          node
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => {})),
+        );
+      });
+      await item.click();
+    }
     await p
       .getByRole("heading", { name: "Add a strike", exact: true })
       .waitFor();
@@ -209,12 +231,34 @@ fs.mkdirSync(output, { recursive: true });
         "#P22YQC",
     );
     if (
-      !(await p
+      await p
         .getByRole("button", { name: "Add strike", exact: true })
-        .isVisible())
-    )
-      await p.getByLabel("Activity actions").click();
-    await p.getByRole("button", { name: "Add strike", exact: true }).click();
+        .isVisible()
+    ) {
+      await p.getByRole("button", { name: "Add strike", exact: true }).click();
+    } else {
+      const trigger = p.getByRole("button", {
+        name: "Actions for Activity",
+        exact: true,
+      });
+      await trigger.evaluate(async (node) => {
+        node.scrollIntoView({ behavior: "instant", block: "center" });
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+      await trigger.click();
+      const item = p.getByRole("menuitem", { name: "Add strike", exact: true });
+      await item.waitFor();
+      await item.evaluate(async (node) => {
+        await Promise.all(
+          node
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => {})),
+        );
+      });
+      await item.click();
+    }
     await p
       .getByRole("heading", { name: "Add a strike", exact: true })
       .waitFor();
@@ -223,13 +267,23 @@ fs.mkdirSync(output, { recursive: true });
     await p.getByRole("tab", { name: "Settings", exact: true }).click();
     await p.getByRole("spinbutton").waitFor();
     await snap("settings");
+    await p
+      .getByRole("button", { name: "Find exempt role Add a role", exact: true })
+      .click();
+    const availableRoles = p.getByRole("listbox", {
+      name: "Find exempt role results",
+      exact: true,
+    });
+    await availableRoles.waitFor();
     if (
-      await p
-        .locator('[aria-label="Available exempt roles"]')
-        .innerText()
-        .then((t) => t.includes("Managed integration"))
+      (await availableRoles.getByRole("option").allTextContents()).some(
+        (text) => text.includes("Managed integration"),
+      )
     )
       throw Error("managed shown");
+    if ((await availableRoles.getByRole("option").count()) === 0)
+      throw Error("available roles missing");
+    await p.keyboard.press("Escape");
     await p.getByText("Import past wars", { exact: true }).click();
     await p
       .getByRole("button", { name: "Check past wars", exact: true })

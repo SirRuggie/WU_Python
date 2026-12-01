@@ -32,10 +32,15 @@ fs.mkdirSync(output, { recursive: true });
           scroll: document.documentElement.scrollWidth,
           width: innerWidth,
           rows: document.querySelectorAll(".strike-activity-row").length,
-          firstRowY:
-            document
-              .querySelector(".strike-activity-row")
-              ?.getBoundingClientRect().top ?? null,
+          firstRowY: (() => {
+            const first = document.querySelector(".strike-activity-row");
+            // The mobile row target is the entire account card, including its top padding.
+            return (
+              (
+                first?.closest(".strike-activity-cards .player-card") || first
+              )?.getBoundingClientRect().top ?? null
+            );
+          })(),
           small: [
             ...document.querySelectorAll(
               ".strike-activity-roster button,.strike-activity-roster select,.strike-activity-roster input:not([type=checkbox]),.strike-activity-roster summary,.strike-review-resolution button,.strike-review-resolution textarea,.confirm-dialog button",
@@ -43,7 +48,30 @@ fs.mkdirSync(output, { recursive: true });
           ]
             .filter(
               (e) =>
-                e.checkVisibility() && e.getBoundingClientRect().height < 44,
+                e.checkVisibility() &&
+                (() => {
+                  const box = e.getBoundingClientRect();
+                  if (!e.matches(".strike-activity-cards .strike-activity-row"))
+                    return box.height < 44;
+                  const card = e.closest(".player-card");
+                  const overlay = getComputedStyle(e, "::after");
+                  if (
+                    card &&
+                    getComputedStyle(e).position === "static" &&
+                    getComputedStyle(card).position === "relative" &&
+                    overlay.content === '""' &&
+                    overlay.position === "absolute" &&
+                    [
+                      overlay.top,
+                      overlay.right,
+                      overlay.bottom,
+                      overlay.left,
+                    ].every((value) => value === "0px") &&
+                    parseFloat(overlay.width) >= 44
+                  )
+                    return parseFloat(overlay.height) < 44;
+                  return box.height < 44;
+                })(),
             )
             .map((e) => e.textContent),
           text: [
@@ -64,7 +92,7 @@ fs.mkdirSync(output, { recursive: true });
           ].every((row) => {
             const name = row.getBoundingClientRect(),
               strike = row
-                .closest("tr")
+                .closest(".player-card, tr")
                 .querySelector(".strike-activity-count")
                 .getBoundingClientRect();
             return (
@@ -93,7 +121,7 @@ fs.mkdirSync(output, { recursive: true });
             fullPage: name === "all-chips" || name === "review",
           });
       }
-      await page.goto(`${origin}/strikes-preview.html?count=${count}`);
+      await page.goto(`${origin}/strikes?count=${count}`);
       await page.locator(".strike-activity-row").first().waitFor();
       assert.equal(
         await page.locator(".strike-activity-row").count(),
@@ -103,23 +131,31 @@ fs.mkdirSync(output, { recursive: true });
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await page
         .getByRole("dialog")
-        .getByRole("checkbox", { name: /^WU North/ })
-        .check();
+        .getByRole("combobox", { name: "Clan", exact: true })
+        .selectOption("#PYY");
       await page
         .getByRole("button", { name: "Apply filters", exact: true })
         .click();
       await snap("filtered-clan");
       assert(new URL(page.url()).searchParams.get("clans").includes("#PYY"));
       await page.goto(
-        `${origin}/strikes-preview.html?count=${count}&page=replacements`,
+        `${origin}/strikes?count=${count}&activity_view=replacements`,
       );
       await page.locator(".strike-activity-row").first().waitFor();
-      assert.equal(
-        await page
-          .getByRole("button", { name: /^Replacements/ })
-          .getAttribute("aria-pressed"),
-        "true",
-      );
+      if (width <= 760)
+        assert.equal(
+          await page
+            .getByRole("combobox", { name: "View", exact: true })
+            .inputValue(),
+          "replacements",
+        );
+      else
+        assert.equal(
+          await page
+            .getByRole("button", { name: /^Replacements/ })
+            .getAttribute("aria-pressed"),
+          "true",
+        );
       assert.equal(
         await page
           .locator(".strike-activity-count")
@@ -129,39 +165,62 @@ fs.mkdirSync(output, { recursive: true });
       );
       await snap("replacements");
       // A tab's defining predicate is fixed; switching All removes it explicitly.
-      await page.getByRole("button", { name: /^All / }).click();
+      if (width <= 760)
+        await page
+          .getByRole("combobox", { name: "View", exact: true })
+          .selectOption("all");
+      else await page.getByRole("button", { name: /^All / }).click();
+      await page
+        .getByRole("button", { name: "Find account or member", exact: true })
+        .click();
       await page.getByRole("searchbox").fill("CastleFox");
       await snap("all-chips");
       assert(
         (
-          await page.locator(".strike-activity-one-summary").allTextContents()
+          await page
+            .locator(
+              ".strike-activity-one-summary, .strike-activity-card-reason",
+            )
+            .allTextContents()
         ).some((text) => text.includes("Quiet 48d")),
       );
       await page.getByRole("searchbox").fill("Healthy Birch");
       await snap("healthy");
       assert.deepEqual(
-        await page.locator(".strike-activity-one-summary").allTextContents(),
+        await page
+          .locator(".strike-activity-one-summary, .strike-activity-card-reason")
+          .allTextContents(),
         ["Quiet 0d · 7 of 14 wars · 2 of 2 raids"],
       );
       await page.getByRole("searchbox").fill("New tracker Aspen");
       assert(
         (
-          await page.locator(".strike-activity-one-summary").innerText()
+          await page
+            .locator(
+              ".strike-activity-one-summary, .strike-activity-card-reason",
+            )
+            .innerText()
         ).includes("No activity yet"),
       );
       assert(
         !(
-          await page.locator(".strike-activity-one-summary").innerText()
+          await page
+            .locator(
+              ".strike-activity-one-summary, .strike-activity-card-reason",
+            )
+            .innerText()
         ).includes("Quiet"),
       );
       if (
         count === 125 &&
         ((width === 360 && height === 800) || width === 1440)
       ) {
-        await page.goto(`${origin}/strikes-preview.html?count=125&review=1`);
-        await page.getByLabel("Activity actions").click();
+        await page.goto(`${origin}/strikes?count=125&review=1`);
         await page
-          .getByRole("button", { name: "Find war", exact: true })
+          .getByRole("button", { name: "Actions for Activity", exact: true })
+          .click();
+        await page
+          .getByRole("menuitem", { name: "Find war", exact: true })
           .click();
         await page
           .getByRole("button", { name: /Unfinalized opponent/ })
@@ -207,39 +266,88 @@ fs.mkdirSync(output, { recursive: true });
           ? route.continue()
           : route.abort(),
       );
-      await page.goto(`${origin}/strikes-preview.html?count=26&scope=${scope}`);
+      await page.goto(`${origin}/strikes?count=26&scope=${scope}&left=all`);
       await page.locator(".strike-activity-row").first().waitFor();
-      await page.getByRole("button", { name: /^All 26$/ }).click();
-      await page.getByLabel("Activity actions").click();
+      if (width <= 760)
+        await page
+          .getByRole("combobox", { name: "View", exact: true })
+          .selectOption("all");
+      else await page.getByRole("button", { name: /^All 26$/ }).click();
+      await page
+        .getByRole("button", { name: "Actions for Activity", exact: true })
+        .click();
       if (scope === "add")
         assert.equal(
           await page
-            .getByRole("button", { name: "Select accounts", exact: true })
+            .getByRole("menuitem", { name: "Select accounts", exact: true })
             .count(),
           0,
         );
       else {
         await page
-          .getByRole("button", { name: "Select accounts", exact: true })
+          .getByRole("menuitem", { name: "Select accounts", exact: true })
           .click();
         assert.equal(
           await page
-            .locator(".strike-activity-actions")
-            .evaluate((el) => el.open),
-          false,
+            .getByRole("button", { name: "Actions for Activity", exact: true })
+            .getAttribute("aria-expanded"),
+          "false",
+        );
+        // Current-clan eligibility deliberately excludes the one visible recent leaver.
+        assert.equal(
+          await page
+            .getByRole("checkbox", {
+              name: "Select Fixture player 5",
+              exact: true,
+            })
+            .isDisabled(),
+          true,
         );
         await page
-          .getByRole("button", { name: "Select all (26)", exact: true })
+          .getByRole("button", { name: "Select all (25)", exact: true })
           .click();
-        await page.getByText(/26 selected/).waitFor();
+        await page.getByText(/25 selected/).waitFor();
+        const expectedTags = Array.from({ length: 26 }, (_, index) =>
+          index === 0
+            ? "#P22YQC"
+            : `#P${index
+                .toString(8)
+                .padStart(6, "0")
+                .replace(
+                  /[134567]/g,
+                  (char) =>
+                    ({ 1: "Y", 3: "Q", 4: "G", 5: "R", 6: "J", 7: "C" })[char],
+                )}`,
+        )
+          .filter((_, index) => index !== 4)
+          .sort();
+        const selectedTags = async () =>
+          (
+            await page
+              .locator('[aria-label="Selected accounts"] li')
+              .allTextContents()
+          )
+            .map((text) => text.match(/#[0289PYLQGRJCUV]+/)?.[0])
+            .sort();
+        assert.deepEqual(
+          await selectedTags(),
+          expectedTags,
+          "Every eligible fixture tag, including the next page, is listed exactly",
+        );
         assert.equal(
           await page.locator('[aria-label="Selected accounts"] li').count(),
-          26,
-          "Confirmation must list every account including the next page",
+          25,
+          "Confirmation must list every eligible account including the next page",
         );
         assert.equal(
           await page.locator('input[aria-label^="Select "]:checked').count(),
-          25,
+          24,
+        );
+        assert.equal(
+          (
+            await page.locator('[aria-label="Selected accounts"]').innerText()
+          ).includes("Fixture player 5"),
+          false,
         );
         await page
           .getByRole("textbox", { name: "Note", exact: true })
@@ -262,11 +370,16 @@ fs.mkdirSync(output, { recursive: true });
           await page.locator('input[aria-label^="Select "]:checked').count(),
           1,
         );
-        await page.getByText(/26 selected/).waitFor();
+        await page.getByText(/25 selected/).waitFor();
+        assert.deepEqual(
+          await selectedTags(),
+          expectedTags,
+          "Pagination retains the exact eligible selection",
+        );
         assert.equal(
           await page.locator('[aria-label="Selected accounts"] li').count(),
-          26,
-          "Confirmation must list every account including the next page",
+          25,
+          "Confirmation must list every eligible account including the next page",
         );
         await page
           .getByRole("button", { name: "Cancel selection", exact: true })

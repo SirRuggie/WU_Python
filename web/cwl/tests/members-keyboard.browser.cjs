@@ -45,7 +45,7 @@ fs.mkdirSync(out, { recursive: true });
         .click();
       await page.locator(".members-person").first().waitFor();
       await page
-        .getByPlaceholder("Name, nickname, username or Discord ID")
+        .getByRole("searchbox", { name: "Find a person", exact: true })
         .focus();
       await page.keyboard.type("Birch");
       await page.waitForFunction(
@@ -132,7 +132,7 @@ fs.mkdirSync(out, { recursive: true });
       );
       assert.equal(
         await page
-          .getByPlaceholder("Name, nickname, username or Discord ID")
+          .getByRole("searchbox", { name: "Find a person", exact: true })
           .inputValue(),
         "Birch",
       );

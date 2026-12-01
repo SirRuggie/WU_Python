@@ -13,9 +13,14 @@ import { createRoot } from "react-dom/client";
 import StrikesWorkspace, { type Entry } from "./StrikesWorkspace";
 import "./style.css";
 
-// Only the strikes-ux runner enables the real App fixture. Other previews retain
-// their original component-only shell and synthetic tags.
+// Only the explicit strikes UX/activity runners enable the real App fixture.
+// Other previews retain their original component-only shell and synthetic tags.
+const initialFixtureOptions = new URLSearchParams(location.search);
 const appShellFixture = import.meta.env.VITE_STRIKES_APP_SHELL === "1";
+// Preserve this synthetic failure across real App route canonicalization.
+const settingsConflictFixture = new URLSearchParams(location.search).has(
+  "settingsConflict",
+);
 const castleFoxTag = appShellFixture ? "#P22YQC" : "#P22ABC";
 const now = new Date().toISOString();
 const previewMembers = [
@@ -471,7 +476,9 @@ window.fetch = async (input, init) => {
     path.endsWith("/strikes/accounts") &&
     url.searchParams.get("activity") === "true"
   ) {
-    const options = new URLSearchParams(location.search);
+    const options = appShellFixture
+      ? initialFixtureOptions
+      : new URLSearchParams(location.search);
     const count = [26, 65, 125, 560].includes(Number(options.get("count")))
       ? Number(options.get("count"))
       : 125;
@@ -678,7 +685,10 @@ window.fetch = async (input, init) => {
       wars: wars
         .map((item) =>
           item.war_key === "war-incomplete" &&
-          new URLSearchParams(location.search).has("review")
+          (appShellFixture
+            ? initialFixtureOptions
+            : new URLSearchParams(location.search)
+          ).has("review")
             ? {
                 ...item,
                 manual_review_required: !reviewResolved,
@@ -724,10 +734,7 @@ window.fetch = async (input, init) => {
     };
   else if (path.endsWith("/settings/roles") && method === "PUT") {
     const body = JSON.parse(String(init?.body || "{}"));
-    if (
-      new URLSearchParams(location.search).has("settingsConflict") ||
-      body.revision !== settings.revision
-    ) {
+    if (settingsConflictFixture || body.revision !== settings.revision) {
       return new Response(
         JSON.stringify({ error: "Changed by someone else" }),
         { status: 409, headers: { "Content-Type": "application/json" } },

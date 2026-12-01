@@ -23,7 +23,8 @@ fs.mkdirSync(output, { recursive: true });
     ]) {
       const page = await browser.newPage({ viewport: { width, height } });
       const errors = [],
-        writes = [];
+        writes = [],
+        profileFields = [];
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("request", (r) => {
         if (
@@ -31,6 +32,8 @@ fs.mkdirSync(output, { recursive: true });
           !["GET", "HEAD"].includes(r.method())
         )
           writes.push({ method: r.method(), path: new URL(r.url()).pathname });
+        if (r.url() === origin + "/api/cwl/manage/member-timezones/save")
+          profileFields.push(r.postDataJSON().fields);
       });
       page.on("dialog", (d) => d.accept());
       await page.route("**/*", (route) =>
@@ -69,11 +72,14 @@ fs.mkdirSync(output, { recursive: true });
       assert.equal(await page.locator(".members-person").count(), 25);
       await page.getByText("Showing 1-25 of 1,411", { exact: true }).waitFor();
       // Unified Members hides bots by default; explicitly retain the old all-member total check.
-      await page.locator(".members-more-filters summary").click();
+      await page.getByRole("button", { name: "Filters", exact: true }).click();
       await page.getByRole("checkbox", { name: "Bots", exact: true }).check();
       await page.getByText("Showing 1-25 of 1,448", { exact: true }).waitFor();
       await page.getByRole("checkbox", { name: "Bots", exact: true }).uncheck();
-      await page.locator(".members-more-filters summary").click();
+      await page
+        .getByRole("dialog", { name: "Filter members", exact: true })
+        .getByRole("button", { name: "Close panel", exact: true })
+        .click();
       assert.equal(new URL(page.url()).pathname, "/server/members");
       const compact = await page
         .locator(".members-person")
@@ -119,26 +125,54 @@ fs.mkdirSync(output, { recursive: true });
       await page
         .getByRole("button", { name: "Edit time zone and flag", exact: true })
         .click();
-      const country = page.getByLabel("Country", { exact: true });
-      const zone = page.getByLabel("Time zone", { exact: true });
+      const editor = page.locator(".mt-editor");
+      const country = editor.getByRole("button", { name: /^Country / });
+      const zone = editor.getByRole("button", { name: /^Time zone / });
+      const zoneOptions = page.getByRole("listbox", {
+        name: "Time zone results",
+        exact: true,
+      });
       for (const code of ["AU", "US"]) {
-        await country.selectOption(code);
-        const labels = await zone.locator("option").allTextContents();
-        assert.equal(labels.length, code === "AU" ? 4 : 7);
+        await country.click();
+        await page
+          .getByRole("listbox", { name: "Country results", exact: true })
+          .getByRole("option", {
+            name: code === "AU" ? "Australia" : "United States",
+            exact: true,
+          })
+          .click();
+        await zone.click();
+        await zoneOptions.waitFor();
+        const labels = await zoneOptions.getByRole("option").allTextContents();
+        // The retired native select counted one non-choice placeholder; SearchPicker does not.
+        assert.equal(labels.length, code === "AU" ? 3 : 6);
+        assert(
+          labels.every(
+            (label) => label.trim() && label !== "Select a time zone",
+          ),
+        );
+        assert.deepEqual(
+          labels.map((label) => label.split(" · ")[0]).sort(),
+          (code === "AU"
+            ? ["GMT+10", "GMT+9:30", "GMT+8"]
+            : ["GMT-5", "GMT-6", "GMT-7", "GMT-8", "GMT-9", "GMT-10"]
+          ).sort(),
+        );
         assert(
           labels.some((text) =>
             text.includes(code === "AU" ? "AWST" : "EST/EDT"),
           ),
         );
-        await zone.click();
         await page.screenshot({ path: `${output}/${width}-${code}-zones.png` });
         await page.keyboard.press("Escape");
       }
       await page
         .getByRole("button", { name: "Show all zones", exact: true })
         .click();
-      assert.equal(await zone.locator("option").count(), 26);
-      await zone.selectOption("gmt-5");
+      await zone.click();
+      await zoneOptions.waitFor();
+      assert.equal(await zoneOptions.getByRole("option").count(), 25);
+      await zoneOptions.getByRole("option", { name: /^GMT-5(?:\s|$)/ }).click();
       await page
         .getByLabel("Which one do you want to name it?", { exact: true })
         .selectOption("#PQQ");
@@ -156,6 +190,11 @@ fs.mkdirSync(output, { recursive: true });
         .getByRole("alert")
         .filter({ hasText: "Member profile changed" })
         .waitFor();
+      assert.deepEqual(profileFields[0], {
+        zone_id: "gmt-5",
+        country: "US",
+        name_source_tag: "#PQQ",
+      });
       assert.equal(
         await page.getByLabel("In-game name", { exact: true }).inputValue(),
         "Second Main",
@@ -189,10 +228,7 @@ fs.mkdirSync(output, { recursive: true });
         "123456789012345670",
       );
       await page
-        .getByRole("button", { name: "Actions for Members", exact: true })
-        .click();
-      await page
-        .getByRole("menuitem", { name: "Fix nicknames", exact: true })
+        .getByRole("button", { name: "Fix nicknames", exact: true })
         .click();
       await page
         .getByRole("heading", { name: "Fix nicknames", exact: true })
@@ -202,7 +238,9 @@ fs.mkdirSync(output, { recursive: true });
       const chips = await review
         .locator(".filter-chips button")
         .allTextContents();
-      const counts = chips.map((text) => Number(text.match(/(\d+)$/)[1]));
+      const counts = chips.map((text) =>
+        Number(text.match(/([\d,]+)$/)[1].replaceAll(",", "")),
+      );
       assert.equal(
         counts.reduce((a, b) => a + b, 0),
         1411,
