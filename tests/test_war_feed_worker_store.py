@@ -687,3 +687,90 @@ def test_attempt_marker_ack_failure_before_rest_is_known_unsent(env, monkeypatch
         await worker.publish_board(store, bot, CONFIG, snap(), {})
         bot.rest.create_message.assert_awaited_once()
     run(check())
+
+
+def test_late_old_scan_cannot_clear_newer_ambiguity_or_failure(env):
+    store, _, _ = env
+    async def check():
+        old = await store.next_scan('#P0Y')
+        new = await store.next_scan('#P0Y')
+        for error in ('BoardUnconfirmed', 'TimeoutError'):
+            assert await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+                observation_sequence=new, checked_at=NOW + timedelta(seconds=10), error=error)
+            assert not await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+                observation_sequence=old, checked_at=NOW + timedelta(seconds=20), error=None, detail='Monitoring')
+            assert (await store.get_status('#P0Y'))['error'] == error
+    run(check())
+
+
+def test_status_cas_rereads_counter_if_new_scan_starts_after_status_read(env, monkeypatch):
+    store, _, _ = env
+    original = store.status.update_one
+    raced = []
+    async def update(query, values, **kwargs):
+        if 'checked_at' in values.get('$set', {}) and not raced:
+            raced.append(True)
+            await store.next_scan('#P0Y')
+        return await original(query, values, **kwargs)
+    async def check():
+        sequence = await store.next_scan('#P0Y')
+        monkeypatch.setattr(store.status, 'update_one', update)
+        assert not await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+            observation_sequence=sequence, checked_at=NOW, error=None)
+        assert 'checked_at' not in (await store.get_status('#P0Y'))
+    run(check())
+
+
+def test_quiet_newer_scan_still_fences_old_changed_status(env):
+    store, _, _ = env
+    async def check():
+        first = await store.next_scan('#P0Y')
+        assert await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+            observation_sequence=first, checked_at=NOW, error=None)
+        second = await store.next_scan('#P0Y')
+        assert not await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+            observation_sequence=second, checked_at=NOW + timedelta(seconds=60), error=None)
+        assert not await store.record_status('#P0Y', settings_updated_at=NOW, settings_version=1,
+            observation_sequence=first, checked_at=NOW + timedelta(seconds=61), error='Old failure')
+        assert (await store.get_status('#P0Y'))['error'] is None
+    run(check())
+
+
+def test_slow_empty_scan_cannot_mask_newer_current_cwl_ambiguity_with_prep(env, monkeypatch):
+    import utils
+    store, db, bot = env
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    group = NS(rounds=[['#FIRST'], ['#SECOND']])
+    current = NS(is_cwl=True, state='inWar', war_tag='#FIRST', league_group=group,
+                 value=snap(is_cwl=True, war_tag='#FIRST'))
+    prep = NS(is_cwl=True, state='preparation', war_tag='#SECOND', league_group=group,
+              value=snap(state='preparation', is_cwl=True, war_tag='#SECOND', start=NOW + timedelta(days=1)))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value if war else None)
+    started, finish = asyncio.Event(), asyncio.Event()
+    old_task = []
+    async def fetch(*args, **kwargs):
+        if not started.is_set():
+            old_task.append(asyncio.current_task())
+            started.set()
+            await finish.wait()
+            return None
+        if asyncio.current_task() is old_task[0]:
+            return None
+        return prep if kwargs else current
+    client = NS(get_current_war=AsyncMock(side_effect=fetch), get_clan=AsyncMock(return_value={}))
+    async def check():
+        board = await store.ensure_board(current.value, CHANNEL, {})
+        guard = await store.acquire_guard(board['_id'], current.value, await store.next_scan('#P0Y'))
+        claim = await store.claim_part(board['_id'], 0, 'unknown', guard=guard)
+        await store.begin_attempt(board['_id'], 0, claim['token'], guard=guard)
+        old = asyncio.create_task(worker.scan_clan(db, client, bot, config))
+        await started.wait()
+        await worker.scan_clan(db, client, bot, config)
+        status = await store.get_status('#P0Y')
+        assert status['error'] == 'BoardUnconfirmed' and status['checked_sequence'] == 3
+        assert (await store.get_board(board_key(prep.value)))['parts'][0]['state'] == 'sent'
+        finish.set()
+        await old
+        assert await store.get_status('#P0Y') == status
+    run(check())

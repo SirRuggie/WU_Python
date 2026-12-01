@@ -62,7 +62,8 @@ invalid payload.
 Discord permits **40 total components per message** and **4,000 characters across
 Text Display components**. The renderer measures the built, nested payload,
 including nested components and UTF-16 text units, rather than counting only
-attack rows. See the official [Discord Component Reference](https://discord.com/developers/components/reference).
+attack rows. See the official [Discord Component Reference](https://discord.com/developers/components/reference)
+and [Components Overview](https://discord.com/developers/docs/components/overview).
 
 Edits do not send a new notification. A changed score, attack, footer placement,
 or final result edits only parts whose serialized content hashes changed.
@@ -162,7 +163,7 @@ with majority writes. They add no changes to existing reminder collections.
 | --- | --- |
 | `war_feed_settings` | Clan-tag `_id`; `enabled`, `channel_id`, `cwl_channel_id`, monotonic `version`, `updated_at`, and `updated_by`. Missing settings normalize to Off with empty destinations. Saves compare the prior version. |
 | `war_feed_boards` | Scheduled `_id` combines clan tag and UTC war-start milliseconds; CWL also includes war tag. Stores `clan_tag`, `war_start`, `war_tag`, `channel_id`, `round_number`, cached `opponent` and lookup state, ordered `message_ids`, `last_order`, timestamps, revision, and per-part hash, claim token, message ID, state, attempted marker, operation kind, owning guard, and repost count. The board also stores observed sequence, phase and order, and its guard token, phase and planning deadline. Active phases are `preparation` or `inWar`; `warEnded` may exist while final delivery is pending, and confirmed completion becomes `final`. |
-| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, a revision used to reject stale status writes, and the separately incremented `scan_sequence` that orders provider observations. |
+| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, a revision used to reject stale status writes, the separately incremented `scan_sequence` that orders provider observations, and `checked_sequence` for the persisted check. |
 
 Sample receipts also live in `war_feed_boards`, under `test:<UUID>` with
 `test: true`, actor, destination, state, ordered message IDs, and timestamps.
@@ -176,14 +177,20 @@ Health reuses the shared reminder timestamp and settings-identity helpers. A
 current check must correspond to the actual saved settings. Unchanged checks
 refresh at 120-second intervals; changed status or a new settings identity writes
 immediately. The observation counter is incremented separately once per clan
-scan; it does not advance the check's liveness timestamp. Late results for older settings or an older check cannot overwrite
+scan; it does not advance the check's liveness timestamp. Status writes carry
+their observation sequence and CAS the current counter as well as the status
+revision. An older slow scan cannot replace a newer ambiguity or failure with a
+late Monitoring result, even when an unchanged newer check was throttled. Late results for older settings or an older check cannot overwrite
 a newer status. A check older than 180 seconds, or more than 60 seconds in the
 future, needs attention. Newly changed settings can show **Awaiting check** for
 up to 180 seconds. Off, Not set up, Monitoring, Clash maintenance, and check or
 board failures are distinct states. An unresolved part claim shows **Check
 board** even if the latest provider read succeeded. A processed current CWL
 board's ambiguity is also persisted in clan status so a newer preparation board
-cannot mask it in the overview. Known-unsent planning or missing-part recovery
+cannot mask it in the overview. This status covers the current/final and current
+preparation wars selected by the provider; it does not aggregate all historical
+wars after they leave that selection. Older ambiguous claims remain permanent
+and visible in scheduled board history. Known-unsent planning or missing-part recovery
 shows **Awaiting update**, rather than requiring a manual retry.
 
 ## Rollout and verification

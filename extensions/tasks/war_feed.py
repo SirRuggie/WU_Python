@@ -211,16 +211,17 @@ async def scan_clan(db, client, bot, config):
     async def status(error=None, detail="Monitoring this clan.", **extra):
         await store.record_status(
             tag, settings_updated_at=config.get("updated_at"),
-            settings_version=config.get("version"), checked_at=datetime.now(timezone.utc),
+            settings_version=config.get("version"), observation_sequence=sequence,
+            checked_at=datetime.now(timezone.utc),
             error=error, detail=detail, **extra)
 
     if not await store.clan_exists(tag):
         return
+    sequence = await store.next_scan(tag)
     try:
         if coc_maintenance.in_maintenance():
             await status("Maintenance", "War feed continues when maintenance ends.")
             return False
-        sequence = await store.next_scan(tag)
         current = await client.get_current_war(tag)
         wars = [current]
         if current is None or getattr(current, "state", None) == "notInWar" or getattr(current, "is_cwl", False):

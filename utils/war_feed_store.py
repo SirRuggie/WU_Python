@@ -157,10 +157,17 @@ class WarFeedStore:
     async def get_status(self, tag):
         return await self.status.find_one({"_id": tag}, {"_id": 0})
 
-    async def record_status(self, tag, *, settings_updated_at=None, settings_version=None, **values):
+    async def record_status(self, tag, *, settings_updated_at=None, settings_version=None,
+                            observation_sequence=None, **values):
         identity = settings_identity(settings_updated_at, settings_version)
         for _ in range(8):
             before = await self.status.find_one({"_id": tag})
+            latest_sequence = (before or {}).get("scan_sequence")
+            # The counter advances before provider I/O, including quiet scans
+            # whose unchanged liveness result is throttled. Never let a late
+            # older observation overwrite a newer failure or ambiguity.
+            if latest_sequence is not None and observation_sequence != latest_sequence:
+                return False
             old_identity = settings_identity((before or {}).get("settings_updated_at"),
                                              (before or {}).get("settings_version"))
             if before and old_identity[1] is not None:
@@ -180,8 +187,11 @@ class WarFeedStore:
                              if isinstance(value, datetime) else before.get(key) == value)
                             for key, value in content.items())):
                 return False
-            query = {"_id": tag, "revision": before.get("revision") if before else {"$exists": False}}
+            query = {"_id": tag, "revision": before.get("revision") if before else {"$exists": False},
+                     "scan_sequence": before["scan_sequence"] if before and "scan_sequence" in before else {"$exists": False}}
             row = {**values, "settings_updated_at": identity[0], "settings_version": identity[1]}
+            if observation_sequence is not None:
+                row["checked_sequence"] = observation_sequence
             try:
                 result = await self.status.update_one(
                     query, {"$set": row, "$inc": {"revision": 1}}, upsert=before is None)
