@@ -819,3 +819,21 @@ Restore a damaged/lost local ledger only from its verified SQLite backup togethe
 with the matching completion receipt, while the dashboard is stopped. Mongo is
 not a source for reconstructing session or send-receipt state after completion.
 See [local startup and recovery](dashboard-local-tables.md#startup-migration-and-recovery).
+
+
+### Loss of both local completion files (Shaka 1488)
+
+The migration's no-reimport guarantee assumes at least one completion signal
+survives. If both `<main>.local.sqlite3` and `<main>.local.sqlite3.complete` are
+lost, do not start the dashboard over a pre-migration durable snapshot. Restore
+the verified local SQLite backup and its matching completion receipt before
+startup. Verify restored revocations and push claims before allowing workers;
+legacy durable sessions/claims are discarded, never merged back into the ledger.
+A stale local backup does not establish the state of later revocations or sends.
+
+If no local backup exists, recreate the completion receipt from the verified
+release record so old Mongo rows cannot be re-imported, keep the dashboard stopped,
+and obtain further recovery direction. A receipt without a valid matching local
+ledger must fail startup. Receipt recreation is evidence of completion, not
+recovery of the missing claim ledger; never create an empty ledger or resume sends
+from Mongo-derived claims. This procedure adds no storage owner or startup fallback.

@@ -312,3 +312,64 @@ def test_source_digest_covers_canonical_fields_in_stable_key_order(tmp_path):
     store = DashboardLocalStore.migrate_legacy(main)
     assert store.source_digest == expected
     assert json.loads(completion_path(main).read_text()) == {'version': 1, 'source_digest': expected}
+
+
+def test_both_completion_files_lost_restore_local_pair_before_old_mongo_startup(tmp_path):
+    """A verified local backup restores revocations and send receipts together."""
+    import asyncio
+    from contextlib import closing
+    from unittest.mock import AsyncMock
+
+    from cwl_web import push
+    from test_cwl_web_push import snapshot
+    from test_dashboard_local_compat import subscribe
+    from dashboard_local_fixture import transfer_local_fixture
+
+    main = tmp_path / 'fixture.sqlite'
+    initial = Store(str(main))
+    captured = subscribe(initial, uid='100')
+    initial._writer.shutdown(wait=True)
+    local_path(main).unlink()
+    completion_path(main).unlink()
+    seed_legacy(main)
+    planned = push.plan(snapshot(), captured, 10000)
+    assert planned
+    with closing(sqlite3.connect(main)) as db:
+        db.execute('DELETE FROM push_deliveries')
+        db.executemany('INSERT INTO push_deliveries VALUES (?,?,?,?)', [
+            (captured['id'], item['event'], item['offset'], item['expires_at'])
+            for item in planned
+        ])
+        db.commit()
+        with closing(sqlite3.connect(tmp_path / 'old-mongo.sqlite')) as old:
+            db.backup(old)
+    migrated = Store(str(main))
+    assert migrated.local.revoke_session('valid') == 1
+    migrated._writer.shutdown(wait=True)
+    backup_main = tmp_path / 'verified-local-backup.sqlite'
+    transfer_local_fixture(main, backup_main)
+    # Disaster loses BOTH completion signals. Restore the local SQLite snapshot
+    # plus matching independent receipt before allowing startup over old Mongo.
+    local_path(main).unlink()
+    completion_path(main).unlink()
+    with closing(sqlite3.connect(tmp_path / 'old-mongo.sqlite')) as old:
+        with closing(sqlite3.connect(main)) as target:
+            old.backup(target)
+    transfer_local_fixture(backup_main, main)
+    recovered = Store(str(main))
+    try:
+        assert recovered.session('valid', 100) is None
+        assert recovered.session('robot', 100)['is_bot'] == 1
+        assert_legacy_absent(main)
+        assert len(rows(recovered.local.path, 'push_deliveries')) == len(planned)
+        async def process():
+            with patch.object(push, 'fresh', AsyncMock(return_value=snapshot())), \
+                    patch.object(push.time, 'time', return_value=10000), \
+                    patch.object(push, 'send', return_value='sent') as send:
+                await push.process_user({'store': recovered}, '100')
+                send.assert_not_called()
+        asyncio.run(process())
+        assert recovered.session('valid', 100) is None
+        assert len(rows(recovered.local.path, 'push_deliveries')) == len(planned)
+    finally:
+        recovered._writer.shutdown(wait=True)

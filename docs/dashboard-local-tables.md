@@ -112,6 +112,22 @@ paths with mode 0600 before starting the compatible code. Preserve both files
 when transferring the dashboard to another host. Use the SQLite backup API for
 a running ledger, because live WAL data belongs to the committed snapshot.
 
+
+The no-reimport guarantee relies on at least one completion signal surviving
+(Shaka 1488). If both the local SQLite ledger and `.complete` receipt are lost,
+stop before starting over any pre-migration Mongo snapshot. Restore a verified
+local SQLite backup and its matching receipt first; then startup uses that local
+state, keeps backed-up revocations and claims, and discards the legacy tables.
+An older backup cannot prove later revocations or claims; follow the reviewed
+recovery procedure before resuming service.
+
+If no local backup exists, recreate only the completion receipt from the verified
+release record to preserve the fact that migration completed and prevent legacy
+re-import. The receipt alone cannot recover sessions or push claims: leave the
+dashboard stopped and obtain further recovery direction. Startup with that receipt
+and no valid matching ledger must continue to fail closed. Never create an empty
+ledger or reconstruct its send receipts from Mongo to resume notifications.
+
 ## Two releases
 
 Part 1 must be released and verified before Part 2. Part 2 owns the one-time
