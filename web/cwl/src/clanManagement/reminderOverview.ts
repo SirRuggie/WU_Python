@@ -12,19 +12,32 @@ export type Health = {
   label: string;
   detail: string;
 };
-export type OverviewRow = {
+export type OverviewSettings = {
+  enabled: boolean;
+  channel_id: string;
+  cwl_channel_id?: string;
+};
+export type OverviewRow<S extends OverviewSettings = ReminderSettings> = {
   clan: Clan;
-  settings: ReminderSettings;
+  settings: S;
   revision: string;
   health: Health;
   checked_at: string | null;
   last_delivery: { at: string; status: string; event: string } | null;
 };
-export type OverviewData = { clans: OverviewRow[]; generated_at: string };
+export type OverviewData<S extends OverviewSettings = ReminderSettings> = {
+  clans: OverviewRow<S>[];
+  generated_at: string;
+};
 export type OverviewFilter =
-  "all" | "attention" | "enabled" | "off" | "not_set_up";
+  | "all"
+  | "attention"
+  | "enabled"
+  | "off"
+  | "not_set_up";
 /** On and Off both have a saved channel; a row without one is not set up. */
-export const notSetUp = (row: OverviewRow) => !row.settings.channel_id;
+export const notSetUp = (row: OverviewRow<OverviewSettings>) =>
+  !row.settings.channel_id;
 export function scheduleSummary(settings: ReminderSettings): string {
   const parts: string[] = [];
   if (settings.war_started) parts.push("War start");
@@ -39,7 +52,7 @@ export function scheduleSummary(settings: ReminderSettings): string {
   return parts.join(" · ") || "No times selected";
 }
 export function rowHealth(
-  row: OverviewRow,
+  row: OverviewRow<OverviewSettings>,
   channels: Set<string>,
   available: boolean,
 ): Health {
@@ -49,7 +62,9 @@ export function rowHealth(
   if (
     row.settings.enabled &&
     available &&
-    !channels.has(row.settings.channel_id)
+    (!channels.has(row.settings.channel_id) ||
+      (!!row.settings.cwl_channel_id &&
+        !channels.has(row.settings.cwl_channel_id)))
   )
     return {
       category: "attention",
@@ -60,13 +75,17 @@ export function rowHealth(
   return row.health;
 }
 export function destinationIssue(
-  row: OverviewRow,
+  row: OverviewRow<OverviewSettings>,
   channels: Set<string>,
   available: boolean,
 ): string | null {
   if (!row.settings.enabled || !row.settings.channel_id || !available)
     return null;
-  if (channels.has(row.settings.channel_id)) return null;
+  if (
+    channels.has(row.settings.channel_id) &&
+    (!row.settings.cwl_channel_id || channels.has(row.settings.cwl_channel_id))
+  )
+    return null;
   return "The saved channel is not in the server channel list. Someone may have removed it, or Discord may not allow reminders there.";
 }
 
@@ -85,8 +104,8 @@ export function deliveryLabel(status: string): string {
       return status;
   }
 }
-export function visibleRows(
-  rows: OverviewRow[],
+export function visibleRows<S extends OverviewSettings>(
+  rows: OverviewRow<S>[],
   query: string,
   filter: OverviewFilter,
   channels: Map<string, string>,

@@ -12,6 +12,8 @@ import {
 import { useCallback, useEffect, useState, useRef } from "react";
 import { api, apiUpload } from "./api";
 import { useClanChoices } from "./useClanChoices";
+import WarFeed from "./WarFeed";
+import FeedOverview from "./clanManagement/FeedOverview";
 import ReminderOverview from "./clanManagement/ReminderOverview";
 import { clanCategory } from "./clanManagement/ClanCategories";
 import ClanDirectory from "./clanManagement/ClanDirectory";
@@ -48,11 +50,32 @@ export default function ClanManagement({
   onWorking?: (busy: boolean) => void;
   onNavigate?: (route: ClanRoute, replace?: boolean) => void;
 }) {
-  const [view, setView] = useState<"overview" | "clans" | "history">(
+  const [view, setView] = useState<"overview" | "feed" | "clans" | "history">(
     initialRoute?.tab ||
       (parsePageParam("clan-management", "tab", location.search) as
-        "clans" | "overview" | "history"),
+        | "clans"
+        | "overview"
+        | "feed"
+        | "history"),
   );
+  const feedEditor = useRef<ReminderEditor | null>(null);
+  const [feedChanges, setFeedChanges] = useState(0);
+  const [feedSummary, setFeedSummary] = useState("Loading…");
+  const [feedDirty, setFeedDirty] = useState(false);
+  const [feedBusy, setFeedBusy] = useState(false);
+  const receiveFeedEditor = useCallback((editor: ReminderEditor | null) => {
+    feedEditor.current = editor;
+    setFeedChanges(editor?.changes || 0);
+    setFeedSummary(editor?.summary || "Loading…");
+  }, []);
+  const feedChanged = useCallback((value: boolean) => {
+    ++editGeneration.current;
+    setFeedDirty(value);
+  }, []);
+  const feedActivityChanged = useCallback((value: boolean) => {
+    ++editGeneration.current;
+    setFeedBusy(value);
+  }, []);
   const reminderEditor = useRef<ReminderEditor | null>(null);
   const initialClanPending = useRef(initialRoute?.tag);
   const [reminderChanges, setReminderChanges] = useState(0);
@@ -119,7 +142,7 @@ export default function ClanManagement({
     [clanType, setClanType] = useState(""),
     [reminderDirty, setReminderDirty] = useState(false);
   const clanDirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
-  const dirty = clanDirty || reminderDirty;
+  const dirty = clanDirty || reminderDirty || feedDirty;
   async function load(refresh = false) {
     const edit = editGeneration.current,
       turn = ++loadGeneration.current;
@@ -162,9 +185,9 @@ export default function ClanManagement({
     };
   }, []);
   useEffect(() => {
-    onDirty(dirty || busy || reminderBusy);
+    onDirty(dirty || busy || reminderBusy || feedBusy);
     const guard = (e: BeforeUnloadEvent) => {
-      if (dirty || busy || reminderBusy) {
+      if (dirty || busy || reminderBusy || feedBusy) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -174,14 +197,22 @@ export default function ClanManagement({
       onDirty(false);
       window.removeEventListener("beforeunload", guard);
     };
-  }, [dirty, busy, reminderBusy, onDirty]);
+  }, [dirty, busy, reminderBusy, feedBusy, onDirty]);
   useEffect(() => {
-    if (view !== "clans" || dirty || busy || reminderBusy || statusUrl) return;
+    if (
+      view !== "clans" ||
+      dirty ||
+      busy ||
+      reminderBusy ||
+      feedBusy ||
+      statusUrl
+    )
+      return;
     const timer = setInterval(() => {
       if (!document.hidden) void load(true);
     }, 30000);
     return () => clearInterval(timer);
-  }, [view, dirty, busy, reminderBusy, statusUrl, saved?.tag]);
+  }, [view, dirty, busy, reminderBusy, feedBusy, statusUrl, saved?.tag]);
   useEffect(() => {
     if (!draft || section !== "Roles") return;
     let active = true;
@@ -251,6 +282,7 @@ export default function ClanManagement({
     setNotice("");
     setError("");
     setReminderDirty(false);
+    setFeedDirty(false);
     setShowDirectory(false);
     requestAnimationFrame(() => headingRef.current?.focus());
   }
@@ -328,6 +360,10 @@ export default function ClanManagement({
         errors.push(
           "War reminders changed or could not be saved. Refresh that section; other edits are kept.",
         );
+      if (feedDirty && !(await feedEditor.current?.save()))
+        errors.push(
+          "War feed changed or could not be saved. Refresh that section; other edits are kept.",
+        );
       if (errors.length) setError(errors.join(" "));
       else setNotice("Clan settings saved.");
     });
@@ -335,6 +371,7 @@ export default function ClanManagement({
   function discard() {
     setDraft(saved);
     reminderEditor.current?.discard();
+    feedEditor.current?.discard();
     setError("");
     setNotice("");
   }
@@ -384,7 +421,7 @@ export default function ClanManagement({
       setNotice("Image uploaded. Save changes to use it.");
     });
   }
-  const disabled = busy || reminderBusy || !!statusUrl;
+  const disabled = busy || reminderBusy || feedBusy || !!statusUrl;
   useEffect(() => {
     onWorking?.(disabled);
     return () => onWorking?.(false);
@@ -397,19 +434,24 @@ export default function ClanManagement({
     if (dirty) setDraft(saved);
     ++editGeneration.current;
     setReminderDirty(false);
+    setFeedDirty(false);
     if (onNavigate) onNavigate({ tab: next }, true);
     else replacePageParam("clan-management", "tab", next);
     setView(next);
     setAdding(false);
   }
-  function openReminderClan(clan: Clan) {
+  function openReminderClan(
+    clan: Clan,
+    target: "War reminders" | "War feed" = "War reminders",
+  ) {
     ++editGeneration.current;
     setOverviewReturnTag(clan.tag);
     setSaved(clan);
     setDraft({ ...clan });
     setReminderDirty(false);
-    onNavigate?.({ tab: "clans", tag: clan.tag, section: "War reminders" });
-    setSection("War reminders");
+    setFeedDirty(false);
+    onNavigate?.({ tab: "clans", tag: clan.tag, section: target });
+    setSection(target);
     setSectionCollapsed(false);
     setView("clans");
     setAdding(false);
@@ -423,7 +465,7 @@ export default function ClanManagement({
     <section className="clan-management">
       <CwlPageHeader
         title={<h1>Family clans</h1>}
-        description="Set up each clan and its war reminders."
+        description="Set up each clan, its war reminders and live war feed."
       >
         <button
           className={!draft && !adding ? "primary" : undefined}
@@ -438,6 +480,7 @@ export default function ClanManagement({
             setSaved(null);
             setDraft(null);
             setReminderDirty(false);
+            setFeedDirty(false);
             setSetupTag(null);
             onNavigate?.({ tab: "clans" });
             setView("clans");
@@ -454,6 +497,7 @@ export default function ClanManagement({
         items={[
           { id: "clans", label: "Clans" },
           { id: "overview", label: "War reminders" },
+          { id: "feed", label: "War feed" },
           { id: "history", label: "History" },
         ]}
         value={view}
@@ -468,7 +512,7 @@ export default function ClanManagement({
             channelsReady={channelsReady && !choicesError}
             choicesError={choicesError}
             onRetryChoices={() => void loadChoices()}
-            onOpen={openReminderClan}
+            onOpen={(clan) => openReminderClan(clan)}
             returnTag={overviewReturnTag}
             onAdd={() => {
               onNavigate?.({ tab: "clans" });
@@ -477,7 +521,23 @@ export default function ClanManagement({
             }}
           />
         </div>
-        {view === "overview" ? null : view === "history" ? (
+        <div hidden={view !== "feed"}>
+          <FeedOverview
+            active={view === "feed"}
+            channels={channels}
+            channelsReady={channelsReady && !choicesError}
+            choicesError={choicesError}
+            onRetryChoices={() => void loadChoices()}
+            onOpen={(clan) => openReminderClan(clan, "War feed")}
+            returnTag={overviewReturnTag}
+            onAdd={() => {
+              onNavigate?.({ tab: "clans" });
+              setView("clans");
+              setAdding(true);
+            }}
+          />
+        </div>
+        {view === "overview" || view === "feed" ? null : view === "history" ? (
           <ClanHistory onRestored={() => void load()} />
         ) : (
           <>
@@ -511,6 +571,7 @@ export default function ClanManagement({
                     setSaved(clan);
                     setDraft({ ...clan });
                     setReminderDirty(false);
+                    setFeedDirty(false);
                     setAdding(false);
                     setSection("Details");
                     setSectionCollapsed(false);
@@ -662,7 +723,11 @@ export default function ClanManagement({
                       >
                         <strong>{item}</strong>
                         <span>
-                          {sectionSummary(item, draft, reminderSummary)}
+                          {sectionSummary(
+                            item,
+                            draft,
+                            item === "War feed" ? feedSummary : reminderSummary,
+                          )}
                         </span>
                       </button>
                       <div
@@ -684,6 +749,17 @@ export default function ClanManagement({
                             onBusy={reminderActivityChanged}
                             onEditor={receiveEditor}
                             disabled={busy}
+                          />
+                        ) : item === "War feed" ? (
+                          <WarFeed
+                            key={draft.tag}
+                            tag={draft.tag}
+                            channels={channels}
+                            active={section === "War feed" && !sectionCollapsed}
+                            disabled={busy}
+                            onDirty={feedChanged}
+                            onBusy={feedActivityChanged}
+                            onEditor={receiveFeedEditor}
                           />
                         ) : (
                           <ClanFields
@@ -713,7 +789,9 @@ export default function ClanManagement({
                         (key) =>
                           !["tag", "revision"].includes(key) &&
                           draft[key] !== saved?.[key],
-                      ).length + reminderChanges}{" "}
+                      ).length +
+                        reminderChanges +
+                        feedChanges}{" "}
                       unsaved changes
                     </span>
                     <button
@@ -763,6 +841,7 @@ export default function ClanManagement({
                           setSaved(null);
                           setDraft(null);
                           setReminderDirty(false);
+                          setFeedDirty(false);
                           onNavigate?.({ tab: "clans" });
                           await load();
                           setNotice("Clan removed from the family directory.");

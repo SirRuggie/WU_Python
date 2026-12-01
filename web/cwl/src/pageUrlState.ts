@@ -18,7 +18,10 @@ export const pageParamSpecs: Partial<
   },
   participation: { pool: { values: ["main", "lazy"], fallback: "main" } },
   "clan-management": {
-    tab: { values: ["clans", "overview", "history"], fallback: "clans" },
+    tab: {
+      values: ["clans", "overview", "feed", "history"],
+      fallback: "clans",
+    },
   },
   moderation: {
     tab: { values: ["history", "invites", "channels"], fallback: "history" },

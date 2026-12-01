@@ -1,0 +1,31 @@
+.war-feed {
+  min-width: 0;
+}
+.war-feed-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.war-feed-heading > button:last-child {
+  margin-inline-start: auto;
+}
+.war-feed button,
+.war-feed select,
+.war-feed summary {
+  min-height: 44px;
+}
+.war-feed .channel-combobox {
+  margin-block: 16px;
+}
+.war-feed .discord-preview,
+.war-feed .discord-message {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.war-feed .war-history a {
+  display: inline-block;
+  min-height: 44px;
+  padding-block: 10px;
+}
