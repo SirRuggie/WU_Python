@@ -89,21 +89,33 @@ async def overview(request):
     return web.json_response(dict(clans=entries, generated_at=now), dumps=DUMPS)
 
 
+async def validate_destinations(request, before, values):
+    """Keep Off usable after a saved destination disappears.
+
+    Revalidate changed destinations and every destination on a transition to On.
+    An unchanged saved destination cannot prevent a revision-checked Off save.
+    """
+    previous = settings(before)
+    enabling = values['enabled'] and not previous['enabled']
+    for field in ('channel_id', 'cwl_channel_id'):
+        if values[field] and (enabling or values[field] != previous[field]):
+            await channel(request, values[field])
+
+
 async def save(request):
     actor = await require_manage(request, 'clans', write=True)
-    body = await request.json()
+    from .app import _json
+    body = await _json(request)
     config = candidate(body)
     if set(body) != {'revision', 'settings'} or not isinstance(body['revision'], str):
         raise web.HTTPBadRequest(text='Reload the war feed form before saving.')
-    for field in ('channel_id', 'cwl_channel_id'):
-        if config[field]:
-            await channel(request, config[field])
     async with mongo(request) as db:
         store = WarFeedStore(db)
         row = await clan(request, store)
         before = await store.get_settings(row['tag'])
         if body['revision'] != revision(before):
             raise web.HTTPConflict(text='War feed changed. Reload before saving.')
+        await validate_destinations(request, before, config)
         try:
             await store.save_settings(row['tag'], before, config, actor['user_id'])
         except SettingsConflict:
@@ -113,7 +125,8 @@ async def save(request):
 
 async def preview(request):
     await require_manage(request, 'clans')
-    body = await request.json()
+    from .app import _json
+    body = await _json(request)
     candidate(body)
     event = event_key(body)
     async with mongo(request) as db:
@@ -123,7 +136,8 @@ async def preview(request):
 
 async def test_send(request):
     actor = await require_manage(request, 'clans', write=True)
-    body = await request.json()
+    from .app import _json
+    body = await _json(request)
     config = candidate(body)
     event = event_key(body)
     try:
@@ -205,7 +219,8 @@ def copy_body(body, source_tag):
 
 async def copy_settings(request):
     actor = await require_manage(request, 'clans', write=True)
-    body = await request.json()
+    from .app import _json
+    body = await _json(request)
     targets = copy_body(body, tag(request))
     results = []
     async with mongo(request) as db:
@@ -224,9 +239,7 @@ async def copy_settings(request):
                     raise SettingsConflict
                 values = settings(before)
                 values['enabled'] = settings(config)['enabled'] and bool(values['channel_id'])
-                for field in ('channel_id', 'cwl_channel_id'):
-                    if values[field]:
-                        await channel(request, values[field])
+                await validate_destinations(request, before, values)
                 await store.save_settings(target_tag, before, values, actor['user_id'])
                 results.append(dict(tag=target_tag, ok=True,
                     message='Copied' if values['channel_id'] else 'Copied · Needs a channel · Off'))

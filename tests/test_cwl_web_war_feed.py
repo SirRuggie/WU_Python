@@ -205,6 +205,7 @@ def test_missing_footer_fails_before_claim_or_post(setup, monkeypatch):
 
 def test_save_validates_both_destinations_and_cas(setup, monkeypatch):
     request, store, transport = setup
+    request.json.return_value['settings']['enabled'] = True
     request.json.return_value = {key: value for key, value in request.json.return_value.items() if key in ('settings', 'revision')}
     monkeypatch.setattr(api, 'read', AsyncMock(return_value=web.json_response({'ok': True})))
     asyncio.run(api.save(request))
@@ -234,7 +235,7 @@ def test_copy_only_enabled_preserves_destination_and_forces_unconfigured_off(set
     assert result['results'][0]['ok'] is True
     assert store.save_settings.await_args.args[2] == dict(enabled=False, channel_id='', cwl_channel_id=CWL)
     assert 'Needs a channel' in result['results'][0]['message']
-    assert transport.await_count == 1
+    transport.assert_not_awaited()
 
 
 @pytest.mark.parametrize('fields', [[], ['channel_id'], ['cwl_channel_id'], ['enabled', 'channel_id']])
@@ -293,3 +294,81 @@ def test_routes_include_only_new_feed_paths():
         api.API + '/war-feed/overview', api.BASE, api.BASE + '/copy',
         api.BASE + '/preview', api.BASE + '/test'}
     assert {route.method for route in api.routes if route.path == api.BASE} == {'GET', 'PUT'}
+
+
+@pytest.mark.parametrize('handler', [api.save, api.preview, api.test_send, api.copy_settings])
+@pytest.mark.parametrize('failure', [ValueError('malformed JSON'), json.JSONDecodeError('bad', '{', 1)])
+def test_malformed_json_through_every_write_or_preview_handler_is_400(setup, handler, failure):
+    request, store, transport = setup
+    request.json.side_effect = failure
+    with pytest.raises(web.HTTPBadRequest):
+        asyncio.run(handler(request))
+    store.clan.assert_not_awaited()
+    store.claim_test.assert_not_awaited()
+    store.save_settings.assert_not_awaited()
+    transport.assert_not_awaited()
+
+
+@pytest.mark.parametrize('destination', ['', CHANNEL])
+@pytest.mark.parametrize('was_enabled', [False, True])
+def test_direct_off_can_preserve_missing_deleted_or_foreign_saved_destinations(setup, monkeypatch, destination, was_enabled):
+    request, store, transport = setup
+    before = dict(enabled=was_enabled, channel_id=destination, cwl_channel_id=CWL, version=2)
+    store.get_settings.return_value = before
+    request.json.return_value = dict(settings={**api.settings(before), 'enabled': False}, revision=api.revision(before))
+    transport.side_effect = web.HTTPNotFound(text='Deleted or foreign saved channel')
+    monkeypatch.setattr(api, 'read', AsyncMock(return_value=web.json_response({'ok': True})))
+    asyncio.run(api.save(request))
+    transport.assert_not_awaited()
+    assert store.save_settings.await_args.args[1] is before
+    assert store.save_settings.await_args.args[2] == dict(enabled=False, channel_id=destination, cwl_channel_id=CWL)
+
+
+@pytest.mark.parametrize('destination', ['', CHANNEL])
+def test_copy_off_preserves_unavailable_destinations_without_discord_read(setup, destination):
+    request, store, transport = setup
+    source = {**store.get_settings.return_value, 'enabled': False}
+    target = dict(enabled=True, channel_id=destination, cwl_channel_id=CWL, version=2)
+    store.get_settings.side_effect = [source, target]
+    request.json.return_value = dict(revision=api.revision(source), fields=['enabled'],
+        targets=[dict(tag=OTHER, revision=api.revision(target))])
+    transport.side_effect = web.HTTPNotFound(text='Deleted or foreign saved channel')
+    result = decode(asyncio.run(api.copy_settings(request)))
+    assert result['results'][0]['ok'] is True
+    transport.assert_not_awaited()
+    assert store.save_settings.await_args.args[2] == dict(enabled=False, channel_id=destination, cwl_channel_id=CWL)
+
+
+@pytest.mark.parametrize('field', ['channel_id', 'cwl_channel_id'])
+def test_off_save_still_validates_changed_destinations(setup, field):
+    request, store, transport = setup
+    values = {**request.json.return_value['settings'], field: '999999999999999999'}
+    request.json.return_value = dict(settings=values, revision=api.revision(store.get_settings.return_value))
+    transport.return_value = dict(guild_id='foreign', type=0)
+    with pytest.raises(web.HTTPBadRequest):
+        asyncio.run(api.save(request))
+    store.save_settings.assert_not_awaited()
+    assert transport.await_count == 1
+
+
+def test_enabling_copy_validates_saved_channels_and_foreign_fails(setup):
+    request, store, transport = setup
+    source = {**store.get_settings.return_value, 'enabled': True}
+    target = dict(enabled=False, channel_id=CHANNEL, cwl_channel_id=CWL, version=2)
+    store.get_settings.side_effect = [source, target]
+    request.json.return_value = dict(revision=api.revision(source), fields=['enabled'],
+        targets=[dict(tag=OTHER, revision=api.revision(target))])
+    transport.return_value = dict(guild_id='foreign', type=0)
+    result = decode(asyncio.run(api.copy_settings(request)))
+    assert result['results'][0]['ok'] is False
+    store.save_settings.assert_not_awaited()
+    assert transport.await_count == 1
+
+
+def test_off_save_still_rejects_stale_revision_before_discord_reads(setup):
+    request, store, transport = setup
+    request.json.return_value = dict(settings={**request.json.return_value['settings'], 'enabled': False}, revision='stale')
+    with pytest.raises(web.HTTPConflict):
+        asyncio.run(api.save(request))
+    store.save_settings.assert_not_awaited()
+    transport.assert_not_awaited()
