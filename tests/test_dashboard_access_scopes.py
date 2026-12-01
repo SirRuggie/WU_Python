@@ -13,6 +13,10 @@ def test_legacy_grants_only_migrate_to_cwl(tmp_path):
     path = tmp_path / 'old.sqlite'
     with sqlite3.connect(path) as db:
         db.execute('CREATE TABLE grants (user_id TEXT PRIMARY KEY, granted_by TEXT, granted_at TEXT)')
+        # Genuine pre-migration dashboard files included the legacy auth table.
+        db.execute("CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, "
+                   "username TEXT NOT NULL, guild_owner INTEGER NOT NULL, csrf TEXT NOT NULL, "
+                   "expires_at INTEGER NOT NULL)")
         db.execute("INSERT INTO grants VALUES ('123','owner','today')")
     store = Store(str(path))
     assert scopes(store, '123') == ['cwl']

@@ -10,6 +10,10 @@ def test_daily_visit_migration_is_additive_idempotent_and_metadata_minimal(tmp_p
     path=tmp_path/'old.sqlite'
     with sqlite3.connect(path) as db:
         db.execute('CREATE TABLE unrelated(value TEXT)')
+        # Genuine pre-migration dashboard files included the legacy auth table.
+        db.execute("CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, "
+                   "username TEXT NOT NULL, guild_owner INTEGER NOT NULL, csrf TEXT NOT NULL, "
+                   "expires_at INTEGER NOT NULL)")
         db.execute("INSERT INTO unrelated VALUES('preserve')")
     store=Store(str(path)); Store(str(path))
     assert store.one('SELECT value FROM unrelated')['value']=='preserve'

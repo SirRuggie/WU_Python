@@ -809,7 +809,9 @@ Build from the clean merged/tagged checkout using the normal release procedure.
 Startup runs the move under the existing database lock before HTTP, workers and
 schema publish. Verify the local marker, matching receipt and exact migrated
 session/claim counts, legacy-table absence, service readiness, public assets and
-unchanged protected counts. The startup orphan cleanup deliberately removes
+unchanged protected counts. Record the original validated receipt JSON (version
+and source_digest) in the release evidence so completion expectation can be
+re-established if the independent receipt is lost. The startup orphan cleanup deliberately removes
 claims with no durable parent; record any such rows separately from the exact
 migration readback. Any unexplained mismatch, startup or smoke failure triggers
 immediate code rollback to Part 1; preserve both databases and the receipt. Never
@@ -833,7 +835,7 @@ A stale local backup does not establish the state of later revocations or sends.
 
 If no local backup exists, recreate the completion receipt from the verified
 release record so old Mongo rows cannot be re-imported, keep the dashboard stopped,
-and obtain further recovery direction. A receipt without a valid matching local
-ledger must fail startup. Receipt recreation is evidence of completion, not
+and ask Ruggie to decide the recovery (Shaka 1489). A receipt without a valid
+matching local ledger must fail startup. Receipt recreation is evidence of completion, not
 recovery of the missing claim ledger; never create an empty ledger or resume sends
 from Mongo-derived claims. This procedure adds no storage owner or startup fallback.

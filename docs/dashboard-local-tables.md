@@ -121,10 +121,12 @@ state, keeps backed-up revocations and claims, and discards the legacy tables.
 An older backup cannot prove later revocations or claims; follow the reviewed
 recovery procedure before resuming service.
 
-If no local backup exists, recreate only the completion receipt from the verified
-release record to preserve the fact that migration completed and prevent legacy
-re-import. The receipt alone cannot recover sessions or push claims: leave the
-dashboard stopped and obtain further recovery direction. Startup with that receipt
+Record the original validated receipt JSON (version and source_digest) in the
+release evidence. If no local backup exists, recreate only the completion receipt
+from that verified release record to preserve the fact that migration completed
+and prevent legacy re-import. The receipt alone cannot recover sessions or push
+claims: leave the dashboard stopped and ask Ruggie to decide the recovery
+(Shaka 1489). Startup with that receipt
 and no valid matching ledger must continue to fail closed. Never create an empty
 ledger or reconstruct its send receipts from Mongo to resume notifications.
 
