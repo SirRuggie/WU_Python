@@ -696,7 +696,13 @@ async def replacements(request):
     if raw_browse not in ('true', 'false', '1', '0'):
         raise ValueError("Select whether to browse all accounts.")
     browse_all = raw_browse in ('true', '1')
-    town_hall = number(request.query['town_hall'], 1, 99) if request.query.get('town_hall') else None
+    raw_town_halls = (request.query.getall('town_hall', []) if hasattr(request.query, 'getall') else
+                      [request.query['town_hall']] if 'town_hall' in request.query else [])
+    if len(raw_town_halls) > 19:
+        raise ValueError('Select up to 19 Town Halls.')
+    parsed_town_halls = [number(value, 1, 99) for value in raw_town_halls]
+    town_hall = parsed_town_halls[0] if parsed_town_halls else None
+    town_halls = sorted(set(parsed_town_halls))
     async with shared.mongo(request) as db:
         ledger = await service(request, db)
         clans = await clan_rows(db)
@@ -731,9 +737,10 @@ async def replacements(request):
                                         limit=None, weights=effective_weights,
                                         browse_all=browse_all or slot_mode,
                                         town_hall=None, profiles=profiles, clans=clans)
-    town_halls = sorted({row['town_hall'] for row in rows if row.get('town_hall')})
     if exact_tag:
         rows = [row for row in rows if row['player_tag'] == exact_tag]
+    if town_halls:
+        rows = [row for row in rows if row.get('town_hall') in town_halls]
     names = {row['tag']: row['name'] for row in clans}
     def candidate(row):
         return {'player_tag': row['player_tag'], 'player_name': row.get('player_name') or row['player_tag'],
@@ -762,7 +769,7 @@ async def replacements(request):
     slots = []
     unknown_weight = 0
     if slot_mode:
-        slot_rows = [row for row in rows if row.get('town_hall') == town_hall] if town_hall else rows
+        slot_rows = rows
         from utils.replacement_view import slot_pool
         pool = slot_pool(slot_rows, fwa_tags=fwa_tags, clan_tags=slot_clans or None)
         unknown_weight = sum(not (type(row.get('weight')) is int and row['weight'] > 0) for row in pool)
@@ -775,7 +782,7 @@ async def replacements(request):
         page = {'items': selected, 'total': found[0]['total'] if found else 0, 'top': [], 'groups': []}
     else:
         page = replacement_page(rows, include_low=include_low, clan=clan,
-                                town_hall=town_hall, search=search, sort=sort,
+                                search=search, sort=sort,
                                 offset=offset, limit=limit)
     return web.json_response({'candidates': [candidate(row) for row in page['items']],
                               'top': [candidate(row) for row in page['top']],
