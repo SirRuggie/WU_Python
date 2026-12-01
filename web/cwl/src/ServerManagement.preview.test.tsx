@@ -248,7 +248,7 @@ it("integration status shows every value as readable status rather than disabled
     fields: Array.from({ length: 8 }, (_, i) => ({
       key: `field${i}`,
       label: `Status ${i}`,
-      type: "text",
+      type: "text" as const,
       value: `Value ${i}`,
     })),
   };
