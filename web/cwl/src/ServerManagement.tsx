@@ -85,7 +85,10 @@ export default function ServerManagement({
   const fwaPoints =
     selected?.id === "fwa_points" &&
     sectionEndpoint(selected).startsWith("/manage/operations/fwa_points");
-  const savedMonitoring = pointsSettings?.fields.find(
+  const pointsSettingsFields = Array.isArray(pointsSettings?.fields)
+    ? pointsSettings.fields
+    : [];
+  const savedMonitoring = pointsSettingsFields.find(
     (field) => field.key === "enabled" && field.type === "boolean",
   )?.value;
   const pointsMonitoringEnabled =

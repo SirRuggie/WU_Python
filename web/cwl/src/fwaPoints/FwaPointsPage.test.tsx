@@ -574,3 +574,51 @@ it("does not infer a monitoring action from malformed saved status", async () =>
     false,
   );
 });
+it("shows unavailable monitoring without actions when the initial settings response omits fields", async () => {
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint + "/settings"
+      ? { ...saved, fields: undefined }
+      : original(url, method, body),
+  );
+  await open();
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toBe(
+    "MonitoringNot available",
+  );
+  expect(button("Pause monitoring")).toBeUndefined();
+  expect(button("Resume monitoring")).toBeUndefined();
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+});
+it("preserves the open clan and disables monitoring actions when refreshed settings omit fields", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint + "/settings"
+      ? { ...saved, fields: undefined }
+      : original(url, method, body),
+  );
+  await click("Refresh");
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toBe(
+    "MonitoringNot available",
+  );
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+  expect(button("Pause monitoring")).toBeUndefined();
+  expect(button("Resume monitoring")).toBeUndefined();
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+});
