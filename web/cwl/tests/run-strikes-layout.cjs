@@ -9,7 +9,10 @@ const temp = mkdtempSync(path.join(os.tmpdir(), "wu-strikes-layout-"));
 const dist = path.join(temp, "dist");
 const browserScript =
   process.env.WU_STRIKES_BROWSER || "strikes-ux.browser.cjs";
-const appShellFixture = browserScript === "strikes-ux.browser.cjs";
+const appShellFixture = [
+  "strikes-ux.browser.cjs",
+  "strikes-activity.browser.cjs",
+].includes(browserScript);
 const config = path.join(temp, "vite.config.mjs");
 writeFileSync(
   config,

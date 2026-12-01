@@ -110,6 +110,15 @@ const base = `http://127.0.0.1:${port}`;
           const red = page.locator(
             ".member-signup-remaining:not(.account-summary-neutral)",
           );
+          // Saved signups can render before the separate linked-account read settles.
+          if (!closed && count > 0) await red.waitFor({ state: "visible" });
+          if (scenario === "all" && path === "/my-signups")
+            await page
+              .getByRole("heading", {
+                name: "All linked accounts are signed up",
+                exact: true,
+              })
+              .waitFor();
           assert.equal(await red.count(), !closed && count > 0 ? 1 : 0);
           if (scenario === "all" && path === "/my-signups")
             assert.equal(

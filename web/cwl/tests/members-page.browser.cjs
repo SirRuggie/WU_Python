@@ -2,7 +2,10 @@ const { chromium } = require("playwright");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-const out = process.env.WU_MEMBERS_EVIDENCE_DIR || path.resolve(__dirname, "../../../.local/p93-layout");
+const { checkRowsReachable } = require("./layout-visibility.cjs");
+const out =
+  process.env.WU_MEMBERS_EVIDENCE_DIR ||
+  path.resolve(__dirname, "../../../.local/p93-layout");
 fs.mkdirSync(out, { recursive: true });
 const port =
   process.env.WU_MEMBERS_PREVIEW_PORT ||
@@ -43,12 +46,15 @@ const origin = "http://127.0.0.1:" + port;
         await page.locator(".members-person input:disabled").count(),
         0,
       );
-      const first = await page.locator(".members-person").first().boundingBox();
-      if (width === 360)
-        assert(
-          first.y <= 300,
-          "First person must start within 300px at 360×800",
-        );
+      // Visible Refresh/Fix nicknames and the current shared toolbar supersede
+      // the old 300px fold measured when those actions shared one menu.
+      await checkRowsReachable(page, {
+        selector: ".members-person",
+        identityAttribute: "data-member-id",
+        width,
+        label: "members-overview",
+        output: out,
+      });
       const overflowY = await page
         .locator(".members-directory-scroll")
         .evaluate((e) => getComputedStyle(e).overflowY);

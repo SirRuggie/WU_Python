@@ -60,7 +60,7 @@ fs.mkdirSync(out, { recursive: true });
         "sticky",
       );
       await page
-        .getByPlaceholder("Name, nickname, username or Discord ID")
+        .getByRole("searchbox", { name: "Find a person", exact: true })
         .fill("Cedar");
       await bar
         .getByRole("button", { name: "2 selected · 2 hidden", exact: true })
@@ -85,8 +85,12 @@ fs.mkdirSync(out, { recursive: true });
           .click();
       let dialog = page.locator("dialog.confirm-dialog[open]").last();
       await dialog
-        .getByRole("combobox", { name: "Roles", exact: true })
-        .selectOption("333333333333333331");
+        .getByRole("button", { name: "Roles Select a role", exact: true })
+        .click();
+      await page
+        .getByRole("listbox", { name: "Roles results", exact: true })
+        .getByRole("option", { name: "Fixture role 1", exact: true })
+        .click();
       await dialog
         .getByRole("button", { name: "Review changes", exact: true })
         .click();
@@ -106,6 +110,11 @@ fs.mkdirSync(out, { recursive: true });
         .waitFor();
       const preview = posts.find((r) => r.path.endsWith("/role-preview"));
       const confirm = posts.find((r) => r.path.endsWith("/role-confirm"));
+      assert.equal(
+        preview.body.role_id,
+        "333333333333333331",
+        "The reviewed role ID is unchanged",
+      );
       assert.deepEqual(
         [...preview.body.member_ids].sort(),
         [...selected].sort(),
@@ -159,7 +168,7 @@ fs.mkdirSync(out, { recursive: true });
           .getByRole("menuitem", { name: /^Select all .* matching$/ })
           .click();
         await page
-          .getByPlaceholder("Name, nickname, username or Discord ID")
+          .getByRole("searchbox", { name: "Find a person", exact: true })
           .fill("Last fixture person");
         const count = bar.locator(".members-selection-short");
         await page.waitForFunction(() =>
@@ -167,7 +176,7 @@ fs.mkdirSync(out, { recursive: true });
             .querySelector(".members-selection-short")
             ?.textContent?.includes("hidden"),
         );
-        assert.match(await count.textContent(), /\d{4} · \d{4} hidden/);
+        assert.equal(await count.textContent(), "1,411 · 1,410 hidden");
         assert(
           await count.evaluate((e) => {
             const r = e.getBoundingClientRect(),
@@ -180,9 +189,9 @@ fs.mkdirSync(out, { recursive: true });
           await bar.evaluate((e) => e.scrollWidth > e.clientWidth),
           false,
         );
-        assert.match(
+        assert.equal(
           await count.locator("..").getAttribute("aria-label"),
-          /selected · \d+ hidden/,
+          "1,411 selected · 1,410 hidden",
         );
         await page.screenshot({
           path: path.join(out, "hidden-count-" + width + ".png"),
