@@ -622,3 +622,27 @@ it("preserves the open clan and disables monitoring actions when refreshed setti
     false,
   );
 });
+it("places the selected clan record before the clan list", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  const record = host.querySelector('[aria-label="Fixture one record"]')!;
+  const list = host.querySelector(".fwa-points-clan-list")!;
+  expect(host.querySelector(".fwa-points-clans")?.firstElementChild).toBe(
+    record,
+  );
+  expect(
+    record.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    list.querySelector('button[aria-current="true"]')?.textContent,
+  ).toContain("Fixture one");
+});

@@ -175,6 +175,22 @@ export default function FwaPointsPage({
           )
         ) : (
           <div className="fwa-points-clans">
+            {!viewingSettings && (
+              <section
+                className="fwa-points-record"
+                aria-label={`${document.label} record`}
+              >
+                <h2>{document.label}</h2>
+                <dl>
+                  {document.fields.map((field) => (
+                    <div key={field.key}>
+                      <dt>{field.label}</dt>
+                      <dd>{String(field.value ?? "Not available")}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
             {!clans.length ? (
               <p>
                 No FWA clans. Set a clan&apos;s type to FWA in{" "}
@@ -229,22 +245,6 @@ export default function FwaPointsPage({
                   Retry clan results
                 </Button>
               </div>
-            )}
-            {!viewingSettings && (
-              <section
-                className="fwa-points-record"
-                aria-label={`${document.label} record`}
-              >
-                <h2>{document.label}</h2>
-                <dl>
-                  {document.fields.map((field) => (
-                    <div key={field.key}>
-                      <dt>{field.label}</dt>
-                      <dd>{String(field.value ?? "Not available")}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
             )}
           </div>
         )}
