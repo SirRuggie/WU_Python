@@ -132,21 +132,27 @@ old**), not 503. SQLite reads run off the event loop. One projected profile read
 and one clan snapshot feed the weight and ledger calculations.
 
 `GET /api/cwl/strikes/replacements` accepts repeated `weight` (at most five),
-optional recruit `member`, repeated FWA `clan`, optional `town_hall`, and
+optional recruit `member`, repeated FWA `clan`, repeated `town_hall` (1–99,
+at most 19 values), and
 `per_weight` (1–100, default three). Each `slots` group has `weight`,
 `weight_label`, `label`, `source` (`typed`/`saved`), stable `account_tag` for saved
 groups, `total`, and `candidates`. Top-level `unknown_weight` counts omitted
 unknown-weight pool accounts; `member_accounts` lists tag, name, saved weight
 or null and disputed status. `member_partial` retains its existing meaning.
 The first group remains available as `candidates` for old single-weight callers.
+The response includes `town_hall` (the first supplied value or null) and
+`town_halls` (the sorted, distinct selected values).
 `scope` is removed: browse remains across family clans; slots remain FWA only.
 The dashboard can request more rows with `per_weight`; **Show more** adds ten
 at a time while preserving totals. The activity list uses
 `/api/cwl/strikes/accounts?activity=true&left=true` for Left history; its default
-omits accounts beyond grace. Existing `slot_weight`, `slot_clan`, and
-`slot_member` dashboard links remain supported. Find slots is inline at the top of Replacements, with Member, Weights, Clans
-and Town Hall filters. Select changes refresh results immediately; typing is
-debounced by about 300 ms. The selected member supplies saved weights until the
+omits accounts beyond grace. Existing `slot_weight` and `slot_member` dashboard
+links remain supported. Find slots is inline at the top of Replacements. Clans
+and Town Hall are the list filters shared with the Filters panel; they filter
+the accounts table at once and narrow slots (FWA clans only). Old
+`slot_th`/`slot_clan` links map to `th`/`clans`. Select changes refresh results
+immediately, and typing is debounced by about 300 ms. The selected recruit
+supplies saved weights until the
 Weights field is edited. Selecting a slot opens its account details while the
 search and results stay mounted. Old responses cannot replace a newer search.
 

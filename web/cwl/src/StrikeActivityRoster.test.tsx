@@ -297,6 +297,9 @@ it("state-driven filters and explicit Discard clear selection", async () => {
   expect(
     host.querySelector('[aria-label="Mark selected replacements"]'),
   ).toBeNull();
+  expect(host.textContent).toContain(
+    "Account selection cleared because the filters changed.",
+  );
   await chooseActivity("Select accounts");
   await act(async () =>
     [...host.querySelectorAll("button")]
@@ -500,7 +503,7 @@ it("keeps Not attacking when applying another filter", async () => {
   });
   await act(async () =>
     [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
-      .find((b) => b.textContent === "Apply filters")!
+      .find((b) => b.textContent === "Done")!
       .click(),
   );
   const active = host.querySelector(
@@ -537,17 +540,14 @@ it("clears the panel filters including Clan, Town Hall and non-default Membershi
   expect(trigger).toBeTruthy();
   expect(host.querySelector(".strike-activity-selectors")).toBeNull();
   await act(async () => trigger.click());
-  expect(
-    document.querySelector<HTMLSelectElement>('dialog [aria-label="Clan"]')!
-      .value,
-  ).toBe("#PQQ");
-  expect(
-    document.querySelector<HTMLSelectElement>(
-      'dialog [aria-label="Town Hall"]',
-    )!.value,
-  ).toBe("18");
+  const checked = [
+    ...document.querySelectorAll<HTMLInputElement>(
+      "dialog .strike-shared-filter input:checked",
+    ),
+  ];
+  expect(checked).toHaveLength(2);
   await press("Clear filters", document.querySelector("dialog")!);
-  await press("Apply filters", document.querySelector("dialog")!);
+  await press("Done", document.querySelector("dialog")!);
   const params = new URLSearchParams(location.search);
   expect(params.has("clans")).toBe(false);
   expect(params.has("th")).toBe(false);

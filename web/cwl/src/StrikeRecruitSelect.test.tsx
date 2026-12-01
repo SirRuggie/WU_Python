@@ -88,7 +88,7 @@ async function render(
     ),
   );
 }
-const picker = () => pickerByLabel(host, "Member");
+const picker = () => pickerByLabel(host, "Recruit");
 const idsCalls = () =>
   vi
     .mocked(api)

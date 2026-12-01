@@ -50,6 +50,8 @@ export function slotFixtureReply241(query: URLSearchParams): SlotResponse & {
   candidates: SlotCandidate[];
   clans: typeof slotClans241;
   total: number;
+  town_hall: number | null;
+  town_halls: number[];
 } {
   const member = query.get("member"),
     typed = query.getAll("weight").map(Number);
@@ -64,11 +66,11 @@ export function slotFixtureReply241(query: URLSearchParams): SlotResponse & {
         .slice(0, 5)
         .map((account) => ({ weight: account.saved_weight!, account }));
   const clans = query.getAll("clan"),
-    hall = Number(query.get("town_hall") || 0);
+    halls = query.getAll("town_hall").map(Number);
   const pool = slotCandidates241().filter(
     (row) =>
       (!clans.length || clans.includes(row.clan_tag!)) &&
-      (!hall || row.town_hall === hall),
+      (!halls.length || halls.includes(row.town_hall!)),
   );
   const known = pool.filter((row) => row.weight != null),
     perWeight = Math.max(
@@ -99,6 +101,8 @@ export function slotFixtureReply241(query: URLSearchParams): SlotResponse & {
   }));
   return {
     slots,
+    town_hall: halls[0] ?? null,
+    town_halls: [...new Set(halls)].sort((a, b) => a - b),
     member_accounts: memberAccounts,
     member_partial: false,
     weights_stale: false,

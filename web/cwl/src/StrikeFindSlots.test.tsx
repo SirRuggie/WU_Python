@@ -30,9 +30,9 @@ vi.mock("./useCompactPreview", () => ({ default: () => false }));
 let root: Root, host: HTMLDivElement;
 const blank: SlotSearch = {
   slotWeights: [],
-  slotClans: [],
+  clans: [],
   slotMember: "",
-  slotTownHall: null,
+  townHalls: [],
   slotExpanded: {},
 };
 const rows = slotCandidates241().map((row) => ({
@@ -85,7 +85,7 @@ async function mount(
     root.render(
       <FindSlots
         clans={slotClans241}
-        accounts={[]}
+        accounts={rows}
         search={search}
         onSearch={changed}
         onChoose={choose}
@@ -96,7 +96,7 @@ async function mount(
   return { choose, changed };
 }
 async function selectRecruit() {
-  const picker = pickerByLabel(host, "Member");
+  const picker = pickerByLabel(host, "Recruit");
   await openPicker(picker);
   await typeInPicker(picker, "SHOGUN");
   await advance(250);
@@ -160,7 +160,9 @@ afterEach(async () => {
 
 it("shows an inline section with no opener, modal, primary button or automatic empty search", async () => {
   await mount();
-  expect(host.querySelector("h2")?.textContent).toBe("Find slots");
+  expect(
+    [...host.querySelectorAll("h2")].map((node) => node.textContent),
+  ).toContain("Find slots");
   // 241 made this an inline auto-search; 248 must not add a new submit action.
   expect(
     host.querySelectorAll("button.primary, button.is-primary"),
@@ -172,11 +174,11 @@ it("shows an inline section with no opener, modal, primary button or automatic e
   ).toBeNull();
   expect(host.querySelector("button.primary")).toBeNull();
   expect(slotCalls()).toHaveLength(0);
-  expect(host.textContent).toContain("Enter weights or select a member");
+  expect(host.textContent).toContain("Enter weights or select a recruit");
   const status = host.querySelector('[aria-live="polite"]')!;
   expect(status.classList.contains("sr-only")).toBe(true);
   expect(status.getAttribute("aria-atomic")).toBe("true");
-  expect(host.querySelectorAll(".empty-state p")).toHaveLength(1);
+  expect(host.querySelectorAll(".empty-state p")).toHaveLength(0);
 });
 it("restores legacy weights in order, including duplicates, with TH and expansion", async () => {
   const parsed = parseActivityFilters(
@@ -217,25 +219,27 @@ it.each(["1,2,3,4,5,6", "501k"])(
     expect(weights().getAttribute("aria-invalid")).toBe("true");
   },
 );
-it("reruns clan and Town Hall selections immediately and keeps removable clan chips", async () => {
+it("reruns shared clan and multiple Town Hall selections immediately", async () => {
   await mount({ ...blank, slotWeights: [179000] });
-  await act(async () =>
-    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
-  );
-  expect(slotCalls()).toHaveLength(2);
+  const checkbox = (label: string) =>
+    [...host.querySelectorAll(".strike-shared-filter label")]
+      .find((node) => node.querySelector("span")?.textContent === label)!
+      .querySelector<HTMLInputElement>("input")!;
+  await act(async () => checkbox("Warriors United FWA").click());
   expect(
-    new URL(slotCalls()[1][0], "http://fixture").searchParams.getAll("clan"),
+    new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.getAll(
+      "clan",
+    ),
   ).toEqual(["#PQQ"]);
-  expect(button("Remove Warriors United FWA")).toBeTruthy();
-  const hall = host.querySelector<HTMLSelectElement>(
-    'select[aria-label="Slot Town Hall"]',
-  )!;
-  await act(async () => {
-    hall.value = "18";
-    hall.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(slotCalls().at(-1)![0]).toContain("town_hall=18");
-  await act(async () => button("Remove Warriors United FWA").click());
+  await act(async () => checkbox("TH18").click());
+  await act(async () => checkbox("TH17").click());
+  expect(
+    new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.getAll(
+      "town_hall",
+    ),
+  ).toEqual(["17", "18"]);
+  expect(host.textContent).toContain("2 Town Halls");
+  await act(async () => checkbox("Warriors United FWA").click());
   expect(
     new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.has("clan"),
   ).toBe(false);
@@ -425,7 +429,7 @@ it("keeps URL state for TH, expansion, saved identities and old slot links", () 
     "?slot_weight=179000&slot_member=241000000000000001&slot_th=18&slot_expanded=w179000:13&slot_expanded=a%23QVVJG0VR:200&slot_expanded=bad:9&slot_expanded=w179000:no",
   );
   expect(value.view).toBe("replacements");
-  expect(value.slotTownHall).toBe(18);
+  expect(value.townHalls).toEqual([18]);
   expect(value.slotExpanded).toEqual({ w179000: 13, "a#QVVJG0VR": 100 });
   expect(parseActivityFilters(activityFilterQuery(value))).toEqual(value);
 });
@@ -454,7 +458,7 @@ it("uses the explicit Left history endpoint, excludes normal clan counts, and re
   });
   await act(async () =>
     [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
-      .find((button) => button.textContent === "Apply filters")!
+      .find((button) => button.textContent === "Done")!
       .click(),
   );
   expect(
@@ -472,9 +476,11 @@ it("uses the explicit Left history endpoint, excludes normal clan counts, and re
       .click(),
   );
   expect(
-    document.querySelector<HTMLSelectElement>(
-      'dialog select[aria-label="Clan"]',
-    )!.disabled,
+    [
+      ...document.querySelectorAll<HTMLInputElement>(
+        "dialog .strike-shared-filter:first-child input",
+      ),
+    ].every((node) => node.disabled),
   ).toBe(true);
 });
 it("keeps the same slot section mounted around an inline detail slot", async () => {
@@ -525,7 +531,7 @@ it("suppresses a closed recruit lookup and discards its late response", async ()
       : original(path, ...args),
   );
   await mount();
-  const picker = pickerByLabel(host, "Member");
+  const picker = pickerByLabel(host, "Recruit");
   await openPicker(picker);
   await typeInPicker(picker, "SHOGUN");
   await advance(250);
@@ -734,3 +740,247 @@ it.each([false, true])(
     expect(calls.get(selectedEndpoint)).toBe(2); // updating → settled on the same partition.
   },
 );
+it("excludes non-FWA shared clans from slot requests and describes the all-FWA fallback", async () => {
+  const family = [
+    ...slotClans241,
+    { tag: "#PYY", name: "Non-FWA family", is_fwa: false },
+  ];
+  const show = async (clans: string[]) =>
+    act(async () =>
+      root.render(
+        <FindSlots
+          clans={family}
+          accounts={rows}
+          search={{ ...blank, slotWeights: [179000], clans }}
+          onSearch={vi.fn()}
+          onChoose={vi.fn()}
+        />,
+      ),
+    );
+  await show(["#PYY"]);
+  expect(
+    new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.getAll(
+      "clan",
+    ),
+  ).toEqual([]);
+  expect(host.textContent).toContain("Slots search all FWA clans.");
+  await show(["#PYY", "#PQQ"]);
+  expect(
+    new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.getAll(
+      "clan",
+    ),
+  ).toEqual(["#PQQ"]);
+  expect(host.textContent).toContain("Slots search FWA clans only.");
+});
+it("shares Town Halls between the inline control, table, toolbar count and panel, without empty searches", async () => {
+  history.replaceState({}, "", "/strikes?activity_view=replacements");
+  const before = JSON.stringify(rows);
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  const checkbox = () =>
+    [...host.querySelectorAll(".strike-shared-filter label")]
+      .find((node) => node.querySelector("span")?.textContent === "TH18")!
+      .querySelector<HTMLInputElement>("input")!;
+  await act(async () => checkbox().click());
+  expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
+    "Showing 8 of 16",
+  );
+  expect(host.textContent).toContain("Filters · 1");
+  expect(location.search).toContain("th=18");
+  expect(slotCalls()).toHaveLength(0);
+  await act(async () => button("Filters · 1").click());
+  const panel = document.querySelector("dialog.action-panel")!;
+  const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
+    .find((node) => node.querySelector("span")?.textContent === "TH18")!
+    .querySelector<HTMLInputElement>("input")!;
+  expect(hall.checked).toBe(true);
+  // With the panel open, only its count is announced; the page count is static.
+  expect(
+    document.querySelectorAll(
+      '.strike-instant-filters [role="status"], .strike-activity-roster > [role="status"]',
+    ),
+  ).toHaveLength(1);
+  const announcement = panel.querySelector('[role="status"]')!;
+  await advance(499);
+  expect(announcement.textContent).not.toBe("8 matching accounts");
+  await advance(1);
+  expect(announcement.textContent).toBe("8 matching accounts");
+  expect(JSON.stringify(rows)).toBe(before);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(([, method]) => !method || method === "GET"),
+  ).toBe(true);
+});
+it("debounces panel weights, retains the last valid range on invalid edits, and clears immediately", async () => {
+  history.replaceState({}, "", "/strikes?activity_view=all");
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  await act(async () => button("Filters").click());
+  const panel = document.querySelector("dialog.action-panel")!;
+  const weight = (name: string) =>
+    [...panel.querySelectorAll("label")]
+      .find((node) => node.textContent?.startsWith(name))!
+      .querySelector<HTMLInputElement>("input")!;
+  await type(weight("Minimum weight"), "175000");
+  await advance(299);
+  expect(new URLSearchParams(location.search).has("min_weight")).toBe(false);
+  await advance(1);
+  expect(new URLSearchParams(location.search).get("min_weight")).toBe("175000");
+  const validCount = host.querySelector(
+    ".strike-activity-summary",
+  )!.textContent;
+  await type(weight("Maximum weight"), "100000");
+  await advance(1000);
+  expect(panel.querySelector('[role="alert"]')).not.toBeNull();
+  expect(new URLSearchParams(location.search).has("max_weight")).toBe(false);
+  expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
+    validCount,
+  );
+  await act(async () =>
+    [...panel.querySelectorAll("button")]
+      .find((node) => node.textContent === "Clear filters")!
+      .click(),
+  );
+  expect(panel.querySelector('[role="alert"]')).toBeNull();
+  expect(new URLSearchParams(location.search).has("min_weight")).toBe(false);
+  expect(panel.querySelector(".strike-filter-count")!.textContent).toBe(
+    "16 matching accounts",
+  );
+});
+it("Done closes without applying an action and lets an already requested valid weight settle", async () => {
+  history.replaceState({}, "", "/strikes?activity_view=all");
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  await act(async () => button("Filters").click());
+  const panel = document.querySelector("dialog.action-panel")!;
+  await type(
+    panel.querySelector<HTMLInputElement>(".strike-filter-weights input")!,
+    "175000",
+  );
+  await act(async () =>
+    [...panel.querySelectorAll("button")]
+      .find((node) => node.textContent === "Done")!
+      .click(),
+  );
+  expect(document.querySelector("dialog.action-panel")).toBeNull();
+  expect(new URLSearchParams(location.search).has("min_weight")).toBe(false);
+  await advance(300);
+  expect(new URLSearchParams(location.search).get("min_weight")).toBe("175000");
+});
+it("three instant panel edits use one entry, and Back closes while retaining applied filters", async () => {
+  history.replaceState({}, "", "/strikes?activity_view=all");
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  const push = vi.spyOn(history, "pushState");
+  await act(async () => button("Filters").click());
+  const panel = document.querySelector("dialog.action-panel")!;
+  for (const label of ["TH18", "TH17", "TH18"]) {
+    const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
+      .find((node) => node.querySelector("span")?.textContent === label)!
+      .querySelector<HTMLInputElement>("input")!;
+    await act(async () => hall.click());
+  }
+  expect(push).toHaveBeenCalledTimes(1);
+  await act(async () => history.back());
+  await advance(10);
+  expect(document.querySelector("dialog.action-panel")).toBeNull();
+  expect(new URLSearchParams(location.search).get("th")).toBe("17");
+  expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
+    "Showing 8 of 16",
+  );
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+async function controlledAccounts() {
+  const published = vi.fn();
+  let restore!: (state: string) => void;
+  function Controlled() {
+    const [state, setState] = useState("activity_view=all");
+    restore = (next) => {
+      history.replaceState({}, "", `/strikes?${next}`);
+      setState(next);
+    };
+    return (
+      <StrikeActivityRoster
+        state={state}
+        onChoose={vi.fn()}
+        onState={(next, push) => {
+          published(next, push);
+          history.replaceState(history.state, "", `/strikes?${next}`);
+          setState(next);
+        }}
+      />
+    );
+  }
+  history.replaceState({}, "", "/strikes?activity_view=all");
+  await act(async () => root.render(<Controlled />));
+  await act(async () => button("Filters").click());
+  return {
+    published,
+    restore,
+    panel: document.querySelector("dialog.action-panel")!,
+  };
+}
+it.each([
+  [0, "175000"],
+  [1, "170000"],
+])(
+  "cancels pending weight field %s when a different controlled Accounts state is restored",
+  async (field, value) => {
+    const { published, restore, panel } = await controlledAccounts();
+    await type(
+      panel.querySelectorAll<HTMLInputElement>(".strike-filter-weights input")[
+        field
+      ],
+      value,
+    );
+    await advance(150);
+    const restored = "activity_view=all&th=17";
+    await act(async () => restore(restored));
+    expect(
+      [
+        ...panel.querySelectorAll<HTMLInputElement>(
+          ".strike-filter-weights input",
+        ),
+      ].map((input) => input.value),
+    ).toEqual(["", ""]);
+    await advance(1000);
+    expect(published).not.toHaveBeenCalled();
+    expect(location.search).toBe(`?${restored}`);
+    expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
+      "Showing 8 of 16",
+    );
+  },
+);
+it("keeps pending weights through an internal controlled filter edit and Done", async () => {
+  const { published, panel } = await controlledAccounts();
+  await type(
+    panel.querySelector<HTMLInputElement>(".strike-filter-weights input")!,
+    "175000",
+  );
+  await advance(100);
+  const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
+    .find((node) => node.querySelector("span")?.textContent === "TH17")!
+    .querySelector<HTMLInputElement>("input")!;
+  await act(async () => hall.click());
+  expect(published).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    [...panel.querySelectorAll("button")]
+      .find((node) => node.textContent === "Done")!
+      .click(),
+  );
+  await advance(199);
+  expect(new URLSearchParams(location.search).has("min_weight")).toBe(false);
+  await advance(1);
+  const final = new URLSearchParams(location.search);
+  expect(final.get("th")).toBe("17");
+  expect(final.get("min_weight")).toBe("175000");
+  expect(published).toHaveBeenCalledTimes(2);
+  expect(published.mock.calls.every(([, push]) => push === false)).toBe(true);
+  expect(document.querySelector("dialog.action-panel")).toBeNull();
+});

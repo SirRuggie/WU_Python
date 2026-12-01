@@ -131,11 +131,15 @@ fs.mkdirSync(output, { recursive: true });
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await page
         .getByRole("dialog")
-        .getByRole("combobox", { name: "Clan", exact: true })
-        .selectOption("#PYY");
-      await page
-        .getByRole("button", { name: "Apply filters", exact: true })
+        .locator(".strike-shared-filter")
+        .first()
+        .locator("summary")
         .click();
+      await page
+        .getByRole("dialog")
+        .getByRole("checkbox", { name: /^WU North/ })
+        .check();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
       await snap("filtered-clan");
       assert(new URL(page.url()).searchParams.get("clans").includes("#PYY"));
       await page.goto(
@@ -164,6 +168,65 @@ fs.mkdirSync(output, { recursive: true });
         false,
       );
       await snap("replacements");
+      if (
+        count === 125 &&
+        ((width === 360 && height === 800) || width === 1440)
+      ) {
+        const shared = page
+          .locator(".strike-find-slots .strike-shared-filter")
+          .nth(1);
+        await shared.locator("summary").click();
+        await shared.getByRole("checkbox", { name: /^TH13\b/ }).check();
+        await page.getByText("Showing 13 of 125", { exact: true }).waitFor();
+        assert.equal(await page.locator(".strike-activity-row").count(), 13);
+        await shared.locator("summary").click();
+        const firstY = await page
+          .locator(".strike-activity-row")
+          .first()
+          .evaluate(
+            (row) =>
+              (row.closest(".player-card") || row).getBoundingClientRect().top,
+          );
+        assert(firstY < height, `shared filter first row at ${firstY}`);
+        await page
+          .getByRole("button", { name: "Filters · 1", exact: true })
+          .click();
+        const panel = page.getByRole("dialog", { name: "Filter accounts" });
+        await panel
+          .locator(".strike-shared-filter")
+          .nth(1)
+          .locator("summary")
+          .click();
+        assert(
+          await panel.getByRole("checkbox", { name: /^TH13\b/ }).isChecked(),
+        );
+        await panel
+          .getByText("13 matching accounts", { exact: true })
+          .first()
+          .waitFor();
+        await panel.getByRole("checkbox", { name: /^TH14\b/ }).check();
+        assert.equal(
+          await page.locator(".strike-activity-summary").textContent(),
+          "Showing 25 of 125",
+        );
+        await page.goBack();
+        await panel.waitFor({ state: "hidden" });
+        assert.equal(new URL(page.url()).searchParams.get("th"), "13,14");
+        assert.match(
+          await shared.locator("summary").textContent(),
+          /2 Town Halls/,
+        );
+        await page.locator('[name="recruit-weights"]').fill("143");
+        await page.locator(".strike-slot-group").first().waitFor();
+        assert.equal(
+          await page.locator(".strike-activity-summary").textContent(),
+          "Showing 25 of 125",
+        );
+        await page.goto(
+          `${origin}/strikes?count=${count}&activity_view=replacements`,
+        );
+        await page.locator(".strike-activity-row").first().waitFor();
+      }
       // A tab's defining predicate is fixed; switching All removes it explicitly.
       if (width <= 760)
         await page

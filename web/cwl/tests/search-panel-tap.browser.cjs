@@ -198,16 +198,23 @@ const server = createServer((req, res) => {
     );
 
     // 241 moved clan selection inline. The checkbox still receives a real tap.
-    await inline.locator('[name="slot-clan-search"]').fill("Alpha");
+    await inline
+      .locator(".strike-shared-filter")
+      .first()
+      .locator("summary")
+      .tap();
+    await inline.getByRole("searchbox", { name: "Find a clan" }).fill("Alpha");
     const clan = inline.getByRole("checkbox", { name: /Fixture FWA Alpha/ });
     await clan.tap();
     assert.equal(await clan.isChecked(), true);
-    await page.waitForFunction(() =>
-      new URL(location.href).searchParams.getAll("slot_clan").includes("#PQQ"),
+    await page.waitForFunction(
+      () => new URL(location.href).searchParams.get("clans") === "#PQQ",
     );
     await inline
-      .getByRole("button", { name: "Remove Fixture FWA Alpha", exact: true })
-      .waitFor();
+      .locator(".strike-shared-filter")
+      .first()
+      .locator("summary")
+      .tap();
     await page.waitForFunction(() =>
       [...document.querySelectorAll(".strike-slot-group li")].every(
         (node) => !node.textContent.includes("Filler two"),
@@ -217,9 +224,9 @@ const server = createServer((req, res) => {
 
     // Member selection now uses SearchPicker's phone sheet, not Select member.
     await inline.locator(".search-picker-trigger").tap();
-    const picker = page.getByRole("dialog", { name: "Member", exact: true });
+    const picker = page.getByRole("dialog", { name: "Recruit", exact: true });
     await picker
-      .getByRole("combobox", { name: "Search member", exact: true })
+      .getByRole("combobox", { name: "Search recruit", exact: true })
       .fill("slayer");
     await picker
       .getByRole("option", { name: /slayer/ })
@@ -244,7 +251,7 @@ const server = createServer((req, res) => {
 
     // Current history belongs to Filters and account details. Back from either
     // must return to the inline search with its selections and results intact.
-    await page.getByRole("button", { name: "Filters", exact: true }).tap();
+    await page.getByRole("button", { name: "Filters · 1", exact: true }).tap();
     await page
       .getByRole("dialog", { name: "Filter accounts", exact: true })
       .waitFor();
@@ -268,6 +275,11 @@ const server = createServer((req, res) => {
     );
     assert.equal(page.url(), searchUrl);
     assert.equal(await weights.inputValue(), "143, 173");
+    await inline
+      .locator(".strike-shared-filter")
+      .first()
+      .locator("summary")
+      .tap();
     assert.equal(
       await inline
         .getByRole("checkbox", { name: /Fixture FWA Alpha/ })

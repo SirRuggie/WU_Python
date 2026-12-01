@@ -387,7 +387,7 @@ it("reads member, grouping and Find slots parameters, bounded and repeated", () 
   );
   expect(f.view).toBe("replacements");
   expect(f.slotWeights).toEqual([143000, 173000, 1, 2, 3]);
-  expect(f.slotClans).toEqual(["#PYY"]);
+  expect(f.clans).toEqual(["#PYY"]);
   expect(f.slotMember).toBe("100000000000000001");
   expect(f.member).toBe("100000000000000002");
   expect(f.group).toBe("discord");
@@ -399,7 +399,7 @@ it("reads member, grouping and Find slots parameters, bounded and repeated", () 
     "2",
     "3",
   ]);
-  expect(query.getAll("slot_clan")).toEqual(["#PYY"]);
+  expect(query.getAll("clans")).toEqual(["#PYY"]);
   expect(parseActivityFilters(`?${query}`)).toEqual(f);
   const bad = parseActivityFilters("?member=abc&group=evil&slot_member=1");
   expect([bad.member, bad.group, bad.slotMember]).toEqual(["", "none", ""]);
@@ -458,9 +458,9 @@ it("Find a fill for this slot opens Replacements with the slot weight and clan",
   const params = new URLSearchParams(state);
   expect(params.get("activity_view")).toBe("replacements");
   expect(params.getAll("slot_weight")).toEqual(["143400"]);
-  expect(params.getAll("slot_clan")).toEqual(["#PQQ"]);
+  expect(params.getAll("clans")).toEqual(["#PQQ"]);
   const f = parseActivityFilters(state);
-  expect([f.view, f.slotWeights, f.slotClans]).toEqual([
+  expect([f.view, f.slotWeights, f.clans]).toEqual([
     "replacements",
     [143400],
     ["#PQQ"],
@@ -469,7 +469,7 @@ it("Find a fill for this slot opens Replacements with the slot weight and clan",
   for (const weight of [null, undefined, 0]) {
     const bare = new URLSearchParams(findReplacementState("#PQQ", weight));
     expect(bare.has("slot_weight")).toBe(false);
-    expect(bare.getAll("slot_clan")).toEqual(["#PQQ"]);
+    expect(bare.getAll("clans")).toEqual(["#PQQ"]);
   }
 });
 it("toolbar search matches the Discord username and folds fancy letters", () => {
@@ -489,4 +489,36 @@ it("toolbar search matches the Discord username and folds fancy letters", () => 
   expect(tags("slayer_77")).toEqual(["#PAA"]);
   expect(tags("𝔇𝔯𝔞𝔤𝔬𝔫")).toEqual(["#PAA"]);
   expect(tags("nobody")).toEqual([]);
+});
+it.each<[string, number[], string[]]>([
+  ["?slot_th=13&slot_clan=%23PQQ", [13], ["#PQQ"]],
+  ["?th=17,18&slot_th=13&clans=%23PYY&slot_clan=%23PQQ", [17, 18], ["#PYY"]],
+  ["?th=&clans=&slot_th=13&slot_clan=%23PQQ", [], []],
+  ["?th=invalid&clans=invalid&slot_th=13&slot_clan=%23PQQ", [], []],
+])(
+  "canonical filter keys take deterministic precedence for %s",
+  (query, halls, clans) => {
+    const value = parseActivityFilters(query as string);
+    expect(value.townHalls).toEqual(halls);
+    expect(value.clans).toEqual(clans);
+    const canonical = new URLSearchParams(activityFilterQuery(value));
+    expect(canonical.has("slot_th")).toBe(false);
+    expect(canonical.has("slot_clan")).toBe(false);
+    expect(parseActivityFilters(canonical.toString())).toEqual(value);
+  },
+);
+it("Left history keeps clan selection inactive and restores it on returning to current membership", () => {
+  const filters = parseActivityFilters(
+    "?activity_view=all&left=left&clans=%23PQQ",
+  );
+  expect(filters.clans).toEqual(["#PQQ"]);
+  const leaver = row({
+    left_clan: true,
+    last_clan_tag: "#PYY",
+    current_clan_tag: null,
+  });
+  expect(visibleActivityAccounts([leaver], filters)).toEqual([leaver]);
+  expect(
+    visibleActivityAccounts([row()], { ...filters, left: "current" }),
+  ).toEqual([]);
 });

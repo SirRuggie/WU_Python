@@ -6,6 +6,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from cwl_web import strikes as api
 from cwl_web.store import Store
 from test_strike_ux_backend import setup, record
@@ -46,7 +48,7 @@ def test_default_page_is_bounded_and_uses_provider_weights_without_profile_weigh
             assert low['total'] == 218
             provider.weights.assert_awaited()
             assert first['candidates'][0]['weight'] is not None
-            assert first['town_halls'] == [16]
+            assert first['town_halls'] == [] and first['town_hall'] is None
             for player in ['#P2Y', '#P2YY']:
                 await db.strike_profiles.insert_one({'_id':f'{api.GUILD_ID}:{player}', 'guild_id':api.GUILD_ID, 'player_tag':player, 'current_clan_tag':'#Q2Y', 'roster_seen_at':now})
                 for j in range(3):
@@ -309,3 +311,59 @@ def test_weight_mode_town_hall_filters_slots_and_candidates(tmp_path):
                             raw_profiles=[th16], provider_weights=weights)
     assert _slot_tags(result['slots'][0]) == ['#PT']
     assert [row['player_tag'] for row in result['candidates']] == ['#PT']
+    assert result['town_hall'] == 16 and result['town_halls'] == [16]
+
+
+@pytest.mark.parametrize('slot_mode', [False, True], ids=['browse', 'slots'])
+def test_endpoint_repeated_town_halls_filter_both_modes_and_preserve_first_value(tmp_path, slot_mode):
+    profiles = [
+        {'player_tag': player, 'town_hall': th, 'current_clan_tag': '#Q2Y',
+         'replacement_listed': True, 'replacement_clan_tag': '#Q2Y',
+         'replacement_priority': 'high'}
+        for player, th in [('#PT', 16), ('#PU', 17)]
+    ]
+    weights = {'#PT': {'weight': 143000}, '#PU': {'weight': 143000}}
+    query = [('town_hall', '17'), ('town_hall', '16'), ('town_hall', '17')]
+    if slot_mode:
+        query += [('weight', '143000')]
+    result = _slot_scenario(tmp_path, query, raw_profiles=profiles, provider_weights=weights)
+    assert result['town_hall'] == 17
+    assert result['town_halls'] == [16, 17]
+    assert result['total'] == 2
+    assert {row['player_tag'] for row in result['candidates']} == {'#PT', '#PU'}
+    if slot_mode:
+        assert set(_slot_tags(result['slots'][0])) == {'#PT', '#PU'}
+        assert result['slots'][0]['total'] == 2
+    else:
+        assert {row['player_tag'] for row in result['top']} == {'#PT', '#PU'}
+        assert sum(group['listed'] for group in result['groups']) == 2
+
+
+@pytest.mark.parametrize('slot_mode', [False, True], ids=['browse', 'slots'])
+@pytest.mark.parametrize('value', ['', '0', '100', '-1', '16.0', 'abc', '016', '１６', ' 16'])
+def test_endpoint_rejects_any_malformed_repeated_town_hall(tmp_path, slot_mode, value):
+    query = [('town_hall', '15'), ('town_hall', value)]
+    if slot_mode:
+        query += [('weight', '143000')]
+    result = _slot_scenario(tmp_path, query)
+    assert result.status == 400
+
+
+@pytest.mark.parametrize('slot_mode', [False, True], ids=['browse', 'slots'])
+def test_endpoint_limits_raw_town_hall_values_before_deduplication(tmp_path, slot_mode):
+    query = [('weight', '143000')] if slot_mode else []
+    accepted = _slot_scenario(tmp_path, query + [('town_hall', '15')] * 19)
+    assert accepted['town_halls'] == [15] and accepted['town_hall'] == 15
+    assert accepted['total'] > 0
+    rejected = _slot_scenario(tmp_path, query + [('town_hall', '15')] * 20)
+    assert rejected.status == 400 and rejected.text == 'Select up to 19 Town Halls.'
+
+
+@pytest.mark.parametrize('slot_mode', [False, True], ids=['browse', 'slots'])
+def test_endpoint_accepts_town_hall_range_endpoints_and_returns_empty_matches(tmp_path, slot_mode):
+    query = [('town_hall', '99'), ('town_hall', '1')]
+    if slot_mode:
+        query += [('weight', '143000')]
+    result = _slot_scenario(tmp_path, query)
+    assert result['town_hall'] == 99 and result['town_halls'] == [1, 99]
+    assert result['total'] == 0 and result['candidates'] == []

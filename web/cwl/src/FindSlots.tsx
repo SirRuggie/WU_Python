@@ -1,7 +1,5 @@
-import { searchInputProps } from "./inputProps";
-import EmptyState from "./EmptyState";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import RosterFilterOptions from "./RosterFilterOptions";
+import StrikeSharedFilters from "./StrikeSharedFilters";
 import StrikeRecruitSelect from "./StrikeRecruitSelect";
 import SlotResults, {
   checkedSlotResponse,
@@ -46,8 +44,7 @@ export default function FindSlots({
     [requestError, setRequestError] = useState("");
   const [busy, setBusy] = useState(false),
     [stale, setStale] = useState(false);
-  const [data, setData] = useState<SlotResponse | null>(null),
-    [clanQuery, setClanQuery] = useState("");
+  const [data, setData] = useState<SlotResponse | null>(null);
   const invalid = useRef(false);
   const draftRef = useRef(draft),
     typed = useRef(initial.slotWeights.length > 0);
@@ -87,9 +84,11 @@ export default function FindSlots({
     next.slotWeights.forEach((weight) =>
       query.append("weight", String(weight)),
     );
-    next.slotClans.forEach((tag) => query.append("clan", tag));
+    next.clans
+      .filter((tag) => fwa.some((clan) => clan.tag === tag))
+      .forEach((tag) => query.append("clan", tag));
     if (next.slotMember) query.set("member", next.slotMember);
-    if (next.slotTownHall) query.set("town_hall", String(next.slotTownHall));
+    next.townHalls.forEach((hall) => query.append("town_hall", String(hall)));
     query.set(
       "per_weight",
       String(Math.max(3, ...Object.values(next.slotExpanded ?? {}))),
@@ -202,7 +201,7 @@ export default function FindSlots({
             .join(" · ") ||
           data.member_notice ||
           "No saved weights available"
-        : "Enter weights or select a member to find slots.";
+        : "";
   const duplicateGuidance =
     !inputError &&
     !busy &&
@@ -210,7 +209,30 @@ export default function FindSlots({
     (!data || (!data.slots.length && !!data.member_notice));
   return (
     <section className="strike-find-slots" aria-labelledby={`${id}-heading`}>
+      <div
+        className="strike-slot-list-filters"
+        role="group"
+        aria-label="List filters"
+      >
+        <StrikeSharedFilters
+          accounts={accounts}
+          clans={clans}
+          selectedClans={draft.clans}
+          townHalls={draft.townHalls}
+          disabled={disabled}
+          onChange={(next) =>
+            apply({ ...draftRef.current, ...next, slotExpanded: {} })
+          }
+        />
+      </div>
       <h2 id={`${id}-heading`}>Find slots</h2>
+      {draft.clans.some((tag) => !fwa.some((clan) => clan.tag === tag)) && (
+        <p className="strike-slot-note">
+          {draft.clans.some((tag) => fwa.some((clan) => clan.tag === tag))
+            ? "Slots search FWA clans only."
+            : "Slots search all FWA clans."}
+        </p>
+      )}
       <form
         className="strike-slot-filters"
         onSubmit={(event) => {
@@ -248,100 +270,16 @@ export default function FindSlots({
             aria-describedby={`${hintId}${inputError ? ` ${errorId}` : ""}`}
             onChange={(event) => weightsChanged(event.target.value)}
           />
-          <small id={hintId}>Up to 5 weights, in k or full values.</small>
+          <small id={hintId}>
+            {!draft.slotWeights.length && !draft.slotMember
+              ? "Enter weights or select a recruit."
+              : "Up to 5 weights, in k or full values."}
+          </small>
           {inputError && (
             <span id={errorId} role="alert">
               {inputError}
             </span>
           )}
-        </label>
-        <div className="strike-slot-clans">
-          <label>
-            Clans
-            <input
-              {...searchInputProps}
-              type="search"
-              name="slot-clan-search"
-              value={clanQuery}
-              disabled={disabled}
-              placeholder="Find a clan…"
-              onChange={(event) => setClanQuery(event.target.value)}
-            />
-          </label>
-          {!!draft.slotClans.length && (
-            <div className="strike-slot-clan-chips">
-              {draft.slotClans.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  disabled={disabled}
-                  aria-label={`Remove ${fwa.find((clan) => clan.tag === tag)?.name || tag}`}
-                  onClick={() =>
-                    apply({
-                      ...draftRef.current,
-                      slotClans: draftRef.current.slotClans.filter(
-                        (value) => value !== tag,
-                      ),
-                      slotExpanded: {},
-                    })
-                  }
-                >
-                  {fwa.find((clan) => clan.tag === tag)?.name || tag} ×
-                </button>
-              ))}
-            </div>
-          )}
-          <RosterFilterOptions
-            title={
-              draft.slotClans.length ? "Selected FWA clans" : "All FWA clans"
-            }
-            selected={draft.slotClans}
-            disabled={disabled}
-            onChange={(tags) =>
-              apply({ ...draftRef.current, slotClans: tags, slotExpanded: {} })
-            }
-            options={fwa
-              .filter((clan) =>
-                `${clan.name} ${clan.tag}`
-                  .toLowerCase()
-                  .includes(clanQuery.toLowerCase()),
-              )
-              .map((clan) => ({
-                value: clan.tag,
-                label: clan.name,
-                count: accounts.filter(
-                  (row) =>
-                    row.current_clan_tag === clan.tag &&
-                    row.marked_for_replacement,
-                ).length,
-              }))}
-          />
-        </div>
-        <label>
-          Town Hall
-          <select
-            aria-label="Slot Town Hall"
-            disabled={disabled}
-            value={draft.slotTownHall ?? ""}
-            onChange={(event) =>
-              apply({
-                ...draftRef.current,
-                slotTownHall: event.target.value
-                  ? Number(event.target.value)
-                  : null,
-                slotExpanded: {},
-              })
-            }
-          >
-            <option value="">Any Town Hall</option>
-            {Array.from({ length: 19 }, (_, index) => 19 - index).map(
-              (hall) => (
-                <option key={hall} value={hall}>
-                  TH{hall}
-                </option>
-              ),
-            )}
-          </select>
         </label>
       </form>
       <p
@@ -379,15 +317,7 @@ export default function FindSlots({
             }
             onChoose={onChoose}
           />
-        ) : (
-          !busy &&
-          !requestError && (
-            <EmptyState
-              title="No weights selected"
-              line="Enter weights or select a member to find slots."
-            />
-          )
-        )}
+        ) : null}
       </div>
     </section>
   );

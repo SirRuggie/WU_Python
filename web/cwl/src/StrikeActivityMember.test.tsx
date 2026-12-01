@@ -172,7 +172,7 @@ it("searches the Member filter by name and applies the exact ID", async () => {
   await typeInPicker(picker, "ac");
   expect(optionTexts(picker)).toEqual(["ace10 accounts"]);
   await clickOption(picker, "ace");
-  await act(async () => button("Apply filters").click());
+  await act(async () => button("Done").click());
   expect(location.search).toContain(`member=${ACE}`);
   expect(host.querySelectorAll("[data-strike-player]")).toHaveLength(10);
 });

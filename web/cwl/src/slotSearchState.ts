@@ -1,9 +1,9 @@
 /** URL identity belongs to a recruit account or an explicit typed weight. */
 export type SlotSearch = {
   slotWeights: number[];
-  slotClans: string[];
+  clans: string[];
   slotMember: string;
-  slotTownHall?: number | null;
+  townHalls: number[];
   slotExpanded?: Record<string, number>;
 };
 
@@ -55,9 +55,9 @@ export function parseSlotExpansion(values: string[]) {
 export function normalizedSlotSearch(search: SlotSearch): SlotSearch {
   return {
     slotWeights: search.slotWeights,
-    slotClans: search.slotClans,
+    clans: [...new Set(search.clans)].sort(),
     slotMember: search.slotMember,
-    slotTownHall: search.slotTownHall ?? null,
+    townHalls: [...new Set(search.townHalls)].sort((a, b) => a - b),
     slotExpanded: parseSlotExpansion(
       Object.entries(search.slotExpanded ?? {}).map(
         ([key, count]) => `${key}:${count}`,
@@ -70,9 +70,9 @@ export function slotSearchKey(search: SlotSearch) {
   const value = normalizedSlotSearch(search);
   return JSON.stringify([
     value.slotWeights,
-    value.slotClans,
+    value.clans,
     value.slotMember,
-    value.slotTownHall,
+    value.townHalls,
     Object.entries(value.slotExpanded!).sort(([a], [b]) => a.localeCompare(b)),
   ]);
 }

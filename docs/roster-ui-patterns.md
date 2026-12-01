@@ -323,6 +323,10 @@ computed free-space numbers.
   - Sections (Status, Weight, Town Hall, Assigned clan) with per-option counts.
   - Outside family matches only `outside_family_and_hosts`, with the same count, active chip and Clear all behavior as other statuses.
   - Footer: `Reset` + `Show N accounts`. One line explaining OR within a section, AND across sections.
+  - The Strikes & replacements Accounts Filters panel applies each selection at
+    once. Weight inputs debounce for about 300 ms and keep the last valid value
+    while input is invalid. **Clear** applies immediately and **Done** closes
+    the panel.
 - **Active filter chips:** removable (`Assigned ✕`) + `Clear all`, above the list.
 - **Tabs, chips, navigation items and list toolbars (B-6, amended 2026-11-20):** four patterns only; see "Dashboard choice patterns" below.
 - **Switch (`rosterUi/Switch`):** for a setting that is on or off and saves at once (World clocks, war reminders). A native checkbox with `role="switch"`, 44px hit area, On/Off text, optional visible label. The caller saves optimistically, rolls back and shows the error beside it on failure. Never use it for a value that waits for a Save button; use a checkbox there. A problem state is red (`problem`), never green. Thumb moves 150ms ease-out; none under reduced motion.
