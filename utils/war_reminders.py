@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from utils.town_halls import town_hall_emoji
 from utils.dashboard_urls import TASKS_URL, WARS_URL
+from utils.war_time import utc, war_identity
 
 import re
 
@@ -35,10 +36,6 @@ def validate(value):
     return {**value, 'minutes': sorted(set(minutes), reverse=True)}
 
 
-def utc(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
 def snapshot(war, clan_tag):
     if war is None or war.state != 'inWar':
         return None
@@ -65,12 +62,6 @@ def due(war, config, now):
     events = [('start', war['start'])] if config['war_started'] else []
     events += [(str(n), war['end'] - timedelta(minutes=n)) for n in config['minutes']]
     return [key for key, at in events if war['start'] <= at and 0 <= (now-at).total_seconds() < 300]
-
-
-def war_identity(value):
-    """Compare the persisted war start at existing BSON-millisecond precision."""
-    value = utc(value)
-    return value.replace(microsecond=value.microsecond // 1000 * 1000)
 
 
 def catchup_events(war, config, now, maintenance_since, prior_war_start):

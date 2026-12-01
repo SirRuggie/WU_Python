@@ -2,13 +2,14 @@
 import hikari
 from hikari.impl import (
     TextSelectMenuBuilder, SelectOptionBuilder,
-    MessageActionRowBuilder as ActionRow, ContainerComponentBuilder as Container,
+    MessageActionRowBuilder as ActionRow,
     TextDisplayComponentBuilder as Text, MediaGalleryComponentBuilder as Media,
     MediaGalleryItemBuilder as MediaItem, LinkButtonBuilder as LinkButton,
 )
 from utils import town_halls
 from utils.media_urls import DETAIL, optimized
-from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD_ID, WU_GOLD
+from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD_ID
+from utils.discord_components import gold_container
 
 
 
@@ -68,4 +69,4 @@ def upgrade_components(base, *, user_mention, requester_mention=None):
         second.append(Media(items=[MediaItem(media=base['active_image'])]))
     if requester_mention is not None:
         second.append(Text(content=f"-# Requested by {requester_mention}"))
-    return [Text(content=user_mention), Container(accent_color=WU_GOLD, components=first), Container(accent_color=WU_GOLD, components=second)]
+    return [Text(content=user_mention), gold_container(first), gold_container(second)]

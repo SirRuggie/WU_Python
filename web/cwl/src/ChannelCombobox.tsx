@@ -15,6 +15,7 @@ type Props = {
   onResolve?: (value: string) => void;
   /** Kept for existing call sites; raw IDs are never shown. */
   nameOnly?: boolean;
+  emptyLabel?: string;
 };
 const visibleLimit = 30;
 const CATEGORY = 4;
@@ -48,8 +49,10 @@ export default function ChannelCombobox({
   disabled,
   onChange,
   onResolve,
+  emptyLabel,
 }: Props) {
   const options = channels.map(channelOption);
+  if (emptyLabel) options.unshift({ value: "", label: emptyLabel });
 
   // An ID that is not in the list can only be looked up, never selected.
   const isLookup = (id: string) =>
@@ -63,7 +66,11 @@ export default function ChannelCombobox({
       return [
         { value: LOOKUP + lookupId, label: "Look up channel or forum post ID" },
       ];
-    return filterChannels(channels, query).map(channelOption);
+    const found = filterChannels(channels, query).map(channelOption);
+    return emptyLabel &&
+      (!query.trim() || emptyLabel.toLowerCase().includes(query.toLowerCase()))
+      ? [{ value: "", label: emptyLabel }, ...found]
+      : found;
   }
 
   function choose(id: string) {
@@ -81,7 +88,8 @@ export default function ChannelCombobox({
         options={options}
         onChange={choose}
         placeholder={
-          onResolve ? "Select a channel or forum post" : "Select a channel"
+          emptyLabel ||
+          (onResolve ? "Select a channel or forum post" : "Select a channel")
         }
         searchPlaceholder={
           onResolve ? "Search channels and forum posts" : "Search channels"

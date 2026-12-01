@@ -6,6 +6,7 @@ import {
   visibleRows,
   type OverviewFilter,
   type OverviewRow,
+  type OverviewSettings,
 } from "./reminderOverview";
 
 export type OverviewFilters = { filter: OverviewFilter; category: string };
@@ -21,7 +22,7 @@ export const statusLabels: Record<OverviewFilter, string> = {
   not_set_up: "Not set up",
 };
 
-export function overviewCategories(rows: OverviewRow[]) {
+export function overviewCategories(rows: OverviewRow<OverviewSettings>[]) {
   return [
     ...new Set(rows.map((row) => clanCategory(row.clan.type)).filter(Boolean)),
   ].sort((a, b) => a.localeCompare(b));
@@ -30,6 +31,7 @@ export function overviewCategories(rows: OverviewRow[]) {
 /** Draft Type and Status; the counts show what each option would match with the other choice applied. */
 export default function ReminderOverviewFilters({
   rows,
+  statusLabel = "Reminder status",
   query,
   names,
   channelsReady,
@@ -38,7 +40,8 @@ export default function ReminderOverviewFilters({
   onClose,
   onApply,
 }: {
-  rows: OverviewRow[];
+  rows: OverviewRow<OverviewSettings>[];
+  statusLabel?: string;
   query: string;
   names: Map<string, string>;
   channelsReady: boolean;
@@ -84,7 +87,7 @@ export default function ReminderOverviewFilters({
           <h3>Status</h3>
           <FilterChips
             className="filter-chips--flow"
-            label="Reminder status"
+            label={statusLabel}
             options={(Object.keys(statusLabels) as OverviewFilter[]).map(
               (filter) => ({
                 value: filter,
