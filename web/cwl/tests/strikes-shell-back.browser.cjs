@@ -54,6 +54,9 @@ const server = createServer((req, res) => {
     args: ["--no-sandbox"],
   });
   const evidence = [];
+  const phase = process.env.WU_STRIKES_PRESS_PHASE || "after";
+  assert(["before", "after"].includes(phase));
+  const pressEvidence = [];
   try {
     for (const width of [360, 1440]) {
       const page = await browser.newPage({
@@ -111,8 +114,216 @@ const server = createServer((req, res) => {
           body: JSON.stringify(data),
         });
       });
-      await page.goto(origin + "/strikes?activity_view=all&q=Fixture");
-      await page.locator("[data-strike-player]").first().waitFor();
+      const listUrl = origin + "/strikes?activity_view=all&q=Fixture";
+      const fixtureBefore = JSON.stringify(account);
+      await page
+        .context()
+        .tracing.start({ screenshots: true, snapshots: true });
+      async function readyList() {
+        await page.goto(listUrl);
+        await page.locator('[data-strike-player="#PYY"]').waitFor();
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+        });
+      }
+      async function pressScale(locator) {
+        await locator.scrollIntoViewIfNeeded();
+        const box = await locator.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        const scale = await locator.evaluate(async (node) => {
+          await Promise.all(
+            node.getAnimations().map((animation) => animation.finished),
+          );
+          return getComputedStyle(node).scale;
+        });
+        await page.mouse.up();
+        return scale;
+      }
+      await readyList();
+      const refreshScale = await pressScale(
+        page.locator(
+          ".strikes-workspace > .cwl-page-header .refresh-icon-button",
+        ),
+      );
+      assert.equal(
+        refreshScale,
+        "0.97",
+        "Unrelated Refresh press feedback changed",
+      );
+      for (const pointName of width === 360
+        ? ["bottom", "centre", "left-edge", "right-edge"]
+        : ["bottom", "centre"]) {
+        await readyList();
+        const button = page.locator('[data-strike-player="#PYY"]');
+        await button.evaluate((node) =>
+          (node.closest(".player-card") || node).scrollIntoView({
+            block: "center",
+            behavior: "instant",
+          }),
+        );
+        const before = await button.evaluate((node) => {
+          const card = node.closest(".strike-activity-cards .player-card");
+          const pseudo = getComputedStyle(node, "::after");
+          return {
+            button: node.getBoundingClientRect().toJSON(),
+            card: card?.getBoundingClientRect().toJSON() || null,
+            border: card
+              ? {
+                  left: parseFloat(getComputedStyle(card).borderLeftWidth),
+                  right: parseFloat(getComputedStyle(card).borderRightWidth),
+                }
+              : null,
+            pseudo: {
+              content: pseudo.content,
+              position: pseudo.position,
+              inset: [pseudo.top, pseudo.right, pseudo.bottom, pseudo.left],
+              width: pseudo.width,
+              height: pseudo.height,
+            },
+          };
+        });
+        assert.equal(
+          !!before.card,
+          width === 360,
+          "Desktop table must retain its own control geometry",
+        );
+        const target = before.card || before.button;
+        const point =
+          pointName === "centre"
+            ? {
+                x: before.button.x + before.button.width / 2,
+                y: before.button.y + before.button.height / 2,
+              }
+            : pointName === "left-edge"
+              ? {
+                  x: target.x + (before.border?.left || 0) + 1,
+                  y: target.y + target.height / 2,
+                }
+              : pointName === "right-edge"
+                ? {
+                    x: target.right - (before.border?.right || 0) - 1,
+                    y: target.y + target.height / 2,
+                  }
+                : { x: target.x + target.width / 2, y: target.bottom - 5 };
+        if (before.card) {
+          assert.equal(before.pseudo.position, "absolute");
+          assert.deepEqual(before.pseudo.inset, ["0px", "0px", "0px", "0px"]);
+          assert(target.width >= 44 && target.height >= 44);
+        }
+        await page.evaluate(() => {
+          window.strikePressEvents = [];
+          for (const type of ["pointerdown", "pointerup", "click"])
+            document.addEventListener(
+              type,
+              (event) => {
+                const target = event.target;
+                window.strikePressEvents.push({
+                  type,
+                  target:
+                    target instanceof Element
+                      ? target.outerHTML.slice(0, 180)
+                      : "",
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              },
+              { capture: true },
+            );
+        });
+        await page.screenshot({
+          path: path.join(output, `${phase}-${width}-${pointName}-before.png`),
+        });
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        const held = await button.evaluate(async (node) => {
+          await Promise.all(
+            node.getAnimations().map((animation) => animation.finished),
+          );
+          const pseudo = getComputedStyle(node, "::after");
+          return {
+            scale: getComputedStyle(node).scale,
+            pseudoWidth: pseudo.width,
+            pseudoHeight: pseudo.height,
+          };
+        });
+        await page.mouse.up();
+        if (phase === "after")
+          await page.waitForFunction(
+            ({ tag, name }) =>
+              new URL(location.href).searchParams.get("tag") === tag &&
+              document.querySelector(".strikes-detail-context h2")
+                ?.textContent === name,
+            { tag: account.player_tag, name: account.player_name },
+            { timeout: 5000 },
+          );
+        await page.waitForLoadState("networkidle");
+        if (phase === "after" && before.card) {
+          assert.equal(
+            held.scale,
+            "none",
+            "Card overlay must not scale while pressed",
+          );
+          assert.equal(
+            held.pseudoWidth,
+            before.pseudo.width,
+            "Pressed overlay width changed",
+          );
+          assert.equal(
+            held.pseudoHeight,
+            before.pseudo.height,
+            "Pressed overlay height changed",
+          );
+        }
+        const after = await page.evaluate(() => ({
+          url: location.href,
+          heading:
+            document.querySelector(".strikes-detail-context h2")?.textContent ||
+            null,
+          events: window.strikePressEvents,
+        }));
+        const opened =
+          new URL(after.url).searchParams.get("tag") === account.player_tag &&
+          after.heading === account.player_name;
+        await page.screenshot({
+          path: path.join(output, `${phase}-${width}-${pointName}-after.png`),
+        });
+        const result = {
+          width,
+          pointName,
+          point,
+          before,
+          held,
+          after,
+          opened,
+          refreshScale,
+        };
+        pressEvidence.push(result);
+        fs.writeFileSync(
+          path.join(output, "press-evidence.json"),
+          JSON.stringify(pressEvidence, null, 2),
+        );
+        if (width === 1440)
+          assert.equal(
+            held.scale,
+            "0.97",
+            "Desktop table press feedback changed",
+          );
+        if (phase === "after")
+          assert(
+            opened,
+            `${width} ${pointName} did not open exact account route`,
+          );
+      }
+      assert.equal(
+        JSON.stringify(account),
+        fixtureBefore,
+        "Read-only pointer checks changed fixture data",
+      );
+      await readyList();
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await page.getByRole("dialog").waitFor();
       await page.goBack();
@@ -155,13 +366,20 @@ const server = createServer((req, res) => {
         pageErrors: errors,
         reads: reads.filter((r) => r.includes("/strikes/accounts")),
       });
+      await page.context().tracing.stop({
+        path: path.join(output, `${phase}-${width}-trace.zip`),
+      });
       await page.close();
     }
     fs.writeFileSync(
       path.join(output, "evidence.json"),
       JSON.stringify(evidence, null, 2),
     );
-    console.log(JSON.stringify(evidence));
+    console.log(JSON.stringify({ shellBack: evidence, pressEvidence }));
+    assert(
+      pressEvidence.every((item) => item.opened),
+      "Baseline full-card pointer regression remains",
+    );
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

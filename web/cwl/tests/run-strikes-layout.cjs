@@ -7,10 +7,13 @@ const os = require("node:os");
 const root = path.resolve(__dirname, "..");
 const temp = mkdtempSync(path.join(os.tmpdir(), "wu-strikes-layout-"));
 const dist = path.join(temp, "dist");
+const browserScript =
+  process.env.WU_STRIKES_BROWSER || "strikes-ux.browser.cjs";
+const appShellFixture = browserScript === "strikes-ux.browser.cjs";
 const config = path.join(temp, "vite.config.mjs");
 writeFileSync(
   config,
-  `export default ${JSON.stringify({ root, build: { outDir: dist, emptyOutDir: true, rollupOptions: { input: path.join(root, "strikes-preview.html") } }, server: { host: "127.0.0.1", proxy: {} } })}`,
+  `export default ${JSON.stringify({ root, define: { "import.meta.env.VITE_STRIKES_APP_SHELL": JSON.stringify(appShellFixture ? "1" : "0") }, build: { outDir: dist, emptyOutDir: true, rollupOptions: { input: path.join(root, "strikes-preview.html") } }, server: { host: "127.0.0.1", proxy: {} } })}`,
 );
 const build = spawnSync(
   process.execPath,
@@ -28,7 +31,13 @@ if (build.status !== 0) {
 }
 const server = createServer((req, res) => {
   const relative = new URL(req.url, "http://localhost").pathname;
-  const file = path.resolve(dist, "." + relative);
+  const file = path.resolve(
+    dist,
+    "." +
+      (appShellFixture && relative === "/strikes"
+        ? "/strikes-preview.html"
+        : relative),
+  );
   if (!file.startsWith(dist + path.sep)) {
     res.writeHead(403).end();
     return;
@@ -50,13 +59,7 @@ const server = createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => {
   const test = spawn(
     process.execPath,
-    [
-      path.join(
-        __dirname,
-        process.env.WU_STRIKES_BROWSER || "strikes-ux.browser.cjs",
-      ),
-      String(server.address().port),
-    ],
+    [path.join(__dirname, browserScript), String(server.address().port)],
     { stdio: "inherit", env: process.env },
   );
   test.on("exit", (code) => {

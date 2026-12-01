@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import {
   recruitId241,
   recruitAccounts241,
@@ -12,6 +13,10 @@ import { createRoot } from "react-dom/client";
 import StrikesWorkspace, { type Entry } from "./StrikesWorkspace";
 import "./style.css";
 
+// Only the strikes-ux runner enables the real App fixture. Other previews retain
+// their original component-only shell and synthetic tags.
+const appShellFixture = import.meta.env.VITE_STRIKES_APP_SHELL === "1";
+const castleFoxTag = appShellFixture ? "#P22YQC" : "#P22ABC";
 const now = new Date().toISOString();
 const previewMembers = [
   { name: "Fixture member", username: undefined },
@@ -31,7 +36,7 @@ const previewMember = (index: number) => {
 const entries: Entry[] = [
   {
     id: "mismatch",
-    player_tag: "#P22ABC",
+    player_tag: castleFoxTag,
     player_name: "CastleFox",
     war_end: now,
     opponent_name: "Mismatch opponent",
@@ -44,7 +49,7 @@ const entries: Entry[] = [
   },
   {
     id: "no-attack",
-    player_tag: "#P22ABC",
+    player_tag: castleFoxTag,
     player_name: "CastleFox",
     war_end: now,
     opponent_name: "NO WAR",
@@ -56,7 +61,7 @@ const entries: Entry[] = [
   },
   {
     id: "1",
-    player_tag: "#P22ABC",
+    player_tag: castleFoxTag,
     player_name: "CastleFox",
     discord_id: "123456789012345678",
     discord_name: "Fox",
@@ -88,7 +93,7 @@ const entries: Entry[] = [
   },
   {
     id: "cwl-1",
-    player_tag: "#P22ABC",
+    player_tag: castleFoxTag,
     player_name: "CastleFox",
     discord_id: "123456789012345678",
     current_clan_name: "Warriors United FWA",
@@ -206,7 +211,7 @@ const settings = {
     {
       discord_id: "123456789012345678",
       display_name: "Fox",
-      player_tags: ["#P22ABC", "#8LQQRT"],
+      player_tags: [castleFoxTag, "#8LQQRT"],
       resume_date: "2026-11-01",
       revision: 1,
     },
@@ -218,7 +223,7 @@ const members = [
     name: "Fox",
     accounts: [
       {
-        tag: "#P22ABC",
+        tag: castleFoxTag,
         name: "CastleFox",
         current_clan_name: "Warriors United FWA",
       },
@@ -271,7 +276,7 @@ const preview = {
   entries: [
     {
       key: "cwl-1-a",
-      player_tag: "#P22ABC",
+      player_tag: castleFoxTag,
       player_name: "CastleFox",
       clan_name: "Warriors United FWA",
       discord_id: "123456789012345678",
@@ -287,7 +292,7 @@ const preview = {
     },
     {
       key: "war-1-a",
-      player_tag: "#P22ABC",
+      player_tag: castleFoxTag,
       player_name: "CastleFox",
       clan_name: "Warriors United FWA",
       discord_id: "123456789012345678",
@@ -310,6 +315,7 @@ const preview = {
   ],
 };
 
+const fixtureRequests: { method: string; path: string }[] = [];
 const fixtureJobs = new Map<string, { reads: number; result: unknown }>();
 let trackingQueued = false;
 let reviewResolved = false;
@@ -326,6 +332,11 @@ window.fetch = async (input, init) => {
     location.origin,
   );
   const path = url.pathname;
+  const method = (
+    init?.method || (input instanceof Request ? input.method : "GET")
+  ).toUpperCase();
+  if (appShellFixture && path.startsWith("/api/"))
+    fixtureRequests.push({ method, path });
   if (
     path === "/api/cwl/staff-signup-members" ||
     (path === "/api/cwl/strikes/members" && url.searchParams.has("ids"))
@@ -353,8 +364,36 @@ window.fetch = async (input, init) => {
       truncated: false,
     });
   }
+  if (
+    appShellFixture &&
+    path.startsWith("/api/") &&
+    !path.startsWith("/api/cwl/strikes/")
+  ) {
+    let data: unknown = {
+      items: [],
+      accounts: [],
+      members: [],
+      entries: [],
+      signups: [],
+      unread_count: 0,
+    };
+    if (path.endsWith("/auth/me"))
+      data = {
+        authenticated: true,
+        user: { id: "123456789012345678", username: "Fixture staff" },
+        is_owner: false,
+        can_edit: true,
+        dashboard_permissions: fixturePermissions,
+        csrf_token: "fixture",
+      };
+    else if (path.endsWith("/config")) data = { dev_fixture: false };
+    else if (path.endsWith("/seasons"))
+      data = { seasons: [], member_season: { season_id: null, revision: 0 } };
+    return new Response(JSON.stringify(data), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (!path.startsWith("/api/cwl/strikes/")) return realFetch(input, init);
-  const method = init?.method || "GET";
   let data: unknown = { ok: true };
   if (path.endsWith("/strikes/tracking") && method === "GET")
     data = {
@@ -458,7 +497,7 @@ window.fetch = async (input, init) => {
         return {
           player_tag:
             index === 0
-              ? "#P22ABC"
+              ? castleFoxTag
               : `#P${index
                   .toString(8)
                   .padStart(6, "0")
@@ -559,7 +598,7 @@ window.fetch = async (input, init) => {
   } else if (path.endsWith("/strikes/accounts")) {
     const accounts = Array.from({ length: 300 }, (_, index) => ({
       player_tag:
-        index === 0 ? "#P22ABC" : `#P${index.toString(10).padStart(6, "0")}`,
+        index === 0 ? castleFoxTag : `#P${index.toString(10).padStart(6, "0")}`,
       player_name: index === 0 ? "CastleFox" : `Fixture player ${index + 1}`,
       discord_id: "123456789012345678",
       discord_name: "Fox",
@@ -620,7 +659,7 @@ window.fetch = async (input, init) => {
       ...(url.searchParams.get("query")?.startsWith("#")
         ? {
             streak: {
-              count: url.searchParams.get("query") === "#P22ABC" ? 3 : 0,
+              count: url.searchParams.get("query") === castleFoxTag ? 3 : 0,
               last_war_key: "fixture-played-war",
             },
           }
@@ -710,7 +749,7 @@ window.fetch = async (input, init) => {
         url.searchParams.get("clan") === "#FWA"
           ? [
               {
-                player_tag: "#P22ABC",
+                player_tag: castleFoxTag,
                 player_name: "CastleFox",
                 is_manual: true,
               },
@@ -774,6 +813,18 @@ window.fetch = async (input, init) => {
   });
 };
 
+if (appShellFixture)
+  Object.assign(window, {
+    strikesFixtureSnapshot: () => ({
+      recordCount: entries.length,
+      recordIds: entries.map((entry) => entry.id).sort(),
+      settingsRevision: settings.revision,
+      writes: fixtureRequests.filter(
+        (request) => !["GET", "HEAD"].includes(request.method),
+      ),
+    }),
+  });
+
 const fixtureScope = new URLSearchParams(location.search).get("scope");
 const fixturePermissions =
   fixtureScope === "add"
@@ -783,17 +834,31 @@ const fixturePermissions =
       : fixtureScope === "manage"
         ? ["strikes"]
         : ["strikes", "strikes_add", "strikes_remove"];
-createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <main style={{ maxWidth: 1200, margin: "0 auto", padding: "32px 20px" }}>
-      <StrikesWorkspace
-        permissions={fixturePermissions}
-        isOwner={false}
-        userId="fixture"
-        markedDefault={
-          new URLSearchParams(location.search).get("page") === "replacements"
-        }
-      />
-    </main>
-  </React.StrictMode>,
-);
+async function renderAppFixture() {
+  const { default: App } = await import("./App");
+  await Promise.all([
+    import("./workflowControls.css"),
+    import("./accessibility.css"),
+  ]);
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}
+if (appShellFixture) void renderAppFixture();
+else
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <main style={{ maxWidth: 1200, margin: "0 auto", padding: "32px 20px" }}>
+        <StrikesWorkspace
+          permissions={fixturePermissions}
+          isOwner={false}
+          userId="fixture"
+          markedDefault={
+            new URLSearchParams(location.search).get("page") === "replacements"
+          }
+        />
+      </main>
+    </React.StrictMode>,
+  );
