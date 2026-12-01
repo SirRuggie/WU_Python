@@ -33,7 +33,9 @@ def _levels(player, field):
         # The official API carries pets in troops; coc.Player exposes pets.
         units = player.get(field, player.get('troops', []) if field == 'pets' else [])
     else:
-        units = getattr(player, field, [])
+        units = getattr(player, field, None)
+    if not isinstance(units, list):
+        raise ValueError('Invalid player unit collection')
     result = {}
     for unit in units:
         value = unit if isinstance(unit, dict) else _unit_values(unit)
@@ -59,6 +61,11 @@ def remaining_upgrades(player, client, town_hall):
     A Barbarian lookup verifies the requested TH is covered by this metadata.
     """
     if type(town_hall) is not int or town_hall < 1:
+        return None
+    if isinstance(player, dict):
+        if not all(isinstance(player.get(field), list) for field in ('troops', 'spells', 'heroes')):
+            return None
+    elif getattr(player, 'upgrade_units_complete', False) is not True:
         return None
     try:
         sentinel = client.get_troop('Barbarian', townhall=town_hall)

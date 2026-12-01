@@ -163,7 +163,7 @@ def test_percent_hand_calculation_missing_units_clamping_and_exclusions(monkeypa
     assert remaining_upgrades(player, client, 19) is None
     player['troops'].append({'name': 'L.A.S.S.I', 'level': 15})
     assert remaining_upgrades(player, client, 16) == 10.32
-    assert remaining_upgrades(NS(troops=[], spells=[], heroes=[], pets=[]), client, 16) == 100.0
+    assert remaining_upgrades(NS(troops=[], spells=[], heroes=[], pets=[], upgrade_units_complete=True), client, 16) == 100.0
 
 
 def test_installed_public_game_data_works_with_existing_startup_setting(monkeypatch):
@@ -177,8 +177,10 @@ def test_installed_public_game_data_works_with_existing_startup_setting(monkeypa
         client = coc.Client(load_game_data=coc.LoadGameData(default=False))
         await client.login_with_tokens('fixture-token-unused')
         try:
-            assert remaining_upgrades({}, client, 16) == 100.0
-            assert remaining_upgrades({}, client, 18) == 100.0
+            assert remaining_upgrades({}, client, 16) is None
+            complete = {'troops': [], 'spells': [], 'heroes': []}
+            assert remaining_upgrades(complete, client, 16) == 100.0
+            assert remaining_upgrades(complete, client, 18) == 100.0
             assert remaining_upgrades({}, client, 19) is None
         finally:
             await client.close()
@@ -190,3 +192,69 @@ def test_shared_role_has_compatible_existing_consumers():
     from utils.cwl_bonus_raffle_store import CLAN_REP_ROLE_ID
     assert REP_ROLE == FWA_REP_ROLE_ID
     assert CLAN_REP_ROLE_ID == str(FWA_REP_ROLE_ID)
+
+
+@pytest.mark.parametrize('field', ['troops', 'spells', 'heroes'])
+@pytest.mark.parametrize('invalid', [None, {}, 'unavailable', (), False])
+def test_partial_dict_collections_omit_percentage(field, invalid):
+    player = {'troops': [], 'spells': [], 'heroes': []}
+    player[field] = invalid
+    client = NS(get_troop=lambda *args, **kwargs: pytest.fail('Incomplete payload used metadata'))
+    assert remaining_upgrades(player, client, 16) is None
+    del player[field]
+    assert remaining_upgrades(player, client, 16) is None
+
+
+@pytest.mark.parametrize('flag', [None, False, 1, 'true'])
+def test_object_requires_explicit_complete_raw_unit_flag(flag):
+    player = NS(troops=[], spells=[], heroes=[], pets=[], upgrade_units_complete=flag)
+    client = NS(get_troop=lambda *args, **kwargs: pytest.fail('Incomplete payload used metadata'))
+    assert remaining_upgrades(player, client, 16) is None
+
+
+def test_object_with_complete_flag_still_rejects_invalid_collection(monkeypatch):
+    monkeypatch.setattr(coc, 'HOME_TROOP_ORDER', ['Barbarian'])
+    monkeypatch.setattr(coc, 'SPELL_ORDER', [])
+    monkeypatch.setattr(coc, 'HERO_ORDER', [])
+    monkeypatch.setattr(coc, 'PETS_ORDER', [])
+    client = NS(get_troop=lambda *args, **kwargs: Unit(10),
+                get_spell=None, get_hero=None, get_pet=None)
+    player = NS(troops=[], spells=[], heroes=[], pets=[], upgrade_units_complete=True)
+    assert remaining_upgrades(player, client, 16) == 100.0
+    player.troops = None
+    assert remaining_upgrades(player, client, 16) is None
+
+
+def test_dict_pet_present_in_both_arrays_is_counted_once(monkeypatch):
+    monkeypatch.setattr(coc, 'HOME_TROOP_ORDER', ['Barbarian'])
+    monkeypatch.setattr(coc, 'SPELL_ORDER', [])
+    monkeypatch.setattr(coc, 'HERO_ORDER', [])
+    monkeypatch.setattr(coc, 'PETS_ORDER', ['L.A.S.S.I'])
+    client = NS(get_troop=lambda *args, **kwargs: Unit(10),
+                get_spell=None, get_hero=None, get_pet=lambda *args, **kwargs: Unit(10))
+    pet = {'name': 'L.A.S.S.I', 'level': 5}
+    player = {'troops': [pet], 'spells': [], 'heroes': [], 'pets': [pet]}
+    assert remaining_upgrades(player, client, 16) == 75.0
+    player['pets'] = {}
+    assert remaining_upgrades(player, client, 16) is None
+
+
+def test_official_player_requires_completeness_flag_before_defaulted_lists(monkeypatch):
+    monkeypatch.setattr(coc, 'HOME_TROOP_ORDER', ['Barbarian'])
+    monkeypatch.setattr(coc, 'SPELL_ORDER', [])
+    monkeypatch.setattr(coc, 'HERO_ORDER', [])
+    monkeypatch.setattr(coc, 'PETS_ORDER', [])
+    client = NS(get_troop=lambda *args, **kwargs: Unit(10),
+                get_spell=None, get_hero=None, get_pet=None)
+    data = {'tag': '#P0Y', 'townHallLevel': 16, 'troops': [], 'spells': [], 'heroes': []}
+
+    class CompleteActivityPlayer(coc.Player):
+        upgrade_units_complete = True
+
+    complete = CompleteActivityPlayer(data=data, client=None)
+    assert isinstance(complete, coc.Player)
+    assert remaining_upgrades(complete, client, 16) == 100.0
+    complete.upgrade_units_complete = False
+    assert remaining_upgrades(complete, client, 16) is None
+    defaulted = coc.Player(data={'tag': '#P0Y', 'townHallLevel': 16}, client=None)
+    assert remaining_upgrades(defaulted, client, 16) is None
