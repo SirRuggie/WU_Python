@@ -18,9 +18,8 @@ const expected = {
   multi: {
     "Staff overview": null,
     CWL: ["Build roster", "Declaration check"],
-    Moderation: null,
     Clans: ["Family clans", "Clan weights"],
-    Members: null,
+    "Members & moderation": ["Members", "Moderation"],
     Tickets: ["Tickets", "Ticket settings"],
     Bot: ["Command triggers", "Image gallery"],
   },
@@ -34,21 +33,19 @@ const expected = {
       "Announcements",
       "Declaration check",
       "Return reminders",
-      "Results & participation",
-      "Bonus medals",
-      "Exports",
+      "Results & bonuses",
+      "Exports & history",
     ],
-    Moderation: null,
     Clans: [
       "Family clans",
       "Clan weights",
       "Strikes & replacements",
       "FWA tools",
     ],
-    Members: null,
+    "Members & moderation": ["Members", "Moderation"],
     Tickets: ["Tickets", "Ticket settings"],
-    Bot: ["Command triggers", "Image gallery", "Integrations"],
-    Admin: ["Staff access", "Dashboard issues"],
+    Bot: ["Command triggers", "Image gallery", "World clocks"],
+    Admin: ["Staff access", "Band monitor", "Dashboard issues"],
   },
 };
 
@@ -127,7 +124,9 @@ const expected = {
               .locator(":scope > .navigation-section")
               .evaluateAll((sections) =>
                 sections.map((section) =>
-                  section.querySelector(":scope > button")?.textContent.trim(),
+                  section
+                    .querySelector(":scope > .navigation-toggle, :scope > a")
+                    ?.textContent.trim(),
                 ),
               );
             assert.deepEqual(sectionNames, Object.keys(expected[role]));
@@ -157,7 +156,7 @@ const expected = {
               assert.equal(await toggle.getAttribute("aria-expanded"), "true");
               assert.deepEqual(
                 await section
-                  .locator(".navigation-children > button")
+                  .locator(".navigation-children > a")
                   .allTextContents(),
                 items,
                 `${role}: ${group} item order`,
@@ -188,7 +187,7 @@ const expected = {
               footerTop: footerRect.top,
               footerBottom: footerRect.bottom,
               sidebarBottom: sidebarRect.bottom,
-              buttons: [...nav.querySelectorAll("button")]
+              buttons: [...nav.querySelectorAll("button, a")]
                 .filter((button) => button.getClientRects().length)
                 .map((button) => ({
                   label: button.textContent.trim(),
@@ -228,10 +227,10 @@ const expected = {
           }
           if (role === "limited") {
             const cwl = staff.locator(":scope > .navigation-section").nth(1);
-            await cwl.getByRole("button", { name: "Build roster" }).click();
+            await cwl.getByRole("link", { name: "Build roster" }).click();
             await openMenu();
             await cwl
-              .getByRole("button", { name: "Build roster", exact: true })
+              .getByRole("link", { name: "Build roster", exact: true })
               .waitFor();
             assert.equal(new URL(page.url()).pathname, "/cwl/roster");
             assert.equal(
@@ -253,7 +252,7 @@ const expected = {
               "Current group opens on remount",
             );
             await cwl.locator(":scope > .navigation-toggle").click();
-            await staff.getByRole("button", { name: "Staff overview" }).click();
+            await staff.getByRole("link", { name: "Staff overview" }).click();
             await page.reload();
             await page
               .locator("#dashboard-navigation nav")
@@ -268,7 +267,7 @@ const expected = {
               "Collapsed group stays closed on another page",
             );
             await cwl.locator(":scope > .navigation-toggle").click();
-            await cwl.getByRole("button", { name: "Build roster" }).click();
+            await cwl.getByRole("link", { name: "Build roster" }).click();
             await openMenu();
             assert.equal(
               await cwl
@@ -279,7 +278,7 @@ const expected = {
             );
           }
           if (role === "multi") {
-            await staff.getByRole("button", { name: "Moderation" }).click();
+            await staff.getByRole("link", { name: "Moderation" }).click();
             await openMenu();
             assert.equal(new URL(page.url()).pathname, "/server/moderation");
             assert.equal(

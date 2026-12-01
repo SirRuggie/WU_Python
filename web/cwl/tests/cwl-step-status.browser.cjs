@@ -77,7 +77,7 @@ const base = `http://127.0.0.1:${port}`;
       const name = "Finalize roster" + (status ? " · " + status : "");
       const button = page
         .locator('.cwl-step-strip[aria-label="CWL workflow"]')
-        .getByRole("button", { name, exact: true });
+        .getByRole("link", { name, exact: true });
       await button.waitFor();
       assert.equal(await button.count(), 1);
       results.push({

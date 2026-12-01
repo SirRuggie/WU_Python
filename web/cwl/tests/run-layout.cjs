@@ -180,6 +180,34 @@ server.stdout.on("data", (chunk) => {
             staffServer.kill();
           }
         }
+        // Keep the production-shaped 125-account density gate in the standard suite,
+        // while functional readability scenarios retain their fixture banner/status.
+        if (!process.exitCode) {
+          const code = await new Promise((resolve, reject) => {
+            const child = spawn(
+              process.execPath,
+              [
+                path.join(__dirname, "run-less-on-top-layout.cjs"),
+                "--roster-density-only",
+              ],
+              {
+                stdio: "inherit",
+                env: {
+                  ...process.env,
+                  WU_LAYOUT_DIST: path.join(root, "web/cwl/dist"),
+                  WU_LAYOUT_OUTPUT: path.join(
+                    root,
+                    ".local",
+                    "layout-roster-density",
+                  ),
+                },
+              },
+            );
+            child.once("exit", resolve);
+            child.once("error", reject);
+          });
+          if (code !== 0) process.exitCode = code || 1;
+        }
         if (!process.exitCode) {
           const readabilityPort = Number(
             process.env.WU_LAYOUT_READABILITY_PORT || 8986,

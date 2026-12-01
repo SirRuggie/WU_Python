@@ -74,7 +74,7 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
       await page
         .getByRole("button", { name: "Clear selected accounts", exact: true })
         .click();
-      await page.getByRole("button", { name: /Missing weights/ }).click();
+      await page.getByRole("tab", { name: /^Missing weights/ }).click();
       const queue = page.locator(".weight-queue");
       await queue.waitFor();
       const units = queue.getByRole("group", { name: "Enter weights as" });
@@ -113,7 +113,7 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
       );
       await units.getByRole("button", { name: "Loot", exact: true }).click();
       await page
-        .getByRole("button", { name: "Accounts & signups", exact: true })
+        .getByRole("tab", { name: "Accounts & signups", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Unsaved changes" });
       await dialog.waitFor();
@@ -125,14 +125,14 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
         .click();
       assert.equal(await input.inputValue(), "150");
       await page
-        .getByRole("button", { name: "Accounts & signups", exact: true })
+        .getByRole("tab", { name: "Accounts & signups", exact: true })
         .click();
       await dialog.waitFor();
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await input.inputValue(), "150");
       await page
-        .getByRole("button", { name: "Accounts & signups", exact: true })
+        .getByRole("tab", { name: "Accounts & signups", exact: true })
         .click();
       await dialog.waitFor();
       await page.mouse.click(1, 1);
@@ -154,7 +154,7 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
           .click();
       await page
         .getByRole("navigation", { name: "Warriors United navigation" })
-        .getByRole("button", { name: "Home", exact: true })
+        .getByRole("link", { name: "Home", exact: true })
         .click();
       await dialog.waitFor();
       await dialog
@@ -177,13 +177,13 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
       if (shots)
         await page.screenshot({ path: `${shots}/${width}-weights.png` });
       await page
-        .getByRole("button", { name: "Accounts & signups", exact: true })
+        .getByRole("tab", { name: "Accounts & signups", exact: true })
         .click();
       await dialog
         .getByRole("button", { name: "Discard", exact: true })
         .click();
       await page.locator(".roster-player-card").first().waitFor();
-      await page.getByRole("button", { name: /Missing weights/ }).click();
+      await page.getByRole("tab", { name: /^Missing weights/ }).click();
       assert.equal(await input.inputValue(), "");
       await input.fill("175");
       await capacity
@@ -194,7 +194,7 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
         .getByRole("button", { name: "Discard", exact: true })
         .click();
       await page.locator(".clan-settings-row.is-selected").waitFor();
-      await page.getByRole("button", { name: /Missing weights/ }).click();
+      await page.getByRole("tab", { name: /^Missing weights/ }).click();
       await input.fill("180");
       if (width === 360)
         await page
@@ -202,7 +202,7 @@ const shots = process.env.WU_LAYOUT_SCREENSHOTS;
           .click();
       await page
         .getByRole("navigation", { name: "Warriors United navigation" })
-        .getByRole("button", { name: "Home", exact: true })
+        .getByRole("link", { name: "Home", exact: true })
         .click();
       await dialog
         .getByRole("button", { name: "Discard", exact: true })

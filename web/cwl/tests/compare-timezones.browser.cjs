@@ -54,11 +54,11 @@ fs.mkdirSync(output, { recursive: true });
         .click();
       await page.locator(".roster-player-card").first().waitFor();
       await page
-        .getByRole("button", { name: "Compare clans", exact: true })
+        .getByRole("tab", { name: "Compare clans", exact: true })
         .click();
       await page.locator(".compare-account").first().waitFor();
       await page
-        .locator(".compare-toolbar")
+        .locator(".compare-list-toolbar")
         .getByRole("button", { name: /^Sort:/ })
         .click();
       await page

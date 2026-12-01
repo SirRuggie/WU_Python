@@ -3,14 +3,17 @@ const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs"),
   path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
-const common = execFileSync(
-  "git",
-  ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-  { cwd: root, encoding: "utf8" },
-).trim();
 const python =
   process.env.WU_TEST_PYTHON ||
-  path.join(path.dirname(common), ".venv/bin/python");
+  (() => {
+    const common = execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: root, encoding: "utf8" },
+    ).trim();
+    return path.join(path.dirname(common), ".venv/bin/python");
+  })();
+const rosterDensityOnly = process.argv.includes("--roster-density-only");
 const chrome = process.env.CHROME_PATH || "/usr/bin/google-chrome";
 const output = path.resolve(
   process.env.WU_LAYOUT_OUTPUT ||
@@ -97,10 +100,11 @@ async function stop(child) {
       [
         path.join(
           __dirname,
-          process.env.WU_LAYOUT_SUITE === "same-look"
+          !rosterDensityOnly && process.env.WU_LAYOUT_SUITE === "same-look"
             ? "same-look.browser.cjs"
             : "less-on-top.browser.cjs",
         ),
+        ...(rosterDensityOnly ? ["--roster-density-only"] : []),
       ],
       {
         cwd: root,
@@ -120,7 +124,7 @@ async function stop(child) {
       child.once("exit", resolve);
       child.once("error", reject);
     });
-    if (code) process.exitCode = code;
+    if (code !== 0) process.exitCode = code || 1;
   } finally {
     await Promise.all(owned.map(stop));
     if (fs.lstatSync(alias).isSymbolicLink() && fs.readlinkSync(alias) === temp)

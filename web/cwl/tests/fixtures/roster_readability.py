@@ -24,6 +24,18 @@ app = create_app(
     secure_cookies=False,
     static_dir=STATIC,
 )
+# The fixture serves the same built branding files the public frontend references.
+assert (STATIC / "brand").is_dir(), "Built fixture branding is missing"
+assert (STATIC / "favicon.ico").is_file(), "Built fixture favicon is missing"
+app.router.add_static("/brand", STATIC / "brand")
+
+
+async def fixture_favicon(request):
+    return web.FileResponse(STATIC / "favicon.ico")
+
+
+app.router.add_get("/favicon.ico", fixture_favicon)
+
 provider = app["providers"]
 provider.players = {}
 clans = ["#P2Y", "#Q2Y", "#G2Y", "#L2Y", "#R2Y", "#C2Y", "#J2Y", "#V2Y"]
@@ -323,6 +335,18 @@ async def qa(request, handler):
                 "path": request.path_qs,
             }
         )
+    if (
+        app["dev_fixture"]
+        and request.method == "GET"
+        and request.path == "/api/cwl/town-halls"
+    ):
+        return web.json_response([
+            {
+                "level": level,
+                "emoji_url": f"https://cdn.discordapp.com/emojis/{100000000000000000 + level}.webp?size=64",
+            }
+            for level in range(1, 20)
+        ])
     if request.path.endswith("/arrival-check") and mode["fail"]:
         return web.json_response({"error": "Isolated lookup failure"}, status=503)
     if request.path.endswith("/staff-signup-members"):
