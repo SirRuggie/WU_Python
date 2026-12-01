@@ -1022,6 +1022,42 @@ async def set_monitor_enabled(mongo: MongoClient, enabled: bool, *, expected_con
     return len(pending)
 
 
+async def set_points_settings(mongo, *, expected_config, auto_post=None, watch_list=None):
+    """Atomically save reviewed points settings across web and Discord editors."""
+    if not expected_config:
+        if auto_post is not None:
+            raise ValueError('Auto-post changed. Refresh and review before trying again.')
+        if watch_list is None:
+            return
+        from pymongo.errors import DuplicateKeyError
+        try:
+            result = await mongo.fwa_points.update_one(
+                {'_id': 'config'}, {'$setOnInsert': {'watch_list': watch_list}}, upsert=True)
+        except DuplicateKeyError:
+            raise ValueError('Settings changed. Refresh and review before trying again.') from None
+        if result.upserted_id is None:
+            raise ValueError('Settings changed. Refresh and review before trying again.')
+        return
+    revision = int(expected_config.get('auto_post_revision', 0))
+    old = expected_config.get('auto_post_enabled') is True
+    changes = {}
+    if auto_post is not None and auto_post != old:
+        changes.update(auto_post_enabled=bool(auto_post), auto_post_revision=revision + 1)
+    if watch_list is not None and watch_list != expected_config.get('watch_list', []):
+        changes['watch_list'] = watch_list
+    if not changes:
+        return
+    query = {'_id': 'config', 'watch_list': expected_config.get('watch_list', {'$exists': False}), '$and': [
+        {'$or': [{'auto_post_revision': revision}, {'auto_post_revision': {'$exists': False}}]}
+            if revision == 0 else {'auto_post_revision': revision},
+        {'$or': [{'auto_post_enabled': False}, {'auto_post_enabled': {'$exists': False}}]}
+            if not old else {'auto_post_enabled': True},
+    ]}
+    result = await mongo.fwa_points.update_one(query, {'$set': changes})
+    if result.matched_count != 1:
+        raise ValueError('Auto-post changed. Refresh and review before trying again.')
+
+
 async def set_auto_post_enabled(mongo, enabled, *, expected_config):
     """Only the administrator panel calls this explicit revision-checked switch."""
     revision = int(expected_config.get('auto_post_revision', 0))

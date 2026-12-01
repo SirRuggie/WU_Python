@@ -48,7 +48,7 @@ def checked(values, allowed):
         raise web.HTTPBadRequest(text='Unknown setting. Refresh this page.')
     return values
 
-async def load_document(db, section, item=None, *, source_snapshot=None):
+async def load_document(db, section, item=None, *, source_snapshot=None, auto_post_visible=True):
     if section=='band_monitor':
         row=await db.bot_config.find_one({'_id':'manage-web-band-status'}) or {}
         checked_at = row.get('checked_at')
@@ -106,7 +106,7 @@ async def load_document(db, section, item=None, *, source_snapshot=None):
             result=document(section,record,[field('name','Clan',clan.get('name') or item),field('verdict','Latest result',record.get('raw_verdict') or 'No result yet'),field('war','War number',str(record.get('war_number','Unknown'))),field('sync','Sync number',str(record.get('sync_number','Unknown'))),field('points','Point balance',str(record.get('point_balance','Unknown'))),field('updated','Last updated',str(record.get('scraped_at','Unknown')))],readonly=True)
             result['label']=clan.get('name') or item
             return result
-        return document(section,row,[field('enabled','Monitoring enabled',bool(row.get('enabled',monitor.DEFAULT_ENABLED)),'boolean',readonly=True),field('watch_list','Extra clans', '\n'.join(f'{c["tag"]} {c.get("name","")}' for c in row.get('watch_list',[])),'textarea',description='One clan per line: #TAG Clan name. Family FWA clans are included automatically.')],preview=[{'text':'Family FWA clans are included automatically. Extra clans can be edited below.'}],actions=[{'id':'enable','label':'Start monitoring'},{'id':'disable','label':'Pause monitoring'}],warning='Saved settings do not prove monitoring is running. Use Check status.')
+        return document(section,row,[field('enabled','Monitoring enabled',bool(row.get('enabled',monitor.DEFAULT_ENABLED)),'boolean',readonly=True),*([field('auto_post','Auto-post war plans',row.get('auto_post_enabled') is True,'boolean',description='Posts Win, Lose and Blacklisted plans when the result is known.')] if auto_post_visible else []),field('watch_list','Extra clans', '\n'.join(f'{c["tag"]} {c.get("name","")}' for c in row.get('watch_list',[])),'textarea',description='One clan per line: #TAG Clan name. Family FWA clans are included automatically.')],preview=[{'text':'Family FWA clans are included automatically. Extra clans can be edited below.'}],actions=[{'id':'enable','label':'Start monitoring'},{'id':'disable','label':'Pause monitoring'}],warning='Saved settings do not prove monitoring is running. Use Check status.')
     if section=='fwa_sync':
         from extensions.tasks.band_sync_schema import CONFIG_ID, normalize_config
         row=await db.fwa_sync_config.find_one({'_id':CONFIG_ID}) or {}
@@ -139,7 +139,7 @@ async def check_channel_permissions(request, channel):
     if permissions&needed!=needed:raise web.HTTPBadRequest(text=needs_permissions("View Channel", "Send Messages", "Embed Links", where="in this channel"))
 
 async def read(request):
-    section=request.match_info['section']; await shared.require_manage(request,section)
+    section=request.match_info['section']; actor=await shared.require_manage(request,section)
     if section == 'fwa_bases':
         from utils.town_halls import parse_variant_value
         item = request.match_info.get('item')
@@ -152,7 +152,8 @@ async def read(request):
         item = request.match_info.get('item')
         suffix = '/' + ('add' if item == 'new' else item) if item else ''
         raise web.HTTPTemporaryRedirect(location='/api/cwl/manage/town-halls' + suffix)
-    async with shared.mongo(request) as db: result=await load_document(db,section,request.match_info.get('item'))
+    async with shared.mongo(request) as db:
+        result=await load_document(db,section,request.match_info.get('item'), auto_post_visible=bool(actor.get('permissions', 0) & 8))
     return web.json_response(result)
 
 async def save(request):
@@ -166,19 +167,27 @@ async def save(request):
         raise web.HTTPGone(text='TH weight ranges moved to Town Halls. Refresh this page.')
     item=request.match_info.get('item');actor=await shared.require_manage(request,section,write=True)
     body=await _json(request)
+    if section == 'fwa_points' and isinstance(body.get('values'), dict) and 'auto_post' in body['values'] and not actor.get('permissions', 0) & 8:
+        raise web.HTTPForbidden(text='Administrator permission is required to change Auto-post war plans.')
     async with shared.mongo(request) as db:
         source_snapshot={}
-        current=await load_document(db,section,item,source_snapshot=source_snapshot)
+        current=await load_document(db,section,item,source_snapshot=source_snapshot, auto_post_visible=bool(actor.get('permissions', 0) & 8))
         if body.get('revision')!=current['revision']:raise web.HTTPConflict(text='Settings changed in Discord or another browser. Refresh and review your edit.')
         if current.get('readonly'):
             raise web.HTTPBadRequest(text='This status is read-only. Use its available actions.')
         fields={f['key']:f for f in current['fields']};values=checked(body.get('values'),fields)
         if any(fields[k].get('readonly') for k in values):raise web.HTTPBadRequest(text='This setting cannot be edited.')
+        if section == 'fwa_points' and 'auto_post' in values and not isinstance(values['auto_post'], bool):
+            raise web.HTTPBadRequest(text='Select On or Off.')
         for key,value in values.items():
             if fields[key]['type'] == 'number':
                 if type(value) is not int or not fields[key].get('min', value) <= value <= fields[key].get('max', value):
                     raise web.HTTPBadRequest(text='Enter a whole number within the displayed range.')
             if fields[key]['type'] in {'text','textarea','channel'} and (not isinstance(value,str) or len(value)>4000):raise web.HTTPBadRequest(text='Enter valid text within 4,000 characters.')
+        if section == 'fwa_points' and 'auto_post' in values and not source_snapshot:
+            raise web.HTTPConflict(text='Settings changed in Discord or another browser. Refresh and review your edit.')
+        if section == 'fwa_points' and all(value == fields[key]['value'] for key, value in values.items()):
+            return web.json_response(current)
         from .change_history import begin, finish, fields as history_fields
         history_target=shared.API+'/operations/'+section+('/'+item if item else '')
         history_id=await begin(db,history_target,actor,history_fields(current),getattr(request,'history_action','edit')) if section!='fwa_blacklist' and item!='new' else None
@@ -191,7 +200,7 @@ async def save(request):
                 await fwa_blacklist.add_blacklisted(db,tag,name,int(actor['user_id']),actor.get('member',{}).get('nick') or 'Dashboard staff','manual')
                 item=tag
             elif section=='fwa_points':
-                row=source_snapshot;entries=[]
+                entries=[]
                 for line in values.get('watch_list','').splitlines():
                     parts=line.strip().split(maxsplit=1)
                     if not parts:continue
@@ -199,7 +208,15 @@ async def save(request):
                     if not tag:raise ValueError('Enter one valid clan tag per line.')
                     if tag not in {x['tag'] for x in entries}:entries.append({'tag':tag,'name':parts[1][:100] if len(parts)>1 else tag})
                 if len(entries)>100:raise ValueError('Keep at most 100 extra clans.')
-                if 'watch_list' in values:await cas(db.fwa_points,'config',row,{'watch_list':entries})
+                from extensions.tasks import fwa_points_monitor as monitor
+                try:
+                    await monitor.set_points_settings(
+                        db, expected_config=source_snapshot,
+                        auto_post=values.get('auto_post'),
+                        watch_list=entries if 'watch_list' in values else None,
+                    )
+                except ValueError:
+                    raise web.HTTPConflict(text='Settings changed in Discord or another browser. Refresh and review your edit.') from None
             elif section=='fwa_sync':
                 from extensions.tasks.band_sync_schema import CONFIG_ID
                 row=source_snapshot
@@ -213,7 +230,7 @@ async def save(request):
                     await check_channel_permissions(request,channel)
                     values['panel_channel_id']=int(values['panel_channel_id'])
                 if values:await cas(db.fwa_sync_config,CONFIG_ID,row,values)
-            result=await load_document(db,section,item)
+            result=await load_document(db,section,item, auto_post_visible=bool(actor.get('permissions', 0) & 8))
             if history_id: await finish(db,history_id,history_fields(result))
         except (ValueError,TypeError,KeyError) as exc:raise web.HTTPBadRequest(text=str(exc)) from None
     return web.json_response(result)

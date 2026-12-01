@@ -90,11 +90,17 @@ def target_info(value):
 
 async def listing(request):
     _,scope,_,target=target_info(request.query.get('target'))
-    await require_manage(request,scope)
+    actor=await require_manage(request,scope)
     async with mongo(request) as db:
         rows=await db.bot_config.find({'kind':'dashboard_history','target':target}).sort('at',-1).limit(30).to_list(length=30)
     result=[]
     for row in rows:
+        if scope == 'fwa_points' and not actor.get('permissions', 0) & 8:
+            row=copy.deepcopy(row)
+            for side in ('before', 'after'):
+                row.get(side, {}).pop('auto_post', None)
+            if row.get('status') == 'saved' and row['before'] == row.get('after', {}):
+                continue
         changed=[key for key in set(row['before'])|set(row.get('after',{})) if row['before'].get(key)!=row.get('after',{}).get(key)]
         result.append(dict(id=row['_id'],actor_id=row['actor_id'],actor_name=row['actor_name'],at=row['at'].replace(tzinfo=timezone.utc).isoformat(),action=row['action'],status=row['status'],changed=sorted(changed),before=row['before'],after=row.get('after',{})))
     return web.json_response({'entries':result})
