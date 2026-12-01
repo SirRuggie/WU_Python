@@ -377,3 +377,21 @@ def test_opponent_maintenance_is_not_swallowed_as_partial_data(env, monkeypatch)
         bot.rest.create_message.assert_not_awaited()
         assert (await store.get_board(board_key(snap())))['parts'] == []
     run(check())
+
+
+def test_sample_request_claim_is_permanent_distinct_and_terminal(env):
+    from uuid import uuid4
+    store, _, _ = env
+    request_id = str(uuid4())
+    async def check():
+        assert await store.claim_test(request_id, clan_tag='#P0Y', channel_id=CHANNEL, actor='fixture')
+        assert not await store.claim_test(request_id, clan_tag='#P0Y', channel_id=CHANNEL, actor='fixture')
+        await store.ensure_board(snap(), CHANNEL, {})
+        assert len(store.boards.rows) == 2
+        assert await store.finish_test(request_id, message_ids=[123])
+        assert await store.finish_test(request_id, state='unconfirmed', message_ids=[123], detail='Check channel')
+        assert not await store.finish_test(request_id, state='sent', message_ids=[999])
+        row = await store.get_board('test:' + request_id)
+        assert row['test'] is True and row['state'] == 'unconfirmed' and row['message_ids'] == ['123']
+        assert not await store.claim_test(request_id, clan_tag='#P0Y', channel_id=CHANNEL, actor='fixture')
+    run(check())

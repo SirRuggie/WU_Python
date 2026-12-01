@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymongo
 from pymongo.errors import DuplicateKeyError
@@ -135,7 +135,7 @@ class WarFeedStore:
         return [(row, config, states.get(row["tag"]), latest.get(row["tag"])) for row, config in pairs]
 
     async def recent_boards(self, tag, limit=15):
-        return await self.boards.find({"clan_tag": tag}, {"_id": 0}).sort(
+        return await self.boards.find({"clan_tag": tag, "test": {"$ne": True}}, {"_id": 0}).sort(
             "created_at", -1).limit(limit).to_list(length=limit)
 
     async def latest_board(self, tag):
@@ -178,6 +178,34 @@ class WarFeedStore:
             if result.matched_count or result.upserted_id is not None:
                 return True
         return False
+
+    async def claim_test(self, request_id, *, clan_tag, channel_id, actor):
+        """Permanently claim one explicit sample request, separate from wars."""
+        key = "test:" + str(UUID(str(request_id)))
+        try:
+            await self.boards.insert_one({
+                "_id": key, "test": True, "clan_tag": clan_tag,
+                "channel_id": str(channel_id), "actor": actor,
+                "state": "sending", "message_ids": [],
+                "created_at": datetime.now(timezone.utc),
+            })
+        except DuplicateKeyError:
+            return False
+        return True
+
+    async def finish_test(self, request_id, *, state="sending", message_ids=None, detail=None):
+        """Record progress or terminal receipt; never reopen a finished test."""
+        if state not in ("sending", "sent", "unconfirmed", "failed"):
+            raise ValueError("Invalid test delivery state.")
+        key = "test:" + str(UUID(str(request_id)))
+        values = {"state": state, "updated_at": datetime.now(timezone.utc)}
+        if message_ids is not None:
+            values["message_ids"] = [str(value) for value in message_ids]
+        if detail is not None:
+            values["detail"] = detail
+        result = await self.boards.update_one(
+            {"_id": key, "test": True, "state": "sending"}, {"$set": values})
+        return bool(result.matched_count)
 
     async def get_board(self, key):
         return await self.boards.find_one({"_id": key})
