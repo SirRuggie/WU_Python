@@ -11,7 +11,7 @@ import lightbulb
 
 from extensions.components import register_action
 from utils.component_state import get_state, insert_state
-from utils.constants import WU_GOLD, WU_RED
+from utils.constants import WU_GOLD, WU_RED, FWA_REP_ROLE_ID as FWA_CLAN_REP_ROLE_ID
 from utils.mongo import MongoClient
 from utils.manage_ui import breadcrumb, button_emoji
 
@@ -82,7 +82,7 @@ def _allowed(ctx: Any, destination: str) -> bool:
     if destination == "fwa_war_messages":
         roles = member.get_roles() if member and hasattr(member, "get_roles") else ()
         role_ids = {int(role.id) for role in roles} | {int(role) for role in getattr(member, "role_ids", ())}
-        return 769130325460254740 in role_ids
+        return FWA_CLAN_REP_ROLE_ID in role_ids
     if destination == "fwa":
         return any(_allowed(ctx, section) for section in ("fwa_bases", "fwa_war_messages", "fwa_points", "fwa_sync", "fwa_blacklist"))
     if destination == "fwa_blacklist":

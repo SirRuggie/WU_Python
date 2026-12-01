@@ -4,14 +4,14 @@ import lightbulb
 from hikari.impl import (
     MessageActionRowBuilder as ActionRow, ContainerComponentBuilder as Container,
     TextDisplayComponentBuilder as Text, MediaGalleryComponentBuilder as Media,
-    MediaGalleryItemBuilder as MediaItem, LinkButtonBuilder as LinkButton,
+    MediaGalleryItemBuilder as MediaItem,
 )
 from extensions.components import register_action
 from extensions.commands.fwa import loader, fwa
 from utils.component_state import insert_state
 from utils.mongo import MongoClient
 from utils.constants import WU_GOLD
-from utils.town_hall_base_views import base_menu, base_choice
+from utils.town_hall_base_views import base_menu, base_choice, upgrade_components
 
 
 @fwa.register()
@@ -33,19 +33,6 @@ class NewThUpgrade(lightbulb.SlashCommand, name="new-th-upgrade", description="D
             Text(content="Select the Town Hall level of the recruit in the menu below."),
             ActionRow(components=[menu]), Media(items=[MediaItem(media="assets/Gold_Footer.png")]),
         ])], ephemeral=True)
-
-
-def upgrade_components(base, *, user_mention, requester_mention):
-    first = [Text(content=f"## {base['friendly_name']}")]
-    if base['war_image']:
-        first.append(Media(items=[MediaItem(media=base['war_image'])]))
-    first.append(ActionRow(components=[LinkButton(url=base['link'], label="Open base link")]))
-    notes = base['upgrade_notes'] or "There are no upgrade notes for this Town Hall level yet.\n\nCheck again later or ask leadership."
-    second = [Text(content=f"### TH{base['level']} Upgrade Notes"), Text(content=notes)]
-    if base['active_image']:
-        second.append(Media(items=[MediaItem(media=base['active_image'])]))
-    second.append(Text(content=f"-# Requested by {requester_mention}"))
-    return [Text(content=user_mention), Container(accent_color=WU_GOLD, components=first), Container(accent_color=WU_GOLD, components=second)]
 
 
 @register_action("fwa_new_th_upgrade_th_select", no_return=True, requires_state=True)

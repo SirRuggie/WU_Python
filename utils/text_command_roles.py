@@ -1,6 +1,7 @@
 """Explicitly configured self-service roles, checked against the bot on every click."""
 
 from utils.mongo_routes import collection_from
+from utils.constants import FWA_REP_ROLE_ID
 from datetime import datetime,timezone
 from types import SimpleNamespace as NS
 import hikari
@@ -10,7 +11,7 @@ from utils.role_permissions import role_is_manageable
 
 PRIVILEGED=(hikari.Permissions.ADMINISTRATOR|hikari.Permissions.MANAGE_GUILD|hikari.Permissions.MANAGE_ROLES|hikari.Permissions.MANAGE_CHANNELS|hikari.Permissions.MANAGE_WEBHOOKS|hikari.Permissions.BAN_MEMBERS|hikari.Permissions.KICK_MEMBERS|hikari.Permissions.MODERATE_MEMBERS|hikari.Permissions.MANAGE_MESSAGES|hikari.Permissions.MANAGE_THREADS|hikari.Permissions.MENTION_ROLES|hikari.Permissions.MANAGE_GUILD_EXPRESSIONS|hikari.Permissions.MANAGE_EVENTS|hikari.Permissions.MUTE_MEMBERS|hikari.Permissions.DEAFEN_MEMBERS|hikari.Permissions.MOVE_MEMBERS|hikari.Permissions.VIEW_AUDIT_LOG)
 
-KNOWN_STAFF_ROLES={1003797104088592444,769130325460254740,993015846442127420}
+KNOWN_STAFF_ROLES={1003797104088592444,FWA_REP_ROLE_ID,993015846442127420}
 
 async def protected_roles(db):
     cfg=await db.ticket_setup.find_one({'_id':'config'}) or {}

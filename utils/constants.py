@@ -25,6 +25,7 @@ GOLDENROD_ACCENT = hikari.Color.from_hex_code("EEEEAA")
 CLAN_TYPES = ["Tactical", "Flexible Fun", "FWA", "CWL"]
 
 # FWA War Plans
+FWA_REP_ROLE_ID = 769130325460254740
 MAX_OPPONENT_NAME_LENGTH = 50
 
 

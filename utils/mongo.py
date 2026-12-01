@@ -123,6 +123,7 @@ class MongoClient(AsyncMongoClient):
         # schedule document if the two ever shared a collection.
         self.cwl_reminder = collection_for(self, "cwl_reminder", routes=routes)
         self.cwl_pending_reminders = collection_for(self, "cwl_pending_reminders", routes=routes)
+        self.th_upgrade_alerts = collection_for(self, "th_upgrade_alerts", routes=routes)
         self.fwa_war_plan_auto = collection_for(self, "fwa_war_plan_auto", routes=routes)
         self.fwa_war_plan_alerts = collection_for(self, "fwa_war_plan_alerts", routes=routes)
         self.fwa_war_plans = collection_for(self, "fwa_war_plans", routes=routes)

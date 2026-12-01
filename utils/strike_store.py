@@ -13,11 +13,12 @@ import pymongo
 from pymongo.errors import DuplicateKeyError
 
 from utils.strike_retention_policy import RECORD_DAYS
+from utils.constants import FWA_REP_ROLE_ID
 from utils import recruit_links
 from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
 
-DEFAULT_EXEMPT_ROLE = 769130325460254740
+DEFAULT_EXEMPT_ROLE = FWA_REP_ROLE_ID
 STRIKE_LIMIT = 4
 REPLACEMENT_GRACE = timedelta(hours=48)
 REPLACEMENT_PROFILE_FIELDS = {name: 1 for name in (

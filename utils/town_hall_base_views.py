@@ -1,9 +1,14 @@
 """Storage-free Discord adapters for the server's Town Hall base snapshot."""
 import hikari
-from hikari.impl import TextSelectMenuBuilder, SelectOptionBuilder
+from hikari.impl import (
+    TextSelectMenuBuilder, SelectOptionBuilder,
+    MessageActionRowBuilder as ActionRow, ContainerComponentBuilder as Container,
+    TextDisplayComponentBuilder as Text, MediaGalleryComponentBuilder as Media,
+    MediaGalleryItemBuilder as MediaItem, LinkButtonBuilder as LinkButton,
+)
 from utils import town_halls
 from utils.media_urls import DETAIL, optimized
-from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD_ID
+from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD_ID, WU_GOLD
 
 
 
@@ -31,6 +36,11 @@ def base_choice(value):
         level, variant = town_halls.parse_variant_value(value)
     except ValueError:
         return None
+    return base_by_variant(level, variant)
+
+
+def base_by_variant(level, variant):
+    """Resolve one linked, currently visible base without guessing a fallback."""
     doc = town_halls.snapshot(GUILD_ID)
     if doc is None:
         return None
@@ -45,3 +55,17 @@ def base_choice(value):
         'war_image': optimized(item['war_image'], width=DETAIL) if item['war_image'] else '',
         'active_image': optimized(item['active_image'], width=DETAIL) if item['active_image'] else '',
     }
+
+
+def upgrade_components(base, *, user_mention, requester_mention=None):
+    first = [Text(content=f"## {base['friendly_name']}")]
+    if base['war_image']:
+        first.append(Media(items=[MediaItem(media=base['war_image'])]))
+    first.append(ActionRow(components=[LinkButton(url=base['link'], label="Open base link")]))
+    notes = base['upgrade_notes'] or "There are no upgrade notes for this Town Hall level yet.\n\nCheck again later or ask leadership."
+    second = [Text(content=f"### TH{base['level']} Upgrade Notes"), Text(content=notes)]
+    if base['active_image']:
+        second.append(Media(items=[MediaItem(media=base['active_image'])]))
+    if requester_mention is not None:
+        second.append(Text(content=f"-# Requested by {requester_mention}"))
+    return [Text(content=user_mention), Container(accent_color=WU_GOLD, components=first), Container(accent_color=WU_GOLD, components=second)]
