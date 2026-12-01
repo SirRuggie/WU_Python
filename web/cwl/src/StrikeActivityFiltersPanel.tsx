@@ -1,82 +1,70 @@
 import { numericInputProps } from "./inputProps";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ActionPanel from "./ActionPanel";
+import StrikeSharedFilters from "./StrikeSharedFilters";
 import StrikeMemberSelect, { strikeMemberOptions } from "./StrikeMemberSelect";
 import type { ActivityAccount } from "./strikeActivityView";
 import {
-  visibleActivityAccounts,
   clearActivityFilters,
-  normalizeActivityView,
   type ActivityFilters,
 } from "./strikeActivityFilters";
 
-/** Draft filters share the roster panel's focus, Escape and Back behavior. */
+/** Instant filters share the roster panel's focus, Escape and Back behavior. */
 export default function StrikeActivityFiltersPanel({
   filters,
   accounts,
   clans,
   trigger,
   onClose,
-  onApply,
+  onChange,
+  onWeightChange,
+  announcement,
+  resultText,
 }: {
   filters: ActivityFilters;
   accounts: ActivityAccount[];
   clans: { tag: string; name: string }[];
   trigger: HTMLElement;
   onClose: () => void;
-  onApply: (next: ActivityFilters) => void;
+  onChange: (next: Partial<ActivityFilters>) => void;
+  onWeightChange: (
+    next: Pick<ActivityFilters, "minWeight" | "maxWeight">,
+  ) => void;
+  announcement: string;
+  resultText: string;
 }) {
-  const [draft, setDraft] = useState(filters);
-  const historyOnly = draft.left === "left";
-  const clanOptions = (
-    historyOnly
-      ? []
-      : [
-          ...clans,
-          ...(draft.clans.length === 1 &&
-          !clans.some((clan) => clan.tag === draft.clans[0])
-            ? [{ tag: draft.clans[0], name: draft.clans[0] }]
-            : []),
-        ]
-  )
-    .map((clan) => ({
-      ...clan,
-      count: accounts.filter(
-        (row) =>
-          (row.left_clan ? row.last_clan_tag : row.current_clan_tag) ===
-          clan.tag,
-      ).length,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const hallOptions = [
-    ...new Set([
-      ...accounts
-        .map((row) => row.town_hall)
-        .filter((hall): hall is number => !!hall),
-      ...(draft.townHalls.length === 1 ? draft.townHalls : []),
-    ]),
-  ]
-    .sort((a, b) => b - a)
-    .map((hall) => ({
-      hall,
-      count: accounts.filter((row) => row.town_hall === hall).length,
-    }));
-  const members = useMemo(() => strikeMemberOptions(accounts), [accounts]);
-  const patch = (next: Partial<ActivityFilters>) =>
-    setDraft((current) =>
-      normalizeActivityView({ ...current, ...next, page: 0 }),
-    );
-  const matching = useMemo(
-    () => visibleActivityAccounts(accounts, draft).length,
-    [accounts, draft],
+  const draft = filters;
+  const [minText, setMinText] = useState(String(filters.minWeight ?? ""));
+  const [maxText, setMaxText] = useState(String(filters.maxWeight ?? ""));
+  useEffect(
+    () => setMinText(String(filters.minWeight ?? "")),
+    [filters.minWeight],
   );
+  useEffect(
+    () => setMaxText(String(filters.maxWeight ?? "")),
+    [filters.maxWeight],
+  );
+  const historyOnly = draft.left === "left";
+  const members = useMemo(() => strikeMemberOptions(accounts), [accounts]);
+  const patch = (next: Partial<ActivityFilters>) => onChange(next);
+  const weightValue = (text: string) =>
+    text.trim() === "" ? null : Number(text);
+  const minWeight = weightValue(minText),
+    maxWeight = weightValue(maxText);
   const invalidWeight =
-    [draft.minWeight, draft.maxWeight].some(
-      (value) => value !== null && (!Number.isFinite(value) || value < 0),
+    [minWeight, maxWeight].some(
+      (value) =>
+        value !== null &&
+        (!Number.isFinite(value) || value < 0 || value > 10000000),
     ) ||
-    (draft.minWeight !== null &&
-      draft.maxWeight !== null &&
-      draft.minWeight > draft.maxWeight);
+    (minWeight !== null && maxWeight !== null && minWeight > maxWeight);
+  function weightsChanged(min: string, max: string) {
+    setMinText(min);
+    setMaxText(max);
+    const values = { minWeight: weightValue(min), maxWeight: weightValue(max) };
+    // Invalid edits also cancel any pending valid debounce in the parent.
+    onWeightChange(values);
+  }
   const priorities = [
     ["replace_first", "Chopping block"],
     ["high", "High"],
@@ -105,24 +93,51 @@ export default function StrikeActivityFiltersPanel({
   return (
     <ActionPanel
       title="Filter accounts"
+      className="strike-instant-filters"
       trigger={trigger}
       onClose={onClose}
+      onHistoryClose={() => {
+        onChange({});
+        onClose();
+      }}
       expandOnSearchFocus
       footer={
         <>
-          <span role="status">{matching} matching accounts</span>
-          <button disabled={invalidWeight} onClick={() => onApply(draft)}>
-            Apply filters
-          </button>
-          <button onClick={() => setDraft(clearActivityFilters(draft))}>
+          <span className="strike-filter-count">
+            {resultText.replace(
+              /^Showing (\d+) of \d+$/,
+              "$1 matching accounts",
+            )}
+          </span>
+          <span
+            className="sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {announcement.replace(
+              /^Showing (\d+) of \d+$/,
+              "$1 matching accounts",
+            )}
+          </span>
+          <button
+            onClick={() => {
+              setMinText("");
+              setMaxText("");
+              onChange(clearActivityFilters(draft));
+            }}
+          >
             Clear filters
+          </button>
+          <button className="primary" onClick={onClose}>
+            Done
           </button>
         </>
       }
     >
       {invalidWeight && (
-        <p role="alert">
-          Use nonnegative weights with minimum no greater than maximum.
+        <p role="alert" id="strike-filter-weight-error">
+          Use weights from 0 to 10000000, with minimum no greater than maximum.
         </p>
       )}
       <div className="strike-activity-more">
@@ -136,7 +151,6 @@ export default function StrikeActivityFiltersPanel({
               onChange={(event) =>
                 patch({
                   left: event.target.value as ActivityFilters["left"],
-                  clans: [],
                 })
               }
             >
@@ -145,59 +159,14 @@ export default function StrikeActivityFiltersPanel({
               <option value="left">Left</option>
             </select>
           </label>
-          <label>
-            Clan
-            <select
-              aria-label="Clan"
-              value={draft.clans.length > 1 ? "many" : (draft.clans[0] ?? "")}
-              disabled={historyOnly}
-              onChange={(event) =>
-                patch({ clans: event.target.value ? [event.target.value] : [] })
-              }
-            >
-              <option value="">All clans</option>
-              {draft.clans.length > 1 && (
-                <option value="many" disabled>
-                  {draft.clans.length} clans
-                </option>
-              )}
-              {clanOptions.map((clan) => (
-                <option key={clan.tag} value={clan.tag}>
-                  {clan.name} · {clan.count}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Town Hall
-            <select
-              aria-label="Town Hall"
-              value={
-                draft.townHalls.length > 1
-                  ? "many"
-                  : String(draft.townHalls[0] ?? "")
-              }
-              onChange={(event) =>
-                patch({
-                  townHalls: event.target.value
-                    ? [Number(event.target.value)]
-                    : [],
-                })
-              }
-            >
-              <option value="">Any TH</option>
-              {draft.townHalls.length > 1 && (
-                <option value="many" disabled>
-                  {draft.townHalls.length} Town Halls
-                </option>
-              )}
-              {hallOptions.map((option) => (
-                <option key={option.hall} value={option.hall}>
-                  TH{option.hall} · {option.count}
-                </option>
-              ))}
-            </select>
-          </label>
+          <StrikeSharedFilters
+            accounts={accounts}
+            clans={clans}
+            selectedClans={draft.clans}
+            townHalls={draft.townHalls}
+            clansDisabled={historyOnly}
+            onChange={patch}
+          />
         </fieldset>
         <fieldset className="strike-filter-priority">
           <legend>Priority</legend>
@@ -254,34 +223,26 @@ export default function StrikeActivityFiltersPanel({
             Minimum weight
             <input
               {...numericInputProps}
-              type="number"
-              min="0"
-              value={draft.minWeight ?? ""}
-              onChange={(event) =>
-                patch({
-                  minWeight:
-                    event.target.value === ""
-                      ? null
-                      : Number(event.target.value),
-                })
+              type="text"
+              value={minText}
+              aria-invalid={invalidWeight || undefined}
+              aria-describedby={
+                invalidWeight ? "strike-filter-weight-error" : undefined
               }
+              onChange={(event) => weightsChanged(event.target.value, maxText)}
             />
           </label>
           <label>
             Maximum weight
             <input
               {...numericInputProps}
-              type="number"
-              min="0"
-              value={draft.maxWeight ?? ""}
-              onChange={(event) =>
-                patch({
-                  maxWeight:
-                    event.target.value === ""
-                      ? null
-                      : Number(event.target.value),
-                })
+              type="text"
+              value={maxText}
+              aria-invalid={invalidWeight || undefined}
+              aria-describedby={
+                invalidWeight ? "strike-filter-weight-error" : undefined
               }
+              onChange={(event) => weightsChanged(minText, event.target.value)}
             />
           </label>
         </div>

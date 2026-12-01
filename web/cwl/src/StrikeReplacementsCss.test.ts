@@ -30,13 +30,13 @@ it("keeps slot results at full contrast even when not openable", () => {
   );
 });
 
-it("lays out inline filters in four columns and stacks them on phones", () => {
+it("keeps compact recruit controls in two columns and limits phone results", () => {
   expect(block(roster, ".strike-slot-filters")).toMatch(
-    /grid-template-columns:\s*minmax\(160px, 1fr\) minmax\(150px, 1fr\) minmax\(190px, 1\.2fr\)\s*minmax\(110px, 0\.6fr\)/,
+    /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
   );
   const phone = roster.slice(roster.indexOf("@media (max-width: 760px)"));
-  expect(block(phone, ".strike-slot-filters")).toMatch(
-    /grid-template-columns:\s*minmax\(0, 1fr\)/,
+  expect(phone).not.toMatch(
+    /\.strike-slot-filters\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/,
   );
   expect(block(phone, ".strike-slot-results")).toMatch(/max-height:\s*55dvh/);
 });

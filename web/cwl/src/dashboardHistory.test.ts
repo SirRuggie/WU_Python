@@ -507,7 +507,27 @@ describe("Find slots links", () => {
     );
     const params = new URLSearchParams(path.split("?")[1]);
     expect(params.getAll("slot_weight")).toEqual(["143000", "173000"]);
-    expect(params.getAll("slot_clan")).toEqual(["#PQQ", "#PRR"]);
+    expect(params.get("clans")).toBe("#PQQ,#PRR");
+  });
+  it("preserves legacy Town Hall through sign-in and gives canonical filters precedence", () => {
+    const legacy = new URLSearchParams(
+      loginPath("?slot_th=13&slot_clan=%23PQQ", false, "/strikes").split(
+        "?",
+      )[1],
+    );
+    expect(legacy.get("th")).toBe("13");
+    expect(legacy.get("clans")).toBe("#PQQ");
+    expect(legacy.has("slot_th")).toBe(false);
+    expect(legacy.has("slot_clan")).toBe(false);
+    const mixed = new URLSearchParams(
+      loginPath(
+        "?th=&clans=&slot_th=13&slot_clan=%23PQQ",
+        false,
+        "/strikes",
+      ).split("?")[1],
+    );
+    expect(mixed.has("th")).toBe(false);
+    expect(mixed.has("clans")).toBe(false);
   });
 });
 

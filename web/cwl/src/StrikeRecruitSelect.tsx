@@ -152,7 +152,7 @@ export default function StrikeRecruitSelect({
   ];
   return (
     <SearchPicker
-      label="Member"
+      label="Recruit"
       value={value}
       options={options}
       onChange={onChange}

@@ -1035,7 +1035,7 @@ it.each(["/strikes", "/replacements"])(
       "179000",
       "179000",
     ]);
-    expect(new URLSearchParams(location.search).get("slot_clan")).toBe("#PQQ");
+    expect(new URLSearchParams(location.search).get("clans")).toBe("#PQQ");
     expect(
       host.querySelectorAll(".strike-slot-group li").length,
     ).toBeGreaterThan(0);

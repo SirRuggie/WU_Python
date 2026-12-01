@@ -404,14 +404,63 @@ export default function StrikeActivityRoster({
     });
     return () => cancelAnimationFrame(frame);
   }, [loading, focusTag, headingRef, memory, rows.length]);
+  const [selectionNotice, setSelectionNotice] = useState("");
+  const weightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestChange = useRef(change);
+  latestChange.current = change;
+  useEffect(
+    () => () => {
+      if (weightTimer.current) clearTimeout(weightTimer.current);
+    },
+    [],
+  );
+  function changeWeights(
+    next: Pick<ActivityFilters, "minWeight" | "maxWeight">,
+  ) {
+    if (weightTimer.current) clearTimeout(weightTimer.current);
+    weightTimer.current = null;
+    const { minWeight, maxWeight } = next;
+    if (
+      [minWeight, maxWeight].some(
+        (value) =>
+          value !== null &&
+          (!Number.isFinite(value) || value < 0 || value > 10000000),
+      ) ||
+      (minWeight !== null && maxWeight !== null && minWeight > maxWeight)
+    )
+      return;
+    weightTimer.current = setTimeout(() => {
+      weightTimer.current = null;
+      latestChange.current(next, false);
+    }, 300);
+  }
+  const resultText = error
+    ? "Activity unavailable"
+    : loading && !data.accounts.length
+      ? "Loading accounts…"
+      : `Showing ${visible.length} of ${data.accounts.length}`;
+  const [resultAnnouncement, setResultAnnouncement] = useState(resultText);
+  useEffect(() => {
+    const timer = setTimeout(() => setResultAnnouncement(resultText), 500);
+    return () => clearTimeout(timer);
+  }, [resultText]);
   function change(patch: Partial<ActivityFilters>, push = true) {
     if (bulkBusy) return;
+    if (("minWeight" in patch || "maxWeight" in patch) && weightTimer.current) {
+      clearTimeout(weightTimer.current);
+      weightTimer.current = null;
+    }
     if (
       Object.keys(patch).some(
         (key) => key !== "page" && key !== "sort" && key !== "direction",
       )
-    )
+    ) {
+      if (selected.length)
+        setSelectionNotice(
+          "Account selection cleared because the filters changed.",
+        );
       setSelected([]);
+    }
     const next = normalizeActivityView({
       ...filters,
       ...patch,
@@ -441,6 +490,12 @@ export default function StrikeActivityRoster({
     memory?.set("activityScroll", window.scrollY);
     onChoose(row);
   }
+  useEffect(() => {
+    const query = new URLSearchParams(state ?? window.location.search);
+    if (query.has("slot_th") || query.has("slot_clan")) change({}, false);
+    // Legacy URL keys are consumed once; canonical fields win even when empty.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
   const selectable = visible.filter(
     (row) => row.current_clan_tag && !row.left_clan,
   );
@@ -513,9 +568,9 @@ export default function StrikeActivityRoster({
         accounts={data.accounts}
         search={{
           slotWeights: filters.slotWeights,
-          slotClans: filters.slotClans,
+          clans: filters.clans,
           slotMember: filters.slotMember,
-          slotTownHall: filters.slotTownHall,
+          townHalls: filters.townHalls,
           slotExpanded: filters.slotExpanded,
         }}
         disabled={bulkBusy}
@@ -694,11 +749,21 @@ export default function StrikeActivityRoster({
           clans={data.clans}
           trigger={filterTrigger}
           onClose={() => setFilterTrigger(null)}
-          onApply={(next) => {
-            change(next);
-            setFilterTrigger(null);
-          }}
+          onChange={(next) => change(next, false)}
+          onWeightChange={changeWeights}
+          announcement={resultAnnouncement}
+          resultText={resultText}
         />
+      )}
+      {!filterTrigger && (
+        <span
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {resultAnnouncement}
+        </span>
       )}
       <div className="strike-activity-status">
         <div className="strike-activity-status-line">
@@ -734,7 +799,6 @@ export default function StrikeActivityRoster({
             </div>
             <p
               className="strike-activity-summary"
-              role="status"
               title={loadedAt ? `Updated ${loadedAt}` : undefined}
             >
               {(error
@@ -758,6 +822,7 @@ export default function StrikeActivityRoster({
           </div>
         </div>
       </div>
+      {selectionNotice && <p className="muted">{selectionNotice}</p>}
       {copied && (
         <div className="strike-copy-toast" role="status">
           {copied}

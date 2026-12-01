@@ -63,9 +63,7 @@ export type ActivityFilters = {
   group: ActivityGroup;
   /** Find slots: the last search, restored from the URL. */
   slotWeights: number[];
-  slotClans: string[];
   slotMember: string;
-  slotTownHall: number | null;
   slotExpanded: Record<string, number>;
   sort: ActivitySort;
   direction: "asc" | "desc";
@@ -190,7 +188,6 @@ export function normalizeActivityView(value: ActivityFilters): ActivityFilters {
   if (value.left === "left")
     return {
       ...value,
-      clans: [],
       marked: false,
       noAttackMin: 0,
       quietMin: 0,
@@ -248,7 +245,9 @@ export function parseActivityFilters(
   return normalizeActivityView({
     view,
     query: (p.get("q") || "").slice(0, 80),
-    clans: tags(p.get("clans")),
+    clans: tags(
+      p.has("clans") ? p.get("clans") : listed(p, "slot_clan").join(","),
+    ).slice(0, 25),
     marked: p.has("marked") ? p.get("marked") === "1" : view === "replacements",
     includeLow: p.get("low") === "1",
     noAttackMin: threshold(
@@ -276,7 +275,7 @@ export function parseActivityFilters(
     ],
     townHalls: [
       ...new Set(
-        (p.get("th") || "")
+        (p.has("th") ? p.get("th") || "" : p.get("slot_th") || "")
           .split(",")
           .map(Number)
           .filter((v) => Number.isInteger(v) && v > 0 && v <= 99),
@@ -299,20 +298,7 @@ export function parseActivityFilters(
       .filter((value) => /^\d{1,8}$/.test(value) && Number(value) > 0)
       .slice(0, 5)
       .map(Number),
-    slotClans: [
-      ...new Set(
-        listed(p, "slot_clan").filter((tag) =>
-          /^#[0289PYLQGRJCUV]{3,15}$/.test(tag),
-        ),
-      ),
-    ].slice(0, 25),
     slotMember: discordId(p.get("slot_member")),
-    slotTownHall:
-      threshold(
-        p.get("slot_th"),
-        Array.from({ length: 99 }, (_, i) => i + 1),
-        0,
-      ) || null,
     slotExpanded: parseSlotExpansion(p.getAll("slot_expanded")),
     sort: selectedSort,
     direction:
@@ -352,9 +338,7 @@ export function activityFilterQuery(f: ActivityFilters) {
   if (f.member) p.set("member", f.member);
   if (f.group !== "none") p.set("group", f.group);
   for (const weight of f.slotWeights) p.append("slot_weight", String(weight));
-  for (const tag of f.slotClans) p.append("slot_clan", tag);
   if (f.slotMember) p.set("slot_member", f.slotMember);
-  if (f.slotTownHall) p.set("slot_th", String(f.slotTownHall));
   for (const [key, count] of Object.entries(f.slotExpanded || {}).sort(
     ([a], [b]) => a.localeCompare(b),
   ))
@@ -393,9 +377,7 @@ export function clearActivityFilters(f: ActivityFilters): ActivityFilters {
     direction: f.direction,
     group: f.group,
     slotWeights: f.slotWeights,
-    slotClans: f.slotClans,
     slotMember: f.slotMember,
-    slotTownHall: f.slotTownHall,
     slotExpanded: f.slotExpanded,
   };
 }
@@ -463,7 +445,8 @@ export function visibleActivityAccounts(
             row.discord_name,
             row.discord_username,
           ].some((value) => value && foldSearch(value).includes(search))) &&
-        (!f.clans.length ||
+        (f.left === "left" ||
+          !f.clans.length ||
           f.clans.includes(
             (row.left_clan ? row.last_clan_tag : row.current_clan_tag) || "",
           )) &&
@@ -546,7 +529,7 @@ export function findReplacementState(clan: string, weight?: number | null) {
   const query = new URLSearchParams({ activity_view: "replacements" });
   if (weight && weight > 0)
     query.append("slot_weight", String(Math.round(weight)));
-  query.append("slot_clan", clan);
+  query.set("clans", clan);
   return query.toString();
 }
 /** Fancy Unicode letters, accents and case fold away so "𝔇𝔯𝔞𝔤𝔬𝔫" matches "dragon". */
@@ -643,7 +626,9 @@ export function appliedActivityFilters(
       { priorities: [] },
     );
   if (f.townHalls.length)
-    add("th", `TH ${f.townHalls.join(", ")}`, { townHalls: [] });
+    add("th", f.townHalls.map((hall) => `TH${hall}`).join(", "), {
+      townHalls: [],
+    });
   if (f.minWeight !== null || f.maxWeight !== null)
     add("weight", `Weight ${f.minWeight ?? "any"}–${f.maxWeight ?? "any"}`, {
       minWeight: null,
