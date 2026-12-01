@@ -33,8 +33,9 @@ For 125 accounts in 3 fixture clans the budget is 131 logical calls/hour; for
 1000 accounts and 25 estimated clans it is 1050/hour, with the same 1/second peak.
 The player schedule uses the remainder of the hour after clan reads, about
 28.8 seconds or 3.55 seconds per player respectively. Worker cancellation propagates, and stopping awaits cleanup.
-Duplicate lifecycle starts do not create a second worker. No activity notification
-is sent. Archived/removed clans are excluded. Failed clans are logged by tag while healthy
+Duplicate lifecycle starts do not create a second worker. The hourly poll feeds
+[FWA Town Hall upgrade alerts](th-upgrade-alerts.md).
+Archived/removed clans are excluded. Failed clans are logged by tag while healthy
 clans keep polling. Empty family results or missing member lists never mark anyone
 as having left; departures require a complete successful sweep.
 

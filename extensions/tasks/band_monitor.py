@@ -26,7 +26,7 @@ from hikari.impl import (
 from extensions.components import register_action
 from utils.mongo import MongoClient
 from utils.startup_reconciler import StartupReconciler
-from utils.constants import WU_GOLD
+from utils.constants import WU_GOLD, FWA_REP_ROLE_ID
 from utils.emoji import emojis
 
 loader = lightbulb.Loader()
@@ -54,7 +54,7 @@ BAND_KEY = None
 
 # Discord channel to send notifications
 NOTIFICATION_CHANNEL_ID = 1003886984462340166
-ALLOWED_ROLE_ID = 769130325460254740
+ALLOWED_ROLE_ID = FWA_REP_ROLE_ID
 
 # Check interval in seconds (10 minutes to reduce API load)
 CHECK_INTERVAL_SECONDS = 600  # 10 minutes

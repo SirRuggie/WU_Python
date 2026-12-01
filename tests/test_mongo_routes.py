@@ -27,7 +27,7 @@ def test_defaults_cover_live_inventory_without_changing_names():
                  'strike_leave_history', 'strike_profiles', 'strike_imports',
                  'strike_tracking', 'strike_war_snapshots', 'cwl_dashboard_state',
                  'member_events', 'member_event_test_audit', 'member_invites', 'fwa_war_plans',
-                 'fwa_war_plan_auto', 'fwa_war_plan_alerts', 'player_activity', 'member_profiles'}
+                 'th_upgrade_alerts', 'fwa_war_plan_auto', 'fwa_war_plan_alerts', 'player_activity', 'member_profiles'}
     expected |= set(PARENT_ALIASES)
     routes = load_routes({})
     assert {n.collection for n in routes.values()} == expected

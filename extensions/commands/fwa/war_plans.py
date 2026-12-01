@@ -13,7 +13,7 @@ from extensions import fwa_war_plan_delivery  # Register persistent actions at s
 from extensions.autocomplete import fwa_clans, war_plan_opponents
 
 from utils.mongo import MongoClient
-from utils.constants import MAX_OPPONENT_NAME_LENGTH
+from utils.constants import MAX_OPPONENT_NAME_LENGTH, FWA_REP_ROLE_ID
 from utils.fwa_points_parser import sanitize_tag
 from .message_templates import sanitize_opponent_name
 from utils import fwa_war_content
@@ -23,7 +23,7 @@ from utils.fwa_war_plan_store import WarPlanStore, capture_binding
 
 # Configuration
 FWA_WAR_PLANS_CONFIG = {
-    "fwa_clan_rep_role_id": 769130325460254740,
+    "fwa_clan_rep_role_id": FWA_REP_ROLE_ID,
     "max_opponent_name_length": MAX_OPPONENT_NAME_LENGTH,
 }
 

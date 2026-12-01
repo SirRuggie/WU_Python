@@ -4,6 +4,7 @@ import os
 import json
 from contextlib import asynccontextmanager
 from utils.user_copy import NOT_READY, QUEUED, WAITING
+from utils.constants import FWA_REP_ROLE_ID
 
 import aiohttp
 from aiohttp import web
@@ -131,9 +132,9 @@ async def allowed(actor, section, db, *, write=False):
     if section in {'recruit', 'recruitment_questions', 'recruitment_staff_thread'}:
         return admin or bool(actor['permissions'] & 32)
     if section == 'fwa_war_messages':
-        return 769130325460254740 in roles
+        return FWA_REP_ROLE_ID in roles
     if section == 'fwa_blacklist':
-        return not write or 769130325460254740 in roles
+        return not write or FWA_REP_ROLE_ID in roles
     if section == 'fwa_bases':
         return 993015846442127420 in roles
     if section in {'fwa_points', 'fwa_sync', 'fwa_weight', 'band_monitor', 'cwl', 'cwl_rosters'}:

@@ -8,7 +8,7 @@ from utils.fwa_blacklist import add_blacklisted
 from utils.fwa_war_plan_auto import WarPlanAutomationStore
 from utils.fwa_war_plan_store import WarPlanStore, capture_binding, clan_tag, instant
 
-REP_ROLE = 769130325460254740
+from utils.constants import FWA_REP_ROLE_ID as REP_ROLE
 REP_CHANNEL = 769131227029962762
 GUILD = 644963518025826315
 UNKNOWN = 'Auto-post status unknown, check the clan channel'

@@ -46,6 +46,9 @@ before changing durable documentation.
 - [town-halls-registry.md](town-halls-registry.md) — shared levels, emojis, FWA
   weights, snapshot refresh, migration and rollback limits.
 
+- [th-upgrade-alerts.md](th-upgrade-alerts.md) — FWA Town Hall alerts, destinations,
+  base selection, remaining upgrades and delivery receipts.
+
 - [dashboard-sign-in.md](dashboard-sign-in.md) — who can sign in to the
   dashboard; only a CWL signup save needs the Warriors United server.
 

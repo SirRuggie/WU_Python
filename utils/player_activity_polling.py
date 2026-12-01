@@ -3,12 +3,14 @@ import pymongo
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import timedelta
 import coc
 
 from utils.player_activity_store import PlayerActivityStore
 from utils.player_activity_raids import capture_raids
 from utils.player_activity_seed import seed_from_clashking
+from utils.strike_store import tag, utc
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ class PacedOfficialClient:
         return await self.request('get_clan', clan, cls=CompleteActivityClan)
 
     async def get_player(self, player):
-        return await self.request('get_player', player)
+        return await self.request('get_player', player, cls=ActivityPlayer)
 
     async def get_raid_log(self, clan, **kwargs):
         return await self.request('get_raid_log', clan, **kwargs)
@@ -45,16 +47,65 @@ class CompleteActivityClan(coc.Clan):
         super().__init__(data=data, client=client, **kwargs)
 
 
+class ActivityPlayer(coc.Player):
+    """Retain raw unit completeness before coc.py fills missing lists."""
+    def __init__(self, *, data, client, **kwargs):
+        unit_fields = ('troops', 'spells', 'heroes')
+        self.upgrade_units_complete = all(isinstance(data.get(key), list) for key in unit_fields)
+        # A partial unit response still provides useful activity counters. Pets
+        # and siege machines are part of the official troops array.
+        safe_data = dict(data)
+        for key in unit_fields:
+            if not isinstance(safe_data.get(key), list):
+                safe_data[key] = []
+        super().__init__(data=safe_data, client=client, **kwargs)
+
+
 @dataclass
 class RosterSweep:
     members: dict
     clan_tags: list
     complete: bool
+    clans: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TownHallUpgrade:
+    player_tag: str
+    player_name: str
+    clan_tag: str
+    clan_name: str
+    channel_id: object
+    town_hall: int
+    player: object
+
+
+def town_hall_upgraded(previous, player, now):
+    """Compare only a recent, continuous successful player baseline."""
+    if not previous or previous.get('left_at'):
+        return False
+    previous_baseline = previous.get('baseline')
+    if not isinstance(previous_baseline, dict):
+        return False
+    old_level = previous_baseline.get('townHallLevel')
+    new_level = player.get('townHallLevel')
+    if type(old_level) is not int or type(new_level) is not int or not 0 < old_level < new_level:
+        return False
+    try:
+        updated = utc(previous['updated_at'])
+        age = utc(now) - updated
+        # Reconciliation clears left_at before polling, but sets family_since on
+        # a rejoin. This existing field keeps that boundary safe across restarts.
+        rejoined = previous.get('family_since') and utc(previous['family_since']) > updated
+        return not rejoined and timedelta(0) <= age <= timedelta(days=7)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 CLAN_SCAN_FIELDS = {
     "_id": 0, "tag": 1, "archived": 1, "removed": 1, "deleted": 1,
     "removed_at": 1, "deleted_at": 1, "active": 1, "status": 1,
+    "type": 1, "chat_channel_id": 1, "name": 1,
 }
 
 
@@ -66,12 +117,12 @@ def active_clan(row):
 
 async def family_members(mongo, client):
     """A failed clan does not stop healthy polls or authorize departures."""
-    from utils.strike_store import tag
     with pymongo.timeout(30):
         rows = await mongo.clans.find({'tag': {'$type': 'string'}}, CLAN_SCAN_FIELDS).to_list(length=None)
     clans = [row for row in rows if active_clan(row)]
     members = {}
     clan_tags = []
+    observed_clans = {}
     complete = bool(clans)
     for row in clans:
         try:
@@ -89,6 +140,7 @@ async def family_members(mongo, client):
                 raise ValueError('Incomplete clan roster')
             for player in roster:
                 members[tag(player.tag)] = clan_tag
+            observed_clans[clan_tag] = row
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -102,7 +154,7 @@ async def family_members(mongo, client):
     if not members:
         complete = False
         log.warning('Player activity family roster is empty; departures suppressed')
-    return RosterSweep(members, clan_tags, complete)
+    return RosterSweep(members, clan_tags, complete, observed_clans)
 
 
 def player_payload(player):
@@ -124,7 +176,36 @@ def player_payload(player):
     return result
 
 
-async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=time.monotonic, duration=3600):
+def _upgrade_observer(clan, clan_tag, player, on_upgrade):
+    """Prepare a synchronous consumer only for a verified active FWA roster."""
+    if on_upgrade is None or not clan or clan.get('type') != 'FWA' or not active_clan(clan):
+        return None
+    player_clan = player.get('clan') if isinstance(player, dict) else getattr(player, 'clan', None)
+    player_clan_tag = (player_clan.get('tag') if isinstance(player_clan, dict)
+                       else getattr(player_clan, 'tag', None))
+    try:
+        if tag(player_clan_tag) != clan_tag:
+            return None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+    def observed(previous, payload, now):
+        if town_hall_upgraded(previous, payload, now):
+            on_upgrade(TownHallUpgrade(
+                player_tag=tag(payload['tag']),
+                player_name=payload.get('name', ''),
+                clan_tag=clan_tag,
+                clan_name=clan.get('name', ''),
+                channel_id=clan.get('chat_channel_id'),
+                town_hall=payload['townHallLevel'],
+                player=player,
+            ))
+
+    return observed
+
+
+async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=time.monotonic,
+                    duration=3600, clans=None, on_upgrade=None):
     start = clock()
     count = len(members)
     success = failure = 0
@@ -137,7 +218,11 @@ async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=
             payload = player_payload(player)
             if payload.get('tag') != player_tag:
                 raise ValueError('Player response identity mismatch')
-            await store.record(payload, clan_tag)
+            observer = _upgrade_observer((clans or {}).get(clan_tag), clan_tag, player, on_upgrade)
+            if observer is None:
+                await store.record(payload, clan_tag)
+            else:
+                await store.record(payload, clan_tag, on_observation=observer)
             success += 1
         except asyncio.CancelledError:
             raise
@@ -148,7 +233,7 @@ async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=
     return {'success': success, 'failure': failure}
 
 
-async def run(mongo, client):
+async def run(mongo, client, *, on_upgrade=None):
     client = PacedOfficialClient(client)
     store = PlayerActivityStore(mongo)
     indexes_ready = False
@@ -170,6 +255,7 @@ async def run(mongo, client):
                     from utils.player_activity_history import backfill_recent_wars
                     history_task = asyncio.create_task(backfill_recent_wars(mongo), name='player-activity-history')
                 counts = await poll_hour(store, members, client.get_player,
+                                         clans=sweep.clans, on_upgrade=on_upgrade,
                                          duration=max(1, 3600 - (time.monotonic() - started)))
                 await capture_raids(store, client, sweep.clan_tags)
                 if (seed_task is None or (seed_task.done() and not seed_task.cancelled()

@@ -15,7 +15,8 @@ from utils.strike_store import tag, utc
 
 PLAYER_READ_FIELDS = {
     'membership': ('_id', 'revision', 'current_clan_tag', 'left_at', 'last_roster_at',
-                   'previous_roster_at', 'family_since', 'raid_membership_ends', 'raid_clan_history'),
+                   'previous_roster_at', 'family_since', 'updated_at',
+                   'raid_membership_ends', 'raid_clan_history'),
     'history': ('_id', 'current_clan_tag', 'tracking_started_at'),
     'raids': ('_id', 'raid_logs_reviewed', 'raid_checked_weekends', 'raid_membership_ends',
               'raid_clan_history', 'previous_roster_at', 'last_roster_at', 'family_since', 'left_at'),
@@ -88,7 +89,12 @@ class PlayerActivityStore:
     async def get(self, player_tag, *, view=None):
         return await self.collection.find_one({'_id': tag(player_tag)}, player_read_fields(view))
 
-    async def record(self, player: dict, clan_tag: str, *, now=None):
+    async def record(self, player: dict, clan_tag: str, *, now=None, on_observation=None):
+        """Save a read and synchronously expose its winning prior state, if requested.
+
+        The callback runs only after the optimistic write succeeds. It must queue
+        work immediately, because this method never waits for alert delivery.
+        """
         now = utc(now or datetime.now(timezone.utc))
         key = tag(player['tag'])
         clan = tag(clan_tag)
@@ -106,14 +112,25 @@ class PlayerActivityStore:
             if previous is None:
                 try:
                     await self.collection.insert_one(state)
+                    self._observed(on_observation, previous, player, now)
                     return True
                 except DuplicateKeyError:
                     continue
             result = await self.collection.replace_one(
                 {'_id': key, 'revision': previous['revision']}, state)
             if result.matched_count:
+                self._observed(on_observation, previous, player, now)
                 return True
         raise RuntimeError('Player activity changed concurrently')
+
+    @staticmethod
+    def _observed(callback, previous, player, now):
+        if callback is not None:
+            try:
+                callback(previous, player, now)
+            except Exception:
+                # The activity observation is durable even if its consumer fails.
+                log.warning('Player activity observation callback unavailable')
 
     async def seed(self, player_tag, seen_at, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
@@ -157,7 +174,7 @@ class PlayerActivityStore:
                             row.get("current_clan_tag"),
                         )
                     since = (
-                        (row.get("family_since") or now)
+                        (row.get("family_since") or row.get("updated_at") or now)
                         if not row.get("left_at")
                         else now
                     )
@@ -166,7 +183,10 @@ class PlayerActivityStore:
                         previous
                         and previous[0] <= ended <= now
                         and now - previous[0] <= timedelta(minutes=90)
-                        and utc(since) <= ended
+                        # Keep the first reconciliation conservative for raid
+                        # evidence even when initializing family_since from an
+                        # existing successful player observation.
+                        and utc(row.get("family_since") or now) <= ended
                         and not row.get("left_at")
                     ):
                         evidence.add(ended.isoformat())
@@ -200,8 +220,11 @@ class PlayerActivityStore:
                     )
                     if daily or changed:
                         fields.update(
+                            # capture_raids also reads this bracket. The first
+                            # initialized membership starts a new roster bracket.
                             previous_roster_at=(
-                                previous[0] if previous else row.get("last_roster_at")
+                                (previous[0] if previous else row.get("last_roster_at"))
+                                if row.get("family_since") else None
                             ),
                             last_roster_at=now,
                         )

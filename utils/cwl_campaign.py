@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import uuid
+from utils.constants import FWA_REP_ROLE_ID
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 
@@ -290,7 +291,7 @@ def default_campaign(*, new_copy: bool = True, copy_version: int | None = None) 
                 ),
                 "lazy": _variant(
                     title="<:league_medal:949137422933962753> Lazy CWL Time <:league_medal:949137422933962753>",
-                    body="Lazy rosters are out! Tap **My clan assignments** to find your clan.\n\nFinish both attacks in your current war, then move to your clan. __The sooner the better.__\n\nNeed help? Ping <@&769130325460254740> in <#872692009066958879>.",
+                    body=f"Lazy rosters are out! Tap **My clan assignments** to find your clan.\n\nFinish both attacks in your current war, then move to your clan. __The sooner the better.__\n\nNeed help? Ping <@&{FWA_REP_ROLE_ID}> in <#872692009066958879>.",
                     media_url="https://c.tenor.com/aXIInybKvOwAAAAd/tenor.gif", channel_id=lazy_channel, role_ids=[role],
                     buttons=_buttons(("My clan assignments", ASSIGNMENTS_URL, "😴"), ("My tasks", TASKS_URL, "✅"), ("Wars", WARS_URL, "⚔️"), ("LazyCWL Guide", "https://docs.google.com/document/d/137zYF4CHwW-hqwZXzDVmQWONkao1X-XckjGs5Myg-h0/edit", "📖")),
                 ),
@@ -308,7 +309,7 @@ def default_campaign(*, new_copy: bool = True, copy_version: int | None = None) 
             "The Lazy rosters are ready. Select **My clan assignments** to see your clan.\n\n"
             "Finish both attacks in your current war. Then move to your clan. "
             "Do this as soon as you can.\n\n"
-            "Do you need help? Ask <@&769130325460254740> in <#872692009066958879>."
+            f"Do you need help? Ask <@&{FWA_REP_ROLE_ID}> in <#872692009066958879>."
         )
     for number in range(1, 6):
         reminder_label = f"Signup reminder {number}" if current_wording else f"Sign-up reminder {number}"
@@ -333,7 +334,7 @@ def default_campaign(*, new_copy: bool = True, copy_version: int | None = None) 
     if not new_copy:
         messages["roster"]["variants"]['main']['body'] = 'Below are the CWL Rosters. Once your attacks are complete, make your way to your assigned Clan.\n\nOpen My assignments below to see your published clan and its join link. You can also find them in <#1114047624216068136>\n\nDirect all questions and concerns to <#801950200133976124> <:warriorcat:947992348971905035>'
         messages["roster"]["variants"]['main']['buttons'] = [{'label': 'My assignments', 'url': ASSIGNMENTS_URL, 'emoji': '📋'}]
-        messages["roster"]["variants"]['lazy']['body'] = "Below are the Lazy CWL Rosters. If you cannot view the Roster or do not understand it, please ping <@&769130325460254740> in <#872692009066958879> and we'll get it sorted.\n\nAs soon as both your attacks are complete in the current war make your way to your assigned Clan. __The sooner the better.__\n\nThere are several Bots in the server that can provide war information. To many to list here. Feel free to play around in <#1128848663872028743>. War and CWL are good keywords for looking."
+        messages["roster"]["variants"]['lazy']['body'] = f"Below are the Lazy CWL Rosters. If you cannot view the Roster or do not understand it, please ping <@&{FWA_REP_ROLE_ID}> in <#872692009066958879> and we'll get it sorted.\n\nAs soon as both your attacks are complete in the current war make your way to your assigned Clan. __The sooner the better.__\n\nThere are several Bots in the server that can provide war information. To many to list here. Feel free to play around in <#1128848663872028743>. War and CWL are good keywords for looking."
         messages["roster"]["variants"]['lazy']['buttons'] = [{'label': 'My assignments', 'url': ASSIGNMENTS_URL, 'emoji': '😴'}, {'label': 'LazyCWL Guide', 'url': 'https://docs.google.com/document/d/137zYF4CHwW-hqwZXzDVmQWONkao1X-XckjGs5Myg-h0/edit', 'emoji': '📖'}]
     return {
         "schema_version": SCHEMA_VERSION,
