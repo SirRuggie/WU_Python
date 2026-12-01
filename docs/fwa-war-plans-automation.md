@@ -86,11 +86,51 @@ or stolen after restart. A confirmed 404 recreates the alert once without a new
 role ping and stores its new message ID. Operational reconciliation of uncertain
 publication is manual; this feature does not silently delete/reset claims.
 
+Publication compares a persisted signature of the actual rendered page, title
+and controls. Unchanged passes do not edit; changes on another page wait until
+that page is displayed (unless they change the global title). A confirmed
+"Maximum number of edits" refusal is logged once for that content and releases
+the owner, but the same rendered content is not retried. Only a real rendered
+change allows another attempt. Timeouts and other uncertain requests retain
+ownership. Signatures belong to the snapshot actually sent, so an in-flight
+row update still receives its own edit before publication releases ownership.
+
 When the detector sees `inWar` with no receipt, it adds **Battle day started**
 and sends **No war plan posted for <clan> vs <opponent>. Post it ASAP.** in the
-reps chat. That observation never posts into a clan channel. The ping is claimed
+reps chat. With auto-post On, battle day also posts a known Win/Lose/Blacklisted
+verdict caught up for this exact war when no receipt exists, through the same
+posting gates as preparation. Unknown/Mismatch never auto-post. The row stays
+**Battle day started** until the plan posts. The guarded battle-day ping is
+claimed before the automatic post when no receipt exists at observation time.
+The ping is claimed
 before send using the war identity, independently of the alert cycle, so a
 restart or a later sync number cannot ping the same clan/war again.
+
+If the check for a watched family FWA clan fails (clan record or current war unreadable), the cycle alert gets a "Check failed" row for that war, and the log names the clan and reason once per war.
+
+Failure rows have no Post plan action until an authoritative binding recovers.
+Watch-list extras without a family FWA record are skipped quietly. If neither
+the current response nor the detector/current points record supplies a usable
+war identity, no war row is invented; a bounded clan/reason diagnostic is logged
+instead (that unidentified-war suppression is process-local). Known war/reason
+log claims survive restarts in the existing automation collection. No collection,
+schema migration, or production data repair is required. Internal observation
+uses the official opponent tag to bind a war even when its display name starts
+with `#`; manual input validation and exact-war revalidation still apply.
+If database or alert publication failure also prevents reporting the original
+error, the monitor emits a bounded process-local fallback diagnostic and keeps
+the already stored catch-up verdict unchanged. Upstream diagnostics use stable
+exception categories and known hints (for example, request timed out), without
+copying arbitrary upstream exception messages, URLs or credentials.
+Exact allowlisted application-owned `ValueError` literals retain their original
+message (for example, **Current war data not available.**). Typed observation
+failures contain only controlled descriptions. All other exception text is
+untrusted: diagnostics retain the exception category and a stable hint, or
+**observation failed; check upstream availability**, without copying its text.
+An unavailable first detector lookup reports the stored active war identity
+through that same guarded path, without a second provider request, a new stage
+claim, an automatic plan or a battle-day ping. With no stored active identity it
+does not invent a current war.
 
 ## Repeat guard and copy text (D2, D5)
 

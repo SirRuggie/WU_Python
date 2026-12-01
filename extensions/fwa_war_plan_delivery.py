@@ -1,6 +1,7 @@
 """Discord transport and restart-safe controls for the shared FWA plan service."""
 import asyncio
 import hashlib
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ from utils.mongo import MongoClient
 
 NO_MENTIONS = {'user_mentions': False, 'role_mentions': False, 'mentions_everyone': False}
 _publish_locks = {}
+_unidentified_failures = {}
 
 
 def text(value):
@@ -146,6 +148,9 @@ def alert_components(doc, *, ping=False):
         elif row['state'] in ('claimed', 'unknown'):
             parts.append(text(heading + '\nPost status unknown. Check the clan channel.'))
         else:
+            if not row['binding'].get('bound'):
+                parts.append(text(heading + f"\n{safe(row['reason'], 140)}"))
+                continue
             payload = f"{doc['cycle']}|{row['clan']}|{war_token(row['binding'])}"
             parts.append(hikari.impl.SectionComponentBuilder(components=[text(heading +
                 f"\n{safe(row['reason'], 140)}\n[Points page](https://points.fwafarm.com/clan?tag={quote(row['clan'], safe='')})")],
@@ -162,6 +167,12 @@ def alert_components(doc, *, ping=False):
     return container(*parts)
 
 
+def alert_signature(components):
+    """Hash only the actual visible page, including navigation and title."""
+    payload = json.dumps([c.build() for c in components], sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 async def publish_alert(mongo, rest, guild, cycle):
     store = WarPlanAutomationStore(mongo)
     lock = _publish_locks.setdefault((int(guild), str(cycle)), asyncio.Lock())
@@ -174,7 +185,12 @@ async def publish_alert(mongo, rest, guild, cycle):
         for _ in range(20):
             doc = await store.cycle(guild, cycle)
             components = alert_components(doc)
+            signature = alert_signature(components)
             mid = doc.get('message_id')
+            if mid and signature in (doc.get('rendered_signature'), doc.get('refused_signature')):
+                if await store.release_publication(guild, cycle, owner, doc['revision']):
+                    return
+                continue
             if not mid:
                 def claim(d):
                     if d.get('publication_claimed'):
@@ -190,7 +206,10 @@ async def publish_alert(mongo, rest, guild, cycle):
                     # Components V2 cannot be combined with plain content.
                     kwargs.update(components=alert_components(doc, ping=True), role_mentions=[REP_ROLE])
                 posted = await rest.create_message(**kwargs)
-                await store.change(guild, cycle, lambda d: {**d, 'message_id': int(posted.id)})
+                # Persist the signature of the snapshot actually sent, never a
+                # newer row revision that arrived while Discord was in flight.
+                await store.change(guild, cycle, lambda d: {**d, 'message_id': int(posted.id),
+                    'rendered_signature': alert_signature(kwargs['components'])})
                 continue
             try:
                 await rest.edit_message(REP_CHANNEL, mid, components=components, **NO_MENTIONS)
@@ -198,18 +217,90 @@ async def publish_alert(mongo, rest, guild, cycle):
                 def recreate(d):
                     if d.get('message_id') != mid or d.get('recreated'):
                         return None
-                    d.update(message_id=None, publication_claimed=False, recreated=True)
+                    d.update(message_id=None, publication_claimed=False, recreated=True,
+                             rendered_signature=None, refused_signature=None)
                     return d
                 doc, won = await store.change(guild, cycle, recreate)
                 if won:
                     continue
                 await store.release_publication(guild, cycle, owner, doc['revision'])
                 return
+            except hikari.BadRequestError as exc:
+                if 'maximum number of edits' not in str(exc).lower():
+                    raise
+                print(f'[FWA War Plans] Rep alert {safe(cycle, 40)}: Maximum number of edits; waiting for content change.')
+                await store.change(guild, cycle, lambda d: {**d, 'refused_signature': signature})
+                continue
+            await store.change(guild, cycle, lambda d: {**d, 'rendered_signature': signature,
+                                                       'refused_signature': None})
             # A concurrent row update forces another edit before ownership is
             # released. Cross-process publishers cannot submit out-of-order edits.
-            if await store.release_publication(guild, cycle, owner, doc['revision']):
+            latest = await store.cycle(guild, cycle)
+            if alert_signature(alert_components(latest)) != signature:
+                continue
+            if await store.release_publication(guild, cycle, owner, latest['revision']):
                 return
         raise ValueError('Rep alert is busy. Publication needs review.')
+
+
+class WatchOnlyClan(ValueError):
+    pass
+
+
+class ObservationFailure(ValueError):
+    def __init__(self, message, raw, binding=None):
+        super().__init__(message)
+        self.raw, self.binding = raw, binding
+
+
+OBSERVATION_APPLICATION_MESSAGES = frozenset({
+    'FWA clan not found.',
+    'Current war data not available.',
+    'The current war changed. Open a new plan.',
+    'The saved plan changed. Open a new plan.',
+    'This FWA clan needs a role and an announcement channel.',
+    'This clan belongs to another server.',
+    'The announcement channel belongs to another server.',
+    'Rep alert changed. Try again.',
+    'Rep alert is busy. Publication needs review.',
+    'Missing war timestamp',
+    'Missing clan identity',
+    'Unknown war outcome',
+    'Select a war outcome.',
+    'Confirmed message already has a different receipt',
+})
+
+
+def observation_reason(exc):
+    """Only exact app-owned literals or our typed failure may supply text."""
+    if isinstance(exc, ObservationFailure):
+        message = str(exc)
+    elif type(exc) is ValueError and str(exc) in OBSERVATION_APPLICATION_MESSAGES:
+        message = str(exc)
+    else:
+        detail = {
+            'TimeoutError': 'request timed out',
+            'Forbidden': 'upstream access denied',
+            'ForbiddenError': 'upstream access denied',
+            'NotFound': 'clan or war not found',
+            'NotFoundError': 'upstream resource not found',
+            'Maintenance': 'upstream maintenance',
+            'PrivateWarLog': 'war data is private',
+        }.get(type(exc).__name__)
+        message = type(exc).__name__ + ': ' + (detail or 'observation failed; check upstream availability')
+    return safe(''.join(c if c.isprintable() else ' ' for c in message), 110)
+
+
+def fallback_observation_log(clan, expected_key, exc, report_error):
+    """Reporting must not turn a stored catch-up success into a failure."""
+    identity = (str(clan), str(expected_key), observation_reason(exc), observation_reason(report_error))
+    if identity in _unidentified_failures:
+        return
+    if len(_unidentified_failures) >= 512:
+        _unidentified_failures.pop(next(iter(_unidentified_failures)))
+    _unidentified_failures[identity] = True
+    print(f'[FWA War Plans] {safe(clan, 24)} {safe(expected_key or "war unavailable", 64)}: '
+          f'Observation needs review: {identity[2]}; diagnostic unavailable: {identity[3]}')
 
 
 async def current(mongo, coc_client, clan):
@@ -218,15 +309,53 @@ async def current(mongo, coc_client, clan):
         # Existing clan documents can omit the leading hash.
         raw = await mongo.clans.find_one({'tag': clan_tag(clan).lstrip('#')})
     if not raw or raw.get('type') != 'FWA':
-        raise ValueError('FWA clan not found.')
-    war = await coc_client.get_clan_war(clan_tag(raw['tag']))
-    opponent = str(getattr(getattr(war, 'opponent', None), 'name', '') or '')
+        raise WatchOnlyClan('FWA clan not found.')
+    try:
+        war = await coc_client.get_clan_war(clan_tag(raw['tag']))
+    except Exception as exc:
+        raise ObservationFailure(f'Current war unreadable: {observation_reason(exc)}', raw) from exc
     async def observed(_clan):
         return war
-    binding = await capture_binding(SimpleNamespace(get_clan_war=observed), raw['tag'], opponent)
+    identity = str(getattr(getattr(war, 'opponent', None), 'tag', '') or '')
+    binding = await capture_binding(SimpleNamespace(get_clan_war=observed), raw['tag'], identity)
     if not binding.get('bound'):
-        raise ValueError('Current war data not available.')
+        raise ObservationFailure('Current war data not available: ' + binding['binding_reason'], raw, binding)
     return raw, binding, war
+
+
+async def observation_failed(mongo, rest, clan, exc, *, expected_key=None):
+    """Failure rows have no action until authoritative current binding recovers."""
+    raw = getattr(exc, 'raw', None)
+    if not raw:
+        raw = await mongo.clans.find_one({'tag': clan_tag(clan)}) or await mongo.clans.find_one({'tag': clan_tag(clan).lstrip('#')})
+    if not raw or raw.get('type') != 'FWA':
+        return
+    rec = await mongo.fwa_points.find_one({'_id': clan_tag(clan).lstrip('#')}) or {}
+    reason = observation_reason(exc)
+    binding = dict(getattr(exc, 'binding', None) or {})
+    if not binding.get('preparation_start') or not binding.get('opponent_tag'):
+        key = expected_key or rec.get('current_war_key')
+        try:
+            opponent, stamp = key.split(':', 1)
+            start = datetime.strptime(stamp, '%Y%m%dT%H%M%S.000Z').replace(tzinfo=timezone.utc)
+            binding.update(clan_tag=clan_tag(clan), opponent_tag=clan_tag(opponent), preparation_start=start)
+        except (AttributeError, TypeError, ValueError):
+            diagnostic = (clan_tag(clan), reason)
+            if diagnostic not in _unidentified_failures:
+                if len(_unidentified_failures) >= 512:
+                    _unidentified_failures.pop(next(iter(_unidentified_failures)))
+                _unidentified_failures[diagnostic] = True
+                print(f'[FWA War Plans] {clan_tag(clan)} war unavailable: {reason}')
+            return  # No usable war identity: never invent a clickable plan.
+    binding['bound'] = False
+    store = WarPlanAutomationStore(mongo)
+    if await store.claim_observation_log(GUILD, binding, reason):
+        print(f'[FWA War Plans] {clan_tag(clan)} {binding_key(binding)}: {reason}')
+    cycle = cycle_key(rec, binding)
+    await store.add_row(GUILD, cycle, binding, name=raw.get('name', 'Clan'),
+                        opponent=binding.get('opponent_name') or rec.get('opponent_name') or 'Unavailable',
+                        reason='Check failed: ' + reason)
+    await publish_alert(mongo, rest, GUILD, cycle)
 
 
 async def settle_receipt(mongo, rest, guild, binding, receipt, *, review_note=None):
@@ -243,7 +372,13 @@ async def settle_receipt(mongo, rest, guild, binding, receipt, *, review_note=No
 async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failure=False,
                   expected_key=None, reconcile=False):
     """Monitor entry: current authoritative binding gates stale stored verdicts."""
-    raw, binding, war = await current(mongo, coc_client, clan)
+    try:
+        raw, binding, war = await current(mongo, coc_client, clan)
+    except WatchOnlyClan:
+        return
+    except ObservationFailure as exc:
+        await observation_failed(mongo, rest, clan, exc, expected_key=expected_key)
+        return
     rec = await mongo.fwa_points.find_one({'_id': clan_tag(raw['tag']).lstrip('#')}) or {}
     key = binding_key(binding)
     if expected_key is not None and expected_key != key:
@@ -261,6 +396,20 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
     if receipt:
         await settle_receipt(mongo, rest, GUILD, binding, receipt)
         return
+    if battle and war.state == 'inWar':
+        # Claim before any auto-post; a missing plan at battle start still needs
+        # one rep notification even when this same observation posts it.
+        won = await store.claim_battle_ping(GUILD, binding)
+        if won and not await WarPlanStore(mongo).latest(GUILD, binding):
+            try:
+                await rest.create_message(channel=REP_CHANNEL,
+                    content=f"<@&{REP_ROLE}> No war plan posted for {safe(raw.get('name', 'Clan'))} vs {safe(binding['opponent_name'])}. Post it ASAP.",
+                    role_mentions=[REP_ROLE], user_mentions=False, mentions_everyone=False,
+                    nonce='b' + hashlib.sha256(store.key(GUILD, binding).encode()).hexdigest()[:23])
+            except Exception as exc:
+                # The ping may have arrived. Its durable claim is never reset;
+                # failure must not prevent the independent plan/alert work.
+                print(f'[FWA War Plans] {clan_tag(clan)} {key}: Battle ping needs review: {type(exc).__name__}')
     if reconcile and not battle and not failure and not (rec.get('status') == 'caught_up' and record_key == key):
         if not delivery or delivery.get('state') != 'claimed':
             return
@@ -275,7 +424,7 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
     blacklist_known = (rec.get('opponent_blacklisted') is True or
         (rec.get('opponent_blacklisted') is False and rec.get('opponent_blacklist_known') is True))
     outcome = 'blacklisted' if rec.get('opponent_blacklisted') is True else rec.get('our_outcome')
-    eligible = (blacklist_known and not battle and not failure and rec.get('status') == 'caught_up' and record_key == key
+    eligible = (blacklist_known and not failure and rec.get('status') == 'caught_up' and record_key == key
                 and (not current_key or current_key == key)
                 and war.state in ('preparation', 'inWar')
                 and rec.get('opponent_active_fwa') is not False
@@ -311,13 +460,6 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
         await publish_alert(mongo, rest, GUILD, cycle)
     except Exception as exc:
         publication_error = exc
-    if battle and war.state == 'inWar':
-        won = await store.claim_battle_ping(GUILD, binding)
-        if won and not await WarPlanStore(mongo).latest(GUILD, binding):
-            await rest.create_message(channel=REP_CHANNEL,
-                content=f"<@&{REP_ROLE}> No war plan posted for {safe(raw.get('name', 'Clan'))} vs {safe(binding['opponent_name'])}. Post it ASAP.",
-                role_mentions=[REP_ROLE], user_mentions=False, mentions_everyone=False,
-                nonce='b' + hashlib.sha256(store.key(GUILD, binding).encode()).hexdigest()[:23])
     if publication_error is not None:
         raise publication_error
 
@@ -329,7 +471,7 @@ async def open_picker(ctx, action_id, mongo: MongoClient = lightbulb.di.INJECTED
         return
     cycle, clan, token = action_id.split('|')
     row = await WarPlanAutomationStore(mongo).row(ctx.interaction.guild_id, cycle, clan)
-    if not row or row.get('state') != 'open' or war_token(row['binding']) != token:
+    if not row or not row['binding'].get('bound') or row.get('state') != 'open' or war_token(row['binding']) != token:
         await private(ctx, content='This plan is already handled or its status needs review.')
         return
     await private(ctx, components=picker(action_id))

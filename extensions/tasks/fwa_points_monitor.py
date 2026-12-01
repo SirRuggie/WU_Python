@@ -381,7 +381,32 @@ async def deliver_war_plan_observation(our_tag, *, battle=False, failure=False,
                       battle=battle, failure=failure, expected_key=expected_key,
                       reconcile=reconcile)
     except Exception as exc:
-        print(f'[FWA War Plans] Observation needs review: {type(exc).__name__}')
+        await report_war_plan_observation_failure(our_tag, exc, expected_key=expected_key)
+
+
+async def report_war_plan_observation_failure(our_tag, exc, *, expected_key=None):
+    """Diagnostics are independent of the stored catch-up outcome."""
+    from extensions.fwa_war_plan_delivery import observation_failed, fallback_observation_log
+    if bot_instance is None or mongo_client is None:
+        return
+    try:
+        await observation_failed(mongo_client, bot_instance.rest, our_tag, exc,
+                                 expected_key=expected_key)
+    except Exception as report_error:
+        fallback_observation_log(our_tag, expected_key, exc, report_error)
+
+
+async def report_unreadable_detector_war(our_tag):
+    """Use only an existing active-war identity; never retry the provider here."""
+    from extensions.fwa_war_plan_delivery import ObservationFailure, fallback_observation_log
+    exc = ObservationFailure('Current war unreadable: detector lookup unavailable', None)
+    try:
+        rec = await mongo_client.fwa_points.find_one({'_id': our_tag}) or {}
+        if rec.get('current_war_state') != 'active' or not rec.get('current_war_key'):
+            return
+        await report_war_plan_observation_failure(our_tag, exc, expected_key=rec['current_war_key'])
+    except Exception as report_error:
+        fallback_observation_log(our_tag, None, exc, report_error)
 
 
 async def log_outcome(line):
@@ -875,6 +900,7 @@ async def detector_loop():
                         continue
                     info = await get_current_war_info(our_tag)
                     if info is None:
+                        await report_unreadable_detector_war(our_tag)
                         continue
                     state, coc_opp, war_key, coc_war_end_time, coc_opponent_name = info
                     if state == "notInWar":
