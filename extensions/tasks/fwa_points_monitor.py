@@ -97,11 +97,14 @@ async def load_config(mongo=None):
     client = mongo or mongo_client
     doc = await client.fwa_points.find_one({"_id": "config"})
     if not doc:
-        return {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST)}
+        return {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST),
+                "auto_post_enabled": False, "auto_post_revision": 0}
     return {
         **doc,
         "enabled": doc.get("enabled", DEFAULT_ENABLED),
         "watch_list": doc.get("watch_list", []),
+        "auto_post_enabled": doc.get("auto_post_enabled", False) is True,
+        "auto_post_revision": doc.get("auto_post_revision", 0),
     }
 
 
@@ -227,11 +230,13 @@ async def store_record(our_tag, name, parsed, coc_opponent_tag, war_key, attempt
                         opponent_active_fwa=None, coc_war_end_time=None,
                         coc_opponent_name=None):
     now = datetime.now(timezone.utc).isoformat()
+    blacklist_known = True
     try:
         opponent_blacklisted = await is_blacklisted(mongo_client, coc_opponent_tag)
     except Exception as e:
         print(f"[FWA Points] {name}: blacklist lookup failed: {type(e).__name__}: {e}")
         opponent_blacklisted = False
+        blacklist_known = False
     record = {
         "clan_name": parsed["clan_name"] or name,
         "our_clan_tag": our_tag,
@@ -242,6 +247,7 @@ async def store_record(our_tag, name, parsed, coc_opponent_tag, war_key, attempt
         "opponent_name": parsed["opponent_name"],
         "opponent_active_fwa": opponent_active_fwa,
         "opponent_blacklisted": opponent_blacklisted,
+        "opponent_blacklist_known": blacklist_known,
         "war_number": parsed["war_number"],
         "sync_number": parsed["sync_number"],
         "point_balance": parsed["point_balance"],
@@ -358,6 +364,24 @@ async def record_failed_catchup(our_tag, name, war_key, status, message):
     except Exception as e:
         print(f"[FWA Points] {name}: failed to persist {status} state: {type(e).__name__}: {e}")
     await log_outcome(f"{name}: {message}")
+    await deliver_war_plan_observation(our_tag, failure=True, expected_key=war_key)
+
+
+async def deliver_war_plan_observation(our_tag, *, battle=False, failure=False,
+                                       expected_key=None, reconcile=False):
+    """Keep plan transport failures separate from a successfully stored verdict."""
+    if bot_instance is None or coc_client is None or mongo_client is None:
+        return
+    from extensions.fwa_war_plan_delivery import observe
+    try:
+        user = bot_instance.get_me()
+        if user is None:
+            return
+        await observe(mongo_client, coc_client, bot_instance.rest, user.id, our_tag,
+                      battle=battle, failure=failure, expected_key=expected_key,
+                      reconcile=reconcile)
+    except Exception as exc:
+        print(f'[FWA War Plans] Observation needs review: {type(exc).__name__}')
 
 
 async def log_outcome(line):
@@ -798,6 +822,7 @@ async def run_catchup(clan_entry, coc_opponent_tag, war_key, coc_war_end_time=No
                         if not stored:
                             print(f"[FWA Points] {name}: discarded result for superseded war {war_key}")
                             return
+                        await deliver_war_plan_observation(our_tag, expected_key=war_key)
                         cname = parsed["clan_name"] or name
                         verdict = parsed["raw_verdict"] or ""
                         short = verdict[len(cname):].strip() if verdict.startswith(cname) else verdict
@@ -864,6 +889,11 @@ async def detector_loop():
                         our_tag, war_key=war_key, opponent_tag=coc_opp,
                         opponent_name=coc_opponent_name, war_end_time=coc_war_end_time,
                     )
+                    if state == 'inWar':
+                        await deliver_war_plan_observation(our_tag, battle=True, expected_key=war_key)
+                    elif state == 'preparation':
+                        # Also surfaces a persisted uncertain claim after restart.
+                        await deliver_war_plan_observation(our_tag, expected_key=war_key, reconcile=True)
                     request_points_board_publish()
                     existing = active_catchups.get(our_tag)
                     if existing and not existing.done():
@@ -904,7 +934,8 @@ async def _reconcile_points_startup() -> None:
     if not await mongo_client.fwa_points.find_one({"_id": "config"}):
         await mongo_client.fwa_points.update_one(
             {"_id": "config"},
-            {"$setOnInsert": {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST)}},
+            {"$setOnInsert": {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST),
+                              "auto_post_enabled": False, "auto_post_revision": 0}},
             upsert=True,
         )
         print("[FWA Points] Seeded config")
@@ -989,3 +1020,19 @@ async def set_monitor_enabled(mongo: MongoClient, enabled: bool, *, expected_con
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
     return len(pending)
+
+
+async def set_auto_post_enabled(mongo, enabled, *, expected_config):
+    """Only the administrator panel calls this explicit revision-checked switch."""
+    revision = int(expected_config.get('auto_post_revision', 0))
+    old = bool(expected_config.get('auto_post_enabled', False))
+    query = {'_id': 'config', '$and': [
+        {'$or': [{'auto_post_revision': revision}, {'auto_post_revision': {'$exists': False}}]}
+            if revision == 0 else {'auto_post_revision': revision},
+        {'$or': [{'auto_post_enabled': False}, {'auto_post_enabled': {'$exists': False}}]}
+            if not old else {'auto_post_enabled': True},
+    ]}
+    result = await mongo.fwa_points.update_one(query,
+        {'$set': {'auto_post_enabled': bool(enabled), 'auto_post_revision': revision + 1}})
+    if result.matched_count != 1:
+        raise ValueError('Auto-post changed. Refresh and review before trying again.')

@@ -7,31 +7,19 @@ Handles Win, Lose, Blacklisted, and Mismatch war scenarios.
 import hikari
 import lightbulb
 import coc
-from datetime import datetime, timezone
-from typing import Optional, Dict, List
 
 from extensions.commands.fwa import loader, fwa
-from extensions.components import register_action
+from extensions import fwa_war_plan_delivery  # Register persistent actions at startup.
 from extensions.autocomplete import fwa_clans, war_plan_opponents
 
 from utils.mongo import MongoClient
-from utils.classes import Clan
-from utils.constants import WU_RED, MAX_OPPONENT_NAME_LENGTH
-from utils.fwa_blacklist import add_blacklisted
+from utils.constants import MAX_OPPONENT_NAME_LENGTH
 from utils.fwa_points_parser import sanitize_tag
 from .message_templates import sanitize_opponent_name
 from utils import fwa_war_content
 from utils.fwa_war_plan_store import WarPlanStore, capture_binding
 
-from hikari.impl import (
-    MessageActionRowBuilder as ActionRow,
-    InteractiveButtonBuilder as Button,
-    ContainerComponentBuilder as Container,
-    TextDisplayComponentBuilder as Text,
-    SeparatorComponentBuilder as Separator,
-    MediaGalleryComponentBuilder as Media,
-    MediaGalleryItemBuilder as MediaItem,
-)
+
 
 # Configuration
 FWA_WAR_PLANS_CONFIG = {
@@ -39,76 +27,11 @@ FWA_WAR_PLANS_CONFIG = {
     "max_opponent_name_length": MAX_OPPONENT_NAME_LENGTH,
 }
 
-BLACKLIST_UNREADABLE_NOTE = (
-    "Could not read the current war. Nothing was added to the blacklist. "
-    "Use /manage → FWA → Blacklist → Add clan."
+# Compatibility import for existing callers; the posting service owns this path.
+from utils.fwa_war_plan_service import (
+    BLACKLIST_UNREADABLE_NOTE,
+    add_war_opponent_to_blacklist as _add_war_opponent_to_blacklist,
 )
-
-
-async def _add_war_opponent_to_blacklist(
-        coc_client: coc.Client,
-        mongo: MongoClient,
-        clan_tag: str,
-        added_by_id,
-        added_by_name: str,
-        typed_opponent_name: str,
-) -> str:
-    """After a Blacklisted war-plan is posted, try to add the CURRENT war's
-    opponent (tag/name straight from the CoC API, not the typed name).
-
-    Only adds when the CoC opponent's name matches `typed_opponent_name` -
-    otherwise a plan posted while the previous war is still running (state
-    still "preparation"/"inWar" for that older opponent) would blacklist that
-    previous opponent instead of the one the rep actually typed.
-
-    Never raises - a private war log, no active war, a name mismatch, or any
-    API error must not fail the war-plans command itself; it only changes the
-    note appended to the ephemeral confirmation.
-    """
-    our_tag = sanitize_tag(clan_tag)
-    try:
-        war = await coc_client.get_clan_war(f"#{our_tag}")
-    except Exception as e:
-        print(f"[FWA War Plans] Could not read war for {our_tag}: {type(e).__name__}: {e}")
-        return BLACKLIST_UNREADABLE_NOTE
-
-    state = getattr(war, "state", None)
-    if state not in ("preparation", "inWar"):
-        return BLACKLIST_UNREADABLE_NOTE
-
-    opponent = getattr(war, "opponent", None)
-    opponent_tag = getattr(opponent, "tag", None)
-    opponent_name = getattr(opponent, "name", None)
-    if not opponent_tag or not opponent_name:
-        return BLACKLIST_UNREADABLE_NOTE
-
-    normalized_coc_name = sanitize_opponent_name(opponent_name).casefold()
-    normalized_typed_name = sanitize_opponent_name(typed_opponent_name).casefold()
-    if normalized_coc_name != normalized_typed_name:
-        return (
-            f"Nothing was added to the blacklist. The current war opponent "
-            f"is \"{opponent_name}\", but you typed \"{typed_opponent_name}\". "
-            f"Use /manage → FWA → Blacklist → Add clan."
-        )
-
-    end = getattr(war, "end_time", None)
-    end_dt = getattr(end, "time", None)
-    war_end_time = end_dt.isoformat() if end_dt is not None else None
-
-    try:
-        added_tag = await add_blacklisted(
-            mongo, opponent_tag, opponent_name, added_by_id, added_by_name,
-            "war-plans", our_clan_tag=our_tag, war_end_time=war_end_time,
-        )
-    except Exception as e:
-        print(f"[FWA War Plans] Failed to store blacklist entry for {opponent_tag}: "
-              f"{type(e).__name__}: {e}")
-        return BLACKLIST_UNREADABLE_NOTE
-
-    if not added_tag:
-        return BLACKLIST_UNREADABLE_NOTE
-
-    return f"Added {opponent_name} (#{added_tag}) to the FWA blacklist."
 
 
 @fwa.register()
@@ -151,126 +74,84 @@ class WarPlans(
     ) -> None:
         await ctx.defer(ephemeral=True)
 
-        # Check if user has FWA Clan Rep role
+        from extensions.fwa_war_plan_delivery import service, repeat_guard, receipt_display
+        from utils.component_state import insert_state
+        from datetime import timedelta
+        import uuid
+
         if not ctx.member or FWA_WAR_PLANS_CONFIG["fwa_clan_rep_role_id"] not in ctx.member.role_ids:
-            await ctx.respond("❌ You must have the FWA Clan Rep role to use this command.", ephemeral=True)
+            await ctx.respond("You need the FWA Clan Rep role.", ephemeral=True)
             return
-
-        # Extract clan info from autocomplete selection
-        # Desktop returns format: "Clan Name|#TAG|role_id"
-        # Mobile might return just: "Clan Name" (display text)
-        parts = self.clan_name.split("|")
-        
-        if len(parts) >= 3:
-            # Desktop format - parse normally
-            clan_display_name = parts[0]
-            clan_tag = parts[1]
-            clan_role_id = parts[2]
-        else:
-            # Mobile format - just clan name, need to look up in database
-            clan_display_name = self.clan_name.strip()
-            
-            # Look up clan details from database
-            clan_data = await mongo.clans.find_one({"name": clan_display_name, "type": "FWA"})
-            if not clan_data:
-                await ctx.respond(
-                    f"❌ Could not find the FWA clan '{clan_display_name}'.\n"
-                    f"Select the clan again.",
-                    ephemeral=True
-                )
-                return
-            
-            clan_tag = clan_data.get("tag", "")
-            clan_role_id = str(clan_data.get("role_id", ""))
-
-        # Validate role_id
-        if not clan_role_id or clan_role_id == "None":
-            await ctx.respond("❌ This clan has no Discord role.", ephemeral=True)
-            return
-
-        # Fetch the clan to get announcement channel
-        raw = await mongo.clans.find_one({"tag": clan_tag})
-        if not raw:
-            await ctx.respond("❌ Clan not found in database!", ephemeral=True)
-            return
-
-        db_clan = Clan(data=raw)
-
-        # Set target channel from clan data
-        target_channel = db_clan.announcement_id
-        if not target_channel:
-            await ctx.respond("❌ This clan has no announcement channel.", ephemeral=True)
-            return
-
-        # Sanitize opponent name (no validation needed - allow all characters)
-        opponent_name = sanitize_opponent_name(self.opponent)
-
-        # Get author name
-        author_name = ctx.member.display_name if ctx.member else ctx.user.username
-
-        # Load the guild's reviewed template before posting. Invalid stored
-        # content fails closed, so a broken edit cannot silently publish.
         try:
-            template = await fwa_war_content.load_template(
-                mongo, int(ctx.interaction.guild_id), self.war_result,
-            )
-            message_components, copy_text = fwa_war_content.render_template(
-                template, opponent=opponent_name, author=author_name,
-                clan_role_id=clan_role_id,
-                fwa_rep_role_id=FWA_WAR_PLANS_CONFIG["fwa_clan_rep_role_id"],
-            )
-            # Components V2 posts have no plain content. Only the selected clan
-            # role may ping; template text cannot notify users or everyone.
-            binding = await capture_binding(coc_client, clan_tag, opponent_name)
-            posted = await ctx.client.rest.create_message(
-                channel=target_channel,
-                components=message_components,
-                role_mentions=[int(clan_role_id)],
-                user_mentions=False,
-                mentions_everyone=False,
-            )
+            raw = await resolve_clan(mongo, self.clan_name)
+            opponent = sanitize_opponent_name(self.opponent)
+            binding = await capture_binding(coc_client, raw['tag'], opponent)
+            latest = await WarPlanStore(mongo).latest(ctx.interaction.guild_id, binding)
+            if latest:
+                latest = await receipt_display(ctx.client.rest, ctx.interaction.guild_id, latest)
+                token = uuid.uuid4().hex
+                await insert_state(mongo, {'_id': token, 'guild_id': int(ctx.interaction.guild_id),
+                    'user_id': int(ctx.user.id), 'clan': raw['tag'], 'opponent': opponent,
+                    'outcome': self.war_result, 'binding': binding,
+                    'receipt_id': int(latest['message_id'])}, ttl=timedelta(minutes=30))
+                await ctx.respond(components=repeat_guard(latest, token), ephemeral=True,
+                                  user_mentions=False, role_mentions=False, mentions_everyone=False)
+                return
+            result = await service(mongo, coc_client, ctx.client.rest, ctx.interaction.guild_id).post(
+                guild=ctx.interaction.guild_id, clan=raw, opponent=opponent, outcome=self.war_result,
+                actor=ctx.user.id, actor_name=ctx.member.display_name, expected=binding,
+                operation_id=str(ctx.interaction.id))
+            await ctx.respond(content=result.copy or 'A plan is already posted. Open the command again.',
+                ephemeral=True, user_mentions=False, role_mentions=False, mentions_everyone=False)
+        except Exception:
+            await ctx.respond('Could not post this plan. Check the current war and channel access.',
+                ephemeral=True, user_mentions=False, role_mentions=False, mentions_everyone=False)
 
-            final_copy_text = copy_text
-            try:
-                await WarPlanStore(mongo).record(
-                    guild_id=ctx.interaction.guild_id, message_id=posted.id,
-                    channel_id=target_channel, actor_id=ctx.user.id,
-                    outcome=self.war_result, binding=binding,
-                    posted_at=datetime.now(timezone.utc),
-                )
-            except Exception:
-                # The post is confirmed. Never report a failed send or resend it.
-                final_copy_text += "\nThe message was posted, but its war plan record could not be saved. Strikes use only saved, confirmed war plans. If no record is saved, the normal rules apply."
 
-            if self.war_result == "blacklisted":
-                blacklist_note = await _add_war_opponent_to_blacklist(
-                    coc_client, mongo, clan_tag,
-                    ctx.user.id, author_name, opponent_name,
-                )
-                final_copy_text = f"{final_copy_text}\n{blacklist_note}"
+async def resolve_clan(mongo, selection):
+    parts = str(selection).split('|')
+    query = {'tag': parts[1]} if len(parts) >= 3 else {'name': str(selection).strip(), 'type': 'FWA'}
+    raw = await mongo.clans.find_one(query)
+    if not raw or raw.get('type') != 'FWA':
+        raise ValueError('Select an FWA clan.')
+    return raw
 
-            # Send ephemeral response with just the copy text as plain text
-            await ctx.respond(
-                content=final_copy_text,
-                ephemeral=True,
-                user_mentions=False,
-                role_mentions=False,
-                mentions_everyone=False,
-            )
 
-        except Exception as e:
-            error_components = [
-                Container(
-                    accent_color=WU_RED,
-                    components=[
-                        Text(content="## ❌ **Error Posting Message**"),
-                        Text(content=f"Could not post the war message: {str(e)}"),
-                        Text(content="Check the permissions and the channel access."),
-                        Media(items=[MediaItem(media="assets/Red_Footer.png")])
-                    ]
-                )
-            ]
-            await ctx.respond(components=error_components, ephemeral=True)
+@fwa.register()
+class WarCopy(lightbulb.SlashCommand, name='war-copy', description='Get private war-plan copy text'):
+    clan_name = lightbulb.string('clan', 'Select the FWA clan', autocomplete=fwa_clans)
+    war_result = lightbulb.string('result', 'Select an outcome override', default=None,
+        choices=[lightbulb.Choice(name=v.title(), value=v) for v in fwa_war_content.VARIANTS])
+
+    @lightbulb.invoke
+    @lightbulb.di.with_di
+    async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED,
+                     coc_client: coc.Client = lightbulb.di.INJECTED):
+        from extensions.fwa_war_plan_delivery import buttons, container, current, text
+        from utils.fwa_war_plan_auto import war_token
+        await ctx.defer(ephemeral=True)
+        if not ctx.member or FWA_WAR_PLANS_CONFIG['fwa_clan_rep_role_id'] not in ctx.member.role_ids:
+            await ctx.respond('You need the FWA Clan Rep role.', ephemeral=True)
+            return
+        try:
+            raw = await resolve_clan(mongo, self.clan_name)
+            raw, binding, _ = await current(mongo, coc_client, raw['tag'])
+            receipt = await WarPlanStore(mongo).latest(ctx.interaction.guild_id, binding)
+            outcome = self.war_result or (receipt or {}).get('outcome')
+            if not outcome:
+                payload = f"{sanitize_tag(raw['tag'])}|{war_token(binding)}"
+                await ctx.respond(components=container(text('No plan saved for this war yet.'),
+                    buttons('fwa_plan_copy', payload)), ephemeral=True,
+                    user_mentions=False, role_mentions=False, mentions_everyone=False)
+                return
+            template = await fwa_war_content.load_template(mongo, int(ctx.interaction.guild_id), outcome)
+            _, copy = fwa_war_content.render_template(template, opponent=binding['opponent_name'],
+                author=ctx.member.display_name, clan_role_id=raw.get('role_id', 0),
+                fwa_rep_role_id=FWA_WAR_PLANS_CONFIG['fwa_clan_rep_role_id'])
+            await ctx.respond(content=copy, ephemeral=True, user_mentions=False,
+                              role_mentions=False, mentions_everyone=False)
+        except Exception:
+            await ctx.respond('Current war data not available.', ephemeral=True)
 
 
 loader.command(fwa)

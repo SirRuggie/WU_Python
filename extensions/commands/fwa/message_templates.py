@@ -65,15 +65,13 @@ class WarMessageTemplates:
                     Text(content=(
                         f"**Second attack options:**\n\n"
                         f"**Option 1:** {stars_2} Base #1 or any base above you for loot\n\n"
-                        f"**Option 2:** Wait for 8 hours left and clean up bases with a {stars_3} attack "
-                        f"(maximizing our star potential)\n\n"
-                        f"**Option 3:** Check last war's stats. If someone skipped their attack, "
-                        f"their base is fair game for {stars_3}."
+                        f"**Option 2:** Wait until 8 hours remain.\n"
+                        f"Attack a base that does not have {stars_3}.\n"
+                        "You can also attack <:star_empty:1577164596920328212> **Missed last war** bases."
                     )),
                     Separator(divider=True),
                     Text(content="### 🎯 **Goal: 150 Stars**"),
                     Media(items=[MediaItem(media=FOOTER_IMAGES["win"])]),
-                    Separator(divider=True),
                     Text(content=f"-# 📣 *War declaration by {author}*")
                 ]
             )
@@ -100,13 +98,13 @@ class WarMessageTemplates:
                     Text(content=(
                         f"**Second attack options:**\n\n"
                         f"**Option 1:** {stars_1} Base #1 for loot\n\n"
-                        f"**Option 2:** Wait for 8 hours left and clean up bases with a {stars_2} attack "
-                        f"(maximizing our star potential)"
+                        f"**Option 2:** Wait until 8 hours remain.\n"
+                        f"Attack a base that does not have {stars_2}.\n"
+                        "You can also attack <:star_empty:1577164596920328212> **Missed last war** bases."
                     )),
                     Separator(divider=True),
                     Text(content="### 🎯 **Goal: 100 Stars**"),
                     Media(items=[MediaItem(media=FOOTER_IMAGES["lose"])]),
-                    Separator(divider=True),
                     Text(content=f"-# 📣 *War declaration by {author}*")
                 ]
             )
@@ -206,7 +204,6 @@ class WarMessageTemplates:
                         f"Let's show them what happens when they mess with FWA! 💪"
                     )),
                     Media(items=[MediaItem(media=FOOTER_IMAGES["blacklisted"])]),
-                    Separator(divider=True),
                     Text(content=f"-# 📣 *War declaration by {author}*")
                 ]
             )
@@ -235,7 +232,6 @@ class WarMessageTemplates:
                     Separator(divider=True),
                     Text(content="### ⚠️ **Do not change your War Base.**"),
                     Media(items=[MediaItem(media=FOOTER_IMAGES["mismatch"])]),
-                    Separator(divider=True),
                     Text(content=f"-# 📣 *War declaration by {author}*")
                 ]
             )
@@ -256,7 +252,7 @@ class WarCopyTexts:
             "🔹First Attack: 3⭐️ your mirror.\n"
             "🔹Second Attack:\n"
             "•Option 1: Hit Base #1 or any higher base for loot.\n"
-            "•Option 2: Wait until 8h left, then clean up with a strong 3⭐️.\n"
+            "•Option 2: Wait until 8 hours remain. Attack a base without 3⭐️. You can also attack Missed last war bases.\n"
         )
 
     @staticmethod
@@ -266,7 +262,7 @@ class WarCopyTexts:
             "🔹First Attack: 2⭐️ your mirror.\n"
             "🔹Second Attack:\n"
             "•Option 1: Hit Base #1 or any top base for loot.\n"
-            "•Option 2: Wait until 8h left, then go for a safe 2⭐️ cleanup.\n\n"
+            "•Option 2: Wait until 8 hours remain. Attack a base without 2⭐️. You can also attack Missed last war bases.\n\n"
         )
 
     @staticmethod

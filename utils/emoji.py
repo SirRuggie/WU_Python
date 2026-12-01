@@ -39,6 +39,7 @@ class EmojiType:
 
 class Emojis:
     def __init__(self):
+        self.star_empty = EmojiType("<:star_empty:1577164596920328212>")
         self.blank = EmojiType("<:Blank:1395727790908641370>")
         self.white_arrow_right = EmojiType("<:Arrow_White:1395727080494469141>")
         self.purple_arrow_right = EmojiType("<:Arrow_Purple:1395727972165488742>")

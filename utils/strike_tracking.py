@@ -48,6 +48,20 @@ class StrikeTracking:
         return await self.mongo.strike_war_snapshots.find_one(
             {'_id': self.snapshot_key(guild_id, war)})
 
+    async def latest_ended_regular(self, guild_id: int, clan_tag: str, *, before=None):
+        """Newest possible regular observation, including unusable evidence.
+
+        Callers validate usability after selection. Filtering completeness here
+        would silently substitute an older war when the latest final is missing.
+        Only an explicitly classified CWL observation is safe to skip. Unknown
+        or absent types must block an older regular observation.
+        """
+        cutoff = utc(before or datetime.now(timezone.utc))
+        return await self.mongo.strike_war_snapshots.find_one(
+            {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
+             'war.type': {'$ne': 'cwl'}, 'end_time': {'$lte': cutoff}},
+            sort=[('end_time', -1)])
+
     async def ensure_indexes(self):
         with pymongo.timeout(30):
             await self.mongo.strike_war_snapshots.create_index(

@@ -318,11 +318,16 @@ def test_edit_save_then_war_command_posts_saved_content(monkeypatch):
     run(components._dispatch(Context(f"fwa_war_save:{edited['_id']}"), db))
     assert db.bot_config.rows["fwa_war_template:20:lose"]["sections"][0] == "# Edited loss against {opponent}"
 
-    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777}))
-    monkeypatch.setattr(war_plans, "Clan", lambda data: SimpleNamespace(announcement_id=777))
-    send = AsyncMock()
+    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777, "type": "FWA", "role_id": 12345}))
+    from tests.test_strike_streaks import Collection
+    db.fwa_war_plans = Collection()
+    db.fwa_war_plans.create_index = AsyncMock()
+    db.fwa_war_plan_auto = Collection()
+    db.fwa_war_plan_alerts = Collection()
+    send = AsyncMock(return_value=SimpleNamespace(id=555))
     ctx = Context()
-    ctx.client = SimpleNamespace(rest=SimpleNamespace(create_message=send))
+    ctx.client = SimpleNamespace(rest=SimpleNamespace(create_message=send,
+        fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=20))))
     ctx.member.display_name = "Planner"
     command = war_plans.WarPlans()
     command.clan_name = "Our Clan|#ABC|12345"

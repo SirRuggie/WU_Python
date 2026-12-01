@@ -56,21 +56,39 @@ class WarPlanStore:
     def __init__(self, mongo):
         self.collection = mongo.fwa_war_plans
 
-    async def record(self, *, guild_id, message_id, channel_id, actor_id, outcome, binding, posted_at):
+    async def latest(self, guild_id, binding):
+        """Newest confirmed receipt for this exact current clan/war binding."""
+        if not binding.get('bound'):
+            return None
+        rows = await self.collection.find({'guild_id': int(guild_id),
+            'clan_tag': clan_tag(binding['clan_tag']),
+            'war_end': instant(binding['war_end'])}).to_list(length=None)
+        rows = [r for r in rows if r.get('bound')
+                and r.get('opponent_tag') == binding['opponent_tag']
+                and instant(r['preparation_start']) == instant(binding['preparation_start'])]
+        return max(rows, key=lambda r: (instant(r['posted_at']), int(r['message_id']))) if rows else None
+
+    async def record(self, *, guild_id, message_id, channel_id, actor_id, outcome, binding, posted_at,
+                     actor_name=None, automatic=False):
         if outcome not in OUTCOMES:
             raise ValueError('Unknown war outcome')
         row = {**binding, '_id': f'{int(guild_id)}:{int(message_id)}',
                'guild_id': int(guild_id), 'message_id': int(message_id),
                'channel_id': int(channel_id), 'actor_id': int(actor_id),
                'outcome': outcome, 'posted_at': instant(posted_at)}
+        if actor_name is not None:
+            row.update(actor_name=actor_name, automatic=bool(automatic))
         with pymongo.timeout(30):
             await self.collection.create_index([('guild_id', 1), ('clan_tag', 1), ('war_end', 1)])
         try:
             await self.collection.insert_one(row)
         except DuplicateKeyError:
             existing = await self.collection.find_one({'_id': row['_id']})
-            if any((instant(existing.get(key)) != val if isinstance(val, datetime)
-                    else existing.get(key) != val) for key, val in row.items()):
+            if any(
+                instant(existing.get(key)) != val
+                if isinstance(val, datetime) else existing.get(key) != val
+                for key, val in row.items()
+            ):
                 raise ValueError('Confirmed message already has a different receipt')
 
     async def outcome(self, guild_id, war):

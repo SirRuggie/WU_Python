@@ -95,6 +95,8 @@ field. A failure there (timeout, non-200, missing field) stores
 `opponent_active_fwa: None` and logs once — it never fails the catch-up
 itself, since the opponent's FWA status is supplementary to our own verdict.
 
+A stored verdict for the current war calls the war-plan auto-post service; a catch-up that ends failed, gave_up or error adds a "Page not updated" row to the FWA rep alert. See [fwa-war-plans-automation.md](fwa-war-plans-automation.md).
+
 ## Stored record (`mongo.fwa_points`, `_id` = our sanitized clan tag)
 
 | Field                                                | Meaning                                                                                                                                                                            |

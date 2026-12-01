@@ -74,6 +74,9 @@ before changing durable documentation.
 
 - [fwa-war-messages.md](fwa-war-messages.md) — edit and preview the four
   FWA war-plan templates through `/manage`, with server-scoped saves.
+- [fwa-war-plans-automation.md](fwa-war-plans-automation.md) — auto-posted war
+  plans, the one-per-cycle FWA rep alert, battle-day ping, repeat guard,
+  `/fwa war-copy`, and the Auto-post switch.
 
 - [fwa-points-monitor.md](fwa-points-monitor.md) — the points.fwafarm.com
   scraper that watches every FWA clan, the watch-list rule, stored record

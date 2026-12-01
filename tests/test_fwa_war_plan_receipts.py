@@ -120,12 +120,13 @@ def test_command_records_only_confirmed_post_and_never_retries(monkeypatch, fail
     from tests.test_fwa_war_messages import Context, mongo
     async def run():
         db = mongo()
-        db.clans = SimpleNamespace(find_one=AsyncMock(return_value={'tag': CLAN, 'announcement_id': 777}))
+        db.clans = SimpleNamespace(find_one=AsyncMock(return_value={'tag': CLAN, 'announcement_id': 777, 'role_id': 12345, 'type': 'FWA'}))
         db.fwa_war_plans = Collection()
+        db.fwa_war_plan_auto = Collection()
+        db.fwa_war_plan_alerts = Collection()
         db.fwa_war_plans.create_index = AsyncMock()
         if failure == 'receipt':
             db.fwa_war_plans.insert_one = AsyncMock(side_effect=RuntimeError('storage unavailable'))
-        monkeypatch.setattr(war_plans, 'Clan', lambda data: SimpleNamespace(announcement_id=777))
         current = SimpleNamespace(state='inWar', opponent=SimpleNamespace(tag='#8GG8', name='Enemy'),
             preparation_start_time=SimpleNamespace(time=war(0)['end_time']-timedelta(days=2)),
             end_time=SimpleNamespace(time=war(0)['end_time']))
@@ -134,7 +135,8 @@ def test_command_records_only_confirmed_post_and_never_retries(monkeypatch, fail
         ctx.member.display_name = 'Planner'
         send = AsyncMock(return_value=SimpleNamespace(id=555))
         if failure == 'send': send.side_effect = TimeoutError('uncertain send')
-        ctx.client = SimpleNamespace(rest=SimpleNamespace(create_message=send))
+        ctx.client = SimpleNamespace(rest=SimpleNamespace(create_message=send,
+            fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=20))))
         command = war_plans.WarPlans()
         command.clan_name = f'Clan|{CLAN}|12345'
         command.war_result = 'mismatch'

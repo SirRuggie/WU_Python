@@ -108,8 +108,9 @@ def test_public_war_plan_uses_saved_template_and_allows_only_clan_role_mentions(
     from tests.test_strike_streaks import Collection
     db.fwa_war_plans = Collection()
     db.fwa_war_plans.create_index = AsyncMock()
-    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777}))
-    monkeypatch.setattr(war_plans, "Clan", lambda data: SimpleNamespace(announcement_id=777))
+    db.fwa_war_plan_auto = Collection()
+    db.fwa_war_plan_alerts = Collection()
+    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777, "role_id": 12345, "type": "FWA"}))
     custom = content.default_template("win")
     custom["sections"][0] = "# Custom win against {opponent}"
     custom["copy_text"] = "Copy: {opponent}"
@@ -121,8 +122,9 @@ def test_public_war_plan_uses_saved_template_and_allows_only_clan_role_mentions(
     )
     ctx = SimpleNamespace(
         member=member, user=SimpleNamespace(id=5, username="Planner"),
-        interaction=SimpleNamespace(guild_id=10),
-        client=SimpleNamespace(rest=SimpleNamespace(create_message=create)),
+        interaction=SimpleNamespace(guild_id=10, id=333),
+        client=SimpleNamespace(rest=SimpleNamespace(create_message=create,
+            fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=10)))),
         defer=AsyncMock(), respond=AsyncMock(),
     )
     command = war_plans.WarPlans()
@@ -141,18 +143,23 @@ def test_public_war_plan_uses_saved_template_and_allows_only_clan_role_mentions(
 
 def test_corrupt_template_prevents_public_send(monkeypatch):
     db = mongo()
-    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777}))
+    from tests.test_strike_streaks import Collection
+    db.fwa_war_plans = Collection()
+    db.fwa_war_plans.create_index = AsyncMock()
+    db.fwa_war_plan_auto = Collection()
+    db.fwa_war_plan_alerts = Collection()
+    db.clans = SimpleNamespace(find_one=AsyncMock(return_value={"tag": "#ABC", "announcement_id": 777, "role_id": 12345, "type": "FWA"}))
     db.bot_config.rows["fwa_war_template:10:win"] = {
         "_id": "fwa_war_template:10:win", "schema_version": 1,
         "guild_id": 10, "variant": "win", "revision": 1, "sections": [],
     }
-    monkeypatch.setattr(war_plans, "Clan", lambda data: SimpleNamespace(announcement_id=777))
     create = AsyncMock()
     ctx = SimpleNamespace(
         member=SimpleNamespace(role_ids=[war_plans.FWA_WAR_PLANS_CONFIG["fwa_clan_rep_role_id"]], display_name="Planner"),
         user=SimpleNamespace(id=5, username="Planner"),
-        interaction=SimpleNamespace(guild_id=10),
-        client=SimpleNamespace(rest=SimpleNamespace(create_message=create)),
+        interaction=SimpleNamespace(guild_id=10, id=333),
+        client=SimpleNamespace(rest=SimpleNamespace(create_message=create,
+            fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=10)))),
         defer=AsyncMock(), respond=AsyncMock(),
     )
     command = war_plans.WarPlans()
