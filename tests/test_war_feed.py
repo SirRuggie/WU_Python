@@ -196,3 +196,66 @@ def test_extracted_helpers_are_the_existing_public_imports():
     assert war_reminders.utc is utc
     assert war_reminders.war_identity is war_identity
     assert fwa_war_plan_service.safe is safe
+
+
+def sdk_war(state, *, friendly=False, cwl=False):
+    """Construct the actual installed SDK from synthetic official wire data."""
+    import coc
+    def side(tag, prefix):
+        return dict(tag=tag, name=f'{prefix} Clan', clanLevel=20, attacks=0,
+                    stars=0, destructionPercentage=0, members=[
+            dict(tag=f'#{prefix}{index}0', name=f'Player {index}', townhallLevel=19,
+                 mapPosition=index) for index in range(1, 6)])
+    raw = dict(state=state, teamSize=5, attacksPerMember=2,
+               preparationStartTime='20261201T000000.000Z' if friendly else '20261130T130000.000Z',
+               startTime='20261201T120000.000Z', endTime='20261202T120000.000Z',
+               clan=side('#P0LY', 'P'), opponent=side('#Q0LY', 'Q'))
+    if state != 'preparation':
+        raw['clan']['members'][0]['attacks'] = [dict(attackerTag='#P10', defenderTag='#Q10',
+            stars=3, destructionPercentage=100, order=1, duration=180)]
+        raw['clan'].update(attacks=1, stars=3, destructionPercentage=20)
+    if cwl:
+        raw['tag'] = '#P2Q'
+    return coc.ClanWar(data=raw, client=None, clan_tag='#P0LY')
+
+
+@pytest.mark.parametrize('state', ['preparation', 'inWar', 'warEnded'])
+@pytest.mark.parametrize('friendly', [False, True])
+def test_actual_sdk_state_type_attacks_and_bson_roundtrip(state, friendly):
+    from bson import BSON
+    from coc.enums import WarState
+    war = sdk_war(state, friendly=friendly)
+    assert isinstance(war.state, WarState)
+    captured = war_feed.snapshot(war, '#P0LY')
+    assert type(captured['state']) is str and captured['state'] == state
+    assert captured['type'] == ('friendly' if friendly else 'random')
+    stored = BSON(BSON.encode(captured)).decode()
+    assert stored['state'] == state and stored['type'] == captured['type']
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(captured))[0]))
+    assert ('Friendly war' if friendly else 'Regular war') in content
+    if state != 'preparation':
+        assert len(captured['attacks']) == 1 and captured['attacks'][0]['new_stars'] == 3
+    else:
+        assert 'War declared' in content and captured['attacks'] == []
+
+
+def test_actual_sdk_cwl_and_optional_clan_details_are_serializable():
+    import coc
+    from bson import BSON
+    war = sdk_war('inWar', cwl=True)
+    captured = war_feed.snapshot(war, '#P0LY', round_number=2)
+    assert captured['type'] == 'cwl' and captured['limit'] == 1
+    assert BSON(BSON.encode(captured)).decode()['state'] == 'inWar'
+    card = war_feed.opponent_card(coc.Clan(data={'tag': '#Q0LY', 'name': 'Opponent'}, client=None))
+    assert BSON(BSON.encode(card)).decode() == card
+    assert card['location'] is None and card['war_league'] is None
+    prep = war_feed.snapshot(sdk_war('preparation'), '#P0LY')
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(prep, card))[0]))
+    assert 'War log: Not available' in content
+
+
+def test_opponent_zero_wins_and_streak_are_displayed_not_dropped():
+    data = war_feed.snapshot(sdk_war('preparation'), '#P0LY')
+    card = war_feed.opponent_card(NS(level=1, war_wins=0, war_win_streak=0))
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data, card))[0]))
+    assert 'War wins: 0' in content and 'Win streak: 0' in content

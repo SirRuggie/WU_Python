@@ -94,9 +94,12 @@ def _attacks(side, members, opponents, limit):
 
 def snapshot(war, clan_tag, *, round_number=None):
     """Capture one complete official response from the selected clan's side."""
-    if war is None or war.state == 'notInWar':
+    if war is None:
         return None
-    if war.state not in ('preparation', 'inWar', 'warEnded'):
+    state = getattr(war.state, 'value', war.state)
+    if state == 'notInWar':
+        return None
+    if type(state) is not str or state not in ('preparation', 'inWar', 'warEnded'):
         raise ValueError('War state is unavailable.')
     side = war.clan if war.clan.tag == clan_tag else war.opponent
     opponent = war.opponent if side is war.clan else war.clan
@@ -121,6 +124,9 @@ def snapshot(war, clan_tag, *, round_number=None):
         attack['earned_stars'] = min(previous, attack['stars'])
         best[attack['defender_tag']] = max(previous, attack['stars'])
     is_cwl = bool(getattr(war, 'is_cwl', False))
+    war_type = getattr(war, 'type', 'cwl' if is_cwl else 'random')
+    if war_type not in (None, 'friendly', 'random', 'cwl'):
+        raise ValueError('War type is unavailable.')
     if is_cwl and limit != 1:
         raise ValueError('CWL attack allowance is unavailable.')
     if round_number is not None:
@@ -131,7 +137,7 @@ def snapshot(war, clan_tag, *, round_number=None):
     if is_cwl and not war_tag:
         raise ValueError('CWL war identity is unavailable.')
     return {
-        'state': war.state, 'start': war_identity(start), 'end': end,
+        'state': state, 'type': war_type, 'start': war_identity(start), 'end': end,
         'tag': _tag(side.tag), 'name': str(side.name),
         'opponent_tag': _tag(opponent.tag), 'opponent': str(opponent.name),
         'war_tag': war_tag, 'is_cwl': is_cwl, 'round_number': round_number,
@@ -163,7 +169,9 @@ def _kind(war):
     if war['is_cwl']:
         number = war.get('round_number')
         return f'CWL · Round {number} of 7' if number else 'CWL · Round unavailable'
-    return 'Regular war'
+    if war.get('type') == 'friendly':
+        return 'Friendly war'
+    return 'Regular war' if war.get('type', 'random') == 'random' else 'War'
 
 
 def _header(war, opponent):
@@ -175,7 +183,7 @@ def _header(war, opponent):
             labels = (('level', 'Clan level'), ('war_wins', 'War wins'),
                       ('war_win_streak', 'Win streak'), ('location', 'Location'),
                       ('war_league', 'War league'))
-            lines.extend(f'{label}: {safe(opponent[key])}' for key, label in labels if opponent.get(key) is not None)
+            lines.extend(f'{label}: {safe(str(opponent[key]))}' for key, label in labels if opponent.get(key) is not None)
             public = opponent.get('public_war_log')
             lines.append('War log: ' + ('Public' if public is True else 'Private' if public is False else 'Not available'))
         else:
@@ -288,6 +296,7 @@ def sample_snapshot(clan_name='Sample FWA Clan', *, scenario='battle'):
                         'earned_stars': 0 if index < size else 3,
                         'destruction': 100.0, 'triple': True})
     return {'state': 'preparation' if scenario == 'prep' else 'warEnded' if scenario == 'end' else 'inWar',
+            'type': 'cwl' if is_cwl else 'random',
             'start': now, 'end': now + timedelta(days=1), 'tag': '#P0Y', 'name': clan_name,
             'opponent_tag': '#Q2L', 'opponent': 'Sample Opponent',
             'war_tag': '#SAMPLEWAR' if is_cwl else '', 'is_cwl': is_cwl,
