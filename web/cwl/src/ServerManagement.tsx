@@ -231,6 +231,7 @@ export default function ServerManagement({
     keepDocuments = false,
     navigate = true,
     leaveChecked = false,
+    refreshPoints = false,
   ) => {
     if (!leaveChecked && !(await mayLeave())) return;
     if (section.destination) {
@@ -256,24 +257,35 @@ export default function ServerManagement({
     setConflict(false);
     setBusy(true);
     try {
-      let result = await api<ManagementDocument>(endpoint(section));
-      if (turn !== sequence.current) return;
-      if (
+      const pointsRoot = "/manage/operations/fwa_points";
+      const loadPointsList =
         section.id === "fwa_points" &&
-        endpoint(section) === "/manage/operations/fwa_points" &&
-        result.documents
-      ) {
-        setDocuments(
-          result.documents.map((record) => ({ ...section, ...record })),
+        (endpoint(section) === pointsRoot || refreshPoints);
+      let result = await api<ManagementDocument>(
+        loadPointsList ? pointsRoot : endpoint(section),
+      );
+      if (turn !== sequence.current) return;
+      if (loadPointsList) {
+        const records = result.documents || [];
+        const settings = records.find((record) => record.id === "settings");
+        const currentRecord = records.find(
+          (record) => record.endpoint === endpoint(section),
         );
-        const settings = result.documents.find(
-          (record) => record.id === "settings",
-        );
-        if (!settings?.endpoint)
+        const activeRecord = currentRecord || settings;
+        if (!activeRecord?.endpoint)
           throw new Error("FWA points settings are unavailable.");
-        result = await api<ManagementDocument>(settings.endpoint);
+        result = await api<ManagementDocument>(activeRecord.endpoint);
         if (turn !== sequence.current) return;
-        setSelected({ ...section, endpoint: settings.endpoint });
+        setDocuments(records.map((record) => ({ ...section, ...record })));
+        setSelected({ ...section, ...activeRecord, id: "fwa_points" });
+        if (
+          refreshPoints &&
+          !currentRecord &&
+          endpoint(section) !== pointsRoot
+        ) {
+          replacePageParam("fwa-settings", "points", "settings");
+          setNotice("This clan is no longer watched. Showing settings.");
+        }
       }
       if (turn === sequence.current) {
         if (
@@ -621,7 +633,9 @@ export default function ServerManagement({
             )}
             <button
               disabled={busy || !!statusUrl}
-              onClick={() => void open(selected, true)}
+              onClick={() =>
+                void open(selected, true, true, false, !!fwaPoints)
+              }
             >
               Refresh
             </button>

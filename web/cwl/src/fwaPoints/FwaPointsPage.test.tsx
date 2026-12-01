@@ -289,3 +289,133 @@ it("shows the family-clan recovery link for an empty clan list", async () => {
     ),
   ).toBe(false);
 });
+it("refreshes the watched-clan list from Settings after a family type change", async () => {
+  await open();
+  const original = transport.getMockImplementation()!;
+  const freshClan = {
+    id: "R3G",
+    label: "New FWA fixture",
+    endpoint: endpoint + "/R3G",
+  };
+  transport.mockImplementation(async (url, method, body) => {
+    if (url === endpoint)
+      return { ...section, documents: [records[0], freshClan], fields: [] };
+    if (url === freshClan.endpoint)
+      return {
+        ...section,
+        label: freshClan.label,
+        revision: 1,
+        readonly: true,
+        fields: [
+          {
+            key: "verdict",
+            label: "Latest result",
+            type: "text",
+            value: "Lose",
+          },
+        ],
+      };
+    return original(url, method, body);
+  });
+  await click("Refresh");
+  expect(button("Clans 1")).toBeTruthy();
+  expect(transport.mock.calls.some(([url]) => url === freshClan.endpoint)).toBe(
+    false,
+  );
+  await click("Clans 1");
+  expect(host.textContent).toContain("New FWA fixtureLose");
+  expect(host.textContent).not.toContain("Fixture one");
+  expect(host.textContent).not.toContain("Fixture two");
+  expect(transport.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(
+    2,
+  );
+});
+it("preserves a still-watched clan record while refreshing its watched list", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint
+      ? { ...section, documents: [records[0], records[1]], fields: [] }
+      : original(url, method, body),
+  );
+  await click("Refresh");
+  expect(button("Clans 1")).toBeTruthy();
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+  expect(
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("Clans 1");
+  expect(
+    host.querySelector('button[aria-current="true"]')?.textContent,
+  ).toContain("Fixture one");
+});
+it("falls back to Settings without reading a clan removed from the refreshed watched list", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  const original = transport.getMockImplementation()!;
+  const oldReads = transport.mock.calls.filter(
+    ([url]) => url === records[1].endpoint,
+  ).length;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint
+      ? { ...section, documents: [records[0]], fields: [] }
+      : original(url, method, body),
+  );
+  await click("Refresh");
+  expect(button("Clans 0")).toBeTruthy();
+  expect(
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("Settings");
+  expect(host.querySelector('input[type="checkbox"]')).toBeTruthy();
+  expect(host.textContent).toContain(
+    "This clan is no longer watched. Showing settings.",
+  );
+  expect(
+    transport.mock.calls.filter(([url]) => url === records[1].endpoint),
+  ).toHaveLength(oldReads);
+  expect(
+    transport.mock.calls.some(
+      ([, method]) => method === "POST" || method === "PATCH",
+    ),
+  ).toBe(false);
+});
+it("keeps dirty edits and skips refresh reads when the discard confirmation is canceled", async () => {
+  await open();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  const reads = transport.mock.calls.length;
+  await click("Refresh");
+  expect(document.querySelector("dialog[open]")).toBeTruthy();
+  expect(transport.mock.calls).toHaveLength(reads);
+  await act(async () =>
+    document
+      .querySelector<HTMLDialogElement>("dialog[open]")!
+      .querySelector<HTMLButtonElement>("button")!
+      .click(),
+  );
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(true);
+  expect(transport.mock.calls).toHaveLength(reads);
+});
