@@ -117,7 +117,11 @@ export function loginPath(
       ),
     );
     for (const key of activityFilterKeys)
-      if (incoming.has(key))
+      if (
+        incoming.has(key) ||
+        (key === "th" && incoming.has("slot_th")) ||
+        (key === "clans" && incoming.has("slot_clan"))
+      )
         for (const value of normalized.getAll(key)) params.append(key, value);
     for (const key of ["tag", "clan"]) {
       const value = incoming.get(key);

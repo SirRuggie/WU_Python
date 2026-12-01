@@ -216,69 +216,46 @@ it("a query in the URL keeps the search field open", async () => {
   expect(searchButton()!.getAttribute("aria-expanded")).toBe("true");
 });
 
-it("Clan and Town Hall selects list A–Z clans and used halls with counts and write one value", async () => {
+const sharedCheckbox = (label: string) =>
+  [...document.querySelectorAll("dialog .strike-shared-filter label")]
+    .find((node) => node.querySelector("span")?.textContent === label)!
+    .querySelector<HTMLInputElement>("input")!;
+it("shared Clan and Town Hall checkbox lists apply instantly and preserve multi selection", async () => {
   await mount("/strikes?activity_view=all");
   await openFilters();
-  const clan = select("Clan");
-  expect([...clan.options].map((option) => option.textContent)).toEqual([
-    "All clans",
-    "Atlas · 1",
-    "Funnies · 2",
-  ]);
-  const hall = select("Town Hall");
-  expect([...hall.options].map((option) => option.textContent)).toEqual([
-    "Any TH",
-    "TH18 · 1",
-    "TH17 · 2",
-  ]);
-  await choose(clan, "#PQQ");
-  await choose(select("Town Hall"), "17");
-  expect(params().get("clans")).toBeNull();
-  await applyFilters();
+  expect(
+    [
+      ...document.querySelectorAll(
+        "dialog .strike-shared-filter .roster-filters-options span",
+      ),
+    ].map((node) => node.textContent),
+  ).toEqual(["Atlas", "Funnies", "TH18", "TH17"]);
+  await act(async () => sharedCheckbox("Funnies").click());
   expect(params().get("clans")).toBe("#PQQ");
+  await act(async () => sharedCheckbox("TH17").click());
   expect(params().get("th")).toBe("17");
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
-  await openFilters();
-  await choose(select("Clan"), "");
-  await choose(select("Town Hall"), "");
-  await applyFilters();
-  expect(params().get("clans")).toBeNull();
-  expect(params().get("th")).toBeNull();
-});
-
-it("old links with 2+ clans or Town Halls show N clans / N Town Halls and keep them until a new selection", async () => {
-  await mount("/strikes?activity_view=all&clans=%23PQQ,%23PRR&th=17,18");
-  await openFilters();
-  const clan = select("Clan");
-  const hall = select("Town Hall");
-  expect(clan.selectedOptions[0].textContent).toBe("2 clans");
-  expect(clan.selectedOptions[0].disabled).toBe(true);
-  expect(hall.selectedOptions[0].textContent).toBe("2 Town Halls");
-  expect(hall.selectedOptions[0].disabled).toBe(true);
-  expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(3);
-  expect(params().get("clans")).toBe("#PQQ,#PRR");
-  await choose(clan, "#PRR");
-  await applyFilters();
-  expect(params().get("clans")).toBe("#PRR");
+  await act(async () => sharedCheckbox("TH18").click());
   expect(params().get("th")).toBe("17,18");
-  await openFilters();
-  expect(select("Clan").selectedOptions[0].textContent).toBe("Atlas · 1");
-  expect(select("Town Hall").selectedOptions[0].textContent).toBe(
+  expect(document.querySelector("dialog")!.textContent).toContain(
     "2 Town Halls",
   );
+  await applyFilters();
 });
-
-it("a single clan or Town Hall in the URL is the selected value", async () => {
-  await mount("/strikes?activity_view=all&clans=%23PRR&th=18");
+it("URL clan and Town Hall selections remain editable as checkbox lists", async () => {
+  await mount("/strikes?activity_view=all&clans=%23PQQ,%23PRR&th=17,18");
   await openFilters();
-  expect(select("Clan").value).toBe("#PRR");
-  expect(select("Town Hall").value).toBe("18");
+  for (const label of ["Atlas", "Funnies", "TH17", "TH18"])
+    expect(sharedCheckbox(label).checked).toBe(true);
+  await act(async () => sharedCheckbox("Funnies").click());
+  expect(params().get("clans")).toBe("#PRR");
+  expect(params().get("th")).toBe("17,18");
 });
 
 const applyFilters = async () => {
   await act(async () =>
     [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
-      .find((node) => node.textContent === "Apply filters")!
+      .find((node) => node.textContent === "Done")!
       .click(),
   );
 };
@@ -300,18 +277,20 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
     [...more.querySelectorAll(".strike-filter-scope select")].map((node) =>
       node.getAttribute("aria-label"),
     ),
-  ).toEqual(["Membership", "Clan", "Town Hall"]);
+  ).toEqual(["Membership"]);
   expect(select("Membership").value).toBe("current");
   const heading = (node: Element) =>
-    node.matches(".strike-filter-priority")
-      ? "Priority"
-      : node.matches(".strike-member-select")
-        ? "Member"
-        : node.matches(".strike-filter-weights")
-          ? "Weight"
-          : node.querySelector("input[type=checkbox]")
-            ? `Checkbox: ${node.textContent}`
-            : node.firstChild!.textContent!.trim();
+    node.matches(".strike-filter-scope")
+      ? "Accounts"
+      : node.matches(".strike-filter-priority")
+        ? "Priority"
+        : node.matches(".strike-member-select")
+          ? "Member"
+          : node.matches(".strike-filter-weights")
+            ? "Weight"
+            : node.querySelector("input[type=checkbox]")
+              ? `Checkbox: ${node.textContent}`
+              : node.firstChild!.textContent!.trim();
   expect([...more.children].map(heading)).toEqual([
     "Accounts",
     "Priority",
@@ -323,7 +302,7 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
     "Checkbox: No activity yet",
   ]);
   const weight = more.querySelector(".strike-filter-weights")!;
-  expect(weight.querySelectorAll("input[type=number]")).toHaveLength(2);
+  expect(weight.querySelectorAll("input[inputmode=numeric]")).toHaveLength(2);
 });
 
 it("Priority is four chips with counts and stays multi-select", async () => {
@@ -350,7 +329,7 @@ it("Priority is four chips with counts and stays multi-select", async () => {
   ]);
   await act(async () =>
     [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
-      .find((node) => node.textContent === "Apply filters")!
+      .find((node) => node.textContent === "Done")!
       .click(),
   );
   expect(params().get("priority")).toBe("high,replace_first");
