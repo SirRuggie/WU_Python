@@ -464,6 +464,22 @@ Results & bonuses (the player lists, Review and the draw lists) and the Exports 
 - Bonus Review opens in the shared `ActionPanel` (bottom sheet on phones, centered dialog on desktop), never inline below the list. Close, Escape, backdrop and Back go through the unsaved-edit discard confirm. Without bonus access the card button and menu item are disabled.
 - Exports cards are read-only: no menu. Rows show TH, tag, CWL and hosting clan in the metadata line; Roster adds `Weight`, Signups and Results history add `Clash capture`, Saved bonus history shows the selection as a pill plus the date and reason.
 
+### Strikes full-card pointer control (298)
+
+The Strikes account-card name button stretches its pseudo-element over the card.
+It must keep `scale: none` while pressed so the overlay stays anchored to the card
+through pointerup. The exception is scoped to `.strike-activity-cards`; desktop
+table controls and other pages retain their existing press feedback. Keyboard
+focus continues to outline the whole card.
+
+The real-App fixture checks the bottom 5px, centre and 1px inside the overlay's
+side edges at 360×800, and the desktop table's own bottom/centre control at
+1440×1000. It checks exact account URLs, Back/Forward, and unrelated Refresh
+press styles. The standalone strikes-ux runner alone enables an actual-App
+fixture with synthetic session/API data and valid synthetic account tags; other
+preview runners retain their original component-only mode. This is isolated
+Chromium evidence, not physical-device or live-provider verification.
+
 ## Signup-change review
 
 A single header alert below the summary chips opens a side panel on desktop or full-screen sheet on phones. Amber is the default; red means a previous hosting clan is now below its known war size. Keep loading silent, Retry visible on read failure, short local dates, and the published-version caveat only for an active publication. Mark all requires confirmation with names; sequential review failures retain remaining rows and report partial progress. Reviews never modify placements or signup records.

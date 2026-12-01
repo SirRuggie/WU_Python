@@ -24,28 +24,51 @@ fs.mkdirSync(output, { recursive: true });
     );
     const snap = async (name) => {
       await p.screenshot({ path: path.join(output, `${width}-${name}.png`) });
-      const m = await p.evaluate(() => ({
-        width: innerWidth,
-        firstRowY:
-          document.querySelector(".strike-compact-row")?.getBoundingClientRect()
-            .top ?? null,
-        scrollWidth: document.documentElement.scrollWidth,
-        rows: [...document.querySelectorAll(".strike-compact-row")].map(
-          (e) => e.getBoundingClientRect().height,
-        ),
-        small: [...document.querySelectorAll("button,input,select,textarea")]
-          .filter(
-            (e) =>
-              e.checkVisibility() &&
-              e.type !== "checkbox" &&
-              e.getBoundingClientRect().height > 0 &&
-              e.getBoundingClientRect().height < 44,
+      const m = await p.evaluate(() => {
+        const targetHeight = (element) => {
+          const box = element.getBoundingClientRect();
+          if (!element.matches(".strike-activity-cards .strike-activity-row"))
+            return box.height;
+          const card = element.closest(".player-card");
+          const overlay = getComputedStyle(element, "::after");
+          if (
+            card &&
+            getComputedStyle(element).position === "static" &&
+            getComputedStyle(card).position === "relative" &&
+            overlay.content === '""' &&
+            overlay.position === "absolute" &&
+            [overlay.top, overlay.right, overlay.bottom, overlay.left].every(
+              (value) => value === "0px",
+            ) &&
+            parseFloat(overlay.width) >= 44
           )
-          .map((e) => ({
-            text: e.textContent,
-            height: e.getBoundingClientRect().height,
-          })),
-      }));
+            return parseFloat(overlay.height);
+          return box.height;
+        };
+        return {
+          width: innerWidth,
+          firstRowY:
+            document
+              .querySelector(".strike-compact-row")
+              ?.getBoundingClientRect().top ?? null,
+          scrollWidth: document.documentElement.scrollWidth,
+          rows: [...document.querySelectorAll(".strike-compact-row")].map(
+            (e) => e.getBoundingClientRect().height,
+          ),
+          small: [...document.querySelectorAll("button,input,select,textarea")]
+            .filter(
+              (e) =>
+                e.checkVisibility() &&
+                e.type !== "checkbox" &&
+                e.getBoundingClientRect().height > 0 &&
+                targetHeight(e) < 44,
+            )
+            .map((e) => ({
+              text: e.textContent,
+              height: e.getBoundingClientRect().height,
+            })),
+        };
+      });
       if (width === 360 && name === "detail") {
         const visibleRows = await p.locator(".strike-compact-row").evaluateAll(
           (rows) =>
@@ -133,8 +156,11 @@ fs.mkdirSync(output, { recursive: true });
         minimumFont: Math.min(...fonts.map((f) => f.size)),
       });
     };
-    await p.goto(origin + "/strikes-preview.html");
+    await p.goto(origin + "/strikes");
     await p.getByRole("button", { name: /CastleFox/ }).waitFor();
+    const protectedBefore = await p.evaluate(() =>
+      window.strikesFixtureSnapshot(),
+    );
     await snap("list");
     await p.getByRole("button", { name: /CastleFox/ }).click();
     await p.locator(".strike-compact-row").first().waitFor();
@@ -180,7 +206,7 @@ fs.mkdirSync(output, { recursive: true });
     await p.waitForFunction(
       () =>
         document.activeElement?.getAttribute("data-strike-player") ===
-        "#P22ABC",
+        "#P22YQC",
     );
     if (
       !(await p
@@ -194,7 +220,7 @@ fs.mkdirSync(output, { recursive: true });
       .waitFor();
     await snap("add-list");
     await p.getByRole("button", { name: "Cancel", exact: true }).click();
-    await p.getByRole("button", { name: "Settings", exact: true }).click();
+    await p.getByRole("tab", { name: "Settings", exact: true }).click();
     await p.getByRole("spinbutton").waitFor();
     await snap("settings");
     if (
@@ -213,8 +239,31 @@ fs.mkdirSync(output, { recursive: true });
     await p.getByRole("button", { name: "Add 1 strike", exact: true }).click();
     await p.getByText(/1 strike added · 0 skipped as duplicate/).waitFor();
     await snap("import-result");
-    await p.goto(origin + "/strikes-preview.html?settingsConflict=1");
-    await p.getByRole("button", { name: "Settings", exact: true }).click();
+    const protectedAfter = await p.evaluate(() =>
+      window.strikesFixtureSnapshot(),
+    );
+    if (
+      protectedBefore.recordCount !== protectedAfter.recordCount ||
+      JSON.stringify(protectedBefore.recordIds) !==
+        JSON.stringify(protectedAfter.recordIds) ||
+      protectedBefore.settingsRevision !== protectedAfter.settingsRevision
+    )
+      throw Error("Protected synthetic ledger changed");
+    fs.writeFileSync(
+      path.join(output, `${width}-fixture-state.json`),
+      JSON.stringify(
+        {
+          before: protectedBefore,
+          after: protectedAfter,
+          limit:
+            "Synthetic import receipts do not mutate the fixture ledger; no live write claim.",
+        },
+        null,
+        2,
+      ),
+    );
+    await p.goto(origin + "/strikes?settingsConflict=1");
+    await p.getByRole("tab", { name: "Settings", exact: true }).click();
     await p.getByRole("spinbutton").fill("9");
     await p.getByRole("button", { name: "Save settings", exact: true }).click();
     await p.getByText(/Changed by someone else/).waitFor();

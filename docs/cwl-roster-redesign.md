@@ -2286,3 +2286,19 @@ D2: The intro line shows the selected weight: one account "Assign <name> · 176k
 D3: An amber "Outside weight range" / "N of M outside range" tag marks clans whose range excludes incoming selected accounts. Manual assignment stays allowed. Clan order does not change.
 Fix: Assign panel warnings use the amber warning token, not gold.
 Later: sort fitting clans first; confirm step for out-of-range manual assignment.
+
+
+## Strikes full-card press correction (298)
+
+Shaka1453: a tap near the bottom of a Strikes account card must open that account;
+the centre must keep working, and other press styles must stay unchanged. The
+card-only name overlay now opts out of the global active scale. No other product
+logic, routing, permissions, persistence or press rule changes.
+
+Review uses the actual App with isolated synthetic APIs at 360×800 and
+1440×1000, including exact account routes and Back/Forward. The strikes-ux
+fixture has an explicit actual-App mode; other preview consumers retain their
+original mode. The preserved phone-detail density gate is reported separately
+if it fails; this correction does not waive or change that requirement.
+Implementation is frontend-only and pending review; no live-provider or
+physical-device claim.

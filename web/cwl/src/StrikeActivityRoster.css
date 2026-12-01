@@ -675,6 +675,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Scaling this button would shrink its absolute full-card hit overlay. */
+.strike-activity-cards .strike-activity-row:active {
+  scale: none;
+}
 .strike-activity-cards .strike-activity-row::after {
   content: "";
   position: absolute;
