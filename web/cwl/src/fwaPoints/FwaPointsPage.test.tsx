@@ -419,3 +419,158 @@ it("keeps dirty edits and skips refresh reads when the discard confirmation is c
   ).toBe(true);
   expect(transport.mock.calls).toHaveLength(reads);
 });
+it("keeps monitoring visible on a clan record and updates only saved settings after confirmation", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toContain(
+    "MonitoringOnPause monitoring",
+  );
+  const original = transport.getMockImplementation()!;
+  let paused = false;
+  transport.mockImplementation(async (url, method, body) => {
+    if (url === endpoint + "/settings/actions/disable" && method === "POST") {
+      paused = true;
+      return { message: "Paused" };
+    }
+    if (url === endpoint + "/settings" && paused)
+      return {
+        ...saved,
+        revision: 8,
+        fields: saved.fields.map((field) =>
+          field.key === "enabled" ? { ...field, value: false } : field,
+        ),
+      };
+    return original(url, method, body);
+  });
+  const clanReads = transport.mock.calls.filter(
+    ([url]) => url === records[1].endpoint,
+  ).length;
+  await click("Pause monitoring");
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+  const confirm = [
+    ...document.querySelectorAll<HTMLButtonElement>("dialog[open] button"),
+  ].find((node) => node.textContent === "Pause monitoring")!;
+  await act(async () => {
+    confirm.click();
+    confirm.click();
+  });
+  const writes = transport.mock.calls.filter(([, method]) => method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(endpoint + "/settings/actions/disable");
+  expect(writes[0][2]).toMatchObject({
+    revision: 7,
+    values: { enabled: true, auto_post: false },
+    request_id: expect.any(String),
+  });
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toContain(
+    "MonitoringPausedResume monitoring",
+  );
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+  expect(
+    transport.mock.calls.filter(([url]) => url === records[1].endpoint),
+  ).toHaveLength(clanReads);
+});
+it("refreshes the saved monitoring snapshot while preserving an open clan record", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint + "/settings"
+      ? {
+          ...saved,
+          revision: 8,
+          fields: saved.fields.map((field) =>
+            field.key === "enabled" ? { ...field, value: false } : field,
+          ),
+        }
+      : original(url, method, body),
+  );
+  await click("Refresh");
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toContain(
+    "MonitoringPausedResume monitoring",
+  );
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+});
+it("cancels a monitoring change from a clan record without posting or replacing the record", async () => {
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  await click("Pause monitoring");
+  const cancel = [
+    ...document.querySelectorAll<HTMLButtonElement>("dialog[open] button"),
+  ].find((node) => node.textContent === "Cancel")!;
+  await act(async () => cancel.click());
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toContain(
+    "MonitoringOnPause monitoring",
+  );
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+});
+it("does not infer a monitoring action from malformed saved status", async () => {
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint + "/settings"
+      ? {
+          ...saved,
+          fields: saved.fields.map((field) =>
+            field.key === "enabled" ? { ...field, value: "false" } : field,
+          ),
+        }
+      : original(url, method, body),
+  );
+  await open();
+  await click("Clans 2");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  expect(host.querySelector(".fwa-points-monitoring")?.textContent).toBe(
+    "MonitoringNot available",
+  );
+  expect(button("Pause monitoring")).toBeUndefined();
+  expect(button("Resume monitoring")).toBeUndefined();
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+});

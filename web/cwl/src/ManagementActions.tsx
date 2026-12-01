@@ -22,6 +22,7 @@ import {
 
 type Props = {
   fwaPoints?: boolean;
+  onReloaded?: (document: ManagementDocument) => void;
   selected: ManagementSection;
   document: ManagementDocument;
   draft: Record<string, ManagementValue>;
@@ -47,6 +48,7 @@ type Props = {
 
 export default function ManagementActions({
   fwaPoints = false,
+  onReloaded,
   selected,
   document,
   draft,
@@ -214,16 +216,21 @@ export default function ManagementActions({
                         );
                         return;
                       }
-                      setDraft(fieldValues(document.fields));
+                      if (!onReloaded) setDraft(fieldValues(document.fields));
                       const result = await api<ManagementDocument>(
                         sectionEndpoint(selected),
                       );
-                      setDocument({
+                      const refreshed = {
                         ...result,
                         member_refresh: Date.now(),
                         fields: await hydrateFields(result.fields || []),
-                      });
-                      setDraft(fieldValues(result.fields || []));
+                      };
+                      if (turn !== sequence.current) return;
+                      if (onReloaded) onReloaded(refreshed);
+                      else {
+                        setDocument(refreshed);
+                        setDraft(fieldValues(refreshed.fields));
+                      }
                     } catch (error) {
                       setError(message(error));
                     } finally {

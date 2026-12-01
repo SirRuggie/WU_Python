@@ -47,6 +47,8 @@ import ManagementRecordNavigation from "./ManagementRecordNavigation";
 import ManagementStatusCheck from "./ManagementStatusCheck";
 import "./ServerManagement.css";
 import "./navList.css";
+const pointsSettingsEndpoint = "/manage/operations/fwa_points/settings";
+
 type Props = {
   area?: ManagementArea;
   townHallPath?: string;
@@ -67,6 +69,9 @@ export default function ServerManagement({
     [documents, setDocuments] = useState<ManagementSection[]>([]),
     [selected, setSelected] = useState<ManagementSection | null>(null),
     [document, setDocument] = useState<ManagementDocument | null>(null),
+    [pointsSettings, setPointsSettings] = useState<ManagementDocument | null>(
+      null,
+    ),
     [draft, setDraft] = useState<Record<string, ManagementValue>>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -80,6 +85,15 @@ export default function ServerManagement({
   const fwaPoints =
     selected?.id === "fwa_points" &&
     sectionEndpoint(selected).startsWith("/manage/operations/fwa_points");
+  const savedMonitoring = pointsSettings?.fields.find(
+    (field) => field.key === "enabled" && field.type === "boolean",
+  )?.value;
+  const pointsMonitoringEnabled =
+    typeof savedMonitoring === "boolean" ? savedMonitoring : null;
+  useEffect(() => {
+    if (fwaPoints && selected?.endpoint === pointsSettingsEndpoint && document)
+      setPointsSettings(document);
+  }, [fwaPoints, selected?.endpoint, document]);
   const [previewStatus, setPreviewStatus] = useState(""),
     [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit"),
     [helpSlot, setHelpSlot] = useState<HTMLElement | null>(null);
@@ -272,10 +286,17 @@ export default function ServerManagement({
           (record) => record.endpoint === endpoint(section),
         );
         const activeRecord = currentRecord || settings;
-        if (!activeRecord?.endpoint)
+        if (!activeRecord?.endpoint || !settings?.endpoint)
           throw new Error("FWA points settings are unavailable.");
-        result = await api<ManagementDocument>(activeRecord.endpoint);
+        const [activeDocument, settingsDocument] = await Promise.all([
+          api<ManagementDocument>(activeRecord.endpoint),
+          activeRecord.endpoint === settings.endpoint
+            ? Promise.resolve(null)
+            : api<ManagementDocument>(settings.endpoint),
+        ]);
         if (turn !== sequence.current) return;
+        result = activeDocument;
+        setPointsSettings(settingsDocument || activeDocument);
         setDocuments(records.map((record) => ({ ...section, ...record })));
         setSelected({ ...section, ...activeRecord, id: "fwa_points" });
         if (
@@ -340,6 +361,7 @@ export default function ServerManagement({
     ++sequence.current;
     if (fwaPoints) replacePageParam("fwa-settings", "points", "");
     setSelected(null);
+    setPointsSettings(null);
     setActionResult(null);
     setDocuments([]);
     setDocument(null);
@@ -554,13 +576,28 @@ export default function ServerManagement({
       setBusy(false);
     }
   };
+  const pointsActionReloaded = (result: ManagementDocument) => {
+    setPointsSettings(result);
+    if (selected && endpoint(selected) === pointsSettingsEndpoint) {
+      setDocument(result);
+      setDraft(fieldValues(result.fields));
+    }
+  };
+  const actionDocument = fwaPoints ? pointsSettings : document;
+  const actionSection =
+    fwaPoints && selected
+      ? { ...selected, endpoint: pointsSettingsEndpoint }
+      : selected;
   const managementActions =
-    selected && document ? (
+    actionSection &&
+    actionDocument &&
+    (!fwaPoints || pointsMonitoringEnabled !== null) ? (
       <ManagementActions
         fwaPoints={!!fwaPoints}
-        selected={selected}
-        document={document}
-        draft={draft}
+        selected={actionSection}
+        document={actionDocument}
+        draft={fwaPoints ? fieldValues(actionDocument.fields) : draft}
+        onReloaded={fwaPoints ? pointsActionReloaded : undefined}
         busy={busy}
         dirty={dirty}
         statusUrl={statusUrl}
@@ -676,7 +713,8 @@ export default function ServerManagement({
       {actionResult && <ManagementActionResult actionResult={actionResult} />}
       {statusUrl && (
         <ManagementStatusCheck
-          selected={selected}
+          selected={actionSection}
+          onReloaded={fwaPoints ? pointsActionReloaded : undefined}
           statusUrl={statusUrl}
           busy={busy}
           writing={writing}
@@ -805,6 +843,7 @@ export default function ServerManagement({
             <FwaPointsPage
               document={document}
               currentEndpoint={endpoint(selected)}
+              monitoringEnabled={pointsMonitoringEnabled}
               draft={draft}
               records={documents}
               busy={busy || !!statusUrl}

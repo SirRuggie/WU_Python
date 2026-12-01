@@ -15,6 +15,7 @@ import "./FwaPointsPage.css";
 type Props = {
   document: ManagementDocument;
   currentEndpoint: string;
+  monitoringEnabled: boolean | null;
   draft: Record<string, ManagementValue>;
   records: ManagementSection[];
   busy: boolean;
@@ -32,6 +33,7 @@ const settingsEndpoint = "/manage/operations/fwa_points/settings";
 export default function FwaPointsPage({
   document,
   currentEndpoint,
+  monitoringEnabled,
   draft,
   records,
   busy,
@@ -57,8 +59,6 @@ export default function FwaPointsPage({
   const settings = records.find((record) => record.id === "settings");
   const viewingSettings = currentEndpoint === settingsEndpoint;
   const autoPost = document.fields.find((field) => field.key === "auto_post");
-  const enabled =
-    document.fields.find((field) => field.key === "enabled")?.value === true;
 
   useEffect(() => {
     replacePageParam("fwa-settings", "points", tab);
@@ -101,17 +101,27 @@ export default function FwaPointsPage({
   };
   return (
     <div className="fwa-points-page">
-      {viewingSettings && (
-        <div className="fwa-points-monitoring">
-          <div className="fwa-points-monitoring-status">
-            <span>Monitoring</span>
-            <StatusPill tone={enabled ? "success" : "danger"}>
-              {enabled ? "On" : "Paused"}
-            </StatusPill>
-          </div>
-          {actions}
+      <div className="fwa-points-monitoring">
+        <div className="fwa-points-monitoring-status">
+          <span>Monitoring</span>
+          <StatusPill
+            tone={
+              monitoringEnabled === null
+                ? "neutral"
+                : monitoringEnabled
+                  ? "success"
+                  : "danger"
+            }
+          >
+            {monitoringEnabled === null
+              ? "Not available"
+              : monitoringEnabled
+                ? "On"
+                : "Paused"}
+          </StatusPill>
         </div>
-      )}
+        {actions}
+      </div>
       <SectionTabs
         id="fwa-points"
         label="FWA points view"
