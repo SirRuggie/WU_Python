@@ -116,10 +116,13 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
     detector, recovery, retries = _monitor_status()
     selected = state.get("selected_extra")
     extra_options = [entry for entry in showing if entry["source"] == "extra"]
+    auto = bool(config.get('auto_post_enabled', False))
+    revision = int(config.get('auto_post_revision', 0))
     rows = [
         hikari.impl.TextDisplayComponentBuilder(content=breadcrumb("FWA", "Points Monitor") + "\n## FWA Points Monitor"),
         hikari.impl.TextDisplayComponentBuilder(content=(
             f"**Monitoring: {'On' if config['enabled'] else 'Off'}** · {len(watch)} clans\n"
+            f"**Auto-post war plans: {'On' if auto else 'Off'}**\n"
             + ("**Needs attention:** Monitoring is not running. Open Details." if config['enabled'] and detector != "Running" else "**Needs attention:** Some checks are retrying. Open Details." if retries else "Latest results and update times are shown below.")
         )),
         hikari.impl.SeparatorComponentBuilder(divider=True, spacing=hikari.SpacingType.SMALL),
@@ -163,6 +166,8 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
         (f"fwa_points_toggle:{state['_id']}|on", "Enable", hikari.ButtonStyle.SECONDARY, bool(config["enabled"])),
         (f"fwa_points_toggle:{state['_id']}|off", "Disable", hikari.ButtonStyle.SECONDARY, not bool(config["enabled"])),
         (f"fwa_points_add:{state['_id']}", "Add extra clan", hikari.ButtonStyle.SECONDARY, False),
+        (f"fwa_points_auto_toggle:{state['_id']}|{int(not auto)}|{revision}|{int(auto)}",
+         'Turn auto-post Off' if auto else 'Turn auto-post On', hikari.ButtonStyle.SECONDARY, False),
     ))
     if extra_options:
         menu_row = hikari.impl.MessageActionRowBuilder()
@@ -195,8 +200,9 @@ async def details_panel(ctx: Any, action_id: str, mongo: MongoClient = lightbulb
     return _error(problem) if problem else await _panel(mongo, state, details=True)
 
 
-async def open_dashboard(ctx: Any, mongo: MongoClient, *, manage_token: str,
-                         deferred: bool = False) -> None:
+async def open_dashboard(
+    ctx: Any, mongo: MongoClient, *, manage_token: str, deferred: bool = False,
+) -> None:
     if not deferred:
         await ctx.defer(ephemeral=True)
     user, guild = _identity(ctx)
@@ -247,6 +253,27 @@ async def toggle(ctx: Any, action_id: str,
     cancelled = await monitor.set_monitor_enabled(mongo, choice == "on")
     notice = ("Monitor enabled. Checks start again within 10 minutes." if choice == "on" else
               f"Monitor disabled. Active retry tasks stopped: {cancelled}.")
+    return await _panel(mongo, await _next(mongo, state), notice)
+
+
+@register_action('fwa_points_auto_toggle', preload_state=False)
+@lightbulb.di.with_di
+async def auto_toggle(ctx: Any, action_id: str, mongo: MongoClient = lightbulb.di.INJECTED, **_: Any):
+    try:
+        sid, desired, revision, old = action_id.split('|')
+        if desired not in ('0', '1') or old not in ('0', '1') or not revision.isdigit():
+            raise ValueError('Select the Auto-post control again.')
+    except ValueError:
+        return _error('Open FWA Points Monitor again.')
+    state, problem = await _state(ctx, mongo, sid)
+    if problem:
+        return _error(problem)
+    try:
+        await monitor.set_auto_post_enabled(mongo, desired == '1', expected_config={
+            'auto_post_enabled': old == '1', 'auto_post_revision': int(revision)})
+        notice = 'Auto-post war plans is On.' if desired == '1' else 'Auto-post war plans is Off.'
+    except ValueError as exc:
+        notice = str(exc)
     return await _panel(mongo, await _next(mongo, state), notice)
 
 

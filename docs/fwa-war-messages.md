@@ -28,6 +28,10 @@ message's own appearance. Back returns one level and Management Home returns
 to `/manage`. Submitted edits are already saved. Older unsaved panels retain
 their existing leave confirmation.
 
+Auto-posted plans and rep-alert posts use these same templates. See [fwa-war-plans-automation.md](fwa-war-plans-automation.md).
+
+Every war plan post has a Missed last war button. Option 2 text points to it.
+
 ## Access and storage
 
 Editing requires the same **FWA Clan Rep** role as `/fwa war-plans`

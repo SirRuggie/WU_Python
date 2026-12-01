@@ -1,0 +1,228 @@
+"""Durable delivery claims and revisioned FWA rep-alert cycles.
+
+No claim expires: a process can die after Discord accepts a message. Only a
+confirmed receipt can authorize an explicit correction, never an automatic retry.
+"""
+from datetime import datetime, timezone
+import hashlib
+import uuid
+
+from pymongo.errors import DuplicateKeyError
+
+from utils.fwa_war_plan_store import clan_tag, instant
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def binding_key(binding):
+    if binding.get('delivery_key'):
+        return binding['delivery_key']
+    if not binding.get('preparation_start') or not binding.get('opponent_tag'):
+        raise ValueError('Current war data not available.')
+    return f"{clan_tag(binding['opponent_tag']).lstrip('#')}:{instant(binding['preparation_start']).strftime('%Y%m%dT%H%M%S.000Z')}"
+
+
+def war_token(binding):
+    return hashlib.sha256(binding_key(binding).encode()).hexdigest()[:16]
+
+
+def cycle_key(record, binding):
+    sync = record.get('sync_number')
+    if (sync is not None and str(sync).isdigit()
+            and record.get('coc_war_key') == binding_key(binding)):
+        return str(sync)
+    return instant(binding['preparation_start']).date().isoformat()
+
+
+class WarPlanAutomationStore:
+    def __init__(self, mongo):
+        self.auto = mongo.fwa_war_plan_auto
+        self.alerts = mongo.fwa_war_plan_alerts
+
+    @staticmethod
+    def key(guild, binding):
+        return f"{int(guild)}:{clan_tag(binding['clan_tag'])}:{binding_key(binding)}"
+
+    async def delivery(self, guild, binding):
+        return await self.auto.find_one({'_id': self.key(guild, binding)})
+
+    async def claim(self, guild, binding, outcome, actor, *, correction=None, manual=False):
+        key, token = self.key(guild, binding), uuid.uuid4().hex
+        row = {'_id': key, 'state': 'claimed', 'token': token, 'outcome': outcome,
+               'actor_id': int(actor), 'claimed_at': now(), 'binding': binding}
+        try:
+            await self.auto.insert_one(row)
+            return token
+        except DuplicateKeyError:
+            pass
+        idle = await self.auto.update_one({'_id': key, 'state': 'idle'},
+            {'$set': {k: v for k, v in row.items() if k != '_id'}})
+        if idle.matched_count == 1:
+            return token
+        if manual:
+            safe_failure = await self.auto.update_one({'_id': key, 'state': 'failed', 'send_attempted': False},
+                {'$set': {k: v for k, v in row.items() if k != '_id'}})
+            if safe_failure.matched_count == 1:
+                return token
+        if correction is None:
+            return None
+        # A stale confirmation cannot replace a later correction or an unknown send.
+        result = await self.auto.update_one(
+            {'_id': key, 'state': 'sent', 'message_id': int(correction)},
+            {'$set': {k: v for k, v in row.items() if k != '_id'}},
+        )
+        return token if result.matched_count == 1 else None
+
+    async def seed_receipt(self, guild, binding, receipt):
+        """Allow reviewed corrections to receipts posted before this guard existed."""
+        try:
+            await self.auto.insert_one({'_id': self.key(guild, binding), 'state': 'sent',
+                'message_id': receipt['message_id'], 'binding': binding,
+                'outcome': receipt['outcome'], 'sent_at': receipt['posted_at']})
+        except DuplicateKeyError:
+            pass
+
+    async def finish(self, guild, binding, token, *, state, message_id=None, detail=None, attempted=True):
+        fields = {'state': state, 'updated_at': now(), 'send_attempted': attempted}
+        if message_id is not None:
+            fields['message_id'] = int(message_id)
+        if detail:
+            fields['detail'] = detail
+        await self.auto.update_one({'_id': self.key(guild, binding), 'token': token,
+                                   'state': 'claimed'}, {'$set': fields})
+
+    async def cycle(self, guild, cycle):
+        return await self.alerts.find_one({'_id': f'{int(guild)}:{cycle}'})
+
+    async def row(self, guild, cycle, clan):
+        doc = await self.cycle(guild, cycle)
+        return (doc or {}).get('rows', {}).get(clan_tag(clan).lstrip('#'))
+
+    async def cycles_for_war(self, guild, binding):
+        """Include a fallback-date alert after the points sync number arrives."""
+        clan = clan_tag(binding['clan_tag']).lstrip('#')
+        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        return [d for d in docs if d.get('rows', {}).get(clan, {}).get('war_key') == binding_key(binding)]
+
+    async def change(self, guild, cycle, transform):
+        """CAS the entire small cycle document; transforms must be side-effect free."""
+        key = f'{int(guild)}:{cycle}'
+        for _ in range(20):
+            old = await self.alerts.find_one({'_id': key})
+            if old is None:
+                try:
+                    await self.alerts.insert_one({'_id': key, 'guild_id': int(guild),
+                        'cycle': str(cycle), 'rows': {}, 'revision': 0})
+                except DuplicateKeyError:
+                    pass
+                continue
+            import copy
+            new = transform(copy.deepcopy(old))
+            if new is None:
+                return old, False
+            new['revision'] = old['revision'] + 1
+            result = await self.alerts.update_one({'_id': key, 'revision': old['revision']},
+                {'$set': {k: v for k, v in new.items() if k != '_id'}})
+            if result.matched_count == 1:
+                return new, True
+        raise ValueError('Rep alert changed. Try again.')
+
+    async def add_row(self, guild, cycle, binding, *, name, opponent, reason):
+        clan = clan_tag(binding['clan_tag']).lstrip('#')
+        def add(doc):
+            existing = doc['rows'].get(clan)
+            if existing and existing.get('war_key') != binding_key(binding):
+                # Never let a late callback overwrite a newer clan war in this cycle.
+                if instant(existing['binding']['preparation_start']) >= instant(binding['preparation_start']):
+                    return None
+                existing = None
+            if existing:
+                if existing.get('state') == 'handled' or existing.get('reason') == reason:
+                    return None
+                existing['reason'] = reason
+            else:
+                doc['rows'][clan] = {'clan': clan, 'name': name, 'opponent': opponent,
+                    'binding': binding, 'war_key': binding_key(binding), 'reason': reason,
+                    'state': 'open', 'battle_day_pinged': False}
+            return doc
+        return await self.change(guild, cycle, add)
+
+    async def claim_row(self, guild, cycle, clan, expected_war, actor, actor_name=None):
+        clan = clan_tag(clan).lstrip('#')
+        claim_token = uuid.uuid4().hex
+        def claim(doc):
+            row = doc['rows'].get(clan)
+            if not row or row['state'] != 'open' or war_token(row['binding']) != expected_war:
+                return None
+            row.update(state='claimed', handled_by=int(actor), claimed_at=now(), claim_token=claim_token)
+            if actor_name is not None:
+                row['handled_name'] = actor_name
+            return doc
+        return await self.change(guild, cycle, claim)
+
+    async def release_unsent_row(self, guild, cycle, clan, expected_war, claim_token):
+        clan = clan_tag(clan).lstrip('#')
+        def release(doc):
+            row = doc['rows'].get(clan)
+            if (not row or row.get('state') != 'claimed'
+                    or row.get('claim_token') != claim_token
+                    or war_token(row['binding']) != expected_war):
+                return None
+            row.update(state='open', reason='Plan not posted. Check the current war, template and clan channel.')
+            row.pop('claim_token', None)
+            return doc
+        return await self.change(guild, cycle, release)
+
+    async def handled(self, guild, cycle, clan, actor, name, outcome, *, confirmed,
+                      expected_war, claim_token=None, receipt_id=None, review_note=None, receipt_at=None):
+        clan = clan_tag(clan).lstrip('#')
+        def finish(doc):
+            row = doc['rows'].get(clan)
+            if (not row
+                    or war_token(row['binding']) != expected_war
+                    or (claim_token is not None and (row.get('state') != 'claimed'
+                        or row.get('claim_token') != claim_token))):
+                return None
+            if row.get('state') == 'handled' and (receipt_id is None or
+                    int(row.get('receipt_id') or 0) >= int(receipt_id)):
+                return None
+            row.update(state='handled' if confirmed else 'unknown', handled_by=int(actor),
+                       handled_name=name, handled_at=instant(receipt_at) if receipt_at else now(), outcome=outcome)
+            if receipt_id is not None:
+                row['receipt_id'] = int(receipt_id)
+            if review_note:
+                row['review_note'] = review_note
+            elif receipt_id is not None:
+                row.pop('review_note', None)
+            return doc
+        return await self.change(guild, cycle, finish)
+
+    async def claim_battle_ping(self, guild, binding):
+        # War identity, not cycle: a later sync number must not ping again.
+        key = self.key(guild, binding)
+        try:
+            await self.auto.insert_one({'_id': key, 'binding': binding, 'state': 'idle'})
+        except DuplicateKeyError:
+            pass
+        result = await self.auto.update_one({'_id': key, 'battle_day_pinged': {'$ne': True}},
+            {'$set': {'battle_day_pinged': True, 'battle_day_claimed_at': now()}})
+        return result.matched_count == 1
+
+    async def claim_publication(self, guild, cycle):
+        token = uuid.uuid4().hex
+        def claim(doc):
+            if doc.get('publication_owner'):
+                return None
+            doc['publication_owner'] = token
+            return doc
+        _, won = await self.change(guild, cycle, claim)
+        return token if won else None
+
+    async def release_publication(self, guild, cycle, token, revision):
+        """Release only if no row changed while its Discord edit was in flight."""
+        result = await self.alerts.update_one({'_id': f'{int(guild)}:{cycle}',
+            'revision': revision, 'publication_owner': token},
+            {'$unset': {'publication_owner': ''}, '$inc': {'revision': 1}})
+        return result.matched_count == 1
