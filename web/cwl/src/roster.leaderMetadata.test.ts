@@ -2,11 +2,21 @@ import { expect, it } from "vitest";
 import { mergeRosterMetadata, type RosterSnapshot } from "./roster";
 
 it("updates leader placement hints on the same saved revision and clears pending without mutating placement", () => {
-  const current = {
+  const current: RosterSnapshot = {
     revision: 8,
     accounts: [
       {
         tag: "#A",
+        user_id: "fixture-owner",
+        player_name: "Fixture leader",
+        town_hall: 16,
+        prefer_crystal_1_or_lower: false,
+        source_weight: null,
+        source_status: "missing",
+        source_name: null,
+        source_checked_at: null,
+        source_modified_at: null,
+        manual_weight: null,
         pool: "main",
         assigned_clan_tag: null,
         effective_weight: null,
@@ -18,7 +28,7 @@ it("updates leader placement hints on the same saved revision and clears pending
     clans: [],
     undo: null,
     metadata_updating: true,
-  } as RosterSnapshot;
+  };
   const incoming = {
     ...current,
     metadata_updating: false,
