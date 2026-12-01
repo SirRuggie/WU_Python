@@ -2332,3 +2332,28 @@ and browse modes. The response retains the first Town Hall for existing
 callers and exposes the sorted distinct selection.
 
 Later. A More filters disclosure on phones and counts scoped to other filters.
+
+## FWA points settings (2026-12-01, batch 307)
+
+D1. Show the saved monitoring status and one confirmed Pause or Resume action.
+
+D2. Open Settings by default. The Clans tab remembers its selection in the
+URL and loads results only while open. Individual failed results stay visible
+as unavailable, and each clan row still opens its existing record.
+
+D3. Give FWA points a dedicated page using the shared header, buttons, status
+pill and section tabs. Keep the existing shared Manage header actions.
+
+D4. Put Auto-post war plans and its Save and Cancel controls in one settings
+card. Show Save and Cancel when there are edits and retain the closed History
+disclosure and revision checks.
+
+D5. Watch only family FWA clans. Leave old extra-clan values in MongoDB
+untouched, mark them as removed in history, and prevent their restoration.
+Removed Discord controls are read-only replies. Automatic war-plan delivery
+keeps its existing behavior for eligible FWA clans.
+
+D6. Use the title **FWA points** and explain that it watches every family
+FWA clan. The empty Clans tab links staff to Family clans.
+
+Later. Manage header Back/Refresh buttons to shared Button (all Manage pages).
