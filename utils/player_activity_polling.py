@@ -34,7 +34,7 @@ class PacedOfficialClient:
         return await self.request('get_clan', clan, cls=CompleteActivityClan)
 
     async def get_player(self, player):
-        return await self.request('get_player', player)
+        return await self.request('get_player', player, cls=ActivityPlayer)
 
     async def get_raid_log(self, clan, **kwargs):
         return await self.request('get_raid_log', clan, **kwargs)
@@ -45,6 +45,20 @@ class CompleteActivityClan(coc.Clan):
         if not isinstance(data.get('memberList'), list):
             raise ValueError('Clan response has no complete member list')
         super().__init__(data=data, client=client, **kwargs)
+
+
+class ActivityPlayer(coc.Player):
+    """Retain raw unit completeness before coc.py fills missing lists."""
+    def __init__(self, *, data, client, **kwargs):
+        unit_fields = ('troops', 'spells', 'heroes')
+        self.upgrade_units_complete = all(isinstance(data.get(key), list) for key in unit_fields)
+        # A partial unit response still provides useful activity counters. Pets
+        # and siege machines are part of the official troops array.
+        safe_data = dict(data)
+        for key in unit_fields:
+            if not isinstance(safe_data.get(key), list):
+                safe_data[key] = []
+        super().__init__(data=safe_data, client=client, **kwargs)
 
 
 @dataclass
@@ -103,7 +117,6 @@ def active_clan(row):
 
 async def family_members(mongo, client):
     """A failed clan does not stop healthy polls or authorize departures."""
-    from utils.strike_store import tag
     with pymongo.timeout(30):
         rows = await mongo.clans.find({'tag': {'$type': 'string'}}, CLAN_SCAN_FIELDS).to_list(length=None)
     clans = [row for row in rows if active_clan(row)]

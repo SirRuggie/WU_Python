@@ -9,7 +9,10 @@ import pytest
 from tests.test_player_activity import NOW
 from tests.test_player_activity_store import ActivityCollection, CLAN, PLAYER
 from tests.test_strike_streaks import Cursor
-from utils.player_activity_polling import family_members, poll_hour, town_hall_upgraded
+from utils.player_activity_polling import (
+    ActivityPlayer, PacedOfficialClient, family_members, player_payload, poll_hour,
+    town_hall_upgraded,
+)
 from utils.player_activity_store import PlayerActivityStore
 
 
@@ -183,6 +186,81 @@ def test_rejoin_reconciliation_then_restart_suppresses_alert():
         assert await restarted.record({'tag': PLAYER, 'townHallLevel': 17}, CLAN,
                                       now=NOW + timedelta(hours=4), on_observation=observed)
         assert len(alerts) == 1
+
+    asyncio.run(scenario())
+
+
+def test_first_reconciliation_of_existing_baseline_allows_real_upgrade_after_restart():
+    async def scenario():
+        collection = ActivityCollection()
+        mongo = SimpleNamespace(player_activity=collection)
+        store = PlayerActivityStore(mongo)
+        await store.record({'tag': PLAYER, 'townHallLevel': 15}, CLAN, now=NOW)
+        assert 'family_since' not in collection.rows[PLAYER]
+        await store.reconcile_membership({PLAYER: CLAN}, now=NOW + timedelta(hours=1))
+        assert collection.rows[PLAYER]['family_since'] == NOW
+        restarted = PlayerActivityStore(mongo)
+        alerts = []
+
+        def observed(previous, payload, now):
+            if town_hall_upgraded(previous, payload, now):
+                alerts.append(payload)
+
+        assert await restarted.record({'tag': PLAYER, 'townHallLevel': 16}, CLAN,
+                                      now=NOW + timedelta(hours=2), on_observation=observed)
+        assert len(alerts) == 1
+
+    asyncio.run(scenario())
+
+
+def test_initializing_family_since_does_not_add_historical_raid_membership():
+    async def scenario():
+        end = datetime(2026, 10, 26, 7, tzinfo=timezone.utc)
+        collection = ActivityCollection()
+        store = PlayerActivityStore(SimpleNamespace(player_activity=collection))
+        await store.record({'tag': PLAYER, 'townHallLevel': 15}, CLAN,
+                           now=end - timedelta(hours=2))
+        collection.rows[PLAYER]['last_roster_at'] = end - timedelta(minutes=30)
+        await store.reconcile_membership({PLAYER: CLAN}, now=end + timedelta(minutes=15))
+        assert collection.rows[PLAYER]['family_since'] == end - timedelta(hours=2)
+        assert end.isoformat() not in collection.rows[PLAYER]['raid_membership_ends']
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('change,expected', [
+    ({}, True),
+    ({'troops': None}, False),
+    ({'spells': None}, False),
+    ({'heroes': None}, False),
+    ({'troops': 'invalid'}, False),
+])
+def test_activity_player_retains_raw_completeness_and_partial_activity(change, expected):
+    data = {'tag': PLAYER, 'name': 'Fixture', 'townHallLevel': 16,
+            'troops': [], 'spells': [], 'heroes': [], **change}
+    player = ActivityPlayer(data=data, client=None)
+    assert player.upgrade_units_complete is expected
+    assert player_payload(player)['townHallLevel'] == 16
+    assert data == {'tag': PLAYER, 'name': 'Fixture', 'townHallLevel': 16,
+                    'troops': [], 'spells': [], 'heroes': [], **change}
+
+
+def test_activity_player_marks_missing_unit_array_and_official_client_requests_subclass():
+    data = {'tag': PLAYER, 'townHallLevel': 16, 'troops': [], 'heroes': []}
+    player = ActivityPlayer(data=data, client=None)
+    assert player.upgrade_units_complete is False
+    assert player_payload(player)['townHallLevel'] == 16
+
+    async def scenario():
+        calls = []
+
+        async def get_player(player_tag, **kwargs):
+            calls.append((player_tag, kwargs))
+            return player
+
+        client = PacedOfficialClient(SimpleNamespace(get_player=get_player), sleep=no_sleep)
+        assert await client.get_player(PLAYER) is player
+        assert calls == [(PLAYER, {'cls': ActivityPlayer})]
 
     asyncio.run(scenario())
 

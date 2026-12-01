@@ -15,7 +15,8 @@ from utils.strike_store import tag, utc
 
 PLAYER_READ_FIELDS = {
     'membership': ('_id', 'revision', 'current_clan_tag', 'left_at', 'last_roster_at',
-                   'previous_roster_at', 'family_since', 'raid_membership_ends', 'raid_clan_history'),
+                   'previous_roster_at', 'family_since', 'updated_at',
+                   'raid_membership_ends', 'raid_clan_history'),
     'history': ('_id', 'current_clan_tag', 'tracking_started_at'),
     'raids': ('_id', 'raid_logs_reviewed', 'raid_checked_weekends', 'raid_membership_ends',
               'raid_clan_history', 'previous_roster_at', 'last_roster_at', 'family_since', 'left_at'),
@@ -173,7 +174,7 @@ class PlayerActivityStore:
                             row.get("current_clan_tag"),
                         )
                     since = (
-                        (row.get("family_since") or now)
+                        (row.get("family_since") or row.get("updated_at") or now)
                         if not row.get("left_at")
                         else now
                     )
@@ -182,7 +183,10 @@ class PlayerActivityStore:
                         previous
                         and previous[0] <= ended <= now
                         and now - previous[0] <= timedelta(minutes=90)
-                        and utc(since) <= ended
+                        # Keep the first reconciliation conservative for raid
+                        # evidence even when initializing family_since from an
+                        # existing successful player observation.
+                        and utc(row.get("family_since") or now) <= ended
                         and not row.get("left_at")
                     ):
                         evidence.add(ended.isoformat())
