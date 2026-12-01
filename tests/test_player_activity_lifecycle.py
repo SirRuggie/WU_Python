@@ -1,27 +1,52 @@
 import asyncio
+from types import SimpleNamespace
 
 from extensions.tasks import player_activity
 
 
-def test_duplicate_start_and_stop_cancel_one_worker(monkeypatch):
+def test_duplicate_start_and_stop_cancel_both_workers(monkeypatch):
     async def scenario():
-        started = asyncio.Event()
-        stopped = asyncio.Event()
+        poll_started = asyncio.Event()
+        sender_started = asyncio.Event()
+        stopped = set()
         calls = []
-        async def run(mongo, client):
+
+        class Worker:
+            def __init__(self, mongo, client, rest):
+                assert (mongo, client, rest) == ('mongo', 'official', 'rest')
+
+            def enqueue(self, event):
+                pass
+
+            async def run(self):
+                sender_started.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    stopped.add('sender')
+
+        async def run(mongo, client, *, on_upgrade):
             calls.append((mongo, client))
-            started.set()
+            assert on_upgrade.__self__.__class__ is Worker
+            poll_started.set()
             try:
                 await asyncio.Future()
             finally:
-                stopped.set()
+                stopped.add('poll')
+
         monkeypatch.setattr(player_activity, 'run', run)
+        monkeypatch.setattr(player_activity, 'UpgradeAlertWorker', Worker)
         monkeypatch.setattr(player_activity, '_task', None)
-        await player_activity.started(None, mongo='mongo', coc_client='official')
-        await started.wait()
-        await player_activity.started(None, mongo='mongo', coc_client='official')
+        monkeypatch.setattr(player_activity, '_alert_task', None)
+        bot = SimpleNamespace(rest='rest')
+        await player_activity.started(None, mongo='mongo', coc_client='official', bot=bot)
+        await poll_started.wait()
+        await sender_started.wait()
+        await player_activity.started(None, mongo='mongo', coc_client='official', bot=bot)
         assert calls == [('mongo', 'official')]
         await player_activity.stopped(None)
-        assert stopped.is_set()
+        assert stopped == {'poll', 'sender'}
         assert player_activity._task is None
+        assert player_activity._alert_task is None
+
     asyncio.run(scenario())

@@ -1,0 +1,198 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import hikari
+import pytest
+
+from extensions.tasks.th_upgrade_alerts import UpgradeAlertWorker
+from utils import constants
+from utils.account_links import LinksUnavailable
+
+
+class Store:
+    def __init__(self, mongo):
+        self.claims = set()
+        self.sent = []
+        self.failed = []
+
+    @staticmethod
+    def key(event):
+        return f'{event.player_tag}:{event.town_hall}'
+
+    @staticmethod
+    def nonce(event):
+        return 'stable-fixture-nonce'
+
+    async def claim(self, event, channel_id, ping_kind):
+        key = self.key(event)
+        if key in self.claims:
+            return False
+        self.claims.add(key)
+        return True
+
+    async def mark_sent(self, event, message_id):
+        self.sent.append(message_id)
+
+    async def mark_failed(self, event):
+        self.failed.append(self.key(event))
+
+
+def setup(monkeypatch, *, owners=None, channel_id=123):
+    monkeypatch.setattr(constants, 'FWA_REP_ROLE_ID', 456, raising=False)
+    event = SimpleNamespace(player_tag='#PYL', player_name='Player', clan_tag='#QQQ',
+        clan_name='Clan', channel_id=channel_id, town_hall=16, player={})
+    domain = SimpleNamespace(ThUpgradeAlertStore=Store,
+        remaining_upgrades=lambda *args: 19.83, upgrade_base=lambda level: None,
+        build_alert=lambda *args, **kwargs: ['fixture-components'])
+    rest = SimpleNamespace(fetch_member=AsyncMock(return_value=SimpleNamespace(id=789)),
+        fetch_channel=AsyncMock(return_value=SimpleNamespace(id=123,
+            guild_id=constants.WARRIORS_UNITED_GUILD_ID, type=hikari.ChannelType.GUILD_TEXT)),
+        create_message=AsyncMock(return_value=SimpleNamespace(id=999)))
+    now = [0]
+    worker = UpgradeAlertWorker(None, None, rest, domain=domain,
+        owners=owners or AsyncMock(return_value={'#PYL': '789'}), clock=lambda: now[0])
+    return worker, rest, event, now
+
+
+def test_linked_user_and_duplicate(monkeypatch):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        worker.enqueue(event)
+        worker.enqueue(event)
+        await worker.tick()
+        worker.enqueue(event)
+        await worker.tick()
+        assert rest.create_message.await_count == 1
+        kwargs = rest.create_message.await_args.kwargs
+        assert kwargs['user_mentions'] == [789]
+        assert kwargs['role_mentions'] is False
+        assert kwargs['mentions_everyone'] is False
+        assert kwargs['nonce'] == 'stable-fixture-nonce'
+        assert worker.store.sent == [999]
+    asyncio.run(check())
+
+
+def test_unlinked_or_conflicting_owner_uses_role(monkeypatch):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch, owners=AsyncMock(return_value={}))
+        worker.enqueue(event)
+        await worker.tick()
+        rest.fetch_member.assert_not_awaited()
+        kwargs = rest.create_message.await_args.kwargs
+        assert kwargs['user_mentions'] is False
+        assert kwargs['role_mentions'] == [456]
+        assert kwargs['mentions_everyone'] is False
+    asyncio.run(check())
+
+
+def test_confirmed_absent_member_uses_role_without_retry(monkeypatch):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        rest.fetch_member.side_effect = hikari.NotFoundError(url='fixture', headers={}, raw_body=b'')
+        worker.enqueue(event)
+        await worker.tick()
+        assert rest.create_message.await_args.kwargs['role_mentions'] == [456]
+        assert not worker.queue
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('failure', [LinksUnavailable(), RuntimeError('private upstream text')])
+def test_lookup_retry_then_role_with_other_events_unblocked(monkeypatch, failure):
+    async def check():
+        worker, rest, event, now = setup(monkeypatch, owners=AsyncMock(side_effect=failure))
+        worker.enqueue(event)
+        await worker.tick()
+        rest.create_message.assert_not_awaited()
+        assert worker.queue[0][0] == 300
+        other = SimpleNamespace(**{**vars(event), 'player_tag': '#PYP'})
+        worker.enqueue(other)
+        assert len(worker.queue) == 2
+        now[0] = 299
+        await worker.tick()
+        rest.create_message.assert_not_awaited()
+        now[0] = 600
+        await worker.tick()
+        assert rest.create_message.await_count == 2
+        assert rest.create_message.await_args.kwargs['role_mentions'] == [456]
+    asyncio.run(check())
+
+
+def test_non404_member_error_retries_then_recovers_user(monkeypatch):
+    async def check():
+        worker, rest, event, now = setup(monkeypatch)
+        rest.fetch_member.side_effect = [RuntimeError('private'), SimpleNamespace(id=789)]
+        worker.enqueue(event)
+        await worker.tick()
+        now[0] = 300
+        await worker.tick()
+        assert rest.create_message.await_args.kwargs['user_mentions'] == [789]
+        assert rest.fetch_member.await_count == 2
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('channel_id', [None, '123', True, 0, -1])
+def test_invalid_channel_warns_once_without_raw_values(monkeypatch, caplog, channel_id):
+    worker, rest, event, _ = setup(monkeypatch, channel_id=channel_id)
+    worker.enqueue(event)
+    worker.enqueue(event)
+    assert len(caplog.records) == 1
+    assert caplog.records[0].getMessage() == 'Town Hall upgrade alert destination unavailable'
+    assert not worker.queue
+    rest.fetch_channel.assert_not_awaited()
+
+
+def test_wrong_guild_or_nonmessage_channel_never_claims(monkeypatch):
+    async def check():
+        for changes in ({'guild_id': 999}, {'type': hikari.ChannelType.GUILD_FORUM}, {'id': 999}):
+            worker, rest, event, _ = setup(monkeypatch)
+            for name, value in changes.items():
+                setattr(rest.fetch_channel.return_value, name, value)
+            worker.enqueue(event)
+            await worker.tick()
+            assert not worker.store.claims
+            rest.create_message.assert_not_awaited()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('failure', [TimeoutError(), RuntimeError('private'), asyncio.CancelledError()])
+def test_uncertain_delivery_never_resends(monkeypatch, failure, caplog):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        rest.create_message.side_effect = failure
+        worker.enqueue(event)
+        if isinstance(failure, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await worker.tick()
+        else:
+            await worker.tick()
+        worker.enqueue(event)
+        await worker.tick()
+        assert rest.create_message.await_count == 1
+        assert worker.store.claims == {'#PYL:16'}
+        assert worker.store.failed == []
+        assert 'private' not in caplog.text
+    asyncio.run(check())
+
+
+def test_restart_with_existing_claim_does_not_send(monkeypatch):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        worker.store.claims.add(worker.store.key(event))
+        worker.enqueue(event)
+        await worker.tick()
+        rest.create_message.assert_not_awaited()
+    asyncio.run(check())
+
+
+def test_confirmed_rejection_marks_failed(monkeypatch):
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        rest.create_message.side_effect = hikari.ForbiddenError(url='fixture', headers={}, raw_body=b'')
+        worker.enqueue(event)
+        await worker.tick()
+        assert worker.store.failed == ['#PYL:16']
+        worker.enqueue(event)
+        await worker.tick()
+        assert rest.create_message.await_count == 1
+    asyncio.run(check())
