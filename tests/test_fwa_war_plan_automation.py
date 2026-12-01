@@ -199,6 +199,7 @@ def test_alert_create_edit_handle_and_404_recreate():
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         assert 'All plans posted' in str([c.build() for c in f.rest.edit_message.call_args.kwargs['components']])
         f.rest.edit_message.side_effect = hikari.NotFoundError('fixture', {}, b'', 'gone')
+        await store.change(GUILD, '8', lambda d: {**d, 'page': 1, 'rows': {}})
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         assert f.rest.create_message.await_count == 2
         assert f.rest.create_message.call_args.kwargs['role_mentions'] is False
@@ -209,12 +210,12 @@ def test_alert_create_edit_handle_and_404_recreate():
 
 def test_battle_day_ping_once_even_restart_and_no_clan_send():
     async def scenario():
-        f = fixture(); await seed_record(f); f.war.state = 'inWar'
+        f = fixture(); await seed_record(f, our_outcome='unknown'); f.war.state = 'inWar'
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         sends = [c.kwargs for c in f.rest.create_message.call_args_list]
         assert len(sends) == 2 and all(s['channel'] == REP_CHANNEL for s in sends)
-        assert 'Post it ASAP.' in sends[1]['content']
+        assert 'Post it ASAP.' in sends[0]['content']
         await post(f)
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         assert f.rest.create_message.await_count == 3
@@ -332,6 +333,7 @@ def test_publication_durable_owner_blocks_second_process_and_republishes_new_row
         async def delayed(*args, **kwargs):
             entered.set(); await release.wait()
         f.rest.edit_message.side_effect = delayed
+        await store.add_row(GUILD, '8', b, name='First changed', opponent='Enemy', reason='Unknown')
         task = asyncio.create_task(delivery.publish_alert(f.db, f.rest, GUILD, '8'))
         await entered.wait()
         # A fresh in-process lock map models another process. Durable owner wins.
@@ -352,6 +354,7 @@ def test_uncertain_alert_edit_retains_owner_never_retries():
         await store.add_row(GUILD, '8', b, name='First', opponent='Enemy', reason='Unknown')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         f.rest.edit_message.side_effect = TimeoutError('could still land')
+        await store.add_row(GUILD, '8', b, name='First changed', opponent='Enemy', reason='Unknown')
         with pytest.raises(TimeoutError):
             await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         count = f.rest.edit_message.await_count
@@ -753,13 +756,13 @@ def test_battle_ping_and_plan_claim_interleave_without_losing_metadata(automatic
 @pytest.mark.parametrize('stage', ['create', 'edit'])
 def test_battle_ping_survives_independent_alert_publication_failure_and_restart(monkeypatch, stage):
     async def scenario():
-        f = fixture(); b = await seed_record(f); f.war.state = 'inWar'
+        f = fixture(); b = await seed_record(f, our_outcome='unknown'); f.war.state = 'inWar'
         if stage == 'edit':
             await WarPlanAutomationStore(f.db).add_row(GUILD, '8', b, name='Clan', opponent='Enemy', reason='Unknown')
             await delivery.publish_alert(f.db, f.rest, GUILD, '8')
             f.rest.edit_message.side_effect = TimeoutError('edit status unknown')
         else:
-            f.rest.create_message.side_effect = [TimeoutError('create status unknown'), SimpleNamespace(id=555)]
+            f.rest.create_message.side_effect = [SimpleNamespace(id=555), TimeoutError('create status unknown')]
         with pytest.raises(TimeoutError):
             await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         battle = [c for c in f.rest.create_message.call_args_list if 'Post it ASAP.' in c.kwargs.get('content', '')]
@@ -855,10 +858,12 @@ def test_alert_recreate_and_battle_ping_have_separate_bounded_nonces():
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         first = f.rest.create_message.call_args.kwargs['nonce']
         f.rest.edit_message.side_effect = hikari.NotFoundError('fixture', {}, b'', 'gone')
+        await store.add_row(GUILD, '8', b, name='Clan changed', opponent='Enemy', reason='Unknown')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
         recreated = f.rest.create_message.call_args.kwargs['nonce']
         assert recreated != first
         f.rest.edit_message.side_effect = None; f.war.state = 'inWar'
+        f.db.fwa_points.rows[CLAN.lstrip('#')]['our_outcome'] = 'unknown'
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         battle = f.rest.create_message.call_args.kwargs['nonce']
         assert battle not in (first, recreated)

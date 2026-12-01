@@ -139,9 +139,12 @@ class WarPlanAutomationStore:
                     return None
                 existing = None
             if existing:
-                if existing.get('state') == 'handled' or existing.get('reason') == reason:
+                if existing.get('state') == 'handled':
                     return None
-                existing['reason'] = reason
+                if all(existing.get(k) == v for k, v in
+                       {'reason': reason, 'binding': binding, 'name': name, 'opponent': opponent}.items()):
+                    return None
+                existing.update(reason=reason, binding=binding, name=name, opponent=opponent)
             else:
                 doc['rows'][clan] = {'clan': clan, 'name': name, 'opponent': opponent,
                     'binding': binding, 'war_key': binding_key(binding), 'reason': reason,
@@ -154,7 +157,7 @@ class WarPlanAutomationStore:
         claim_token = uuid.uuid4().hex
         def claim(doc):
             row = doc['rows'].get(clan)
-            if not row or row['state'] != 'open' or war_token(row['binding']) != expected_war:
+            if not row or not row['binding'].get('bound') or row['state'] != 'open' or war_token(row['binding']) != expected_war:
                 return None
             row.update(state='claimed', handled_by=int(actor), claimed_at=now(), claim_token=claim_token)
             if actor_name is not None:
@@ -208,6 +211,18 @@ class WarPlanAutomationStore:
             pass
         result = await self.auto.update_one({'_id': key, 'battle_day_pinged': {'$ne': True}},
             {'$set': {'battle_day_pinged': True, 'battle_day_claimed_at': now()}})
+        return result.matched_count == 1
+
+    async def claim_observation_log(self, guild, binding, reason):
+        """One bounded diagnostic per exact war/reason, surviving restarts."""
+        key = self.key(guild, binding)
+        try:
+            await self.auto.insert_one({'_id': key, 'binding': binding, 'state': 'idle'})
+        except DuplicateKeyError:
+            pass
+        field = 'check_failed_' + hashlib.sha256(reason.encode()).hexdigest()
+        result = await self.auto.update_one({'_id': key, field: {'$ne': True}},
+                                           {'$set': {field: True}})
         return result.matched_count == 1
 
     async def claim_publication(self, guild, cycle):

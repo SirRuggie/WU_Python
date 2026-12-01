@@ -98,7 +98,13 @@ class WarPlanPostingService:
             raise ValueError('This FWA clan needs a role and an announcement channel.')
         if raw.get('guild_id') is not None and int(raw['guild_id']) != int(guild):
             raise ValueError('This clan belongs to another server.')
-        binding = await capture_binding(self.coc, raw['tag'], opponent)
+        # Internal callers already captured a bound opponent. Its display name
+        # may start with '#'; revalidate the authoritative tag, retaining the
+        # supplied-name check and exact-war comparison for stale/manual input.
+        identity = opponent
+        if expected.get('bound') and opponent == expected.get('opponent_name'):
+            identity = expected['opponent_tag']
+        binding = await capture_binding(self.coc, raw['tag'], identity)
         if not same_war(expected, binding):
             raise ValueError('The current war changed. Open a new plan.')
         if automatic and not binding.get('bound'):
@@ -128,7 +134,7 @@ class WarPlanPostingService:
         if not token:
             return PostResult('blocked', copy='A plan is already posted or its status is unknown. Check the clan channel.')
         # The claim stays durable on cancellation, timeout, receipt failure or crash.
-        current = await capture_binding(self.coc, raw['tag'], opponent)
+        current = await capture_binding(self.coc, raw['tag'], identity)
         if not same_war(binding, current):
             await self.claims.finish(guild, binding, token, state='failed', detail='War changed before send', attempted=False)
             raise ValueError('The current war changed. Open a new plan.')
@@ -157,7 +163,7 @@ class WarPlanPostingService:
         review_note = None
         if outcome == 'blacklisted':
             note = await add_war_opponent_to_blacklist(self.coc, self.mongo, raw['tag'],
-                actor, actor_name, opponent, binding=binding)
+                actor, actor_name, identity, binding=binding)
             copy += '\n' + note
             if not note.startswith('Added '):
                 review_note = 'Blacklist update needs review. Use /manage → FWA → Blacklist.'
