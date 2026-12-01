@@ -23,7 +23,7 @@ def test_slow_publish_serializes_saves_and_keeps_authenticated_reads_responsive(
                          secure_cookies=False, oauth={'client_id': 'id', 'client_secret': 'test',
                                                      'redirect_uri': 'https://example.test/callback'})
         storage = app['store']
-        with storage.tx() as db:
+        with storage.local.tx() as db:
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)",
                        (_hash('fixture-cookie'), '505227988229554179', 'Owner', 0, 'csrf', int(time.time()) + 60))
         entered = threading.Event()
@@ -49,7 +49,6 @@ def test_slow_publish_serializes_saves_and_keeps_authenticated_reads_responsive(
         try:
             def first(db):
                 db.execute("INSERT INTO grants(user_id,granted_by) VALUES ('first','fixture')")
-                db.execute("UPDATE sessions SET username='uncommitted' WHERE token_hash=?", (_hash('fixture-cookie'),))
             one = asyncio.create_task(storage.run_tx(first))
             assert await asyncio.to_thread(entered.wait, 1)
             two = asyncio.create_task(storage.run_tx(lambda db: db.execute("INSERT INTO grants(user_id,granted_by) VALUES ('second','fixture')").rowcount))

@@ -7,6 +7,7 @@ import pytest
 from pymongo.errors import DuplicateKeyError
 
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from utils.clan_weight_store import ClanWeightStore
 from utils.cwl_dashboard_state import (
     MongoDashboardState, DashboardDurabilityError, encode, decode, utcnow, database_lock,
@@ -83,6 +84,7 @@ def test_successful_save_recovers_on_empty_replacement_server(setup, tmp_path):
     replacement = tmp_path / 'new-server' / 'recovered.sqlite'
     recovered = MongoDashboardState(collection)
     recovered.restore(replacement)
+    transfer_local_fixture(path, replacement)
     new = Store(replacement, durability=recovered)
     assert new.one('SELECT manual_weight FROM roster_entries')['manual_weight'] == 150000
     assert new.one('SELECT count(*) n FROM signups')['n'] == 1
@@ -108,6 +110,7 @@ def test_unknown_mongo_result_fences_writes_and_restores_truth(setup, tmp_path, 
     replacement = MongoDashboardState(collection)
     recovered = tmp_path / 'recovered.sqlite'
     replacement.restore(recovered)
+    transfer_local_fixture(path, recovered)
     assert Store(recovered).one('SELECT manual_weight FROM roster_entries')['manual_weight'] == expected
 
 
@@ -121,6 +124,7 @@ def test_crash_after_mongo_before_sqlite_commit_recovers_change(setup, tmp_path)
     replacement = MongoDashboardState(collection)
     recovered = tmp_path / 'crash-recovered.sqlite'
     replacement.restore(recovered)
+    transfer_local_fixture(path, recovered)
     assert Store(recovered).one('SELECT manual_weight FROM roster_entries')['manual_weight'] == 152000
     with pytest.raises(DashboardDurabilityError):
         with store.tx() as db:
@@ -256,6 +260,7 @@ def test_real_mongo_recovery_when_local_binary_is_available(setup, tmp_path, mon
             second = MongoDashboardState.open(authenticated)
             replacement = tmp_path / 'replacement-server.sqlite'
             second.restore(replacement)
+            transfer_local_fixture(source, replacement)
             recovered = Store(replacement)
             assert recovered.one('SELECT manual_weight FROM roster_entries')['manual_weight'] == 179000
             assert recovered.one('SELECT league FROM bonus_allowance_leagues')['league'] == 'Crystal League I'
@@ -298,3 +303,26 @@ def test_heartbeat_failure_fences_further_writes(setup):
     with pytest.raises(DashboardDurabilityError):
         with store.tx():
             pass
+
+
+
+def test_replacement_server_requires_explicit_local_ledger_restore(setup, tmp_path):
+    from utils.dashboard_local_store import LocalStoreUnavailable
+    path, store, owner, collection = setup
+    store.local.create_session({
+        'token_hash': 'local-only', 'user_id': '123', 'username': 'Fixture',
+        'guild_owner': 0, 'csrf': 'csrf', 'expires_at': 9999999999,
+        'display_name': None, 'avatar_url': None, 'is_bot': 0,
+    }, now=100)
+    owner.close()
+    replacement = tmp_path / 'replacement.sqlite'
+    recovered = MongoDashboardState(collection)
+    try:
+        recovered.restore(replacement)
+        with pytest.raises(LocalStoreUnavailable, match='Restore the verified SQLite backup'):
+            Store(replacement)
+        transfer_local_fixture(path, replacement)
+        new = Store(replacement, durability=recovered)
+        assert new.session('local-only', 100)['user_id'] == '123'
+    finally:
+        recovered.close()

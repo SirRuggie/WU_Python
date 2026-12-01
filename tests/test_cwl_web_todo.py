@@ -54,7 +54,7 @@ class TodoWebTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, user_id):
         raw = secrets.token_urlsafe(24)
-        with self.app["store"].tx() as db:
+        with self.app["store"].local.tx() as db:
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) "
                        "VALUES (?,?,?,?,?,?)", (hashlib.sha256(raw.encode()).hexdigest(),
                        user_id, user_id, 0, "csrf", int(time.time()) + 900))

@@ -11,6 +11,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from utils.cwl_dashboard_state import MongoDashboardState, DashboardDurabilityError
 
 URI = os.environ.get("WU_ACTIVITY_TEST_MONGO_URI")
@@ -72,6 +73,7 @@ def real_store(tmp_path):
     try:
         state.seed(initial.path)
         state.restore(tmp_path / "working.sqlite")
+        transfer_local_fixture(initial.path, tmp_path / "working.sqlite")
         store = Store(tmp_path / "working.sqlite", durability=state)
         yield state, store, collection
     finally:

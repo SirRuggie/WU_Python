@@ -29,14 +29,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS push_owner ON push_subscriptions(user_id);
 '''
-DELIVERY_SCHEMA = '''
-CREATE TABLE IF NOT EXISTS push_deliveries (
- subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id) ON DELETE CASCADE,
- event TEXT NOT NULL, offset INTEGER NOT NULL, expires_at INTEGER NOT NULL,
- PRIMARY KEY(subscription_id,event,offset)
-);
-'''
-SCHEMA = SUBSCRIPTION_SCHEMA + DELIVERY_SCHEMA
+
 
 
 def config():
@@ -137,7 +130,7 @@ async def save(request):
         count = db.execute('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?', (uid,)).fetchone()[0]
         if not existing and count >= 10:
             raise web.HTTPBadRequest(text='Remove an old device before adding another')
-        if not existing and request.app['store'].local is not None:
+        if not existing:
             request.app['store'].local.delete_subscription_claims(sid)
         db.execute('INSERT INTO push_subscriptions(id,user_id,subscription,enabled,tags,war,cwl,offsets,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subscription=excluded.subscription,enabled=excluded.enabled,tags=excluded.tags,war=excluded.war,cwl=excluded.cwl,offsets=excluded.offsets,updated_at=excluded.updated_at',
                    (sid, uid, json.dumps(sub), int(body['enabled']), json.dumps(sorted(set(tags))), int(body['war']), int(body['cwl']), json.dumps(sorted(set(offsets), reverse=True)), int(time.time())))

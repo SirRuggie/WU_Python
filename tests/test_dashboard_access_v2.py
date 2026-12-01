@@ -47,7 +47,7 @@ class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, uid, guild_owner=False):
         token = 'token-'+uid
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)', (hashlib.sha256(token.encode()).hexdigest(),uid,uid,int(guild_owner),'csrf',int(time.time())+1000))
         return {'Cookie':'cwl_session='+token,'X-CSRF-Token':'csrf'}
 
@@ -257,7 +257,7 @@ class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
         self.app['server_management_discord'].assert_awaited_once()
 
     async def test_expired_session_cannot_block_a_fresh_login(self):
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute("UPDATE sessions SET expires_at=0 WHERE user_id='100'")
         self.app['oauth'] = {'client_id':'test','client_secret':'test','redirect_uri':'https://example.test/callback'}
         response = await self.call('GET','/auth/discord',self.member,allow_redirects=False)

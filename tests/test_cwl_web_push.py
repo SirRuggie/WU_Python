@@ -114,7 +114,7 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, uid='100', csrf=True):
         raw = secrets.token_urlsafe(24)
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)', (hashlib.sha256(raw.encode()).hexdigest(), uid, uid, 0, 'csrf', int(time.time())+900))
         return {'Cookie': 'cwl_session='+raw} | ({'X-CSRF-Token': 'csrf'} if csrf else {})
 
@@ -166,7 +166,7 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
             self.app['store'] = Store(str(Path(self.tmp.name)/'db'))
             await push.process_user(self.app, '100')
             self.assertEqual(send.call_count, 2)
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute('DELETE FROM push_deliveries')
         with patch.object(push, 'fresh', new=AsyncMock(return_value=snapshot(now))), patch.object(push, 'send', return_value='expired') as send:
             await push.process_user(self.app, '100')

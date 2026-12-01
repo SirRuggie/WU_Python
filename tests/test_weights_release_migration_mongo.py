@@ -11,6 +11,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from utils.cwl_dashboard_state import (
     MongoDashboardState,
     DashboardDurabilityError,
@@ -75,6 +76,7 @@ def test_public_restore_store_publish_decode_and_rollback_compatibility(
         owner.seed(legacy.path)
         working = tmp_path / "working.sqlite"
         owner.restore(working)
+        transfer_local_fixture(legacy.path, working)
         with sqlite3.connect(working) as db:
             before = capture(db)
         candidate = Store(working, durability=owner)

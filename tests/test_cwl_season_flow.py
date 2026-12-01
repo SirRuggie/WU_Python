@@ -17,7 +17,7 @@ class SeasonFlowTests(unittest.IsolatedAsyncioTestCase):
         self.client = TestClient(TestServer(self.app))
         await self.client.start_server()
         raw, csrf = secrets.token_hex(24), secrets.token_hex(24)
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)',
                        (hashlib.sha256(raw.encode()).hexdigest(), '505227988229554179', 'owner', 0, csrf, int(time.time()) + 900))
         self.headers = {'Cookie': 'cwl_session=' + raw, 'X-CSRF-Token': csrf}
@@ -150,7 +150,8 @@ class SeasonFlowTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             db.execute('INSERT INTO grants(user_id,granted_by,permissions) VALUES (?,?,?)',
                        ('200', '505227988229554179', '["cwl_roster"]'))
-            db.execute("UPDATE sessions SET user_id='200'")
+            with self.app['store'].local.tx() as local_db:
+                local_db.execute("UPDATE sessions SET user_id='200'")
         response = await self.call('GET', '/clans/lookup?tag=%23P2Y', None)
         self.assertEqual(response.status, 403)
         provider.clan.assert_not_awaited()
@@ -161,7 +162,8 @@ class SeasonFlowTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             db.execute('INSERT INTO grants(user_id,granted_by,permissions) VALUES (?,?,?)',
                        ('200', '505227988229554179', '["cwl_settings"]'))
-            db.execute("UPDATE sessions SET user_id='200'")
+            with self.app['store'].local.tx() as local_db:
+                local_db.execute("UPDATE sessions SET user_id='200'")
         response = await self.call('GET', '/clans/lookup?tag=%23P2Y', None)
         self.assertEqual(response.status, 200)
         self.assertEqual(await response.json(), {'tag': '#P2Y', 'name': 'Preview'})

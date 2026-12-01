@@ -40,14 +40,14 @@ def business_rows(store):
     }
 
 
-def test_fresh_legacy_startup_does_not_make_a_local_file(tmp_path):
+def test_fresh_startup_completes_local_storage_without_legacy_tables(tmp_path):
     main = tmp_path / "legacy.sqlite"
     store = Store(str(main))
-    assert store.local is None
-    assert store.rows("PRAGMA table_info(sessions)")
-    assert store.rows("PRAGMA table_info(push_deliveries)")
-    assert not local_path(main).exists()
-    assert not completion_path(main).exists()
+    assert store.local is not None
+    assert not store.rows("PRAGMA table_info(sessions)")
+    assert not store.rows("PRAGMA table_info(push_deliveries)")
+    assert local_path(main).exists()
+    assert completion_path(main).exists()
     asyncio.run(store.close_writer())
 
 
@@ -67,17 +67,18 @@ def test_old_mongo_image_does_not_resurrect_or_import_legacy_rows(tmp_path):
     main = tmp_path / "dashboard.sqlite"
     legacy = Store(str(main))
     with legacy.tx() as db:
-        db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES('old','123','Old',0,'csrf',9999999999)")
+        db.execute("CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,username TEXT,guild_owner INTEGER,csrf TEXT,expires_at INTEGER)")
+        db.execute("INSERT INTO sessions VALUES('old','123','Old',0,'csrf',9999999999)")
         db.execute("INSERT INTO seasons(label) VALUES('Fixture')")
     before = business_rows(legacy)
     asyncio.run(legacy.close_writer())
-    local = completed(main)
+    local = legacy.local
     local.create_session(session("current"), now=100)
     current = Store(str(main))
     assert current.session("old", 100) is None
     assert current.session("current", 100) is not None
     assert business_rows(current) == before
-    assert current.one("SELECT COUNT(*) n FROM sessions")["n"] == 1
+    assert not current.rows("PRAGMA table_info(sessions)")
     asyncio.run(current.close_writer())
     local_path(main).unlink()
     with pytest.raises(LocalStoreUnavailable):
