@@ -1,9 +1,9 @@
 """One war-plan posting transaction; Discord transport is supplied by extensions."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import re
 
 from utils import fwa_war_content
+from utils.discord_components import safe
 from utils.fwa_blacklist import add_blacklisted
 from utils.fwa_war_plan_auto import WarPlanAutomationStore
 from utils.fwa_war_plan_store import WarPlanStore, capture_binding, clan_tag, instant
@@ -50,11 +50,6 @@ async def add_war_opponent_to_blacklist(coc_client, mongo, clan, actor, actor_na
         return f'Added {name} (#{added}) to the FWA blacklist.' if added else BLACKLIST_UNREADABLE_NOTE
     except Exception:
         return BLACKLIST_UNREADABLE_NOTE
-
-
-def safe(value, limit=100):
-    text = str(value or '').replace('@', '＠').replace('<', '‹').replace('>', '›')
-    return re.sub(r'([\\`*_~|\[\]()#])', r'\\\1', text.replace('\n', ' ').replace('\r', ' '))[:limit].rstrip('\\')
 
 
 def same_war(left, right):

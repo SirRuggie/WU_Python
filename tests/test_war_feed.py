@@ -1,0 +1,198 @@
+"""Offline official-war and final Discord payload contract checks."""
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as NS
+
+import pytest
+
+from utils import war_feed
+from utils.discord_components import payload_budget
+from utils.war_time import utc, war_identity
+
+
+def official_war(*, count=0, size=5, cwl=False):
+    limit = 1 if cwl else 2
+    def side(prefix):
+        return NS(tag=f'#{prefix}', name=f'{prefix} Clan', stars=0, destruction=0,
+                  attacks_used=0, members=[NS(tag=f'#{prefix}{i}', name=f'Player {i}',
+                  map_position=i, town_hall=19, attacks=[]) for i in range(1, size + 1)])
+    ours, theirs = side('P'), side('Q')
+    for index in range(count):
+        member = ours.members[index // limit]
+        member.attacks.append(NS(attacker_tag=member.tag,
+            defender_tag=theirs.members[index % size].tag, stars=3,
+            destruction=100, order=index + 1))
+    ours.attacks_used = count
+    ours.stars = min(size, count) * 3
+    ours.destruction = min(size, count) * 100 / size
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    return NS(state='inWar', clan=ours, opponent=theirs, team_size=size,
+              attacks_per_member=limit, start_time=NS(time=start),
+              end_time=NS(time=start + timedelta(days=1)), is_cwl=cwl,
+              war_tag='#WAR' if cwl else None)
+
+
+def texts(payload):
+    result = []
+    for component in payload:
+        if component['type'] == 10:
+            result.append(component['content'])
+        result.extend(texts(component.get('components', [])))
+    return result
+
+
+@pytest.mark.parametrize(('count', 'pages'), [(0, 1), (1, 1), (25, 1), (26, 2), (50, 2), (51, 3), (100, 4)])
+def test_whole_attacks_page_in_order_and_footer_only_last(count, pages):
+    data = war_feed.snapshot(official_war(count=count, size=50), '#P')
+    payload = war_feed.serialize_board(war_feed.render_board(data))
+    assert len(payload) == pages
+    lines = []
+    for index, part in enumerate(payload):
+        count_components, characters = payload_budget(part)
+        assert count_components <= 40 and characters <= 4000
+        children = part[0]['components']
+        assert any(child['type'] == 12 for child in children) == (index == pages - 1)
+        assert any(child['type'] == 1 for child in children) == (index == 0)
+        lines.extend(line for text in texts(part) for line in text.splitlines() if ' → ' in line)
+    assert len(lines) == count
+    assert lines == [war_feed._attack_line(attack) for attack in data['attacks']]
+    assert all(len([line for text in texts(part) for line in text.splitlines() if ' → ' in line]) <= 25 for part in payload)
+
+
+def test_new_stars_follow_best_previous_hit_not_accumulated_attack_stars():
+    war = official_war(count=4)
+    for index, member in enumerate(war.clan.members[:2]):
+        for offset, attack in enumerate(member.attacks):
+            attack.defender_tag = '#Q1'
+            attack.stars = [1, 1, 3, 2][index * 2 + offset]
+    data = war_feed.snapshot(war, '#P')
+    assert [(hit['new_stars'], hit['earned_stars']) for hit in data['attacks']] == [(1, 0), (0, 1), (2, 1), (0, 2)]
+    assert data['attacks'][2]['triple'] is True
+    assert '★★◈' in war_feed._attack_line(data['attacks'][2])
+
+
+def test_snapshot_selects_opponent_side_and_includes_defense_totals():
+    war = official_war(count=2)
+    data = war_feed.snapshot(war, '#Q')
+    assert data['tag'] == '#Q' and data['opponent_tag'] == '#P'
+    assert data['attacks'] == [] and data['opponent_attacks_used'] == 2
+    assert data['defense_triples'] == 2
+    assert '6 stars given up · 2 triples allowed' in '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+
+
+@pytest.mark.parametrize('fault', ['partial', 'count', 'duplicate-position', 'foreign-attacker', 'foreign-defender', 'duplicate-order', 'bad-time', 'nan'])
+def test_incomplete_or_malformed_official_response_is_rejected(fault):
+    war = official_war(count=2)
+    if fault == 'partial': war.clan.members.pop()
+    if fault == 'count': war.clan.attacks_used += 1
+    if fault == 'duplicate-position': war.clan.members[1].map_position = 1
+    if fault == 'foreign-attacker': war.clan.members[0].attacks[0].attacker_tag = '#FOREIGN'
+    if fault == 'foreign-defender': war.clan.members[0].attacks[0].defender_tag = '#FOREIGN'
+    if fault == 'duplicate-order': war.clan.members[0].attacks[1].order = 1
+    if fault == 'bad-time': war.end_time = war.start_time
+    if fault == 'nan': war.clan.destruction = float('nan')
+    with pytest.raises(ValueError): war_feed.snapshot(war, '#P')
+
+
+def test_preparation_opponent_details_and_unavailable_card():
+    war = official_war()
+    war.state = 'preparation'
+    card = war_feed.opponent_card(NS(level=25, war_wins=123, war_win_streak=4,
+        location=NS(name='International'), war_league=NS(name='Champion I'), public_war_log=False))
+    data = war_feed.snapshot(war, '#P')
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data, card))[0]))
+    for expected in ['War declared', '5 vs 5', 'Battle day <t:', 'Clan level: 25', 'War wins: 123', 'Win streak: 4', 'International', 'Champion I', 'War log: Private']:
+        assert expected in content
+    assert 'No attacks yet' not in content
+    assert war_feed.opponent_card(None) is None
+    assert 'Opponent details not available.' in '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+
+
+def test_cwl_round_and_single_attack_allowance():
+    war = official_war(count=5, cwl=True)
+    data = war_feed.snapshot(war, '#P', round_number=7)
+    assert data['limit'] == 1 and data['war_tag'] == '#WAR'
+    assert all(member['used'] == 1 for member in data['members'])
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+    assert 'CWL · Round 7 of 7' in content and '5/5' in content
+    with pytest.raises(ValueError): war_feed.snapshot(war, '#P', round_number=8)
+    war.war_tag = None
+    with pytest.raises(ValueError): war_feed.snapshot(war, '#P')
+
+
+@pytest.mark.parametrize(('stars', 'destruction', 'result'), [(3, 50, 'Win'), (0, 0, 'Loss'), (3, 20, 'Tie')])
+def test_final_result_and_missed_attacks(stars, destruction, result):
+    data = war_feed.snapshot(official_war(count=1), '#P')
+    data.update(state='warEnded', stars=stars, destruction=destruction, opponent_stars=3, opponent_destruction=20)
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+    assert f'**{result} ·' in content
+    assert 'Final result' in content and 'Missed attacks' in content
+    assert 'Player 1 (1 unused)' in content and 'Player 5 (2 unused)' in content
+    assert 'Ends <t:' not in content
+
+
+def test_external_names_cannot_create_mentions_links_or_multiline_attack_rows():
+    war = official_war(count=1)
+    war.clan.name = '@everyone <@123> **Clan**'
+    war.opponent.name = '<@&456> [link](https://bad.invalid)'
+    war.clan.members[0].name = '@here <@123>\n`*_'
+    data = war_feed.snapshot(war, '#P')
+    content = '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+    assert '@' not in content and '<@' not in content
+    assert '\\*\\*Clan\\*\\*' in content and '\\[link\\]' in content
+    assert '\\`\\*\\_' in content
+    assert len([line for line in content.splitlines() if ' → ' in line]) == 1
+
+
+def test_worst_emoji_and_15_character_names_split_earlier_and_measure_utf16(monkeypatch):
+    emoji = '<a:' + 'x' * 32 + ':' + '9' * 20 + '>'
+    monkeypatch.setattr(war_feed, 'town_hall_emoji', lambda value: emoji)
+    data = war_feed.sample_snapshot(scenario='full')
+    for attack in data['attacks']:
+        attack['name'] = '*' * 15
+    payload = war_feed.serialize_board(war_feed.render_board(data))
+    assert len(payload) > 4
+    assert sum(line.count(' → ') for part in payload for line in texts(part)) == 100
+    assert all(count <= 40 and chars <= 4000 for count, chars in map(payload_budget, payload))
+    assert payload_budget([{'type': 10, 'content': '💥'}]) == (1, 2)
+    assert payload_budget([{'type': 17, 'components': [{'type': 9, 'components': [{'type': 10, 'content': 'x'}], 'accessory': {'type': 2}}]}]) == (4, 1)
+
+
+def test_th19_and_unknown_th_fallback_and_direct_datetime():
+    war = official_war(count=1)
+    war.start_time = war.start_time.time.replace(tzinfo=None, microsecond=123456)
+    data = war_feed.snapshot(war, '#P')
+    assert data['start'].tzinfo == timezone.utc and data['start'].microsecond == 123000
+    assert war_feed._attack_line(data['attacks'][0]).count(war_feed.town_hall_emoji(19) or 'TH19') == 2
+    data['attacks'][0]['th'] = 99
+    assert 'TH99' in war_feed._attack_line(data['attacks'][0])
+    assert utc(war.start_time).tzinfo == timezone.utc
+    assert war_identity(war.start_time).microsecond == 123000
+
+
+@pytest.mark.parametrize('scenario', ['prep', 'battle', 'part2', 'full', 'cwl', 'end'])
+def test_shared_sample_is_deterministic_and_serializes_without_mutation(scenario):
+    sample = war_feed.sample_snapshot(scenario=scenario)
+    prior = deepcopy(sample)
+    payload = war_feed.serialize_board(war_feed.render_board(sample))
+    assert sample == prior == war_feed.sample_snapshot(scenario=scenario)
+    assert sum(member['used'] for member in sample['members']) == sample['attacks_used']
+    assert sum(member['used'] for member in sample['opponent_members']) == sample['opponent_attacks_used']
+    assert all(count <= 40 and chars <= 4000 for count, chars in map(payload_budget, payload))
+
+
+def test_no_war_or_unrelated_clan_never_produces_board():
+    assert war_feed.snapshot(None, '#P') is None
+    assert war_feed.render_board(None) == []
+    war = official_war()
+    with pytest.raises(ValueError): war_feed.snapshot(war, '#OTHER')
+    war.state = 'notInWar'
+    assert war_feed.snapshot(war, '#P') is None
+
+
+def test_extracted_helpers_are_the_existing_public_imports():
+    from utils import war_reminders, fwa_war_plan_service
+    from utils.discord_components import safe
+    assert war_reminders.utc is utc
+    assert war_reminders.war_identity is war_identity
+    assert fwa_war_plan_service.safe is safe
