@@ -2311,3 +2311,19 @@ original mode. The preserved phone-detail density gate is reported separately
 if it fails; this correction does not waive or change that requirement.
 Implementation is frontend-only and pending review; no live-provider or
 physical-device claim.
+
+## Shared Replacements filters (2026-12-01)
+
+D1. Find slots and the Accounts table share Town Hall and Clans filters. Find
+slots supports multiple Town Halls and searches FWA clans. Legacy slot filter
+links load into the shared filters.
+
+D2. Filters in every Accounts view apply immediately. Weight filters apply
+about 300 ms after typing stops and reject invalid input. Clear applies
+immediately. Done closes the panel, and the matching account count stays live.
+
+D3. The read-only Replacements endpoint accepts repeated Town Halls in slot
+and browse modes. The response retains the first Town Hall for existing
+callers and exposes the sorted distinct selection.
+
+Later. A More filters disclosure on phones and counts scoped to other filters.
