@@ -5,6 +5,8 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const dist = path.resolve(__dirname, "../dist");
+const output = process.env.WU_SEARCH_PANEL_OUTPUT || "/tmp/wu-search-panel-tap";
+fs.mkdirSync(output, { recursive: true });
 const account = (tag, name, clanTag, clanName, weight, id, discord) => ({
   player_tag: tag,
   player_name: name,
@@ -103,6 +105,8 @@ const server = createServer((req, res) => {
     const page = await context.newPage();
     const errors = [];
     let slotFetches = 0;
+    const externalRequests = [];
+    const fixtureBefore = JSON.stringify(accounts);
     page.on("request", (request) => {
       if (request.url().includes("/strikes/replacements")) slotFetches++;
     });
@@ -110,7 +114,10 @@ const server = createServer((req, res) => {
     await page.route("**/*", async (route) => {
       const req = route.request(),
         url = new URL(req.url());
-      if (url.origin !== origin) return route.abort();
+      if (url.origin !== origin) {
+        externalRequests.push(req.url());
+        return route.abort();
+      }
       if (!url.pathname.startsWith("/api/")) return route.continue();
       assert.equal(req.method(), "GET", "check must stay read-only");
       let data = { items: [], entries: [], signups: [], unread_count: 0 };
@@ -129,7 +136,15 @@ const server = createServer((req, res) => {
       else if (url.pathname.endsWith("/strikes/accounts"))
         data = { accounts, clans, total: accounts.length };
       else if (url.pathname.endsWith("/strikes/members"))
-        data = { options: profiles };
+        data = url.searchParams.has("query")
+          ? {
+              members: profiles.map((profile) => ({
+                id: profile.id,
+                name: profile.display_name,
+                discord_profile: { username: profile.username },
+              })),
+            }
+          : { options: profiles };
       else if (url.pathname.endsWith("/strikes/replacements")) {
         const weights = url.searchParams.getAll("weight").map(Number);
         const wanted = url.searchParams.getAll("clan");
@@ -142,6 +157,9 @@ const server = createServer((req, res) => {
           slots: weights.map((weight) => ({
             weight,
             weight_label: weight / 1000 + "k",
+            total: accounts.filter(
+              (a) => !wanted.length || wanted.includes(a.current_clan_tag),
+            ).length,
             candidates: accounts
               .filter(
                 (a) => !wanted.length || wanted.includes(a.current_clan_tag),
@@ -158,120 +176,176 @@ const server = createServer((req, res) => {
       });
     });
     await page.goto(origin + "/strikes?activity_view=replacements");
-    await page.getByRole("button", { name: "Find slots", exact: true }).tap();
-    await page.getByLabel("Weights").waitFor();
-    await page.getByLabel("Weights").fill("143, 173");
-
-    // Search first: it replaces the URL under the open panel, and nested
-    // panels opened afterwards must still return to it.
-    await page.locator(".strike-find-slots-top button.primary").tap();
-    await page.locator(".strike-slot-group").first().waitFor();
-
-    // Clans: type, then tap the checkbox.
-    await page.getByRole("button", { name: /^Clans:/ }).click();
-    await page
-      .getByRole("dialog", { name: "Select clans" })
-      .getByLabel("Find clan")
-      .fill("Alpha");
-    await page
-      .getByRole("dialog", { name: "Select clans" })
-      .getByRole("checkbox", { name: /Fixture FWA Alpha/ })
-      .tap();
-    await page.waitForTimeout(500);
-    await page
-      .getByRole("dialog", { name: "Select clans" })
-      .getByRole("button", { name: "Close panel" })
-      .tap();
-    // The Find slots panel stays open underneath, results included.
-    await page.waitForFunction(
-      () => document.querySelectorAll("dialog[open]").length === 1,
+    const inline = page.getByRole("region", {
+      name: "Find slots",
+      exact: true,
+    });
+    const weights = inline.locator('[name="recruit-weights"]');
+    await weights.waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Find slots", exact: true })
+        .count(),
+      0,
     );
+    assert.equal(slotFetches, 0, "Empty inline search stays idle");
+    await weights.fill("143, 173");
     await page.locator(".strike-slot-group").first().waitFor();
-    const clanLabel = await page
-      .getByRole("button", { name: /^Clans:/ })
-      .getAttribute("aria-label");
-    assert.match(
-      clanLabel,
-      /Fixture FWA Alpha/,
-      "clan button shows the tapped clan",
+    assert.equal(
+      slotFetches,
+      1,
+      "Typing automatically runs one read-only search",
     );
 
-    // Member: type, then tap the option.
-    await page.getByRole("button", { name: /^Member:/ }).click();
-    await page
-      .getByRole("searchbox", { name: "Discord member" })
+    // 241 moved clan selection inline. The checkbox still receives a real tap.
+    await inline.locator('[name="slot-clan-search"]').fill("Alpha");
+    const clan = inline.getByRole("checkbox", { name: /Fixture FWA Alpha/ });
+    await clan.tap();
+    assert.equal(await clan.isChecked(), true);
+    await page.waitForFunction(() =>
+      new URL(location.href).searchParams.getAll("slot_clan").includes("#PQQ"),
+    );
+    await inline
+      .getByRole("button", { name: "Remove Fixture FWA Alpha", exact: true })
+      .waitFor();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".strike-slot-group li")].every(
+        (node) => !node.textContent.includes("Filler two"),
+      ),
+    );
+    assert((await inline.locator(".strike-slot-group li").count()) > 0);
+
+    // Member selection now uses SearchPicker's phone sheet, not Select member.
+    await inline.locator(".search-picker-trigger").tap();
+    const picker = page.getByRole("dialog", { name: "Member", exact: true });
+    await picker
+      .getByRole("combobox", { name: "Search member", exact: true })
       .fill("slayer");
-    await page
-      .getByRole("dialog", { name: "Select member" })
-      .getByRole("button", { name: /@slayer/ })
+    await picker
+      .getByRole("option", { name: /slayer/ })
       .first()
       .tap();
-    await page.waitForFunction(
-      () => document.querySelectorAll("dialog[open]").length === 1,
-    );
-    const memberLabel = await page
-      .getByRole("button", { name: /^Member:/ })
-      .getAttribute("aria-label");
+    await picker.waitFor({ state: "hidden" });
     assert.match(
-      memberLabel,
-      /@slayer/,
-      "member button shows the tapped member",
+      await inline.locator(".search-picker-trigger").textContent(),
+      /slayer/,
     );
-    // Nested Back must return to the Find slots panel with its results.
-    await page.getByRole("button", { name: /^Clans:/ }).click();
-    await page.getByRole("dialog", { name: "Select clans" }).waitFor();
-    await page.goBack();
     await page.waitForFunction(
-      () => document.querySelectorAll("dialog[open]").length === 1,
+      () =>
+        new URL(location.href).searchParams.get("slot_member") ===
+        "100000000000000001",
     );
+    await page.locator(".strike-slot-group").first().waitFor();
+    const searchUrl = page.url();
+    const selectedResults = await inline
+      .locator(".strike-slot-group")
+      .allTextContents();
+    await page.screenshot({ path: path.join(output, "360-selected.png") });
+
+    // Current history belongs to Filters and account details. Back from either
+    // must return to the inline search with its selections and results intact.
+    await page.getByRole("button", { name: "Filters", exact: true }).tap();
+    await page
+      .getByRole("dialog", { name: "Filter accounts", exact: true })
+      .waitFor();
+    await page.goBack();
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    assert.equal(page.url(), searchUrl);
+    assert.equal(await weights.inputValue(), "143, 173");
+    assert.deepEqual(
+      await inline.locator(".strike-slot-group").allTextContents(),
+      selectedResults,
+    );
+    await inline.locator(".strike-slot-group li button").first().tap();
+    await page.waitForFunction(
+      () => new URL(location.href).searchParams.get("tag") === "#PYY",
+    );
+    await page.getByText("Activity details", { exact: true }).waitFor();
+    await page.goBack();
+    await inline.waitFor();
+    await page.waitForFunction(
+      () => !new URL(location.href).searchParams.has("tag"),
+    );
+    assert.equal(page.url(), searchUrl);
+    assert.equal(await weights.inputValue(), "143, 173");
     assert.equal(
-      await page.getByRole("dialog", { name: "Find slots" }).isVisible(),
+      await inline
+        .getByRole("checkbox", { name: /Fixture FWA Alpha/ })
+        .isChecked(),
       true,
-      "Back from a nested panel keeps Find slots open",
     );
-    await page.locator(".strike-slot-group").first().waitFor();
+    assert.match(
+      await inline.locator(".search-picker-trigger").textContent(),
+      /slayer/,
+    );
+    assert.deepEqual(
+      await inline.locator(".strike-slot-group").allTextContents(),
+      selectedResults,
+    );
 
-    // The search replaced the panel's history entry, so the link keeps the
-    // slot keys and one Back closes the panel without emptying it.
-    assert.match(page.url(), /slot_weight=143000/, "the link keeps the search");
-    await page.goBack();
-    await page.waitForFunction(
-      () => document.querySelectorAll("dialog[open]").length === 0,
-    );
-    await page.getByRole("button", { name: "Find slots", exact: true }).tap();
-    await page.getByLabel("Weights").waitFor();
-    assert.equal(
-      await page.getByLabel("Weights").inputValue(),
-      "143, 173",
-      "Back from the open panel keeps the last weights",
-    );
-    await page.locator(".strike-slot-group").first().waitFor();
-
-    // Crossing 760 px must not reopen the panel, refetch, or drop typed weights.
-    await page.getByLabel("Weights").fill("150, 160");
-    await page.getByRole("button", { name: "Close panel" }).tap();
-    await page.waitForFunction(
-      () => document.querySelectorAll("dialog[open]").length === 0,
-    );
+    // Settle the automatic search before checking that resizing itself does
+    // not fetch, introduce a modal, or lose draft/selection/results/URL state.
+    await weights.fill("150, 160");
+    await inline.getByRole("heading", { name: "150k", exact: true }).waitFor();
+    await inline.getByRole("heading", { name: "160k", exact: true }).waitFor();
     const fetchesBefore = slotFetches;
+    const resizeUrl = page.url();
+    const resizeResults = await inline
+      .locator(".strike-slot-group")
+      .allTextContents();
     for (const width of [1100, 360, 1100, 360]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(150);
       assert.equal(
         await page.locator("dialog[open]").count(),
         0,
-        "resizing does not open the panel",
+        "resizing does not open a panel",
       );
+      assert.equal(
+        await weights.inputValue(),
+        "150, 160",
+        "resizing keeps typed weights",
+      );
+      assert.equal(
+        await inline
+          .getByRole("checkbox", { name: /Fixture FWA Alpha/ })
+          .isChecked(),
+        true,
+      );
+      assert.match(
+        await inline.locator(".search-picker-trigger").textContent(),
+        /slayer/,
+      );
+      assert.deepEqual(
+        await inline.locator(".strike-slot-group").allTextContents(),
+        resizeResults,
+      );
+      assert.equal(page.url(), resizeUrl);
     }
     assert.equal(slotFetches, fetchesBefore, "resizing does not fetch");
-    await page.getByRole("button", { name: "Find slots", exact: true }).tap();
+    assert.deepEqual(externalRequests, []);
     assert.equal(
-      await page.getByLabel("Weights").inputValue(),
-      "150, 160",
-      "resizing keeps typed weights",
+      JSON.stringify(accounts),
+      fixtureBefore,
+      "Read-only search changed fixture data",
     );
+    await page.screenshot({ path: path.join(output, "360-resized.png") });
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ clanLabel, memberLabel }));
+    const evidence = {
+      slotFetches,
+      resizeFetches: slotFetches - fetchesBefore,
+      externalRequests,
+      errors,
+      searchUrl,
+      resizeUrl,
+      selectedResults,
+      resizeResults,
+    };
+    fs.writeFileSync(
+      path.join(output, "evidence.json"),
+      JSON.stringify(evidence, null, 2),
+    );
+    console.log(JSON.stringify(evidence));
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

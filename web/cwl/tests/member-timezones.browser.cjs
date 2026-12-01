@@ -164,7 +164,51 @@ fs.mkdirSync(output, { recursive: true });
           ),
         );
         await page.screenshot({ path: `${output}/${width}-${code}-zones.png` });
+        const search = page.getByRole("combobox", {
+          name: "Search time zone",
+          exact: true,
+        });
+        const discard = page.getByRole("dialog", {
+          name: "Discard unsaved changes?",
+          exact: true,
+        });
+        const beforeEscape = {
+          url: page.url(),
+          country: await country.textContent(),
+          zone: await zone.textContent(),
+          writes: writes.length,
+        };
+        await search.click();
         await page.keyboard.press("Escape");
+        await zoneOptions.waitFor({ state: "hidden" });
+        assert.equal(await discard.count(), 0);
+        assert.equal(
+          await zone.evaluate((node) => node === document.activeElement),
+          true,
+        );
+        if (code === "AU" && (width === 360 || width === 1440)) {
+          await page.screenshot({
+            path: `${output}/${width}-picker-escape.png`,
+          });
+          await page.keyboard.press("Escape");
+          await discard.waitFor({ state: "visible" });
+          await page.screenshot({
+            path: `${output}/${width}-details-escape.png`,
+          });
+          await discard
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await discard.waitFor({ state: "hidden" });
+        }
+        assert.deepEqual(
+          {
+            url: page.url(),
+            country: await country.textContent(),
+            zone: await zone.textContent(),
+            writes: writes.length,
+          },
+          beforeEscape,
+        );
       }
       await page
         .getByRole("button", { name: "Show all zones", exact: true })
