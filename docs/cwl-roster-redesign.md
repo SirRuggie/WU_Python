@@ -3,7 +3,7 @@
 Manual Assign, Details, Swap and Undo allow overfill with a red count warning.
 Auto-place places eligible Leader and Co-leader accounts in their same-pool
 hosting clan first, within clan size. Status: implementation for review, PR
-pending. Later: none.
+#456. Later: none.
 
 ## Clan card row on desktop, December 1, 2026
 
