@@ -188,3 +188,7 @@
     gap: 3px;
   }
 }
+
+.roster-assign-clan-count.is-over {
+  color: var(--wu-danger);
+}

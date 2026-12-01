@@ -15,7 +15,7 @@ afterEach(async () => {
   root = undefined;
 });
 for (const capacity of [15, 30])
-  it(`allows only fillers past ${capacity}, blocking regular and mixed selections`, async () => {
+  it(`allows all manual selections past ${capacity}, excluding fillers from regular overflow`, async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     host = document.createElement("div");
     document.body.append(host);
@@ -69,6 +69,11 @@ for (const capacity of [15, 30])
       const button = host.querySelector<HTMLButtonElement>(
         ".roster-assign-clan",
       )!;
-      expect(button.disabled).toBe(chosen.some((a) => !a.roster_filler));
+      expect(button.disabled).toBe(false);
+      const regularOverflow = chosen.some((account) => !account.roster_filler);
+      expect(button.textContent?.includes("(+1 over)")).toBe(regularOverflow);
+      expect(button.textContent?.includes("+1 filler")).toBe(
+        chosen.includes(filler),
+      );
     }
   });

@@ -30,6 +30,7 @@ from .providers import FixtureProviders, LiveProviders, ProviderUnavailable, tag
 from .store import Store, LogoutPushCleanupError, signup_timestamps
 from .canonical_host import canonical_host
 from .placement_status import explain as explain_placement
+from . import roster_leaders
 from .clan_metadata import enrich as enrich_clan_metadata
 from .exports import export_preview
 from .export_workbook import export_season, export_range
@@ -1181,6 +1182,8 @@ def _rule_rows(db, sid):
 async def roster(request):
     session = _require(request, "editor")
     sid = _sid(request)
+    leader_clans = await _store(request).run_tx(lambda db: _rule_rows(db, sid))
+    leader_data = roster_leaders.cached_only(request, leader_clans)
     account: object
     result: object
     def _roster_transaction_1(db):
@@ -1189,13 +1192,23 @@ async def roster(request):
         result = {"revision": _revision(db, sid), "accounts": _roster_rows(db, sid),
                   "clans": _rule_rows(db, sid),
                   "undo": _current_undo(db, sid, session["user_id"]) if season["status"] == "draft" else None}
-        placements, blocked, _ = _auto_plan(db, sid)
+        placements, blocked, _, _ = _auto_plan(db, sid, leaders=leader_data["leaders"])
         reasons = {item["tag"]: item["reason"] for item in blocked}
         reasons.update({item["tag"]: "ready" for item in placements})
         for account in result["accounts"]:
             reason = reasons.get(account["tag"])
+            note = explain_placement(account, result["clans"], reason) if reason else None
+            unchecked = [clan for clan in result["clans"]
+                         if clan["tag"] in leader_data["unavailable"] and clan["pool"] == account["pool"]]
+            if (unchecked and account["assigned_clan_tag"] is None and not account["kept"]
+                    and not account.get("roster_filler") and account["tag"] not in leader_data["leaders"]):
+                if any(clan["tag"] in leader_data["pending"] for clan in unchecked):
+                    reason, note = "leader_check_pending", "Checking clan leadership…"
+                else:
+                    reason = "leader_check_unavailable"
+                    note = "Leader check unavailable for " + ", ".join(clan["name"] for clan in unchecked)
             account["auto_placement_reason"] = reason
-            account["auto_placement_note"] = explain_placement(account, result["clans"], reason) if reason else None
+            account["auto_placement_note"] = note
     await _store(request).run_tx(_roster_transaction_1)
     if request.query.get("background") == "1":
         from .roster_metadata import enrich as enrich_metadata
@@ -1233,6 +1246,7 @@ async def roster(request):
         account['outside_family_and_hosts'] = outside_family(account, family, hosts)
     from .roster_owner_names import enrich as enrich_owner_names
     enrich_owner_names(request, result)
+    result["metadata_updating"] = bool(result.get("metadata_updating") or leader_data["pending"])
     return web.json_response(result)
 
 
@@ -1341,14 +1355,10 @@ async def update_lineup_rules(request):
     return web.json_response({"revision": revision})
 
 
-def _active_destination_capacity(db, sid, clan_tag):
-    row = db.execute(
-        "SELECT c.archived,r.capacity FROM clans c LEFT JOIN lineup_rules r "
-        "ON r.season_id=? AND r.tag=c.tag WHERE c.tag=?", (sid, clan_tag)
-    ).fetchone()
+def _require_active_destination(db, clan_tag):
+    row = db.execute("SELECT archived FROM clans WHERE tag=?", (clan_tag,)).fetchone()
     if row is None or row["archived"]:
         _fail(409, "Hosting clan is archived or missing")
-    return row["capacity"] if row["capacity"] is not None else 50
 
 
 async def update_roster_filler(request):
@@ -1431,23 +1441,7 @@ async def bulk_assign_roster(request):
             ).fetchone():
                 _fail(409, "The locked placements changed. Refresh, then select the accounts again.")
         if destination is not None:
-            capacity = _active_destination_capacity(db, sid, destination)
-            selected_already = db.execute(
-                f"SELECT COUNT(*) AS n FROM roster_entries WHERE season_id=? "
-                f"AND assigned_clan_tag=? AND tag IN ({placeholders})",
-                (sid, destination, *tags),
-            ).fetchone()["n"]
-            current = db.execute(
-                "SELECT COUNT(*) AS n FROM roster_entries WHERE season_id=? AND assigned_clan_tag=?",
-                (sid, destination),
-            ).fetchone()["n"]
-            regular = roster_player_marks.incoming_regular(db, tags)
-            selected_already = sum(1 for value in regular if db.execute(
-                "SELECT 1 FROM roster_entries WHERE season_id=? AND tag=? AND assigned_clan_tag=?",
-                (sid, value, destination)).fetchone())
-            # Place regular selections first; filler seats may exceed the limit.
-            if regular and current - selected_already + len(regular) > capacity:
-                _fail(409, "Hosting clan is full")
+            _require_active_destination(db, destination)
             db.execute("INSERT OR IGNORE INTO lineup(season_id,tag) VALUES (?,?)", (sid, destination))
         changes = []
         for player_tag in tags:
@@ -1541,11 +1535,7 @@ async def update_roster_account(request):
                 assigned = tag(assigned)
             except ValueError:
                 _fail(400, "Invalid hosting clan tag")
-            capacity = _active_destination_capacity(db, sid, assigned)
-            count = db.execute("SELECT COUNT(*) AS n FROM roster_entries WHERE season_id=? "
-                               "AND assigned_clan_tag=? AND tag<>?", (sid, assigned, player_tag)).fetchone()["n"]
-            if count >= capacity and roster_player_marks.incoming_regular(db, [player_tag]):
-                _fail(409, "Hosting clan is full")
+            _require_active_destination(db, assigned)
             db.execute("INSERT OR IGNORE INTO lineup(season_id,tag) VALUES (?,?)", (sid, assigned))
         kept = body.get("kept", True if "assigned_clan_tag" in body else bool(old["kept"]) if old else False)
         if type(kept) is not bool:
@@ -1613,11 +1603,7 @@ async def swap_roster(request):
         if left_host == right_host:
             _fail(409, "Accounts must be in different hosting clans")
         for host in (left_host, right_host):
-            capacity = _active_destination_capacity(db, sid, host)
-            occupancy, fillers = roster_player_marks.assigned_counts(db, sid, host)
-            incoming = left_tag if host == right_host else right_tag
-            if occupancy - fillers > capacity and roster_player_marks.incoming_regular(db, [incoming]):
-                _fail(409, "This clan is full.")
+            _require_active_destination(db, host)
         changes = []
         for player_tag, target in ((left_tag, right_host), (right_tag, left_host)):
             before = rows[player_tag]
@@ -1672,7 +1658,6 @@ async def undo_roster(request):
                                       'roster_filler': bool(restored['roster_filler']),
                                       'mark_revision': restored['revision']}))
         current = {}
-        occupancy_delta = {}
         restored_hosts = set()
         seen = set()
         for change in changes:
@@ -1689,24 +1674,11 @@ async def undo_roster(request):
             if _placement(before) != change["after"]:
                 _fail(409, "Roster placement changed")
             current[player_tag] = before
-            old_host = change["after"]["assigned_clan_tag"]
             restored_host = change["before"]["assigned_clan_tag"]
-            if old_host:
-                occupancy_delta[old_host] = occupancy_delta.get(old_host, 0) - 1
             if restored_host:
                 restored_hosts.add(restored_host)
-                occupancy_delta[restored_host] = occupancy_delta.get(restored_host, 0) + 1
         for host in restored_hosts:
-            capacity = _active_destination_capacity(db, sid, host)
-            count, fillers = roster_player_marks.assigned_counts(db, sid, host)
-            regular_restored = [c['tag'] for c in changes if c['before']['assigned_clan_tag'] == host
-                                and c['after']['assigned_clan_tag'] != host]
-            regular_restored = roster_player_marks.incoming_regular(db, regular_restored)
-            leaving_tags = [c['tag'] for c in changes if c['after']['assigned_clan_tag'] == host
-                            and c['before']['assigned_clan_tag'] != host]
-            regular_leaving = roster_player_marks.incoming_regular(db, leaving_tags)
-            if regular_restored and count - fillers - len(regular_leaving) + len(regular_restored) > capacity:
-                _fail(409, "Undo would exceed hosting clan capacity")
+            _require_active_destination(db, host)
         for change in changes:
             player_tag = change["tag"]
             restored = change["before"]
@@ -1730,7 +1702,7 @@ async def undo_roster(request):
     return web.json_response({"revision": revision})
 
 
-def _auto_plan(db, sid, pool=None):
+def _auto_plan(db, sid, pool=None, leaders=None):
     accounts = _roster_rows(db, sid)
     clans = _rule_rows(db, sid)
     counts = {clan["tag"]: clan["assigned_count"] for clan in clans}
@@ -1760,7 +1732,34 @@ def _auto_plan(db, sid, pool=None):
                          and (pool is None or a["pool"] == pool)),
                         key=lambda a: (-(a["effective_weight"] or 0), a["tag"]))
     placements, unassigned, groups = [], [], {}
+    by_clan = {clan["tag"]: clan for clan in clans}
+    leader_notes = []
+    for account in accounts:
+        host = by_clan.get((leaders or {}).get(account["tag"]))
+        if (host and not host["archived"] and host["capacity"] in (15, 30)
+                and host["pool"] == account["pool"]
+                and (pool is None or account["pool"] == pool)
+                and ((account["assigned_clan_tag"] is not None
+                      and account["assigned_clan_tag"] != host["tag"])
+                     or (account["kept"] and account["assigned_clan_tag"] is None))):
+            leader_notes.append({"tag": account["tag"], "leader_clan_tag": host["tag"],
+                                 "assigned_clan_tag": account["assigned_clan_tag"]})
     for account in candidates:
+        host = by_clan.get((leaders or {}).get(account["tag"]))
+        if (not account["kept"] and host and not host["archived"]
+                and host["pool"] == account["pool"] and host["capacity"] in (15, 30)):
+            destination = host["tag"]
+            if counts[destination] >= host["capacity"]:
+                unassigned.append({"tag": account["tag"], "reason": "leader_clan_full"})
+            else:
+                counts[destination] += 1
+                if account["effective_weight"] is not None:
+                    totals[destination] += account["effective_weight"]
+                member = presence.setdefault((account["user_id"], account["pool"]), {})
+                locked, assigned = member.get(destination, (0, 0))
+                member[destination] = (locked + 1, assigned + 1)
+                placements.append({"tag": account["tag"], "assigned_clan_tag": destination, "leader": True})
+            continue
         reason = None
         if account["kept"]:
             reason = "kept"
@@ -1830,25 +1829,30 @@ def _auto_plan(db, sid, pool=None):
         if not others:
             continue
         weight = account["effective_weight"]
+        if placement.get("leader"):
+            continue
         if len(original_clans.get(key, ())) > 1:
             reason = "locked_split"
-        elif any((by_clan[c]["min_weight"] is not None and weight < by_clan[c]["min_weight"])
-                 or (by_clan[c]["max_weight"] is not None and weight > by_clan[c]["max_weight"])
-                 for c in others if c in by_clan):
+        elif any(
+            (by_clan[c]["min_weight"] is not None and weight < by_clan[c]["min_weight"])
+            or (by_clan[c]["max_weight"] is not None and weight > by_clan[c]["max_weight"])
+            for c in others if c in by_clan
+        ):
             reason = "weight_rule"
         else:
             reason = "full"
         split.append({"tag": account["tag"], "reason": reason})
     candidate_order = {account["tag"]: index for index, account in enumerate(candidates)}
     unassigned.sort(key=lambda item: candidate_order[item["tag"]])
-    return placements, unassigned, sorted(split, key=lambda item: item["tag"])
+    result = (placements, unassigned, sorted(split, key=lambda item: item["tag"]))
+    return result if leaders is None else (*result, leader_notes)
 
 
-def _requested_plan(db, sid, body, pool):
+def _requested_plan(db, sid, body, pool, leaders=None):
     if body.get("mode") != "balance":
         if body.get("mode") is not None:
             _fail(400, "Invalid placement mode")
-        return _auto_plan(db, sid, pool)
+        return _auto_plan(db, sid, pool, leaders=leaders or {})
     from utils.cwl_balance import balance_accounts
     def tags_field(field):
         values = body.get(field)
@@ -1870,7 +1874,21 @@ def _requested_plan(db, sid, body, pool):
     if not set(destinations) <= {c['tag'] for c in clans if not c['archived']}:
         _fail(409, "Selected hosting clans changed. Refresh the roster.")
     placements, unassigned = balance_accounts(accounts, clans, selected, destinations, body.get("include_locked", False))
-    return placements, unassigned, []
+    return placements, unassigned, [], []
+
+
+async def _request_leaders(request, sid, body, pool):
+    if body.get("mode") not in (None, "balance"):
+        _fail(400, "Invalid placement mode")
+    if body.get("mode") == "balance":
+        return {"leaders": {}, "unavailable": []}
+    def eligible_clans(db):
+        if _season(db, sid)["status"] != "draft":
+            _fail(423, "Season is archived")
+        _check_revision(db, sid, body.get("revision"))
+        return _rule_rows(db, sid)
+    clans = await _store(request).run_tx(eligible_clans)
+    return await roster_leaders.resolve(request, clans, pool)
 
 
 async def auto_preview(request):
@@ -1880,20 +1898,23 @@ async def auto_preview(request):
     if pool not in (None, "main", "lazy"):
         _fail(400, "Select Main or Lazy CWL")
     sid = _sid(request)
+    leader_data = await _request_leaders(request, sid, body, pool)
     placements: object
     revision: object
     unassigned: object
     split: object
+    leader_notes: object
     def _auto_preview_transaction_1(db):
-        nonlocal placements, revision, unassigned, split
+        nonlocal placements, revision, unassigned, split, leader_notes
         season = _season(db, sid)
         if season["status"] != "draft":
             _fail(423, "Season is archived")
         _check_revision(db, sid, body.get("revision"))
-        placements, unassigned, split = _requested_plan(db, sid, body, pool)
+        placements, unassigned, split, leader_notes = _requested_plan(db, sid, body, pool, leader_data["leaders"])
         revision = _revision(db, sid)
     await _store(request).run_tx(_auto_preview_transaction_1)
-    return web.json_response({"revision": revision, "placements": placements, "unassigned": unassigned, "split": split})
+    return web.json_response({"revision": revision, "placements": placements, "unassigned": unassigned, "split": split,
+                              "leader_unavailable": leader_data["unavailable"], "leader_notes": leader_notes})
 
 
 async def auto_apply(request):
@@ -1906,6 +1927,7 @@ async def auto_apply(request):
     if pool not in (None, "main", "lazy"):
         _fail(400, "Select Main or Lazy CWL")
     sid = _sid(request)
+    leader_data = await _request_leaders(request, sid, body, pool)
     placements: object
     revision: object
     def _auto_apply_transaction_1(db):
@@ -1914,7 +1936,7 @@ async def auto_apply(request):
         if season["status"] != "draft":
             _fail(423, "Season is archived")
         _check_revision(db, sid, body.get("revision"))
-        placements, _, _ = _requested_plan(db, sid, body, pool)
+        placements, _, _, _ = _requested_plan(db, sid, body, pool, leader_data["leaders"])
         if submitted != placements:
             _fail(409, "The preview changed. Refresh before you apply.")
         changes = []
@@ -2378,6 +2400,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     app.cleanup_ctx.append(push_lifecycle)
     from .roster_locations import lifecycle as location_lifecycle
     app.cleanup_ctx.append(location_lifecycle)
+    app.cleanup_ctx.append(roster_leaders.lifecycle)
     from .clan_metadata import lifecycle as clan_metadata_lifecycle
     from .roster_metadata import lifecycle as roster_metadata_lifecycle
     app.cleanup_ctx.append(clan_metadata_lifecycle)

@@ -160,7 +160,7 @@ class FillerHTTP(unittest.IsolatedAsyncioTestCase):
                 "777",
             )
 
-    async def test_full_15_and_30_fillers_bypass_regular_does_not(self):
+    async def test_full_15_and_30_allow_manual_regular_and_filler_overflow(self):
         await self.signup("lazy", "#Q2Y")
         await self.signup("lazy", "#G2Y")
         await self.host("#J2Y", "lazy")
@@ -184,7 +184,7 @@ class FillerHTTP(unittest.IsolatedAsyncioTestCase):
             regular = await self.call(
                 "PATCH", f"/seasons/{self.sid}/roster/%23Q2Y", self.owner, json=body
             )
-            self.assertEqual(regular.status, 409)
+            self.assertEqual(regular.status, 200, await regular.text())
             with self.app["store"].tx() as db:
                 value = marks.mark(db, "#Q2Y")
                 marks.save(db, "#Q2Y", True, value["revision"], "staff")
@@ -195,13 +195,15 @@ class FillerHTTP(unittest.IsolatedAsyncioTestCase):
                 json=dict(body, revision=await self.revision()),
             )
             self.assertEqual(filler.status, 200, await filler.text())
-            blocked = await self.call(
+            regular_second = await self.call(
                 "PATCH",
                 f"/seasons/{self.sid}/roster/%23G2Y",
                 self.owner,
                 json=dict(body, revision=await self.revision()),
             )
-            self.assertEqual(blocked.status, 409)
+            self.assertEqual(regular_second.status, 200, await regular_second.text())
+            with self.app["store"].tx() as db:
+                self.assertEqual(marks.assigned_counts(db, self.sid, "#J2Y"), (cap + 2, 1))
             with self.app["store"].tx() as db:
                 value = marks.mark(db, "#Q2Y")
                 marks.save(db, "#Q2Y", False, value["revision"], "staff")
@@ -294,7 +296,7 @@ class FillerWorkflowHTTP(unittest.IsolatedAsyncioTestCase):
             json=dict(revision=roster["revision"], undo_id=roster["undo"]["id"]),
         )
         self.assertEqual(undo.status, 200, await undo.text())
-        # At full capacity a mixed request must roll back both accounts.
+        # Full clans accept the same atomic mixed request; fillers remain separate.
         with self.app["store"].tx() as db:
             self.seats(db, "#J2Y", 15)
         mixed = await self.call(
@@ -307,7 +309,9 @@ class FillerWorkflowHTTP(unittest.IsolatedAsyncioTestCase):
                 assigned_clan_tag="#J2Y",
             ),
         )
-        self.assertEqual(mixed.status, 409)
+        self.assertEqual(mixed.status, 200, await mixed.text())
+        with self.app["store"].tx() as db:
+            self.assertEqual(marks.assigned_counts(db, self.sid, "#J2Y"), (17, 1))
         filler = await self.call(
             "PATCH",
             path,

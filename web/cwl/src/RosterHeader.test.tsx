@@ -200,3 +200,25 @@ it("names the selected pool while keeping global missing-weight counts explicit"
   );
   expect(render("all")).toContain("3 signups · 2 unplaced · 2 no weight");
 });
+
+it("keeps Auto-place reachable for a nonempty fully assigned pool so leader notes can be reviewed", () => {
+  const assignedRoster = {
+    ...roster,
+    accounts: [account("#A", "main", "#OTHER", 170000)],
+    clans: [
+      {
+        tag: "#HOST",
+        name: "Host",
+        pool: "main",
+        capacity: 15,
+        archived: false,
+      },
+    ],
+  } as RosterSnapshot;
+  expect(render("main", "1", "June", [], assignedRoster)).toContain(
+    "Auto-place",
+  );
+  expect(
+    render("main", "1", "June", [], { ...assignedRoster, accounts: [] }),
+  ).not.toContain(">Auto-place</span>");
+});

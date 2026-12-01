@@ -93,3 +93,7 @@
   border-color: var(--wu-accent);
   color: var(--wu-accent);
 }
+
+.roster-balance-panel .roster-leader-notice {
+  color: var(--wu-text-muted);
+}

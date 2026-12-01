@@ -66,7 +66,13 @@ export type RosterSnapshot = {
 export type AutoPreview = {
   split?: { tag: string; reason: string }[];
   revision: number;
-  placements: { tag: string; assigned_clan_tag: string }[];
+  leader_unavailable?: string[];
+  leader_notes?: {
+    tag: string;
+    leader_clan_tag: string;
+    assigned_clan_tag: string | null;
+  }[];
+  placements: { tag: string; assigned_clan_tag: string; leader?: boolean }[];
   unassigned: { tag: string; reason: string }[];
 };
 export type RosterSort =
@@ -180,6 +186,8 @@ export function mergeRosterMetadata(
             current_clan_status: live.current_clan_status,
             current_clan_checked_at: live.current_clan_checked_at,
             outside_family_and_hosts: live.outside_family_and_hosts,
+            auto_placement_reason: live.auto_placement_reason,
+            auto_placement_note: live.auto_placement_note,
           }
         : account;
     }),
