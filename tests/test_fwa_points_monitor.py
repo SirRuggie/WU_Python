@@ -153,7 +153,7 @@ def test_unexpected_catchup_error_is_recorded(monkeypatch):
     assert "RuntimeError: boom" in fields["last_attempt_error"]
 
 
-def test_effective_watch_list_merges_clan_type_and_extras_deduped(monkeypatch):
+def test_effective_watch_list_ignores_stored_extras(monkeypatch):
     clans_collection = _ClansCollection([
         {"tag": "#2PPCL2GYP", "name": "Edrag Rush", "type": "FWA"},
         {"tag": "#R80L8VYG", "name": "Other FWA Clan", "type": "FWA"},
@@ -174,12 +174,11 @@ def test_effective_watch_list_merges_clan_type_and_extras_deduped(monkeypatch):
     result = asyncio.run(monitor.effective_watch_list(config))
     by_tag = {c["tag"]: c for c in result}
 
-    assert set(by_tag) == {"2PPCL2GYP", "R80L8VYG", "EXTRA1"}
+    assert set(by_tag) == {"2PPCL2GYP", "R80L8VYG"}
     assert by_tag["2PPCL2GYP"]["name"] == "Edrag Rush"
     assert by_tag["2PPCL2GYP"]["source"] == "clan_type"
     assert by_tag["R80L8VYG"]["source"] == "clan_type"
-    assert by_tag["EXTRA1"]["source"] == "extra"
-    assert by_tag["EXTRA1"]["name"] == "Extra One"
+    assert config["watch_list"][0]["tag"] == "#EXTRA1"
 
 
 def test_opponent_fetch_failure_stores_none_and_does_not_fail_catchup(monkeypatch):
@@ -355,13 +354,6 @@ def test_store_record_opponent_not_blacklisted(monkeypatch):
     assert fields["opponent_blacklisted"] is False
 
 
-def test_watch_add_pipeline_replaces_in_one_atomic_update():
-    pipeline = monitor.watch_list_replacement_pipeline("ABC123", "Replacement")
-
-    assert len(pipeline) == 1
-    expression = pipeline[0]["$set"]["watch_list"]["$concatArrays"]
-    assert expression[0]["$filter"]["cond"] == {"$ne": ["$$clan.tag", "ABC123"]}
-    assert expression[1] == [{"tag": "ABC123", "name": "Replacement"}]
 
 
 def test_startup_recovers_from_mongo_failure_and_starts_one_detector(monkeypatch):
@@ -946,3 +938,22 @@ def test_timer_refresh_never_relabels_a_previous_war_verdict(monkeypatch):
     asyncio.run(monitor.note_current_war('AAA',war_key='NEW',opponent_tag='OPP',war_end_time='new'))
     fields=collection.updates[-1][1]['$set']
     assert fields=={'current_war_end_time':'new'}
+
+
+def test_seven_family_clans_stay_watched_and_stale_external_clan_is_ignored(monkeypatch):
+    family = [{'tag': f'#P2Y{i}', 'name': f'Family {i}', 'type': 'FWA'} for i in range(7)]
+    config = {'enabled': True, 'watch_list': [
+        {'tag': '#P2Y0', 'name': 'Stale family name'},
+        {'tag': '#Q2Y', 'name': 'Retired external clan'},
+    ]}
+    mongo = _Mongo(_FwaPointsConfigCollection(config), _ClansCollection(family))
+    monkeypatch.setattr(monitor, 'mongo_client', mongo)
+    watch = asyncio.run(monitor.effective_watch_list(config))
+    assert len(watch) == 7
+    assert watch[0]['name'] == 'Family 0'
+    assert {row['tag'] for row in watch} == {f'P2Y{i}' for i in range(7)}
+    text = _payload_text([item.build() for item in monitor.build_points_board(watch, {
+        'Q2Y': {'raw_verdict': 'External must never appear', 'status': 'caught_up'},
+    })])
+    assert 'Retired external clan' not in text and 'External must never appear' not in text
+    assert len(config['watch_list']) == 2

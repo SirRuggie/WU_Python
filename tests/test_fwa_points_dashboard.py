@@ -105,7 +105,7 @@ def test_status_effective_watch_rows_and_private_navigation(monkeypatch):
     assert env.mongo.clans.projected == [{"tag": "AUTO1", "name": "Auto 1"}]
     content = built(response)
     assert "Monitoring: On" in content and "Not running" in content
-    assert "Automatic FWA" in content and "Extra" in content
+    assert "FWA clans are watched automatically." in content and "Extra" not in content
     assert "Win" in content and "War #4" in content
     assert "Sync #7" in content and "Balance 0" in content
     assert "<t:1790337600:R>" in content
@@ -121,7 +121,7 @@ def test_private_admin_gate_on_every_mutation(monkeypatch):
     assert "Open your own" in built(denied)
     env.ctx.user.id = 1
     env.ctx.interaction.guild_id = 101
-    denied = run(dashboard.remove(env.ctx, "start", mongo=env.mongo))
+    denied = run(dashboard.toggle(env.ctx, "start|off", mongo=env.mongo))
     assert "Open your own" in built(denied)
     env.ctx.interaction.guild_id = 100
     env.ctx.member.permissions = hikari.Permissions.NONE
@@ -148,42 +148,8 @@ def test_disable_cancels_retry_but_detector_lifecycle_stays_loaded(monkeypatch):
     assert env.mongo.fwa_points.config["enabled"] is True
 
 
-def test_add_modal_validates_and_uses_atomic_watch_replacement(monkeypatch):
-    env = fixture(monkeypatch)
-    run(dashboard.add(env.ctx, "start", mongo=env.mongo))
-    modal = env.ctx.respond_with_modal.await_args.kwargs
-    assert modal["custom_id"] == "fwa_points_add_submit:start"
-
-    def form(tag, name):
-        env.ctx.interaction.components = [[SimpleNamespace(custom_id="tag", value=tag)],
-                                          [SimpleNamespace(custom_id="name", value=name)]]
-
-    form("BAD!!", "Valid")
-    run(dashboard.add_submit(env.ctx, "start", mongo=env.mongo))
-    assert len(env.mongo.fwa_points.config["watch_list"]) == 1
-    form("#AUT01", "Duplicate")
-    run(dashboard.add_submit(env.ctx, "start", mongo=env.mongo))
-    assert len(env.mongo.fwa_points.config["watch_list"]) == 1
-    form("#EXTRA2", "Extra Two")
-    run(dashboard.add_submit(env.ctx, "start", mongo=env.mongo))
-    assert {item["tag"] for item in env.mongo.fwa_points.config["watch_list"]} == {"EXTRA1", "EXTRA2"}
-    assert isinstance(env.mongo.fwa_points.updates[-1], list)
-    assert env.ctx.interaction.edit_initial_response.await_args.kwargs["user_mentions"] is False
 
 
-def test_remove_requires_selected_extra_and_automatic_is_protected(monkeypatch):
-    env = fixture(monkeypatch)
-    env.ctx.interaction.values = ("AUT01",)
-    denied = run(dashboard.select_extra(env.ctx, "start", mongo=env.mongo))
-    assert "cannot be removed" in built(denied)
-    env.ctx.interaction.values = ("EXTRA1",)
-    selected = run(dashboard.select_extra(env.ctx, "start", mongo=env.mongo))
-    assert "Remove selected extra" in built(selected)
-    current = next(value for value in env.states.values() if value.get("selected_extra") == "EXTRA1")
-    removed = run(dashboard.remove(env.ctx, current["_id"], mongo=env.mongo))
-    assert "removed" in built(removed)
-    assert not env.mongo.fwa_points.config["watch_list"]
-    assert "AUT01" in built(run(dashboard._panel(env.mongo, env.state)))
 
 
 def test_pagination_caps_watch_rows_and_refresh_rechecks_state(monkeypatch):
@@ -197,28 +163,6 @@ def test_pagination_caps_watch_rows_and_refresh_rechecks_state(monkeypatch):
     assert "Status refreshed" in built(fresh)
 
 
-def test_clan_source_outage_blocks_extra_mutations(monkeypatch):
-    env = fixture(monkeypatch)
-
-    def broken_find(query):
-        raise RuntimeError("clan database unavailable")
-
-    env.mongo.clans.find = broken_find
-    env.state["selected_extra"] = "EXTRA1"
-    result = run(dashboard.remove(env.ctx, "start", mongo=env.mongo))
-    assert "no extra was removed" in built(result)
-    assert env.mongo.fwa_points.config["watch_list"] == [
-        {"tag": "EXTRA1", "name": "Extra One"}
-    ]
-    env.ctx.interaction.components = [
-        [SimpleNamespace(custom_id="tag", value="#EXTRA2")],
-        [SimpleNamespace(custom_id="name", value="Extra Two")],
-    ]
-    run(dashboard.add_submit(env.ctx, "start", mongo=env.mongo))
-    assert "The watch list is not available. The extra clan was not added." in built(
-        env.ctx.interaction.edit_initial_response.await_args.kwargs["components"]
-    )
-    assert not env.mongo.fwa_points.updates
 
 
 def test_full_extra_page_stays_within_discord_component_limit(monkeypatch):
@@ -239,3 +183,18 @@ def test_full_extra_page_stays_within_discord_component_limit(monkeypatch):
 def test_old_points_subcommand_is_not_registered():
     from extensions.commands.fwa import fwa
     assert "points" not in fwa.subcommands
+
+
+def test_removed_controls_are_registered_and_only_reply_ephemerally(monkeypatch):
+    from extensions.components import registered_functions
+    env = fixture(monkeypatch)
+    before = dict(env.mongo.fwa_points.config)
+    for name in ('fwa_points_add', 'fwa_points_add_submit', 'fwa_points_select_extra', 'fwa_points_remove'):
+        action = registered_functions[name]
+        assert action.no_return and not action.preload_state
+        run(action.fn(env.ctx, 'expired-state'))
+        assert env.ctx.respond.await_args.args == (dashboard.REMOVED_CONTROL,)
+        assert env.ctx.respond.await_args.kwargs == {'ephemeral': True, **dashboard.NO_MENTIONS}
+    assert env.mongo.fwa_points.config == before
+    assert not env.mongo.fwa_points.updates
+    env.ctx.respond_with_modal.assert_not_awaited()

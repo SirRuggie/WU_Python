@@ -98,7 +98,7 @@ async def load_document(db, section, item=None, *, source_snapshot=None, auto_po
         if source_snapshot is not None:source_snapshot.update(copy.deepcopy(row))
         watch=await monitor.effective_watch_list(await monitor.load_config(db),db,strict=True)
         if not item:
-            return document(section,row,[],documents=[{'id':'settings','label':'Monitoring settings','endpoint':'/manage/operations/fwa_points/settings'}]+[{'id':c['tag'],'label':c.get('name') or c['tag'],'endpoint':f'/manage/operations/fwa_points/{c["tag"]}'} for c in watch])
+            return document(section,row,[],documents=[{'id':'settings','label':'Settings','endpoint':'/manage/operations/fwa_points/settings'}]+[{'id':c['tag'],'label':c.get('name') or c['tag'],'endpoint':f'/manage/operations/fwa_points/{c["tag"]}'} for c in watch])
         if item!='settings':
             clan=next((entry for entry in watch if entry['tag']==item),None)
             if not clan:raise web.HTTPNotFound(text='This clan is not watched.')
@@ -106,7 +106,13 @@ async def load_document(db, section, item=None, *, source_snapshot=None, auto_po
             result=document(section,record,[field('name','Clan',clan.get('name') or item),field('verdict','Latest result',record.get('raw_verdict') or 'No result yet'),field('war','War number',str(record.get('war_number','Unknown'))),field('sync','Sync number',str(record.get('sync_number','Unknown'))),field('points','Point balance',str(record.get('point_balance','Unknown'))),field('updated','Last updated',str(record.get('scraped_at','Unknown')))],readonly=True)
             result['label']=clan.get('name') or item
             return result
-        return document(section,row,[field('enabled','Monitoring enabled',bool(row.get('enabled',monitor.DEFAULT_ENABLED)),'boolean',readonly=True),*([field('auto_post','Auto-post war plans',row.get('auto_post_enabled') is True,'boolean',description='Posts Win, Lose and Blacklisted plans when the result is known.')] if auto_post_visible else []),field('watch_list','Extra clans', '\n'.join(f'{c["tag"]} {c.get("name","")}' for c in row.get('watch_list',[])),'textarea',description='One clan per line: #TAG Clan name. Family FWA clans are included automatically.')],preview=[{'text':'Family FWA clans are included automatically. Extra clans can be edited below.'}],actions=[{'id':'enable','label':'Start monitoring'},{'id':'disable','label':'Pause monitoring'}],warning='Saved settings do not prove monitoring is running. Use Check status.')
+        return document(section, row, [
+            field('enabled', 'Monitoring enabled', bool(row.get('enabled', monitor.DEFAULT_ENABLED)), 'boolean', readonly=True),
+            *([field('auto_post', 'Auto-post war plans', row.get('auto_post_enabled') is True, 'boolean',
+                     description='Posts Win, Lose and Blacklisted plans when the result is known.')]
+              if auto_post_visible else []),
+        ], actions=[{'id': 'enable', 'label': 'Resume monitoring'},
+                    {'id': 'disable', 'label': 'Pause monitoring'}])
     if section=='fwa_sync':
         from extensions.tasks.band_sync_schema import CONFIG_ID, normalize_config
         row=await db.fwa_sync_config.find_one({'_id':CONFIG_ID}) or {}
@@ -167,6 +173,8 @@ async def save(request):
         raise web.HTTPGone(text='TH weight ranges moved to Town Halls. Refresh this page.')
     item=request.match_info.get('item');actor=await shared.require_manage(request,section,write=True)
     body=await _json(request)
+    if section == 'fwa_points' and isinstance(body.get('values'), dict) and 'watch_list' in body['values']:
+        raise web.HTTPBadRequest(text='Extra clans were removed.')
     if section == 'fwa_points' and isinstance(body.get('values'), dict) and 'auto_post' in body['values'] and not actor.get('permissions', 0) & 8:
         raise web.HTTPForbidden(text='Administrator permission is required to change Auto-post war plans.')
     async with shared.mongo(request) as db:
@@ -200,20 +208,11 @@ async def save(request):
                 await fwa_blacklist.add_blacklisted(db,tag,name,int(actor['user_id']),actor.get('member',{}).get('nick') or 'Dashboard staff','manual')
                 item=tag
             elif section=='fwa_points':
-                entries=[]
-                for line in values.get('watch_list','').splitlines():
-                    parts=line.strip().split(maxsplit=1)
-                    if not parts:continue
-                    tag=sanitize_tag(parts[0])
-                    if not tag:raise ValueError('Enter one valid clan tag per line.')
-                    if tag not in {x['tag'] for x in entries}:entries.append({'tag':tag,'name':parts[1][:100] if len(parts)>1 else tag})
-                if len(entries)>100:raise ValueError('Keep at most 100 extra clans.')
                 from extensions.tasks import fwa_points_monitor as monitor
                 try:
                     await monitor.set_points_settings(
                         db, expected_config=source_snapshot,
                         auto_post=values.get('auto_post'),
-                        watch_list=entries if 'watch_list' in values else None,
                     )
                 except ValueError:
                     raise web.HTTPConflict(text='Settings changed in Discord or another browser. Refresh and review your edit.') from None

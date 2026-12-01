@@ -102,7 +102,7 @@ async def listing(request):
             if row.get('status') == 'saved' and row['before'] == row.get('after', {}):
                 continue
         changed=[key for key in set(row['before'])|set(row.get('after',{})) if row['before'].get(key)!=row.get('after',{}).get(key)]
-        result.append(dict(id=row['_id'],actor_id=row['actor_id'],actor_name=row['actor_name'],at=row['at'].replace(tzinfo=timezone.utc).isoformat(),action=row['action'],status=row['status'],changed=sorted(changed),before=row['before'],after=row.get('after',{})))
+        result.append(dict(id=row['_id'],actor_id=row['actor_id'],actor_name=row['actor_name'],at=row['at'].replace(tzinfo=timezone.utc).isoformat(),action=row['action'],status=row['status'],changed=sorted(changed),before=row['before'],after=row.get('after',{}), **({'restorable': False} if scope == 'fwa_points' and any('watch_list' in row.get(side, {}) for side in ('before', 'after')) else {})))
     return web.json_response({'entries':result})
 
 
@@ -116,6 +116,8 @@ async def restore(request):
         row=await db.bot_config.find_one({'_id':body['id']})
     if not row or row.get('kind')!='dashboard_history' or row.get('target')!=target or row.get('status')!='saved':
         raise web.HTTPNotFound(text='This saved version is not available.')
+    if scope == 'fwa_points' and any('watch_list' in row.get(side, {}) for side in ('before', 'after')):
+        raise web.HTTPBadRequest(text='Extra clans were removed.')
     if kind == 'town_halls' and row.get('action') == 'create' and body['side'] == 'before':
         raise web.HTTPConflict(text='A newly created Town Hall has no prior version to restore.')
     values=copy.deepcopy(row[body['side']])
