@@ -1,0 +1,124 @@
+.fwa-points-page {
+  display: grid;
+  gap: var(--wu-space-5);
+  min-width: 0;
+}
+.fwa-points-monitoring,
+.fwa-points-monitoring-status,
+.fwa-points-save {
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-3);
+  flex-wrap: wrap;
+}
+.fwa-points-page .roster-ui-button,
+.fwa-points-page .section-tabs button {
+  font-weight: 600;
+}
+.fwa-points-monitoring {
+  justify-content: space-between;
+}
+.fwa-points-monitoring-status,
+.fwa-points-setting-label,
+.fwa-points-clan-name {
+  font-weight: 600;
+}
+.server-operations-workspace .fwa-points-monitor-action .manage-action {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.fwa-points-settings,
+.fwa-points-record {
+  padding: var(--wu-space-5);
+  background: var(--wu-surface);
+  border: 1px solid var(--wu-border-subtle);
+  border-radius: var(--wu-radius-md);
+}
+.fwa-points-setting {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wu-space-3);
+  min-height: 44px;
+  cursor: pointer;
+}
+.fwa-points-setting input {
+  width: 20px;
+  height: 20px;
+  margin: var(--wu-space-1) 0 0;
+  accent-color: var(--wu-accent);
+  flex-shrink: 0;
+}
+.fwa-points-setting-label,
+.fwa-points-setting-description,
+.fwa-points-clan-name,
+.fwa-points-clan-result {
+  display: block;
+}
+.fwa-points-setting-description,
+.fwa-points-clan-result,
+.fwa-points-record dt {
+  color: var(--wu-text-muted);
+  font-weight: 400;
+}
+.fwa-points-setting-description {
+  margin-top: var(--wu-space-1);
+  max-width: 65ch;
+}
+.fwa-points-save {
+  justify-content: flex-end;
+  margin-top: var(--wu-space-5);
+}
+.fwa-points-clan-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.fwa-points-clan-list li + li {
+  border-top: 1px solid var(--wu-border-subtle);
+}
+.fwa-points-clan-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wu-space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--wu-space-4) 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--wu-text);
+}
+.fwa-points-clan-list button > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fwa-points-clan-list button svg {
+  flex-shrink: 0;
+}
+.fwa-points-clan-list button:hover,
+.fwa-points-clan-list button[aria-current="true"] {
+  color: var(--wu-accent);
+}
+.fwa-points-results-error {
+  margin-top: var(--wu-space-4);
+}
+.fwa-points-record {
+  margin-top: var(--wu-space-5);
+}
+.fwa-points-record dl {
+  display: grid;
+  gap: var(--wu-space-4);
+}
+.fwa-points-record dd {
+  margin: var(--wu-space-1) 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .fwa-points-settings,
+  .fwa-points-record {
+    padding: var(--wu-space-4);
+  }
+}

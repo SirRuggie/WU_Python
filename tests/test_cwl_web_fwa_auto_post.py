@@ -77,7 +77,7 @@ def test_document_uses_strict_switch_and_existing_boolean_editor(monkeypatch, st
     async def scenario():
         db, _ = fixture(monkeypatch, {} if stored is None else {'auto_post_enabled': stored})
         doc = await operations.load_document(db, 'fwa_points', 'settings')
-        assert [field['key'] for field in doc['fields']] == ['enabled', 'auto_post', 'watch_list']
+        assert [field['key'] for field in doc['fields']] == ['enabled', 'auto_post']
         field = doc['fields'][1]
         assert field == {'key': 'auto_post', 'label': 'Auto-post war plans', 'value': expected,
                          'type': 'boolean', 'description': 'Posts Win, Lose and Blacklisted plans when the result is known.'}
@@ -91,7 +91,7 @@ def test_admin_switch_uses_public_settings_helper_and_records_history(monkeypatc
         setter = AsyncMock(wraps=monitor.set_points_settings)
         monkeypatch.setattr(monitor, 'set_points_settings', setter)
         response = await save(monkeypatch, db, request, {'auto_post': True})
-        setter.assert_awaited_once_with(db, expected_config=before, auto_post=True, watch_list=None)
+        setter.assert_awaited_once_with(db, expected_config=before, auto_post=True)
         after = db.fwa_points.rows['config']
         assert after == {**before, 'auto_post_enabled': True, 'auto_post_revision': 1}
         assert json.loads(response.text)['fields'][1]['value'] is True
@@ -99,7 +99,7 @@ def test_admin_switch_uses_public_settings_helper_and_records_history(monkeypatc
         assert len(history) == 1 and history[0]['status'] == 'saved'
         assert history[0]['before']['auto_post'] is False
         assert history[0]['after']['auto_post'] is True
-        assert history[0]['before']['watch_list'] == history[0]['after']['watch_list']
+        assert 'watch_list' not in history[0]['before'] and 'watch_list' not in history[0]['after']
         assert (await monitor.load_config(db))['auto_post_enabled'] is True
     run(scenario())
 
@@ -130,16 +130,6 @@ def test_noop_switch_never_calls_setter_or_advances_revision(monkeypatch, row, v
     run(scenario())
 
 
-def test_watch_list_only_preserves_switch_and_revision(monkeypatch):
-    async def scenario():
-        db, request = fixture(monkeypatch, {'auto_post_enabled': True, 'auto_post_revision': 6})
-        setter = AsyncMock(wraps=monitor.set_points_settings)
-        monkeypatch.setattr(monitor, 'set_points_settings', setter)
-        await save(monkeypatch, db, request, {'watch_list': '#P2Y Updated'})
-        assert db.fwa_points.rows['config'] == {'_id': 'config', 'enabled': True,
-            'watch_list': [{'tag': 'P2Y', 'name': 'Updated'}],
-            'auto_post_enabled': True, 'auto_post_revision': 6}
-    run(scenario())
 
 
 def test_discord_change_after_dashboard_load_rejects_old_document(monkeypatch):
@@ -194,51 +184,8 @@ def test_non_admin_denied_by_existing_section_rule(monkeypatch, operation):
     run(scenario())
 
 
-def test_mixed_save_commits_once_and_restore_uses_same_atomic_helper(monkeypatch):
-    async def scenario():
-        from cwl_web import change_history
-        db, request = fixture(monkeypatch)
-        before = deepcopy(db.fwa_points.rows['config'])
-        await save(monkeypatch, db, request, {'auto_post': True, 'watch_list': '#P2Y Updated'})
-        assert len(db.fwa_points.writes) == 1
-        assert db.fwa_points.writes[0][1] == {'$set': {
-            'auto_post_enabled': True, 'auto_post_revision': 1,
-            'watch_list': [{'tag': 'P2Y', 'name': 'Updated'}]}}
-        entry = next(iter(db.bot_config.rows.values()))
-        current = await operations.load_document(db, 'fwa_points', 'settings')
-        request.query = {'target': '/api/cwl/manage/operations/fwa_points/settings'}
-        request.json = AsyncMock(return_value={'id': entry['_id'], 'side': 'before', 'revision': current['revision']})
-        monkeypatch.setattr(change_history, 'mongo', operations.shared.mongo)
-        monkeypatch.setattr('cwl_web.app._json', lambda req: req.json())
-        await change_history.restore(request)
-        assert len(db.fwa_points.writes) == 2
-        assert db.fwa_points.rows['config'] == {**before, 'auto_post_enabled': False, 'auto_post_revision': 2}
-        assert all(row['status'] == 'saved' for row in db.bot_config.rows.values())
-    run(scenario())
 
 
-@pytest.mark.parametrize('changed_field', ['auto_post', 'watch_list'])
-@pytest.mark.parametrize('values', [
-    {'auto_post': True}, {'watch_list': '#P2Y Updated'},
-    {'auto_post': True, 'watch_list': '#P2Y Updated'},
-])
-def test_either_concurrent_field_change_rejects_all_requested_writes(monkeypatch, changed_field, values):
-    async def scenario():
-        db, request = fixture(monkeypatch)
-        original = deepcopy(db.fwa_points.rows['config'])
-        async def discord_change():
-            if changed_field == 'auto_post':
-                await monitor.set_auto_post_enabled(db, True, expected_config=original)
-            else:
-                db.fwa_points.rows['config']['watch_list'] = [{'tag': 'P2Y', 'name': 'Discord'}]
-        db.fwa_points.before_write = discord_change
-        with pytest.raises(web.HTTPConflict):
-            await save(monkeypatch, db, request, values)
-        expected = {**original, **({'auto_post_enabled': True, 'auto_post_revision': 1}
-            if changed_field == 'auto_post' else {'watch_list': [{'tag': 'P2Y', 'name': 'Discord'}]})}
-        assert db.fwa_points.rows['config'] == expected
-        assert all(row['status'] == 'pending' for row in db.bot_config.rows.values())
-    run(scenario())
 
 
 def test_native_public_switch_keeps_partial_snapshot_contract(monkeypatch):
@@ -251,32 +198,6 @@ def test_native_public_switch_keeps_partial_snapshot_contract(monkeypatch):
     run(scenario())
 
 
-@pytest.mark.parametrize('changed_field', ['auto_post', 'watch_list'])
-def test_mixed_restore_cannot_overwrite_concurrent_discord_edit(monkeypatch, changed_field):
-    async def scenario():
-        from cwl_web import change_history
-        db, request = fixture(monkeypatch)
-        await save(monkeypatch, db, request, {'auto_post': True, 'watch_list': '#P2Y Updated'})
-        entry = next(iter(db.bot_config.rows.values()))
-        current = await operations.load_document(db, 'fwa_points', 'settings')
-        before = deepcopy(db.fwa_points.rows['config'])
-        request.query = {'target': '/api/cwl/manage/operations/fwa_points/settings'}
-        request.json = AsyncMock(return_value={'id': entry['_id'], 'side': 'before', 'revision': current['revision']})
-        monkeypatch.setattr(change_history, 'mongo', operations.shared.mongo)
-        monkeypatch.setattr('cwl_web.app._json', lambda req: req.json())
-        async def discord_change():
-            if changed_field == 'auto_post':
-                await monitor.set_auto_post_enabled(db, False, expected_config=before)
-            else:
-                db.fwa_points.rows['config']['watch_list'] = [{'tag': 'P2Y', 'name': 'Discord'}]
-        db.fwa_points.before_write = discord_change
-        with pytest.raises(web.HTTPConflict):
-            await change_history.restore(request)
-        expected = {**before, **({'auto_post_enabled': False, 'auto_post_revision': 2}
-            if changed_field == 'auto_post' else {'watch_list': [{'tag': 'P2Y', 'name': 'Discord'}]})}
-        assert db.fwa_points.rows['config'] == expected
-        assert [row['status'] for row in db.bot_config.rows.values()] == ['saved', 'pending']
-    run(scenario())
 
 
 # Real authenticated routes: sessions, CSRF and dashboard/Discord authorization.
@@ -327,7 +248,7 @@ def test_real_dashboard_grant_and_fresh_admin_gate_only_the_switch(tmp_path, adm
             assert read.status == 200
             document = await read.json()
             assert ('auto_post' in {item['key'] for item in document['fields']}) is admin
-            for values in ({'auto_post': True}, {'auto_post': False}, {'auto_post': True, 'watch_list': '#P2Y Updated'}):
+            for values in ({'auto_post': True}, {'auto_post': False}):
                 before = deepcopy(db.fwa_points.rows)
                 history_before = deepcopy(db.bot_config.rows)
                 current = await (await client.get(URL, headers=headers)).json()
@@ -338,10 +259,8 @@ def test_real_dashboard_grant_and_fresh_admin_gate_only_the_switch(tmp_path, adm
             current = await (await client.get(URL, headers=headers)).json()
             result = await client.patch(URL, headers=headers, json={
                 'revision': current['revision'], 'values': {'watch_list': '#P2Y Watch only'}})
-            assert result.status == 200
-            response = await result.json()
-            assert ('auto_post' in {item['key'] for item in response['fields']}) is admin
-            assert db.fwa_points.rows['config']['watch_list'] == [{'tag': 'P2Y', 'name': 'Watch only'}]
+            assert result.status == 400
+            assert db.fwa_points.rows['config']['watch_list'] == [{'tag': 'P2Y', 'name': 'Extra'}]
     asyncio.run(scenario())
 
 
@@ -363,7 +282,7 @@ def test_real_route_enforces_csrf_before_any_config_write(tmp_path, csrf):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('concurrent', [None, 'auto_post', 'watch_list'])
+@pytest.mark.parametrize('concurrent', [None, 'auto_post'])
 def test_existing_legacy_config_and_real_route_cas_after_initial_revision_check(tmp_path, concurrent):
     async def scenario():
         async with route_fixture(tmp_path, missing_fields=True) as (db, client, headers):
@@ -380,7 +299,7 @@ def test_existing_legacy_config_and_real_route_cas_after_initial_revision_check(
             if concurrent:
                 db.fwa_points.before_write = discord_change
             result = await client.patch(URL, headers=headers, json={
-                'revision': document['revision'], 'values': {'auto_post': True, 'watch_list': '#P2Y Dashboard'}})
+                'revision': document['revision'], 'values': {'auto_post': True}})
             assert result.status == (409 if concurrent else 200)
             row = db.fwa_points.rows['config']
             if concurrent == 'watch_list':
@@ -388,8 +307,7 @@ def test_existing_legacy_config_and_real_route_cas_after_initial_revision_check(
             elif concurrent == 'auto_post':
                 assert row == {**before, 'auto_post_enabled': True, 'auto_post_revision': 1}
             else:
-                assert row == {**before, 'auto_post_enabled': True, 'auto_post_revision': 1,
-                    'watch_list': [{'tag': 'P2Y', 'name': 'Dashboard'}]}
+                assert row == {**before, 'auto_post_enabled': True, 'auto_post_revision': 1}
     asyncio.run(scenario())
 
 
@@ -408,41 +326,6 @@ def test_admin_without_dashboard_grant_is_denied_and_permission_is_fresh(tmp_pat
     run(scenario())
 
 
-@pytest.mark.parametrize('side', ['before', 'after'])
-def test_nonadmin_history_redaction_mixed_restore_denial_and_watch_restore(tmp_path, side):
-    async def scenario():
-        history_url = '/api/cwl/manage/history'
-        restore_url = history_url + '/restore'
-        query = {'target': URL}
-        async with route_fixture(tmp_path) as (db, client, headers):
-            initial = await (await client.get(URL, headers=headers)).json()
-            assert (await client.patch(URL, headers=headers, json={'revision': initial['revision'],
-                'values': {'auto_post': True, 'watch_list': '#P2Y Mixed'}})).status == 200
-            mixed_entry = next(row for row in db.bot_config.rows.values() if row.get('kind') == 'dashboard_history')
-            current = await (await client.get(URL, headers=headers)).json()
-            assert (await client.patch(URL, headers=headers, json={'revision': current['revision'], 'values': {'auto_post': False}})).status == 200
-            db.admin = False
-            listing = await (await client.get(history_url, headers=headers, params=query)).json()
-            assert len(listing['entries']) == 1  # Auto-post-only edit is omitted.
-            assert 'auto_post' not in json.dumps(listing)
-            current = await (await client.get(URL, headers=headers)).json()
-            before = deepcopy(db.fwa_points.rows)
-            history_before = deepcopy(db.bot_config.rows)
-            result = await client.post(restore_url, headers=headers, params=query, json={
-                'id': mixed_entry['_id'], 'side': side, 'revision': current['revision']})
-            assert result.status == 403
-            assert db.fwa_points.rows == before and db.bot_config.rows == history_before
-            assert (await client.patch(URL, headers=headers, json={'revision': current['revision'], 'values': {'watch_list': '#P2Y Nonadmin'}})).status == 200
-            watch_entry = next(row for row in reversed(list(db.bot_config.rows.values())) if row.get('kind') == 'dashboard_history')
-            assert 'auto_post' not in watch_entry['before'] and 'auto_post' not in watch_entry['after']
-            current = await (await client.get(URL, headers=headers)).json()
-            restored = await client.post(restore_url, headers=headers, params=query, json={
-                'id': watch_entry['_id'], 'side': 'before', 'revision': current['revision']})
-            assert restored.status == 200
-            assert 'auto_post' not in {field['key'] for field in (await restored.json())['fields']}
-            assert db.fwa_points.rows['config']['watch_list'] == [{'tag': 'P2Y', 'name': 'Mixed'}]
-            assert db.fwa_points.rows['config']['auto_post_enabled'] is False
-    run(scenario())
 
 
 @pytest.mark.parametrize('admin', [False, True])
@@ -451,7 +334,7 @@ def test_absent_config_auto_post_always_rejects_without_history(tmp_path, admin,
     async def scenario():
         async with route_fixture(tmp_path, admin=admin, absent=True) as (db, client, headers):
             document = await (await client.get(URL, headers=headers)).json()
-            for values in ({'auto_post': value}, {'auto_post': value, 'watch_list': '#P2Y New'}):
+            for values in ({'auto_post': value},):
                 result = await client.patch(URL, headers=headers, json={'revision': document['revision'], 'values': values})
                 assert result.status == (409 if admin else 403)
                 assert db.fwa_points.rows == {} and not db.fwa_points.writes
@@ -459,28 +342,55 @@ def test_absent_config_auto_post_always_rejects_without_history(tmp_path, admin,
     run(scenario())
 
 
-@pytest.mark.parametrize('creator', [None, 'minimal', 'populated', 'duplicate'])
-def test_absent_config_watch_only_upsert_preserves_concurrent_creator(tmp_path, creator):
+
+
+@pytest.mark.parametrize('values', [{'watch_list': '#P2Y New'}, {'auto_post': True, 'watch_list': '#P2Y New'}])
+def test_removed_watch_field_rejects_entire_save_without_writes(monkeypatch, values):
     async def scenario():
-        from pymongo.errors import DuplicateKeyError
-        async with route_fixture(tmp_path, admin=False, absent=True) as (db, client, headers):
-            document = await (await client.get(URL, headers=headers)).json()
-            concurrent_row = {'_id': 'config'}
-            if creator == 'populated':
-                concurrent_row.update(watch_list=[{'tag': 'P2Y', 'name': 'Discord'}], auto_post_revision=7, auto_post_enabled=True)
-            async def concurrent_create():
-                db.fwa_points.rows['config'] = deepcopy(concurrent_row)
-                if creator == 'duplicate':
-                    raise DuplicateKeyError('fixture creator race')
-            if creator:
-                db.fwa_points.before_write = concurrent_create
-            result = await client.patch(URL, headers=headers, json={
-                'revision': document['revision'], 'values': {'watch_list': '#P2Y Dashboard'}})
-            assert result.status == (409 if creator else 200)
-            if creator:
-                assert db.fwa_points.rows['config'] == concurrent_row
-                assert all(row.get('status') != 'saved' for row in db.bot_config.rows.values())
-            else:
-                assert db.fwa_points.rows['config'] == {'_id': 'config', 'watch_list': [{'tag': 'P2Y', 'name': 'Dashboard'}]}
-            assert db.fwa_points.writes[0][1] == {'$setOnInsert': {'watch_list': [{'tag': 'P2Y', 'name': 'Dashboard'}]}}
+        db, request = fixture(monkeypatch)
+        before = deepcopy(db.fwa_points.rows)
+        with pytest.raises(web.HTTPBadRequest) as error:
+            await save(monkeypatch, db, request, values)
+        assert error.value.text == 'Extra clans were removed.'
+        assert db.fwa_points.rows == before and not db.fwa_points.writes
+        assert not db.bot_config.rows
+    run(scenario())
+
+
+@pytest.mark.parametrize('side', ['before', 'after'])
+def test_legacy_watch_history_visible_but_cannot_restore(tmp_path, side):
+    async def scenario():
+        from datetime import datetime, timezone
+        async with route_fixture(tmp_path) as (db, client, headers):
+            db.bot_config.rows['old'] = {'_id':'old', 'kind':'dashboard_history', 'target':URL,
+                'status':'saved', 'actor_id':'123', 'actor_name':'Fixture',
+                'at':datetime.now(timezone.utc), 'action':'edit',
+                'before':{'watch_list':'#P2Y Extra', 'auto_post':False},
+                'after':{'watch_list':'#Q2Y Other', 'auto_post':True}}
+            query = {'target':URL}
+            listing = await (await client.get('/api/cwl/manage/history', headers=headers, params=query)).json()
+            assert listing['entries'][0]['restorable'] is False
+            assert listing['entries'][0]['before']['watch_list'] == '#P2Y Extra'
+            current = await (await client.get(URL, headers=headers)).json()
+            before = deepcopy(db.fwa_points.rows)
+            result = await client.post('/api/cwl/manage/history/restore', headers=headers, params=query,
+                json={'id':'old', 'side':side, 'revision':current['revision']})
+            assert result.status == 400 and await result.text() == 'Extra clans were removed.'
+            assert db.fwa_points.rows == before and not db.fwa_points.writes
+    run(scenario())
+
+
+def test_switch_restore_preserves_legacy_extra_configuration(monkeypatch):
+    async def scenario():
+        db, request = fixture(monkeypatch)
+        before = deepcopy(db.fwa_points.rows['config'])
+        await save(monkeypatch, db, request, {'auto_post':True})
+        entry = next(iter(db.bot_config.rows.values()))
+        current = await operations.load_document(db, 'fwa_points', 'settings')
+        request.query = {'target':URL}
+        request.json = AsyncMock(return_value={'id':entry['_id'], 'side':'before', 'revision':current['revision']})
+        monkeypatch.setattr(change_history, 'mongo', operations.shared.mongo)
+        monkeypatch.setattr('cwl_web.app._json', lambda req: req.json())
+        await change_history.restore(request)
+        assert db.fwa_points.rows['config'] == {**before, 'auto_post_enabled':False, 'auto_post_revision':2}
     run(scenario())

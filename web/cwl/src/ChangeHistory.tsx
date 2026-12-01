@@ -14,6 +14,7 @@ import { api } from "./api";
 import "./ChangeHistory.css";
 type Entry = {
   id: string;
+  restorable?: boolean;
   actor_name: string;
   actor_id?: string;
   at: string;
@@ -73,6 +74,10 @@ export default function ChangeHistory({
   const requestId = useRef(""),
     checking = useRef(false);
   const query = "?target=" + encodeURIComponent(target);
+  const removedPointsField = (row: Entry) =>
+    /\/operations\/fwa_points(?:\/settings)?$/.test(target) &&
+    (Object.hasOwn(row.before, "watch_list") ||
+      Object.hasOwn(row.after, "watch_list"));
   const show = (key: string, value: unknown) =>
     (isTownHallHistoryTarget(target)
       ? townHallHistoryValue(target, key, value)
@@ -129,7 +134,15 @@ export default function ChangeHistory({
   }, [pending]);
   async function restore(side: "before" | "after") {
     const entry = entries.find((row) => row.id === selected);
-    if (!entry || disabled || busy || pending) return;
+    if (
+      !entry ||
+      disabled ||
+      busy ||
+      pending ||
+      entry.restorable === false ||
+      removedPointsField(entry)
+    )
+      return;
     setBusy(true);
     onBusy(true);
     setError("");
@@ -235,8 +248,13 @@ export default function ChangeHistory({
                       {entry.changed.map((key) => (
                         <section key={key}>
                           <h4>
-                            {labels[key] || key.replace(/[_.]/g, " ")}:{" "}
-                            {show(key, entry.before[key]).slice(0, 80)} →{" "}
+                            {key === "watch_list" &&
+                            /\/operations\/fwa_points(?:\/settings)?$/.test(
+                              target,
+                            )
+                              ? "Extra clans (removed)"
+                              : labels[key] || key.replace(/[_.]/g, " ")}
+                            : {show(key, entry.before[key]).slice(0, 80)} →{" "}
                             {show(key, entry.after[key]).slice(0, 80)}
                           </h4>
                           <div>
@@ -256,27 +274,34 @@ export default function ChangeHistory({
                     {disabled && (
                       <p>Save or discard your edits before restoring.</p>
                     )}
-                    <div className="history-actions">
-                      {!(
-                        isTownHallHistoryTarget(target) &&
-                        entry.action === "create"
-                      ) && (
-                        <button
-                          disabled={disabled || busy || !!pending}
-                          onClick={() => setConfirmSide("before")}
-                        >
-                          Restore before this change
-                        </button>
-                      )}
-                      {entry.action !== "delete" && (
-                        <button
-                          disabled={disabled || busy || !!pending}
-                          onClick={() => setConfirmSide("after")}
-                        >
-                          Restore this version
-                        </button>
-                      )}
-                    </div>
+                    {entry.restorable === false || removedPointsField(entry) ? (
+                      <p>
+                        This saved change contains a removed setting and cannot
+                        be restored.
+                      </p>
+                    ) : (
+                      <div className="history-actions">
+                        {!(
+                          isTownHallHistoryTarget(target) &&
+                          entry.action === "create"
+                        ) && (
+                          <button
+                            disabled={disabled || busy || !!pending}
+                            onClick={() => setConfirmSide("before")}
+                          >
+                            Restore before this change
+                          </button>
+                        )}
+                        {entry.action !== "delete" && (
+                          <button
+                            disabled={disabled || busy || !!pending}
+                            onClick={() => setConfirmSide("after")}
+                          >
+                            Restore this version
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </>

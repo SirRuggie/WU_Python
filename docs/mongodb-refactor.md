@@ -128,7 +128,8 @@ Findings that belong to it are recorded here so nobody re-discovers them:
   `fwa/links.py:114,168`, `family_links.py:442-608`, four `recruit/dashboard`
   sites. Use one shared cached loader; `autocomplete.py:59-121` already has a
   300 s cache to extend (rule 12).
-- [ ] `fwa_points` `config.watch_list` (`tasks/fwa_points_monitor.py:292-296`)
+- `fwa_points` `config.watch_list` is unused. Existing values are retained
+  without being read by the monitor.
   duplicates tag+name from `clans`; derive it from `clans` where `type` is
   FWA (rule 8).
 - [ ] Add `schema_version` and a `normalize_clan_document` on read, as

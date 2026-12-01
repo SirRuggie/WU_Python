@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { api } from "./api";
+import { Button } from "./rosterUi/primitives";
 import type { PreviewPart } from "./DiscordMessagePreview";
 import {
   actionConfirmation,
@@ -20,6 +21,8 @@ import {
 } from "./managementRequests";
 
 type Props = {
+  fwaPoints?: boolean;
+  onReloaded?: (document: ManagementDocument) => void;
   selected: ManagementSection;
   document: ManagementDocument;
   draft: Record<string, ManagementValue>;
@@ -44,6 +47,8 @@ type Props = {
 };
 
 export default function ManagementActions({
+  fwaPoints = false,
+  onReloaded,
   selected,
   document,
   draft,
@@ -66,11 +71,16 @@ export default function ManagementActions({
   setDocument,
   setDocuments,
 }: Props) {
+  const ActionButton = fwaPoints ? Button : "button";
+  const enabled =
+    document.fields.find((field) => field.key === "enabled")?.value === true;
   return (
-    <div>
+    <div className={fwaPoints ? "fwa-points-monitor-action" : undefined}>
       {[false, true].map((advanced) => {
         const actions = (document.actions || []).filter(
-          (action) => !!action.advanced === advanced,
+          (action) =>
+            !!action.advanced === advanced &&
+            (!fwaPoints || action.id === (enabled ? "disable" : "enable")),
         );
         if (!actions.length) return null;
         const content = (
@@ -83,7 +93,7 @@ export default function ManagementActions({
                     {action.disabled_reason}
                   </p>
                 )}
-                <button
+                <ActionButton
                   className={action.primary ? "primary" : undefined}
                   aria-disabled={
                     busy ||
@@ -206,16 +216,21 @@ export default function ManagementActions({
                         );
                         return;
                       }
-                      setDraft(fieldValues(document.fields));
+                      if (!onReloaded) setDraft(fieldValues(document.fields));
                       const result = await api<ManagementDocument>(
                         sectionEndpoint(selected),
                       );
-                      setDocument({
+                      const refreshed = {
                         ...result,
                         member_refresh: Date.now(),
                         fields: await hydrateFields(result.fields || []),
-                      });
-                      setDraft(fieldValues(result.fields || []));
+                      };
+                      if (turn !== sequence.current) return;
+                      if (onReloaded) onReloaded(refreshed);
+                      else {
+                        setDocument(refreshed);
+                        setDraft(fieldValues(refreshed.fields));
+                      }
                     } catch (error) {
                       setError(message(error));
                     } finally {
@@ -224,8 +239,12 @@ export default function ManagementActions({
                     }
                   }}
                 >
-                  {action.label}
-                </button>
+                  {fwaPoints
+                    ? enabled
+                      ? "Pause monitoring"
+                      : "Resume monitoring"
+                    : action.label}
+                </ActionButton>
               </div>
             ))}
           </div>

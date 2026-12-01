@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ManagementDocument } from "./serverManagement";
+import type { ManagementDocument, ManagementValue } from "./serverManagement";
 const hooks = vi.hoisted(() => ({
   index: 0,
   values: [] as unknown[],
@@ -49,29 +49,58 @@ const document: ManagementDocument = {
   ],
   preview: [{ type: "text", text: "Saved text" }],
 };
-function renderDraft(pane: "edit" | "preview" = "edit") {
-  hooks.values = [
-    [],
-    "",
-    [],
-    document,
-    document,
-    { message: "My unsaved text" },
-    false,
-    "",
-    "",
-    document.preview,
-    false,
-    0,
-    "",
-    null,
-    "",
+const stateIndex = {
+  selected: 3,
+  document: 4,
+  draft: 6,
+  notice: 9,
+  preview: 10,
+  previewStatus: 15,
+  publishDirty: 20,
+};
+const previewEffectIndex = 4;
+function editorState({
+  current = document,
+  draft = { message: "My unsaved text" },
+  preview = current.preview,
+  pane = "edit",
+}: {
+  current?: ManagementDocument;
+  draft?: Record<string, ManagementValue>;
+  preview?: ManagementDocument["preview"] | null;
+  pane?: "edit" | "preview";
+} = {}) {
+  return [
+    [], // sections
+    "", // query
+    [], // document list
+    current, // selected section
+    current, // active document
+    null, // saved FWA points settings
+    draft,
+    false, // busy
+    "", // error
+    "", // notice
+    preview,
+    false, // conflict
+    0, // field page
+    "", // request status URL
+    null, // action result
+    "", // preview status
     pane,
+    null, // help slot
+    0, // catalog attempt
+    false, // return reminder edits
+    false, // message publication edits
+    null, // failed Town Hall icon
   ];
+}
+function renderDraft(pane: "edit" | "preview" = "edit") {
+  hooks.values = editorState({ pane });
   const html = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
   );
-  return { effect: hooks.effects[3], html };
+  return { effect: hooks.effects[previewEffectIndex], html };
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -101,11 +130,11 @@ it("draft preview debounces, sends only edits, and never replaces the saved draf
     "POST",
     { revision: "reviewed", values: { message: "My unsaved text" } },
   );
-  expect(hooks.setters[9]).toHaveBeenCalledWith([
+  expect(hooks.setters[stateIndex.preview]).toHaveBeenCalledWith([
     { type: "text", text: "Rendered draft" },
   ]);
-  expect(hooks.setters[5]).not.toHaveBeenCalled();
-  expect(hooks.setters[4]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.draft]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.document]).not.toHaveBeenCalled();
   if (cleanup) cleanup();
 });
 it("a late preview response cannot replace the next draft preview", async () => {
@@ -121,18 +150,18 @@ it("a late preview response cannot replace the next draft preview", async () => 
   resolve({ preview: [{ type: "text", text: "Outdated text" }] });
   await Promise.resolve();
   await Promise.resolve();
-  expect(hooks.setters[9]).not.toHaveBeenCalled();
-  expect(hooks.setters[5]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.preview]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.draft]).not.toHaveBeenCalled();
 });
 it("preview errors preserve draft text and the previous valid preview", async () => {
   transport.mockRejectedValue(new Error("Image cannot be loaded"));
   const cleanup = renderDraft().effect();
   await vi.advanceTimersByTimeAsync(700);
-  expect(hooks.setters[14]).toHaveBeenCalledWith(
+  expect(hooks.setters[stateIndex.previewStatus]).toHaveBeenCalledWith(
     "Showing the last valid preview. Image cannot be loaded",
   );
-  expect(hooks.setters[9]).not.toHaveBeenCalled();
-  expect(hooks.setters[5]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.preview]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.draft]).not.toHaveBeenCalled();
   if (cleanup) cleanup();
 });
 it("leaving before debounce prevents an obsolete preview request entirely", async () => {
@@ -142,27 +171,15 @@ it("leaving before debounce prevents an obsolete preview request entirely", asyn
   expect(transport).not.toHaveBeenCalled();
 });
 it("saved preview is available before any edits", () => {
-  hooks.values = [
-    [],
-    "",
-    [],
-    document,
-    document,
-    { message: "Saved text" },
-    false,
-    "",
-    "",
-    null,
-    false,
-    0,
-    "",
-    null,
-    "",
-    "edit",
-  ];
+  hooks.values = editorState({
+    draft: { message: "Saved text" },
+    preview: null,
+  });
   renderToStaticMarkup(<ServerManagement area="applications-settings" />);
-  hooks.effects[3]();
-  expect(hooks.setters[9]).toHaveBeenCalledWith(document.preview);
+  hooks.effects[previewEffectIndex]();
+  expect(hooks.setters[stateIndex.preview]).toHaveBeenCalledWith(
+    document.preview,
+  );
   expect(transport).not.toHaveBeenCalled();
 });
 it("reset tools are inside a closed More options disclosure", () => {
@@ -170,24 +187,10 @@ it("reset tools are inside a closed More options disclosure", () => {
     ...document,
     actions: [{ id: "reset", label: "Reset to default", advanced: true }],
   };
-  hooks.values = [
-    [],
-    "",
-    [],
-    withActions,
-    withActions,
-    { message: "Saved text" },
-    false,
-    "",
-    "",
-    document.preview,
-    false,
-    0,
-    "",
-    null,
-    "",
-    "edit",
-  ];
+  hooks.values = editorState({
+    current: withActions,
+    draft: { message: "Saved text" },
+  });
   const html = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
   );
@@ -223,30 +226,13 @@ it("mobile preview pane requests a draft preview and ignores it after hiding", a
   resolve({ preview: [{ type: "text", text: "Stale" }] });
   await Promise.resolve();
   await Promise.resolve();
-  expect(hooks.setters[9]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.preview]).not.toHaveBeenCalled();
 });
 
 it("FWA edit pane does not request or mount previews on desktop", async () => {
-  hooks.values = [
-    [],
-    "",
-    [],
-    document,
-    document,
-    { message: "My unsaved text" },
-    false,
-    "",
-    "",
-    document.preview,
-    false,
-    0,
-    "",
-    null,
-    "",
-    "edit",
-  ];
+  hooks.values = editorState();
   const html = renderToStaticMarkup(<ServerManagement area="fwa-settings" />);
-  const cleanup = hooks.effects[3]();
+  const cleanup = hooks.effects[previewEffectIndex]();
   await vi.advanceTimersByTimeAsync(1000);
   expect(transport).not.toHaveBeenCalled();
   expect(html).not.toContain('class="discord-preview"');
@@ -262,28 +248,11 @@ it("integration status shows every value as readable status rather than disabled
     fields: Array.from({ length: 8 }, (_, i) => ({
       key: `field${i}`,
       label: `Status ${i}`,
-      type: "text",
+      type: "text" as const,
       value: `Value ${i}`,
     })),
   };
-  hooks.values = [
-    [],
-    "",
-    [],
-    status,
-    status,
-    {},
-    false,
-    "",
-    "",
-    null,
-    false,
-    0,
-    "",
-    null,
-    "",
-    "edit",
-  ];
+  hooks.values = editorState({ current: status, draft: {}, preview: null });
   const html = renderToStaticMarkup(
     <ServerManagement area="connections-settings" />,
   );
@@ -296,7 +265,7 @@ it("shows a status notice once", () => {
   renderDraft();
   hooks.index = 0;
   hooks.effects = [];
-  hooks.values[8] = "Queued. Waiting to start.";
+  hooks.values[stateIndex.notice] = "Queued. Waiting to start.";
   const html = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
   );
@@ -317,8 +286,8 @@ it("only preview-supported editors expose linked tab panels", () => {
       `aria-labelledby="management-editor-tab-${pane}"`,
     );
   }
-  hooks.values[3] = { ...document, preview_supported: false };
-  hooks.values[4] = hooks.values[3];
+  hooks.values[stateIndex.selected] = { ...document, preview_supported: false };
+  hooks.values[stateIndex.document] = hooks.values[stateIndex.selected];
   hooks.index = 0;
   const unsupported = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
@@ -332,13 +301,13 @@ it("preview stays an amber notice while hints and dirty-post warnings keep separ
   renderDraft();
   hooks.index = 0;
   hooks.effects = [];
-  hooks.values[4] = {
+  hooks.values[stateIndex.document] = {
     ...document,
     hint: "An advisory hint.",
     warning: "A real warning.",
   };
-  hooks.values[8] = "Preview only. Nothing has been sent.";
-  hooks.values[19] = true;
+  hooks.values[stateIndex.notice] = "Preview only. Nothing has been sent.";
+  hooks.values[stateIndex.publishDirty] = true;
   const html = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
   );
@@ -358,28 +327,16 @@ function renderCleanMissingPreview(
   cached?: [],
 ) {
   const faq = { ...document, id: "gauntlet--wu-faq", preview: cached };
-  hooks.values = [
-    [],
-    "",
-    [],
-    faq,
-    faq,
-    { message: "Saved text" },
-    false,
-    "",
-    "",
-    null,
-    false,
-    0,
-    "",
-    null,
-    "",
+  hooks.values = editorState({
+    current: faq,
+    draft: { message: "Saved text" },
+    preview: null,
     pane,
-  ];
+  });
   const html = renderToStaticMarkup(
     <ServerManagement area="applications-settings" />,
   );
-  return { html, effect: hooks.effects[3] };
+  return { html, effect: hooks.effects[previewEffectIndex] };
 }
 it("clean FAQ loads one preview on desktop when GET deferred its registry read", async () => {
   transport.mockResolvedValue({
@@ -392,7 +349,7 @@ it("clean FAQ loads one preview on desktop when GET deferred its registry read",
     "POST",
     { revision: "reviewed", values: {} },
   );
-  expect(hooks.setters[9]).toHaveBeenCalledWith([
+  expect(hooks.setters[stateIndex.preview]).toHaveBeenCalledWith([
     { type: "text", text: "All three clan lists" },
   ]);
   if (cleanup) cleanup();
@@ -415,17 +372,17 @@ it("an intentionally cached empty preview is already loaded", async () => {
   const cleanup = renderCleanMissingPreview("edit", []).effect();
   await vi.advanceTimersByTimeAsync(1000);
   expect(transport).not.toHaveBeenCalled();
-  expect(hooks.setters[9]).toHaveBeenCalledWith([]);
+  expect(hooks.setters[stateIndex.preview]).toHaveBeenCalledWith([]);
   if (cleanup) cleanup();
 });
 it("missing-preview registry failure is visible without claiming a last valid render", async () => {
   transport.mockRejectedValue(new Error("The clan registry is unavailable"));
   const cleanup = renderCleanMissingPreview().effect();
   await vi.advanceTimersByTimeAsync(700);
-  expect(hooks.setters[14]).toHaveBeenCalledWith(
+  expect(hooks.setters[stateIndex.previewStatus]).toHaveBeenCalledWith(
     "Preview unavailable. The clan registry is unavailable",
   );
-  expect(hooks.setters[9]).not.toHaveBeenCalled();
+  expect(hooks.setters[stateIndex.preview]).not.toHaveBeenCalled();
   if (cleanup) cleanup();
 });
 it("a stale missing-preview failure cannot overwrite a newer success", async () => {
@@ -449,10 +406,10 @@ it("a stale missing-preview failure cannot overwrite a newer success", async () 
   reject(new Error("Stale registry error"));
   await Promise.resolve();
   await Promise.resolve();
-  expect(hooks.setters[9]).toHaveBeenCalledWith([
+  expect(hooks.setters[stateIndex.preview]).toHaveBeenCalledWith([
     { type: "text", text: "Fresh" },
   ]);
-  expect(hooks.setters[14]).not.toHaveBeenCalledWith(
+  expect(hooks.setters[stateIndex.previewStatus]).not.toHaveBeenCalledWith(
     expect.stringContaining("Stale registry error"),
   );
   if (current) current();

@@ -1,10 +1,8 @@
 """Private administrator controls for the running FWA points monitor."""
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta
 import math
-import re
 from typing import Any
 import uuid
 
@@ -15,7 +13,6 @@ from extensions.components import register_action
 from extensions.tasks import fwa_points_monitor as monitor
 from utils.component_state import get_state, insert_state
 from utils.constants import WU_GOLD, WU_RED
-from utils.fwa_points_parser import sanitize_tag
 from utils.mongo import MongoClient
 from utils.manage_ui import breadcrumb, button_emoji
 
@@ -24,7 +21,6 @@ loader = lightbulb.Loader()
 TTL = timedelta(minutes=30)
 PAGE_SIZE = 5
 NO_MENTIONS = {"user_mentions": False, "role_mentions": False, "mentions_everyone": False}
-_RAW_TAG = re.compile(r"#?[0-9A-Za-z]{3,15}\Z")
 
 
 def _identity(ctx: Any) -> tuple[int | None, int | None]:
@@ -114,8 +110,6 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
     page = max(0, min(int(state.get("page", 0)), pages - 1))
     showing = watch[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
     detector, recovery, retries = _monitor_status()
-    selected = state.get("selected_extra")
-    extra_options = [entry for entry in showing if entry["source"] == "extra"]
     auto = bool(config.get('auto_post_enabled', False))
     revision = int(config.get('auto_post_revision', 0))
     rows = [
@@ -128,7 +122,7 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
         hikari.impl.SeparatorComponentBuilder(divider=True, spacing=hikari.SpacingType.SMALL),
         hikari.impl.TextDisplayComponentBuilder(content=(
             f"### Effective watch list · {len(watch)} clans · Page {page + 1}/{pages}\n"
-            "FWA clans are added automatically. You can remove extra clans below."
+            "FWA clans are watched automatically."
         )),
     ]
     if notice:
@@ -146,10 +140,9 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
             )
         else:
             last = "No verdict yet"
-        source = "Automatic FWA" if entry["source"] == "clan_type" else "Extra"
         rows.append(hikari.impl.SectionComponentBuilder(
             components=[hikari.impl.TextDisplayComponentBuilder(content=(
-                f"**{_safe(entry['name'], 55)}** (`{tag}`) · {source}\n-# {last}"
+                f"**{_safe(entry['name'], 55)}** (`{tag}`)\n-# {last}"
             ))],
             accessory=hikari.impl.LinkButtonBuilder(
                 url=f"https://points.fwafarm.com/clan?tag={tag}", label="Open Page",
@@ -165,23 +158,9 @@ async def _panel(mongo: MongoClient, state: dict, notice: str | None = None, *, 
     rows.append(_buttons(
         (f"fwa_points_toggle:{state['_id']}|on", "Enable", hikari.ButtonStyle.SECONDARY, bool(config["enabled"])),
         (f"fwa_points_toggle:{state['_id']}|off", "Disable", hikari.ButtonStyle.SECONDARY, not bool(config["enabled"])),
-        (f"fwa_points_add:{state['_id']}", "Add extra clan", hikari.ButtonStyle.SECONDARY, False),
         (f"fwa_points_auto_toggle:{state['_id']}|{int(not auto)}|{revision}|{int(auto)}",
          'Turn auto-post Off' if auto else 'Turn auto-post On', hikari.ButtonStyle.SECONDARY, False),
     ))
-    if extra_options:
-        menu_row = hikari.impl.MessageActionRowBuilder()
-        select = menu_row.add_text_menu(
-            f"fwa_points_select_extra:{state['_id']}", placeholder="Select an extra clan to remove",
-            min_values=1, max_values=1,
-        )
-        for entry in extra_options:
-            select.add_option(f"{_safe(entry['name'], 65)} ({entry['tag']})", entry["tag"],
-                              is_default=entry["tag"] == selected)
-        rows.append(menu_row)
-        rows.append(_buttons((f"fwa_points_remove:{state['_id']}", "Remove selected extra",
-                              hikari.ButtonStyle.DANGER,
-                              not any(entry["tag"] == selected for entry in extra_options))))
     rows.append(_buttons((f"fwa_points_details:{state['_id']}", "Details", hikari.ButtonStyle.SECONDARY, False)))
     if details:
         rows.append(hikari.impl.TextDisplayComponentBuilder(content=f"### Details\nDetector: {detector} · Active retries: {retries}\nStartup recovery: {_safe(recovery, 180)}"))
@@ -237,7 +216,7 @@ async def page(ctx: Any, action_id: str,
         target = int(number) if sep else 0
     except ValueError:
         target = 0
-    return await _panel(mongo, await _next(mongo, state, page=max(0, target), selected_extra=None))
+    return await _panel(mongo, await _next(mongo, state, page=max(0, target)))
 
 
 @register_action("fwa_points_toggle", preload_state=False)
@@ -277,117 +256,14 @@ async def auto_toggle(ctx: Any, action_id: str, mongo: MongoClient = lightbulb.d
     return await _panel(mongo, await _next(mongo, state), notice)
 
 
-@register_action("fwa_points_add", opens_modal=True, no_return=True, preload_state=False)
-@lightbulb.di.with_di
-async def add(ctx: Any, action_id: str,
-              mongo: MongoClient = lightbulb.di.INJECTED, **_: Any) -> None:
-    state, problem = await _state(ctx, mongo, action_id)
-    if problem:
-        await ctx.respond(problem, ephemeral=True)
-        return
-    await ctx.respond_with_modal(
-        title="Add extra FWA points clan",
-        custom_id=f"fwa_points_add_submit:{action_id}",
-        components=[
-            hikari.impl.ModalActionRowBuilder().add_text_input(
-                "tag", "Clan tag", placeholder="#ABC123", required=True,
-                min_length=3, max_length=16,
-            ),
-            hikari.impl.ModalActionRowBuilder().add_text_input(
-                "name", "Display name", required=True, min_length=1, max_length=80,
-            ),
-        ],
-    )
+REMOVED_CONTROL = "This control was removed. Run /fwapoints again."
 
 
-def _modal_value(ctx: Any, key: str) -> str:
-    return next((str(item.value or "")
-                 for row in getattr(ctx.interaction, "components", ()) for item in row
-                 if getattr(item, "custom_id", None) == key), "")
-
-
-async def _ack_modal(ctx: Any) -> None:
-    if getattr(ctx.interaction, "message", None) is not None:
-        await ctx.interaction.create_initial_response(hikari.ResponseType.DEFERRED_MESSAGE_UPDATE)
-    else:
-        await ctx.defer(ephemeral=True)
-
-
+@register_action("fwa_points_add", no_return=True, preload_state=False)
 @register_action("fwa_points_add_submit", is_modal=True, no_return=True, preload_state=False)
+@register_action("fwa_points_select_extra", no_return=True, preload_state=False)
+@register_action("fwa_points_remove", no_return=True, preload_state=False)
 @lightbulb.di.with_di
-async def add_submit(ctx: Any, action_id: str,
-                     mongo: MongoClient = lightbulb.di.INJECTED, **_: Any) -> None:
-    await _ack_modal(ctx)
-    state, problem = await _state(ctx, mongo, action_id)
-    if problem:
-        await ctx.interaction.edit_initial_response(components=_error(problem), **NO_MENTIONS)
-        return
-    raw_tag = _modal_value(ctx, "tag").strip()
-    name = _modal_value(ctx, "name").strip()
-    tag = sanitize_tag(raw_tag)
-    if not _RAW_TAG.fullmatch(raw_tag) or not tag or not 1 <= len(name) <= 80:
-        response = await _panel(mongo, state, "Enter a clan tag and a name of 1 to 80 characters.")
-    elif any(char in name for char in "@<>`\n\r"):
-        response = await _panel(mongo, state, "Do not use mentions or formatting in the display name.")
-    else:
-        try:
-            _, watch = await _snapshot(mongo)
-        except Exception:
-            await ctx.interaction.edit_initial_response(
-                components=_error("The watch list is not available. The extra clan was not added."), **NO_MENTIONS,
-            )
-            return
-        if any(entry["tag"] == tag and entry["source"] == "clan_type" for entry in watch):
-            response = await _panel(mongo, state, "The monitor already watches this FWA clan. You do not need to add it.")
-        else:
-            await mongo.fwa_points.update_one(
-                {"_id": "config"}, monitor.watch_list_replacement_pipeline(tag, name), upsert=True,
-            )
-            response = await _panel(mongo, await _next(mongo, state), f"Extra clan {name} (`{tag}`) saved.")
-    await ctx.interaction.edit_initial_response(components=response, **NO_MENTIONS)
-
-
-@register_action("fwa_points_select_extra", preload_state=False)
-@lightbulb.di.with_di
-async def select_extra(ctx: Any, action_id: str,
-                       mongo: MongoClient = lightbulb.di.INJECTED, **_: Any) -> list:
-    state, problem = await _state(ctx, mongo, action_id)
-    if problem:
-        return _error(problem)
-    values = getattr(ctx.interaction, "values", ()) or ()
-    if len(values) != 1:
-        return await _panel(mongo, state, "Select one extra clan.")
-    tag = str(values[0])
-    try:
-        _, watch = await _snapshot(mongo)
-    except Exception:
-        return _error("The watch list is not available. No extra clan was selected.")
-    if not any(entry["tag"] == tag and entry["source"] == "extra" for entry in watch):
-        return await _panel(mongo, state, "Automatic FWA clans cannot be removed here.")
-    selected = await _next(mongo, state, selected_extra=tag)
-    return await _panel(mongo, selected, f"Extra clan `{tag}` selected. Select Remove to confirm.")
-
-
-@register_action("fwa_points_remove", preload_state=False)
-@lightbulb.di.with_di
-async def remove(ctx: Any, action_id: str,
-                 mongo: MongoClient = lightbulb.di.INJECTED, **_: Any) -> list:
-    state, problem = await _state(ctx, mongo, action_id)
-    if problem:
-        return _error(problem)
-    tag = state.get("selected_extra")
-    try:
-        _, watch = await _snapshot(mongo)
-    except Exception:
-        return _error("Watch list unavailable; no extra was removed.")
-    if not tag or not any(entry["tag"] == tag and entry["source"] == "extra" for entry in watch):
-        return await _panel(mongo, state, "Select an extra clan. You cannot remove automatic FWA clans.")
-    await mongo.fwa_points.update_one(
-        {"_id": "config"}, {"$pull": {"watch_list": {"tag": tag}}},
-    )
-    task = monitor.active_catchups.get(tag)
-    if task is not None and not task.done():
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-    return await _panel(mongo, await _next(mongo, state, selected_extra=None),
-                        f"Extra clan `{tag}` removed.")
+async def removed_control(ctx: Any, action_id: str, **_: Any) -> None:
+    """Acknowledge obsolete controls without touching stored configuration."""
+    await ctx.respond(REMOVED_CONTROL, ephemeral=True, **NO_MENTIONS)

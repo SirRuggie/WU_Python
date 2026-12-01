@@ -57,7 +57,7 @@ Since 2026-09-08 the bot runs on **Ruggie's Zone**, a residential machine, and
 the site answers normally from it with the same headers. `DEFAULT_ENABLED` is
 now `True`, but the Mongo `fwa_points` config doc is only seeded with the
 default on first boot — an existing database that was seeded while this
-shipped disabled needs **Enable** in `/manage` → **FWA** → **Points Monitor** selected once.
+shipped disabled needs **Resume monitoring** in `/manage` → **FWA** → **FWA points** selected once.
 
 Do not reach for a Cloudflare-bypass library if this ever regresses: those
 defeat TLS/JS challenges, not IP-reputation blocks, so they would not help
@@ -65,19 +65,9 @@ with this specific block.
 
 ## The watch list
 
-The **effective watch list** on every detector tick is:
-
-1. Every clan of type `FWA` in `mongo.clans` (tag sanitized, name from the
-   document) — the source of truth for FWA membership. Clan-type membership
-   can change at any time without anyone changing the monitor settings, so this is
-   resolved fresh on every tick rather than cached.
-2. Plus the config doc's `watch_list` array, as **extras** — clans outside
-   `mongo.clans` type FWA that should still be watched (added via
-   **Add extra clan** in Points Monitor, removed via **Remove extra clan** in Points Monitor).
-
-The two are merged and de-duplicated by tag; a clan-type entry wins over an
-extra with the same tag. **Points Monitor** shows the effective list and
-marks each entry `[FWA clan]` or `[extra]`.
+The watch list is every clan in `mongo.clans` with type FWA. There are no extra
+clans. The old `config.watch_list` field may still exist in the database;
+nothing reads it. A missing clan means its type is not FWA.
 
 ## How catch-up works
 
@@ -117,19 +107,16 @@ A stored verdict for the current war calls the war-plan auto-post service; a cat
 
 ## Administration (Administrator-only)
 
-Open `/manage` → **FWA** → **Points Monitor**. This replaces the five old
-`/fwapoints` admin commands and the separate `/fwa points` results command,
-while retaining the same MongoDB configuration. This private panel requires
-Administrator permission.
+Open `/manage` → **FWA** → **FWA points**. This page uses the existing
+MongoDB configuration and requires Administrator permission.
 
-- **Enable / Disable** changes the saved monitor flag; Disable also stops
-  in-progress catch-up retries.
-- **Add extra clan / Remove extra clan** manages manually watched extras.
-  Clans marked FWA in clan data are automatically included and cannot be
-  removed through the extras control.
-- The panel shows detector/startup state, active retries, and paginated watched
-  clans with their latest verdict, war and sync numbers, point balance, update
-  time, and an **Open Page** link. **Refresh** reloads this information.
+- The Monitoring status is **On** or **Paused**. **Pause monitoring** also
+  stops in-progress catch-up retries. **Resume monitoring** starts monitoring.
+- **Settings** contains the Auto-post war plans option. **Clans** lists the
+  watched clans and their latest result. Select a clan for its verdict, war
+  and sync numbers, point balance, update time and points page link.
+- The Discord `/fwapoints` panel shows the FWA clans watched automatically.
+  Removed controls on older Discord messages direct staff to reopen the panel.
 - **Back to FWA** returns to the FWA submenu. The live board, `/todo` data, and
   war-plan opponent autocomplete remain active.
 

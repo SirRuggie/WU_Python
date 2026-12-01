@@ -276,3 +276,15 @@ def test_six_family_clans_keep_automatic_happy_path():
         assert f.rest.create_message.await_count == 6
         assert not f.db.fwa_war_plan_alerts.rows
     run(scenario())
+
+
+def test_retired_external_watch_clan_cannot_read_war_or_auto_post():
+    async def scenario():
+        f = fixture()
+        f.db.clans.find_one = AsyncMock(return_value={'tag': '#P2Y', 'type': 'Tactical', 'name': 'Former extra'})
+        f.coc.get_clan_war = AsyncMock()
+        with pytest.raises(delivery.WatchOnlyClan):
+            await delivery.current(f.db, f.coc, '#P2Y')
+        f.coc.get_clan_war.assert_not_awaited()
+        f.rest.create_message.assert_not_awaited()
+    run(scenario())

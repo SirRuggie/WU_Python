@@ -96,8 +96,8 @@ navigation, and expire after 30 minutes.
 FWA opens a gold submenu with six sections. **Bases & Guidance** is the existing
 base-link, image, description, and Town Hall editor. **War Message Templates** edits the
 four reusable war-announcement templates. **Blacklist** browses the shared
-blacklist and lets FWA Clan Reps add or remove clans. **Points Monitor** controls automatic
-points monitoring and shows current status and watched-clan results.
+blacklist and lets FWA Clan Reps add or remove clans. **FWA points** shows
+monitoring status and watched-clan results.
 **Sync & Reminders** controls the BAND calendar poller and signup-panel destination,
 and links to the separate BAND post monitor.
 
@@ -106,12 +106,11 @@ other sections remain locked unless their existing role or permission gate is me
 submenu has **Management Home**. War-message drafts still warn before abandoning
 unsaved edits.
 
-Points Monitor replaces `/fwapoints enable`, `disable`, `watch-add`,
-`watch-remove`, and `status`. These controls use the existing monitor configuration
-and do not create a second monitor. Automatic FWA clans stay sourced from clan
-data; only manually added extras can be removed from this panel. The former
-`/fwa points` results are also included here: verdict, war and sync numbers,
-point balance, update time, and a link to each clan’s points page. See [FWA points monitor](fwa-points-monitor.md).
+FWA points has an **On** or **Paused** status pill and one **Pause monitoring**
+or **Resume monitoring** action. **Settings** holds the Auto-post war plans
+option. **Clans** lists family FWA clans and their latest result. Select a
+clan for its verdict, war and sync numbers, point balance, update time and a
+link to its points page. See [FWA points monitor](fwa-points-monitor.md).
 
 ### Sync & Reminders
 

@@ -360,6 +360,8 @@ edge treatment.
 
 ## Layout and format rules
 
+- Short settings pages place Save inside the settings card. Use `SectionTabs`
+  to open a section's record list.
 - Touch targets ≥44×44 (WCAG 2.5.8 AA minimum is 24px; Apple 44pt, Material 48dp).
 - No horizontal page overflow at 320, 360 and 1440px.
 - Horizontal rows: hidden scrollbar + edge fade + scroll-snap. Exceptions for mouse users: Compare clans columns and the Build clan card row (visible scrollbar + arrows on desktop overflow).

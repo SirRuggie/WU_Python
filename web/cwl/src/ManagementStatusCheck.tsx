@@ -10,6 +10,7 @@ import {
 import { hydrateFields, message, sectionEndpoint } from "./managementRequests";
 
 type Props = {
+  onReloaded?: (document: ManagementDocument) => void;
   selected: ManagementSection | null;
   statusUrl: string;
   busy: boolean;
@@ -25,6 +26,7 @@ type Props = {
 };
 
 export default function ManagementStatusCheck({
+  onReloaded,
   selected,
   statusUrl,
   busy,
@@ -55,8 +57,11 @@ export default function ManagementStatusCheck({
             );
             const fields = await hydrateFields(result.fields || []);
             if (turn !== sequence.current) return;
-            setDocument({ ...result, fields });
-            setDraft(fieldValues(fields));
+            if (onReloaded) onReloaded({ ...result, fields });
+            else {
+              setDocument({ ...result, fields });
+              setDraft(fieldValues(fields));
+            }
             setError("");
             setConflict(false);
             setPreview(result.preview || null);

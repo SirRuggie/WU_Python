@@ -56,11 +56,6 @@ STAGGER_STEP_SECONDS = 5        # spacing between clans launched in the same det
 STAGGER_JITTER_MAX_SECONDS = 5  # extra random slack added on top of the step
 
 DEFAULT_ENABLED = True
-# Extras only. The bulk of the watch list now comes from mongo.clans (every
-# clan of type FWA) - see effective_watch_list(). This stays empty; a clan
-# outside that set is added via the Points Monitor panel.
-DEFAULT_WATCH_LIST = []
-
 # Cloudflare here rejects non-browser User-Agents (verified: honest UA -> 403,
 # Chrome UA -> 200). We stay polite via event-only fetching, low frequency, and
 # staggering each clan's catch-up start (see STAGGER_STEP_SECONDS) so a detector
@@ -97,12 +92,11 @@ async def load_config(mongo=None):
     client = mongo or mongo_client
     doc = await client.fwa_points.find_one({"_id": "config"})
     if not doc:
-        return {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST),
+        return {"enabled": DEFAULT_ENABLED,
                 "auto_post_enabled": False, "auto_post_revision": 0}
     return {
         **doc,
         "enabled": doc.get("enabled", DEFAULT_ENABLED),
-        "watch_list": doc.get("watch_list", []),
         "auto_post_enabled": doc.get("auto_post_enabled", False) is True,
         "auto_post_revision": doc.get("auto_post_revision", 0),
     }
@@ -114,17 +108,8 @@ async def feature_enabled():
 
 
 async def effective_watch_list(config=None, mongo=None, *, strict=False):
-    """Every clan of type FWA, plus the config doc's watch_list as extras.
-
-    Resolved fresh on every call (never cached alongside config) because clan
-    membership in mongo.clans changes independently of any /fwapoints command.
-    De-duplicated by tag; a clan-type entry wins over an extra with the same
-    tag since it is the source of truth for FWA membership.
-    """
+    """Resolve every type-FWA clan fresh from the family registry."""
     client = mongo or mongo_client
-    if config is None:
-        config = await load_config(client)
-
     entries: dict[str, dict] = {}
     try:
         with pymongo.timeout(30):
@@ -139,12 +124,6 @@ async def effective_watch_list(config=None, mongo=None, *, strict=False):
         if not t:
             continue
         entries[t] = {"tag": t, "name": doc.get("name") or t, "source": "clan_type"}
-
-    for clan in config.get("watch_list", []):
-        t = sanitize_tag(clan.get("tag", ""))
-        if not t or t in entries:
-            continue
-        entries[t] = {"tag": t, "name": clan.get("name") or t, "source": "extra"}
 
     return list(entries.values())
 
@@ -335,26 +314,6 @@ def retry_is_deferred(record, war_key, now=None):
         retry_after = retry_after.replace(tzinfo=timezone.utc)
 
     return retry_after > (now or datetime.now(timezone.utc))
-
-
-def watch_list_replacement_pipeline(tag, name):
-    """Build one atomic update that replaces any existing entry for ``tag``."""
-    return [{
-        "$set": {
-            "watch_list": {
-                "$concatArrays": [
-                    {
-                        "$filter": {
-                            "input": {"$ifNull": ["$watch_list", []]},
-                            "as": "clan",
-                            "cond": {"$ne": ["$$clan.tag", tag]},
-                        }
-                    },
-                    [{"tag": tag, "name": name}],
-                ]
-            }
-        }
-    }]
 
 
 async def record_failed_catchup(our_tag, name, war_key, status, message):
@@ -960,7 +919,7 @@ async def _reconcile_points_startup() -> None:
     if not await mongo_client.fwa_points.find_one({"_id": "config"}):
         await mongo_client.fwa_points.update_one(
             {"_id": "config"},
-            {"$setOnInsert": {"enabled": DEFAULT_ENABLED, "watch_list": list(DEFAULT_WATCH_LIST),
+            {"$setOnInsert": {"enabled": DEFAULT_ENABLED,
                               "auto_post_enabled": False, "auto_post_revision": 0}},
             upsert=True,
         )
@@ -1048,40 +1007,15 @@ async def set_monitor_enabled(mongo: MongoClient, enabled: bool, *, expected_con
     return len(pending)
 
 
-async def set_points_settings(mongo, *, expected_config, auto_post=None, watch_list=None):
-    """Atomically save reviewed points settings across web and Discord editors."""
+async def set_points_settings(mongo, *, expected_config, auto_post=None):
+    """Save the reviewed switch with the shared Discord revision check."""
     if not expected_config:
         if auto_post is not None:
             raise ValueError('Auto-post changed. Refresh and review before trying again.')
-        if watch_list is None:
-            return
-        from pymongo.errors import DuplicateKeyError
-        try:
-            result = await mongo.fwa_points.update_one(
-                {'_id': 'config'}, {'$setOnInsert': {'watch_list': watch_list}}, upsert=True)
-        except DuplicateKeyError:
-            raise ValueError('Settings changed. Refresh and review before trying again.') from None
-        if result.upserted_id is None:
-            raise ValueError('Settings changed. Refresh and review before trying again.')
         return
-    revision = int(expected_config.get('auto_post_revision', 0))
-    old = expected_config.get('auto_post_enabled') is True
-    changes = {}
-    if auto_post is not None and auto_post != old:
-        changes.update(auto_post_enabled=bool(auto_post), auto_post_revision=revision + 1)
-    if watch_list is not None and watch_list != expected_config.get('watch_list', []):
-        changes['watch_list'] = watch_list
-    if not changes:
+    if auto_post is None or auto_post == (expected_config.get('auto_post_enabled') is True):
         return
-    query = {'_id': 'config', 'watch_list': expected_config.get('watch_list', {'$exists': False}), '$and': [
-        {'$or': [{'auto_post_revision': revision}, {'auto_post_revision': {'$exists': False}}]}
-            if revision == 0 else {'auto_post_revision': revision},
-        {'$or': [{'auto_post_enabled': False}, {'auto_post_enabled': {'$exists': False}}]}
-            if not old else {'auto_post_enabled': True},
-    ]}
-    result = await mongo.fwa_points.update_one(query, {'$set': changes})
-    if result.matched_count != 1:
-        raise ValueError('Auto-post changed. Refresh and review before trying again.')
+    await set_auto_post_enabled(mongo, auto_post, expected_config=expected_config)
 
 
 async def set_auto_post_enabled(mongo, enabled, *, expected_config):
