@@ -12,6 +12,7 @@ const browserScript =
 const appShellFixture = [
   "strikes-ux.browser.cjs",
   "strikes-activity.browser.cjs",
+  "strikes-usability.browser.cjs",
 ].includes(browserScript);
 const config = path.join(temp, "vite.config.mjs");
 writeFileSync(

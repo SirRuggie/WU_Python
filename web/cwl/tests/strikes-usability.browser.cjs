@@ -9,6 +9,7 @@ const output =
 fs.mkdirSync(output, { recursive: true });
 // Phones list accounts as cards; wider layouts keep the table rows.
 const ENTRY = ".strike-activity-entry, .strike-activity-card";
+const { checkRowsReachable } = require("./layout-visibility.cjs");
 // Phones list the views in a select; wider layouts keep the pill tabs.
 async function chooseView(page, label) {
   const select = page.getByLabel("View", { exact: true });
@@ -37,8 +38,11 @@ async function activeView(page) {
 async function findSlotsPanel(page, width, count) {
   await chooseView(page, "Replacements");
   await page.locator("[data-strike-player]").first().waitFor();
-  // The incumbent fixture resolves API reads in window.fetch. Count those fake
-  // reads, rather than treating the absence of real HTTP traffic as proof.
+  // Since 241, Find slots is an inline, debounced read-only search. The old
+  // component-only test's opener, modal and submit button no longer exist.
+  const panel = page.locator(".strike-find-slots");
+  const weights = panel.locator('[name="recruit-weights"]');
+  await weights.waitFor();
   await page.evaluate(() => {
     const original = window.fetch;
     window.findSlotsFixtureRequests = [];
@@ -51,61 +55,34 @@ async function findSlotsPanel(page, width, count) {
     };
   });
   const measure = () =>
-    page.evaluate(() => {
-      const first = document.querySelector("[data-strike-player]");
-      const firstAccountTop = first.getBoundingClientRect().top;
-      const controls = [
-        ...document.querySelectorAll("button,input,summary,a[href]"),
-      ].filter((node) => {
-        if (node.closest("[hidden]")) return false;
-        const closed = node.closest("details:not([open])");
-        if (closed && !closed.querySelector(":scope > summary")?.contains(node))
-          return false;
-        const rect = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        return (
-          rect.width > 0 &&
-          rect.height > 0 &&
-          style.display !== "none" &&
-          style.visibility !== "hidden" &&
-          rect.top < firstAccountTop
-        );
-      });
-      return {
-        visibleControlsAboveFirstAccount: controls.length,
-        firstAccountTop,
-        controls: controls.map(
-          (node) =>
-            node.getAttribute("aria-label") || node.textContent || node.tagName,
-        ),
+    page.evaluate(
+      (ENTRY) => ({
+        firstAccountTop: document.querySelector(ENTRY).getBoundingClientRect()
+          .top,
+        inlinePanelHeight: document
+          .querySelector(".strike-find-slots")
+          .getBoundingClientRect().height,
+        topbarHeight:
+          document.querySelector(".topbar")?.getBoundingClientRect().height ||
+          0,
         requests: window.findSlotsFixtureRequests.slice(),
-      };
-    });
-  const closed = await measure();
-  assert.equal(await page.locator(".strike-find-slots-toggle").count(), 0);
-  assert.equal(await page.locator("dialog[open]").count(), 0);
+      }),
+      ENTRY,
+    );
+  const initial = await measure();
   assert.equal(
-    await page.getByLabel("Weights", { exact: true }).count(),
+    await page.getByRole("button", { name: "Find slots", exact: true }).count(),
     0,
-    "The weights field stays behind the Find slots button",
   );
-  assert.equal(await page.getByLabel("Find clan").count(), 0);
-  if (width <= 760)
-    await page.screenshot({
-      path: path.join(output, `${width}-${count}-slots-closed.png`),
-    });
-  const opener = page.getByRole("button", { name: "Find slots", exact: true });
-  const url = page.url();
-  await opener.click();
-  await page.getByLabel("Weights", { exact: true }).waitFor();
-  assert.equal(page.url(), url);
-  assert.equal((await measure()).requests.length, 0, "Opening never searches");
-  await page.getByLabel("Weights", { exact: true }).fill("143, 173, 150");
-  assert.equal((await measure()).requests.length, 0, "Typing never searches");
-  await page.locator(".strike-find-slots-top button.primary").click();
+  assert.equal(await panel.locator("button.primary, dialog").count(), 0);
+  assert.equal(
+    initial.requests.length,
+    0,
+    "Empty inline search never searches",
+  );
+  await weights.fill("143, 173, 150");
   await page.locator(".strike-slot-group").first().waitFor();
   const results = await page.locator(".strike-slot-group").allTextContents();
-  // A search writes its weights to the link; closing and reopening must not.
   const searchedUrl = page.url();
   const searched = await measure();
   assert.equal(
@@ -116,34 +93,17 @@ async function findSlotsPanel(page, width, count) {
   );
   assert(searched.requests.every((request) => request.method === "GET"));
   await page.screenshot({
-    path: path.join(output, `${width}-${count}-slots-open-results.png`),
+    path: path.join(output, `${width}-${count}-slots-inline-results.png`),
   });
-  await page
-    .locator("dialog[open]")
-    .getByRole("button", { name: "Close panel", exact: true })
-    .click();
-  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
-  await opener.click();
-  assert.equal(
-    await page.getByLabel("Weights", { exact: true }).inputValue(),
-    "143, 173, 150",
-  );
-  assert.deepEqual(
-    await page.locator(".strike-slot-group").allTextContents(),
-    results,
-  );
-  assert.deepEqual((await measure()).requests, searched.requests);
-  assert.equal(page.url(), searchedUrl);
-  await page
-    .locator("dialog[open]")
-    .getByRole("button", { name: "Close panel", exact: true })
-    .click();
-  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
-  // Filters panel in the Replacements view: no clan search, bounded content.
+  // Filters remain a separate modal. Opening/closing must not rerun the slot
+  // search, change its URL or lose its already displayed results.
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByRole("dialog").waitFor();
   assert.equal(
-    await page.getByRole("searchbox", { name: "Find clan" }).count(),
+    await page
+      .getByRole("dialog")
+      .getByRole("searchbox", { name: "Find clan" })
+      .count(),
     0,
   );
   const filtersContentHeight = await page
@@ -151,22 +111,62 @@ async function findSlotsPanel(page, width, count) {
     .evaluate((node) => node.scrollHeight);
   await page.getByRole("button", { name: "Close panel", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
-  const record = {
-    width,
-    count,
-    firstAccountTop: closed.firstAccountTop,
-    filtersContentHeight,
-    visibleControlsAboveFirstAccount: closed.visibleControlsAboveFirstAccount,
-    controls: closed.controls,
-  };
+  assert.equal(await weights.inputValue(), "143, 173, 150");
+  assert.deepEqual(
+    await page.locator(".strike-slot-group").allTextContents(),
+    results,
+  );
+  assert.deepEqual((await measure()).requests, searched.requests);
+  assert.equal(page.url(), searchedUrl);
+  const row = page.locator(ENTRY).first();
+  await row.evaluate((node) =>
+    node.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  const reachable = await row.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    const points = [
+      [r.left + 8, r.top + 8],
+      [r.right - 8, r.top + 8],
+      [r.left + 8, r.bottom - 8],
+      [r.right - 8, r.bottom - 8],
+    ];
+    return {
+      top: r.top,
+      bottom: r.bottom,
+      left: r.left,
+      right: r.right,
+      viewport: innerHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      uncovered: points.every(([x, y]) =>
+        ((hit) => hit === node || node.contains(hit))(
+          document.elementFromPoint(x, y),
+        ),
+      ),
+    };
+  });
+  await page.screenshot({
+    path: path.join(output, `${width}-${count}-slots-first-row-reachable.png`),
+  });
+  assert(
+    reachable.top >= 0 &&
+      reachable.bottom <= reachable.viewport &&
+      reachable.left >= 0 &&
+      reachable.right <= width &&
+      reachable.scrollWidth <= width &&
+      reachable.uncovered,
+    JSON.stringify(reachable),
+  );
+  const record = { width, count, ...initial, filtersContentHeight, reachable };
   if (width === 360) {
-    console.log(
-      `replacements ${width}x800 count=${count}: first row top ${closed.firstAccountTop}px, Filters content height ${filtersContentHeight}px`,
-    );
     assert(filtersContentHeight > 0, JSON.stringify(record));
+    // Preserve the old activity density limit; exclude measured App topbar
+    // and inline search occupancy that were absent from the original fixture.
     assert(
-      closed.firstAccountTop <= 450,
-      `First account row starts at ${closed.firstAccountTop}px`,
+      initial.firstAccountTop -
+        initial.topbarHeight -
+        initial.inlinePanelHeight <=
+        450,
+      JSON.stringify(record),
     );
   }
   return record;
@@ -193,7 +193,7 @@ async function findSlotsPanel(page, width, count) {
             ? route.continue()
             : route.abort(),
         );
-        await page.goto(`${origin}/strikes-preview.html?count=${count}`);
+        await page.goto(`${origin}/strikes?count=${count}`);
         await page.locator("[data-strike-player]").first().waitFor();
         assert.match(await activeView(page), /^Not attacking/);
         assert(
@@ -212,6 +212,14 @@ async function findSlotsPanel(page, width, count) {
           (ENTRY) => ({
             width: innerWidth,
             scrollWidth: document.documentElement.scrollWidth,
+            // The old component fixture had no App topbar. Keep the existing
+            // activity-content density limits, excluding only its measured occupancy.
+            shellTopbarHeight:
+              document.querySelector(".topbar")?.getBoundingClientRect()
+                .height || 0,
+            firstRowBottom: document
+              .querySelector(ENTRY)
+              .getBoundingClientRect().bottom,
             toolbar: document
               .querySelector(".strike-activity-toolbar")
               .getBoundingClientRect().height,
@@ -239,15 +247,46 @@ async function findSlotsPanel(page, width, count) {
           }),
           ENTRY,
         );
+        await page.screenshot({
+          path: path.join(output, `${width}-${count}-initial.png`),
+        });
         assert(metrics.scrollWidth <= width, JSON.stringify(metrics));
         assert(metrics.childrenFit, "Cell content overflows row geometry");
         assert(metrics.toolbar <= 60, JSON.stringify(metrics));
-        assert(
-          metrics.firstRowTop <= (width >= 1000 ? 300 : 450),
-          JSON.stringify(metrics),
-        );
-        if (width >= 1000)
-          assert(metrics.rowsInViewport >= 16, JSON.stringify(metrics));
+        if (width < 1000) {
+          assert(
+            metrics.firstRowTop - metrics.shellTopbarHeight <= 450,
+            JSON.stringify(metrics),
+          );
+          assert(
+            metrics.firstRowTop >= metrics.shellTopbarHeight &&
+              metrics.firstRowBottom <= 800,
+            JSON.stringify(metrics),
+          );
+        } else {
+          // 1462: desktop density is scroll reachability, not the initial fold.
+          // Keep the rendered 44.5px rows and exercise every visible account.
+          const rowHeights = await page
+            .locator(ENTRY)
+            .evaluateAll((rows) =>
+              rows.map((row) => row.getBoundingClientRect().height),
+            );
+          // The first row shares a collapsed half-border with the heading;
+          // subsequent unchanged rows include the whole border (45px).
+          assert.equal(metrics.row, 44.5);
+          assert(
+            rowHeights.every(
+              (height, index) => height === (index === 0 ? 44.5 : 45),
+            ),
+            JSON.stringify(rowHeights),
+          );
+          await checkRowsReachable(page, {
+            selector: ENTRY,
+            width,
+            label: `activity-${count}`,
+            output,
+          });
+        }
         assert(metrics.row >= (width < 900 ? 70 : 44));
         assert(
           metrics.row <= (width < 900 ? 100 : 75),
@@ -298,6 +337,28 @@ async function findSlotsPanel(page, width, count) {
         await page.waitForTimeout(80);
         const scrolled = await page.evaluate(
           (ENTRY) => ({
+            // The shell intentionally pins the mobile toolbar at 70px; read
+            // the rendered CSS boundary rather than assuming viewport zero.
+            expectedToolbarTop: parseFloat(
+              getComputedStyle(
+                document.querySelector(".strike-activity-toolbar"),
+              ).top,
+            ),
+            topbarBottom:
+              document.querySelector(".topbar")?.getBoundingClientRect()
+                .bottom || 0,
+            toolbarBottom: document
+              .querySelector(".strike-activity-toolbar")
+              .getBoundingClientRect().bottom,
+            expectedHeaderTop: document.querySelector(
+              ".strike-activity-table th",
+            )
+              ? parseFloat(
+                  getComputedStyle(
+                    document.querySelector(".strike-activity-table th"),
+                  ).top,
+                )
+              : null,
             toolbarTop: document
               .querySelector(".strike-activity-toolbar")
               .getBoundingClientRect().top,
@@ -314,13 +375,18 @@ async function findSlotsPanel(page, width, count) {
           }),
           ENTRY,
         );
+        await page.screenshot({
+          path: path.join(output, `${width}-${count}-pinned.png`),
+        });
         assert(
-          scrolled.toolbarTop >= -1 && scrolled.toolbarTop <= 1,
+          Math.abs(scrolled.toolbarTop - scrolled.expectedToolbarTop) <= 1 &&
+            scrolled.toolbarTop >= scrolled.topbarBottom,
           JSON.stringify(scrolled),
         );
         if (width >= 900)
           assert(
-            scrolled.headerTop >= 43 && scrolled.headerTop <= 46,
+            Math.abs(scrolled.headerTop - scrolled.expectedHeaderTop) <= 1 &&
+              scrolled.headerTop >= scrolled.toolbarBottom - 1,
             JSON.stringify(scrolled),
           );
         if (count === 560)
@@ -344,7 +410,7 @@ async function findSlotsPanel(page, width, count) {
             });
           }
         }
-        // A link with slot weights reopens the Find slots panel once; close it.
+        // Filters use a modal; inline slot weights never reopen a modal.
         if (await page.locator("dialog[open]").count()) {
           await page
             .locator("dialog[open]")
@@ -361,9 +427,26 @@ async function findSlotsPanel(page, width, count) {
           await page.evaluate(() =>
             window.scrollTo(0, document.body.scrollHeight),
           );
-          await page.getByLabel("Activity actions").click();
+          // Locator.click scrolls this already-visible sticky trigger, which
+          // intentionally dismisses a mobile menu. Use the visible native
+          // pointer target to exercise the same action as a person at the bottom.
+          const triggerBox = await page
+            .getByRole("button", { name: "Actions for Activity", exact: true })
+            .boundingBox();
+          assert(
+            triggerBox &&
+              triggerBox.x >= 0 &&
+              triggerBox.y >= 0 &&
+              triggerBox.x + triggerBox.width <= width &&
+              triggerBox.y + triggerBox.height <= (width === 1440 ? 1000 : 800),
+            JSON.stringify(triggerBox),
+          );
+          await page.mouse.click(
+            triggerBox.x + triggerBox.width / 2,
+            triggerBox.y + triggerBox.height / 2,
+          );
           await page
-            .getByRole("button", { name: "Find war", exact: true })
+            .getByRole("menuitem", { name: "Find war", exact: true })
             .click();
           const search = page.getByPlaceholder("Opponent, clan, or date");
           await search.waitFor();
@@ -375,10 +458,7 @@ async function findSlotsPanel(page, width, count) {
             box.y >= 0 && box.y + box.height <= (width === 1440 ? 1000 : 800),
             JSON.stringify(box),
           );
-          assert.equal(
-            await page.locator(".strike-activity-actions").getAttribute("open"),
-            null,
-          );
+          await page.getByRole("menu").waitFor({ state: "hidden" });
           await page.screenshot({
             path: path.join(output, `${width}-find-war-focused.png`),
           });
