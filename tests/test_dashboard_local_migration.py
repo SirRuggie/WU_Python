@@ -373,3 +373,115 @@ def test_both_completion_files_lost_restore_local_pair_before_old_mongo_startup(
         assert len(rows(recovered.local.path, 'push_deliveries')) == len(planned)
     finally:
         recovered._writer.shutdown(wait=True)
+
+
+def recovery_with_legacy_image(tmp_path, *, mismatch=None):
+    """Use real encode/decode and durability fencing with an in-memory Mongo fake."""
+    from contextlib import closing
+    from test_dashboard_fenced_recovery import RecoveryCollection
+    from utils.cwl_dashboard_state import MongoDashboardState
+
+    main = tmp_path / 'runtime.sqlite'
+    store = Store(str(main))
+    with store.tx() as db:
+        db.execute("INSERT INTO seasons(id,label) VALUES(1,'Authoritative fixture')")
+        db.execute("INSERT INTO push_subscriptions(id,user_id,subscription,enabled,tags,war,cwl,offsets,updated_at) VALUES('sub','123','{}',1,'[]',1,1,'[30]',100)")
+    legacy = tmp_path / 'legacy-recovery.sqlite'
+    with closing(sqlite3.connect(main)) as source:
+        with closing(sqlite3.connect(legacy)) as target:
+            source.backup(target)
+    seed_legacy(legacy)
+    with closing(sqlite3.connect(legacy)) as old:
+        if mismatch == 'table':
+            old.execute('CREATE TABLE unexpected_business(id INTEGER PRIMARY KEY)')
+        elif mismatch == 'column':
+            old.execute('ALTER TABLE signups ADD COLUMN unexpected TEXT')
+        elif mismatch == 'trigger':
+            old.execute('CREATE TRIGGER unexpected_business AFTER UPDATE ON seasons BEGIN SELECT 1; END')
+        old.commit()
+    collection = RecoveryCollection()
+    owner = MongoDashboardState(collection)
+    owner.seed(legacy)
+    owner.acquire()
+    with store.tx() as db:
+        db.execute("UPDATE seasons SET label='Unconfirmed local fixture' WHERE id=1")
+    store.local.create_session(session('valid'), now=0)
+    assert store.local.revoke_session('valid') == 1
+    assert store.local.claim_delivery('sub', 'already-sent-locally', 30, 10000)
+    store.durability = owner
+    owner.poisoned = True
+    return store, owner, collection
+
+
+def fixture_main_dump(path):
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as db:
+        return '\n'.join(db.iterdump())
+
+
+def test_runtime_recovery_strips_only_private_decoded_legacy_tables_without_reimport(tmp_path):
+    store, owner, collection = recovery_with_legacy_image(tmp_path)
+    original_payload = {key: collection.doc[key] for key in ('payload', 'sha256', 'raw_bytes', 'tables')}
+    local_before = {table: rows(store.local.path, table)
+                    for table in ('sessions', 'push_deliveries', 'migration_complete')}
+    try:
+        assert store.recover_durability()
+        assert not owner.poisoned
+        assert store.one('SELECT label FROM seasons WHERE id=1')['label'] == 'Authoritative fixture'
+        assert store.session('valid', 0) is None
+        assert not store.local.claim_delivery('sub', 'already-sent-locally', 30, 10000)
+        assert local_before == {table: rows(store.local.path, table) for table in local_before}
+        assert_legacy_absent(store.path)
+        # The Mongo payload remains the original authoritative receipt. Only its
+        # private decoded copy was stripped; the lease/revision fence may advance.
+        assert original_payload == {key: collection.doc[key] for key in original_payload}
+        from utils.cwl_dashboard_state import decode
+        original = decode(collection.doc)
+        try:
+            assert original.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] == 3
+            assert original.execute('SELECT COUNT(*) FROM push_deliveries').fetchone()[0] == 4
+        finally:
+            original.close()
+    finally:
+        owner.close()
+        store._writer.shutdown(wait=True)
+
+
+@pytest.mark.parametrize('mismatch', ['table', 'column', 'trigger'])
+def test_runtime_recovery_legacy_exclusion_preserves_unrelated_schema_fence(tmp_path, mismatch):
+    from utils.cwl_dashboard_state import DashboardDurabilityAttention
+    store, owner, collection = recovery_with_legacy_image(tmp_path, mismatch=mismatch)
+    main_before = fixture_main_dump(store.path)
+    local_before = {table: rows(store.local.path, table)
+                    for table in ('sessions', 'push_deliveries', 'migration_complete')}
+    original_payload = collection.doc['payload']
+    try:
+        with pytest.raises(DashboardDurabilityAttention):
+            store.recover_durability()
+        assert owner.poisoned
+        assert fixture_main_dump(store.path) == main_before
+        assert local_before == {table: rows(store.local.path, table) for table in local_before}
+        assert collection.doc['payload'] == original_payload
+    finally:
+        owner.close()
+        store._writer.shutdown(wait=True)
+
+
+def test_runtime_recovery_with_invalid_local_marker_never_changes_original_main(tmp_path):
+    from utils.cwl_dashboard_state import DashboardDurabilityError
+    store, owner, collection = recovery_with_legacy_image(tmp_path)
+    with sqlite3.connect(store.local.path) as db:
+        db.execute('DELETE FROM migration_complete')
+    main_before = fixture_main_dump(store.path)
+    original_payload = collection.doc['payload']
+    try:
+        with pytest.raises(DashboardDurabilityError):
+            store.recover_durability()
+        assert owner.poisoned
+        assert fixture_main_dump(store.path) == main_before
+        assert collection.doc['payload'] == original_payload
+        assert rows(store.local.path, 'migration_complete') == []
+        assert len(rows(store.local.path, 'push_deliveries')) == 1
+    finally:
+        owner.close()
+        store._writer.shutdown(wait=True)

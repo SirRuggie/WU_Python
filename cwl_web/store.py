@@ -534,8 +534,11 @@ class Store:
             local_progress = roles.progress_image(db)
             image = owner.recovery_image()
             recovered = decode(image)
+            # decode returns a private in-memory image. Exclude only migrated
+            # tables there before strict reconciliation; keep the original
+            # authoritative receipt and the running schema unchanged.
+            self.local.discard_legacy(recovered)
             reconcile_sqlite(db, recovered)
-            self.local.discard_legacy(db)
             progress = roles.recover_progress(db, local_progress)
             unfinished = db.execute(
                 "SELECT 1 FROM cwl_pool_role_jobs WHERE state IN ('pending','leased') LIMIT 1"

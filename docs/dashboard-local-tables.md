@@ -46,9 +46,12 @@ A crash before local commit leaves the source intact. After local commit, the
 marker makes the local ledger authoritative. Restart recovers a missing receipt
 from that verified marker and removes remaining/restored legacy tables without
 re-importing their rows. A crash after main cleanup but before Mongo publish is
-safe for the same reason. Runtime durability recovery also discards old legacy
-tables before committing the restored main image. Deleted sessions and retained
-send receipts cannot be resurrected by an old Mongo snapshot.
+safe for the same reason. Runtime durability recovery validates the local marker
+and strips only those legacy tables from its private decoded source before strict
+table, column and trigger reconciliation. It preserves the original authoritative
+receipt; any other schema mismatch keeps the writer fenced and the main database
+unchanged. Deleted sessions and retained send receipts cannot be resurrected by
+an old Mongo snapshot.
 
 A genuinely empty main file initializes an empty completed ledger. An existing
 business database with neither legacy sessions nor a valid local ledger refuses
