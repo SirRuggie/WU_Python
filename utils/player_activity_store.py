@@ -88,7 +88,12 @@ class PlayerActivityStore:
     async def get(self, player_tag, *, view=None):
         return await self.collection.find_one({'_id': tag(player_tag)}, player_read_fields(view))
 
-    async def record(self, player: dict, clan_tag: str, *, now=None):
+    async def record(self, player: dict, clan_tag: str, *, now=None, on_observation=None):
+        """Save a read and synchronously expose its winning prior state, if requested.
+
+        The callback runs only after the optimistic write succeeds. It must queue
+        work immediately, because this method never waits for alert delivery.
+        """
         now = utc(now or datetime.now(timezone.utc))
         key = tag(player['tag'])
         clan = tag(clan_tag)
@@ -106,14 +111,25 @@ class PlayerActivityStore:
             if previous is None:
                 try:
                     await self.collection.insert_one(state)
+                    self._observed(on_observation, previous, player, now)
                     return True
                 except DuplicateKeyError:
                     continue
             result = await self.collection.replace_one(
                 {'_id': key, 'revision': previous['revision']}, state)
             if result.matched_count:
+                self._observed(on_observation, previous, player, now)
                 return True
         raise RuntimeError('Player activity changed concurrently')
+
+    @staticmethod
+    def _observed(callback, previous, player, now):
+        if callback is not None:
+            try:
+                callback(previous, player, now)
+            except Exception:
+                # The activity observation is durable even if its consumer fails.
+                log.warning('Player activity observation callback unavailable')
 
     async def seed(self, player_tag, seen_at, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
