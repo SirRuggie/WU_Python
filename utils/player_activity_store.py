@@ -220,8 +220,11 @@ class PlayerActivityStore:
                     )
                     if daily or changed:
                         fields.update(
+                            # capture_raids also reads this bracket. The first
+                            # initialized membership starts a new roster bracket.
                             previous_roster_at=(
-                                previous[0] if previous else row.get("last_roster_at")
+                                (previous[0] if previous else row.get("last_roster_at"))
+                                if row.get("family_since") else None
                             ),
                             last_roster_at=now,
                         )

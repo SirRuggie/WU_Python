@@ -215,15 +215,45 @@ def test_first_reconciliation_of_existing_baseline_allows_real_upgrade_after_res
 
 def test_initializing_family_since_does_not_add_historical_raid_membership():
     async def scenario():
+        from utils.player_activity_raids import capture_raids
+
         end = datetime(2026, 10, 26, 7, tzinfo=timezone.utc)
         collection = ActivityCollection()
-        store = PlayerActivityStore(SimpleNamespace(player_activity=collection))
+        mongo = SimpleNamespace(player_activity=collection)
+        store = PlayerActivityStore(mongo)
         await store.record({'tag': PLAYER, 'townHallLevel': 15}, CLAN,
                            now=end - timedelta(hours=2))
         collection.rows[PLAYER]['last_roster_at'] = end - timedelta(minutes=30)
         await store.reconcile_membership({PLAYER: CLAN}, now=end + timedelta(minutes=15))
         assert collection.rows[PLAYER]['family_since'] == end - timedelta(hours=2)
         assert end.isoformat() not in collection.rows[PLAYER]['raid_membership_ends']
+        assert collection.rows[PLAYER]['previous_roster_at'] is None
+
+        async def empty_historical(*args, **kwargs):
+            return [SimpleNamespace(end_time=end, members=[])]
+
+        await capture_raids(store, SimpleNamespace(get_raid_log=empty_historical),
+                            [CLAN], now=end + timedelta(minutes=30))
+        assert collection.rows[PLAYER]['raid_weekends'] == []
+        assert collection.rows[PLAYER]['raid_checked_weekends'] == []
+
+        # A later, genuine boundary can use only the post-initialization roster.
+        following_end = end + timedelta(days=7)
+        restarted = PlayerActivityStore(mongo)
+        await restarted.reconcile_membership({PLAYER: CLAN},
+                                             now=following_end - timedelta(minutes=30))
+        await restarted.reconcile_membership({PLAYER: CLAN},
+                                             now=following_end + timedelta(minutes=15))
+
+        async def empty_next(*args, **kwargs):
+            return [SimpleNamespace(end_time=following_end, members=[])]
+
+        await capture_raids(restarted, SimpleNamespace(get_raid_log=empty_next),
+                            [CLAN], now=following_end + timedelta(minutes=30))
+        assert collection.rows[PLAYER]['raid_weekends'] == [{
+            'weekend_id': following_end.isoformat(), 'attacked': False, 'attacks': 0,
+        }]
+        assert collection.rows[PLAYER]['raid_checked_weekends'] == [following_end.isoformat()]
 
     asyncio.run(scenario())
 
