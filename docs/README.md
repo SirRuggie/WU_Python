@@ -43,6 +43,9 @@ before changing durable documentation.
 
 ## Features
 
+- [war-feed.md](war-feed.md) — live war boards, measured Components V2 paging,
+  CWL destinations, durable delivery claims, health, and the scoped rollout.
+
 - [town-halls-registry.md](town-halls-registry.md) — shared levels, emojis, FWA
   weights, snapshot refresh, migration and rollback limits.
 
