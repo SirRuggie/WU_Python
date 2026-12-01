@@ -339,7 +339,9 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                   setUp = !notSetUp(row),
                   missing =
                     setUp && channelsReady && !names.has(config.channel_id),
-                  issue = destinationIssue(row, ids, channelsReady) || missing,
+                  issue =
+                    destinationIssue(row, ids, channelsReady, feature.noun) ||
+                    missing,
                   type = clanCategory(row.clan.type) || "Type not set";
                 const line = !setUp
                   ? "No channel selected"

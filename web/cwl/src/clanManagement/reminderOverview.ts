@@ -74,6 +74,7 @@ export function destinationIssue(
   row: OverviewRow<OverviewSettings>,
   channels: Set<string>,
   available: boolean,
+  featureName = "reminders",
 ): string | null {
   if (!row.settings.enabled || !row.settings.channel_id || !available)
     return null;
@@ -82,7 +83,7 @@ export function destinationIssue(
     (!row.settings.cwl_channel_id || channels.has(row.settings.cwl_channel_id))
   )
     return null;
-  return "The saved channel is not in the server channel list. Someone may have removed it, or Discord may not allow reminders there.";
+  return `The saved channel is not in the server channel list. Someone may have removed it, or Discord may not allow ${featureName} there.`;
 }
 
 export function deliveryLabel(status: string): string {

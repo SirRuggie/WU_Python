@@ -244,3 +244,12 @@ it("keeps maintenance outside attention while destination problems retain priori
   ).toHaveLength(1);
   expect(rowHealth(maintenance, new Set(), true).category).toBe("attention");
 });
+
+it("names the feature in unavailable destination guidance while preserving reminder wording", () => {
+  expect(destinationIssue(row, new Set(), true)).toContain(
+    "Discord may not allow reminders there.",
+  );
+  const feedIssue = destinationIssue(row, new Set(), true, "war feed");
+  expect(feedIssue).toContain("Discord may not allow war feed there.");
+  expect(feedIssue).not.toContain("reminders");
+});
