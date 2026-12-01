@@ -30,6 +30,8 @@ verdict's mismatch flag.
 Automatic credit says **Warriors United**. Its receipt records the application
 user ID and displays **Auto** in the repeat guard and handled alert row.
 
+The dashboard has the same switch: Manage → FWA points → Monitoring settings → Auto-post war plans (Administrator only). It writes through `set_points_settings` with the same revision check, so Discord and the dashboard cannot overwrite each other.
+
 ## Durable claims and partial delivery
 
 `utils/fwa_war_plan_auto.py` owns both new collections:
