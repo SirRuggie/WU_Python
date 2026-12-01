@@ -13,6 +13,7 @@ from pymongo.write_concern import WriteConcern
 
 from local_mongo_fixture import fixture_uri
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from utils.clan_weight_store import ClanWeightStore
 from utils.cwl_dashboard_state import MongoDashboardState, DashboardDurabilityError
 from test_last_war_weights import lineup
@@ -80,6 +81,7 @@ def owned(tmp_path):
 def startup(owner, path):
     """Same order as cwl_web.__main__: restore, schema init, publish, then serve."""
     owner.restore(path)
+    transfer_local_fixture(path.parent / "legacy.sqlite", path)
     store = Store(path, durability=owner)
     with sqlite3.connect(path) as db:
         owner.publish(db)
@@ -92,6 +94,7 @@ def test_first_schema_publication_is_before_serving_and_restart_keeps_legacy(
 ):
     tmp_path, collection, owner = owned
     owner.restore(tmp_path / "working.sqlite")
+    transfer_local_fixture(tmp_path / "legacy.sqlite", tmp_path / "working.sqlite")
     store = Store(tmp_path / "working.sqlite", durability=owner)
     collection.mode = mode
     with pytest.raises(DashboardDurabilityError):

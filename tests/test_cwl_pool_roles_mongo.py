@@ -9,6 +9,7 @@ from pymongo import MongoClient
 from pymongo.errors import AutoReconnect
 from utils.cwl_dashboard_state import MongoDashboardState, decode
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from utils import cwl_pool_roles as roles
 from extensions.tasks import cwl_pool_roles as worker
 from test_cwl_pool_roles import USER, OTHER, signup, save, bot_fixture, send_for, claim
@@ -28,6 +29,7 @@ def seed(tmp_path, db):
     state.seed(initial.path)
     path = tmp_path / "working.sqlite"
     state.restore(path)
+    transfer_local_fixture(initial.path, path)
     return state, Store(str(path), durability=state)
 
 
@@ -164,6 +166,8 @@ def test_missing_local_progress_pauses_ambiguous_work_but_not_new_signups(tmp_pa
         second = MongoDashboardState(db.state)
         path = tmp_path / "different-host.sqlite"
         second.restore(path)
+        # This test loses role progress, while explicitly restoring auth/claims.
+        transfer_local_fixture(store.path, path)
         recovered = Store(str(path), durability=second)
         assert recovered.role_recovery_error
         signup(recovered, "NEW", uid=OTHER)
@@ -253,6 +257,8 @@ def test_remote_only_recovery_stays_paused_across_another_restart_until_staff_cl
         remote_path = tmp_path / "remote-only.sqlite"
         second = MongoDashboardState(db.state)
         second.restore(remote_path)
+        # Restore auth/claims only; role progress remains missing as intended.
+        transfer_local_fixture(store.path, remote_path)
         recovered = Store(str(remote_path), durability=second)
         assert recovered.role_recovery_error
         with recovered.role_tx() as sql:

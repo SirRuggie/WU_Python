@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from cwl_web.store import Store
+from dashboard_local_fixture import transfer_local_fixture
 from cwl_web.participation_sync import settings_view
 from utils.cwl_bonus_raffle_store import RaffleStore, RaffleConflict
 from utils.cwl_bonus_raffle import lazy_eligibility
@@ -158,6 +159,7 @@ def test_restart_checkpoint_and_backup_include_imported_wins_and_lengths(tmp_pat
     restored = tmp_path / 'replacement.db'
     restarted = MongoDashboardState(collection)
     restarted.restore(restored)
+    transfer_local_fixture(source, restored)
     new = Store(restored, durability=restarted)
     assert new.one('SELECT COUNT(*) n FROM bonus_imported_winners')['n'] == 82
     assert new.one('SELECT SUM(history_only) n FROM seasons')['n'] == 3
