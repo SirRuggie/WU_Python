@@ -1,3 +1,7 @@
+.roster-clan-chips-frame {
+  display: contents;
+}
+
 .roster-clan-chips {
   display: flex;
   align-items: stretch;
@@ -215,4 +219,66 @@
 
 .roster-clan-chips-group h2 {
   line-height: 1.3;
+}
+
+@media (min-width: 651px) and (hover: hover) and (pointer: fine) {
+  .roster-clan-chips-frame {
+    display: block;
+    min-width: 0;
+    position: relative;
+  }
+
+  .roster-clan-chips {
+    padding-inline-end: 2px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    scrollbar-color: var(--wu-text-muted) var(--wu-surface-raised);
+    -ms-overflow-style: auto;
+  }
+
+  .roster-clan-chips::-webkit-scrollbar {
+    display: block;
+    height: 8px;
+  }
+
+  .roster-clan-chips::-webkit-scrollbar-thumb {
+    background: var(--wu-text-muted);
+    border-radius: 4px;
+  }
+
+  .roster-clan-chips::-webkit-scrollbar-track {
+    background: var(--wu-surface-raised);
+  }
+
+  .roster-clan-chips-navigation {
+    position: absolute;
+    inset: 0 0 auto auto;
+    display: flex;
+    gap: 4px;
+    height: 44px;
+    z-index: 1;
+  }
+
+  .roster-clan-chips-navigation .roster-ui-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .roster-clan-chips-frame.has-navigation .roster-clan-chips {
+    /* Keep group labels clear of two 44px controls, their 4px gap and 4px inset. */
+    clip-path: polygon(
+      0 0,
+      calc(100% - 96px) 0,
+      calc(100% - 96px) 44px,
+      100% 44px,
+      100% 100%,
+      0 100%
+    );
+  }
+
+  .roster-clan-chips-frame.has-navigation .roster-clan-chips-group h2 {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }

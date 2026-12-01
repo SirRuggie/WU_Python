@@ -314,7 +314,7 @@ computed free-space numbers.
   - Two rows below 400px; floating bottom-center on desktop. The page gets a measured bottom spacer so the bar never covers content.
 - **Stat chips:** one horizontally scrolling row (`125 signed · 111 unplaced · Auto-place · 3 no weight`). Tapping one sets a filter.
 - **Clan capacity cards:**
-  - Mobile 78vw (next card peeks in); desktop 240–360px; equal height; scroll-snap; edge fade; no visible scrollbar.
+  - Mobile 78vw (next card peeks in); desktop 240–360px; equal height; scroll-snap; edge fade. Phones: no visible scrollbar, mandatory snap. Desktop with a mouse (>650px, hover + fine pointer): thin visible scrollbar, proximity snap, no end padding, and Previous/Next clan buttons (44px) above the row, right-aligned, shown only on overflow and disabled at each end. Arrow scrolling is instant with reduced motion or keyboard activation.
   - Full name (wraps, never truncated) + `5 / 15` right-aligned.
   - `Total 698k` at the same size/weight as the count; "4 of 5 weighed" small and muted, only when incomplete.
   - Thin capacity bar pinned to the bottom (green with room, amber full, red over).
@@ -358,7 +358,7 @@ edge treatment.
 
 - Touch targets ≥44×44 (WCAG 2.5.8 AA minimum is 24px; Apple 44pt, Material 48dp).
 - No horizontal page overflow at 320, 360 and 1440px.
-- Horizontal rows: hidden scrollbar + edge fade + scroll-snap.
+- Horizontal rows: hidden scrollbar + edge fade + scroll-snap. Exceptions for mouse users: Compare clans columns and the Build clan card row (visible scrollbar + arrows on desktop overflow).
 - List: render 50 + Load more. Never paginate selection. Select 15 / Select 30 replace selection with the first unlocked matching accounts in displayed order; All N appears only when N ≤ 50. Keep Clear visible when selected. Enforce the 50 cap on every selection path, counting hidden selections; quick-pick targets stay at least 44px on one mobile row.
 - Numbers: `172k`, `174.5k`. Clan card totals use grouping (`Total 2,579k`). Full values only in Details.
 - No instructional paragraphs to explain a flow. If a flow needs instructions, redesign the flow.

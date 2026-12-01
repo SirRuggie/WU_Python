@@ -1,3 +1,7 @@
+## Clan card row on desktop, December 1, 2026
+
+Bug: on desktop the Build clan card row hid its scrollbar and had no arrows, so mouse users could not reach clans past the right edge. Decision (Ruggie): D1 = A, keep one row; on desktop with a mouse show a thin scrollbar and Previous/Next clan buttons only on overflow, like Compare clans (rejected: scrollbar only; wrap onto more lines). Phone unchanged. Frontend only. Later: none.
+
 ## Details and view changes, November 30, 2026
 
 Bug: with Details open on desktop, selecting another Build roster tab left the Missing weights list on screen, because WeightQueue and RosterPlayerDialog shared `key={seasonId}`. Decisions (Ruggie): D1 a view change closes Details (rejected: keep open, keep only if listed, keep with label); D2 the Details discard prompt runs first, Cancel changes nothing, focus goes to the selected tab, `?account=` is cleared; D3 the Back label names the opener view. Frontend only.
@@ -12,7 +16,6 @@ Later: Signup Activity Fill spot: keep the tray open when a discard prompt is ca
 - D4: groups `FWA players` / `Non-FWA accounts`; FWA rows show "Saves to <clan> in Clan weights".
 
 ## Backend audit Part L, batch 3 — pure content media helpers (239L)
-
 
 Status: bounded implementation for review, stacked on L2 head
 `7158895542bcb8a30c6203e10dcb8be3694d46e0`; each batch requires its own approval.
@@ -2281,12 +2284,12 @@ Auto-preview adds `split: [{tag, reason}]`, sorted by tag; Balance returns an em
 Validation scope: isolated backend grouping, anchors, capacity/weight splits, existing locks, pools, determinism, preview/apply revision checks and undo; frontend split labels and Build roster help. Narrow/wide fixture review and full regression evidence are recorded in the batch review artifact. No live notification delivery is tested.
 
 ## Assign panel weight ranges (2026-11-30)
+
 D1: Each hosting clan card in Assign selected accounts shows "Range: <min>–<max>" (or "Any weight") first on the meta line. Ranges come from the season lineup rules Auto-place uses.
 D2: The intro line shows the selected weight: one account "Assign <name> · 176k", several "Assign N accounts · <low>–<high>", plus "· N no weight".
 D3: An amber "Outside weight range" / "N of M outside range" tag marks clans whose range excludes incoming selected accounts. Manual assignment stays allowed. Clan order does not change.
 Fix: Assign panel warnings use the amber warning token, not gold.
 Later: sort fitting clans first; confirm step for out-of-range manual assignment.
-
 
 ## Strikes full-card press correction (298)
 
