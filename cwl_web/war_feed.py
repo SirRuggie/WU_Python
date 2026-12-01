@@ -168,9 +168,9 @@ async def test_send(request):
                     form = aiohttp.FormData()
                     form.add_field('payload_json', json.dumps(message), content_type='application/json')
                     form.add_field('files[0]', footer, filename='Gold_Footer.png', content_type='image/png')
-                    sent = await discord(request, 'POST', f'/channels/{destination}/messages', data=form)
+                    sent = await discord(request, 'POST', f'/channels/{destination}/messages', data=form, allow_redirects=False)
                 else:
-                    sent = await discord(request, 'POST', f'/channels/{destination}/messages', json=message)
+                    sent = await discord(request, 'POST', f'/channels/{destination}/messages', json=message, allow_redirects=False)
                 ids.append(str(sent['id']))
                 if not await store.finish_test(request_id, message_ids=ids):
                     raise RuntimeError('Could not record the test delivery receipt.')

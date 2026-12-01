@@ -372,3 +372,45 @@ def test_off_save_still_rejects_stale_revision_before_discord_reads(setup):
         asyncio.run(api.save(request))
     store.save_settings.assert_not_awaited()
     transport.assert_not_awaited()
+
+
+@pytest.mark.parametrize('status', [307, 308])
+@pytest.mark.parametrize(('event', 'body_kind'), [('battle', 'data'), ('part2', 'json')])
+def test_actual_adapter_redirect_is_unconfirmed_and_never_replays(setup, monkeypatch, status, event, body_kind):
+    """Exercise the real shared adapter with a fully isolated aiohttp boundary."""
+    from cwl_web import server_management
+    request, store, _ = setup
+    request.app = {}
+    request.json.return_value['event'] = event
+    monkeypatch.setattr(api, 'channel', AsyncMock())
+    monkeypatch.setattr(api, 'discord', server_management.discord)
+    monkeypatch.setenv('DISCORD_TOKEN', 'isolated-fixture-not-a-real-token')
+    calls = []
+    response = NS(status=status, json=AsyncMock())
+    class Response:
+        async def __aenter__(self):
+            return response
+        async def __aexit__(self, *args):
+            return False
+    class Session:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        def request(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return Response()
+    monkeypatch.setattr(server_management.aiohttp, 'ClientSession', lambda **kwargs: Session())
+    with pytest.raises(web.HTTPServiceUnavailable):
+        asyncio.run(api.test_send(request))
+    assert len(calls) == 1
+    method, url, kwargs = calls[0]
+    assert method == 'POST' and url.endswith(f'/channels/{CHANNEL}/messages')
+    assert kwargs['allow_redirects'] is False
+    assert body_kind in kwargs
+    assert ('json' if body_kind == 'data' else 'data') not in kwargs
+    response.json.assert_not_awaited()
+    store.claim_test.assert_awaited_once()
+    assert store.finish_test.await_count == 1
+    assert store.finish_test.await_args.kwargs['state'] == 'unconfirmed'
+    assert store.finish_test.await_args.kwargs['message_ids'] == []
