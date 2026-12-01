@@ -774,3 +774,141 @@ def test_slow_empty_scan_cannot_mask_newer_current_cwl_ambiguity_with_prep(env, 
         await old
         assert await store.get_status('#P0Y') == status
     run(check())
+
+
+@pytest.mark.parametrize('outcome', ['normal', 'failure', 'cancel'])
+def test_dedicated_no_retry_client_lifecycle_and_options(monkeypatch, outcome):
+    from unittest.mock import Mock
+    rest = NS()
+    context = AsyncMock()
+    context.__aenter__.return_value = rest
+    app = NS(start=AsyncMock(), close=AsyncMock(), acquire=Mock(return_value=context))
+    factory = Mock(return_value=app)
+    monkeypatch.setattr(worker.hikari.impl, 'RESTApp', factory)
+    monkeypatch.setenv('DISCORD_TOKEN', 'fixture-token')
+    started = asyncio.Event()
+    async def loop(db, client, adapter):
+        assert adapter.rest is rest
+        started.set()
+        if outcome == 'failure':
+            raise ValueError('fixture')
+        if outcome == 'cancel':
+            await asyncio.Event().wait()
+    monkeypatch.setattr(worker, 'loop', loop)
+    async def check():
+        task = asyncio.create_task(worker.run_worker('fixture-db', 'fixture-client'))
+        await started.wait()
+        if outcome == 'cancel':
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            await task
+        assert factory.call_args.kwargs['max_retries'] == 0
+        assert factory.call_args.kwargs['http_settings'].max_redirects is None
+        app.start.assert_awaited_once()
+        app.acquire.assert_called_once_with('fixture-token', hikari.TokenType.BOT)
+        context.__aexit__.assert_awaited_once()
+        app.close.assert_awaited_once()
+    run(check())
+
+
+def test_dedicated_client_closes_app_if_acquired_client_fails_to_start(monkeypatch):
+    from unittest.mock import Mock
+    context = AsyncMock()
+    context.__aenter__.side_effect = RuntimeError('fixture client start failed')
+    app = NS(start=AsyncMock(), close=AsyncMock(), acquire=Mock(return_value=context))
+    monkeypatch.setattr(worker.hikari.impl, 'RESTApp', Mock(return_value=app))
+    monkeypatch.setenv('DISCORD_TOKEN', 'fixture-token')
+    async def check():
+        with pytest.raises(RuntimeError):
+            async with worker.delivery_client():
+                pytest.fail('Client was not started')
+        app.close.assert_awaited_once()
+    run(check())
+
+
+@pytest.mark.parametrize('operation', ['create', 'edit'])
+@pytest.mark.parametrize('failure', ['timeout', 'connection', 500, 502, 503, 504])
+def test_installed_hikari_sdk_makes_one_http_attempt_without_retry(operation, failure):
+    """Exercise public SDK transport with its supported injected session; no sockets."""
+    import aiohttp
+    from unittest.mock import Mock
+    response = NS(status=failure, reason='fixture', headers={}, content_type='application/json',
+                  real_url='https://fixture.invalid/api',
+                  read=AsyncMock(return_value=b'{"message":"fixture failure","code":0}'))
+    context = AsyncMock()
+    context.__aenter__.return_value = response
+    request = Mock(return_value=context)
+    if failure == 'timeout':
+        request.side_effect = asyncio.TimeoutError('fixture timeout')
+    elif failure == 'connection':
+        request.side_effect = aiohttp.ClientConnectionError('fixture connection')
+    session = NS(request=request)
+    async def check():
+        # Public constructor parameters; actual _request retry and error handling
+        # execute unchanged, using no token from the environment or live endpoint.
+        client = hikari.impl.RESTClientImpl(
+            cache=None, entity_factory=NS(), executor=None,
+            http_settings=hikari.impl.HTTPSettings(max_redirects=None),
+            proxy_settings=hikari.impl.ProxySettings(), max_retries=0,
+            token='fixture-token', token_type=hikari.TokenType.BOT,
+            rest_url='https://fixture.invalid/api', client_session=session,
+            client_session_owner=False)
+        async with client:
+            with pytest.raises(hikari.HTTPError):
+                payload = [hikari.impl.TextDisplayComponentBuilder(content='Synthetic fixture')]
+                if operation == 'create':
+                    await client.create_message(int(CHANNEL), components=payload,
+                        flags=hikari.MessageFlag.IS_COMPONENTS_V2, mentions_everyone=False,
+                        role_mentions=False, user_mentions=False, nonce='fixture-request')
+                else:
+                    await client.edit_message(int(CHANNEL), 123456789012345679,
+                        components=payload, mentions_everyone=False, role_mentions=False, user_mentions=False)
+        assert request.call_count == 1
+        assert request.call_args.kwargs['allow_redirects'] is False
+    run(check())
+
+
+def test_preparation_lookup_failure_does_not_block_valid_current_cwl(env, monkeypatch):
+    import utils
+    store, db, bot = env
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    current = NS(is_cwl=True, state='inWar', war_tag='#FIRST',
+                 league_group=NS(rounds=[['#FIRST']]), value=snap(is_cwl=True, war_tag='#FIRST'))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value if war else None)
+    client = NS(get_current_war=AsyncMock(side_effect=[current, TimeoutError('fixture prep failure')]),
+                get_clan=AsyncMock(return_value={}))
+    async def check():
+        await worker.scan_clan(db, client, bot, config)
+        bot.rest.create_message.assert_awaited_once()
+        assert (await store.get_board(board_key(current.value)))['parts'][0]['state'] == 'sent'
+        status = await store.get_status('#P0Y')
+        assert status['error'] == 'PreparationUnavailable' and status['preparation_error'] == 'TimeoutError'
+        assert 'Current war checked' in status['detail']
+        client.get_current_war.side_effect = [current, None]
+        await worker.scan_clan(db, client, bot, config)
+        recovered = await store.get_status('#P0Y')
+        assert recovered['error'] is None and recovered['preparation_error'] is None
+        assert bot.rest.create_message.await_count == 1
+    run(check())
+
+
+def test_preparation_maintenance_stops_valid_current_cwl_before_delivery(env, monkeypatch):
+    import coc
+    import utils
+    store, db, bot = env
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    current = NS(is_cwl=True, state='inWar', war_tag='#FIRST',
+                 league_group=NS(rounds=[['#FIRST']]), value=snap(is_cwl=True, war_tag='#FIRST'))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value if war else None)
+    monkeypatch.setattr(worker.coc_maintenance, 'note_maintenance', lambda: None)
+    client = NS(get_current_war=AsyncMock(side_effect=[current, coc.Maintenance()]))
+    async def check():
+        await worker.scan_clan(db, client, bot, config)
+        bot.rest.create_message.assert_not_awaited()
+        assert store.boards.rows == {}
+        assert (await store.get_status('#P0Y'))['error'] == 'Maintenance'
+    run(check())

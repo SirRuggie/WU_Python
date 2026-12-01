@@ -1,9 +1,12 @@
 """Bot lifecycle and Discord transport for opt-in family war boards."""
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import os
+from types import SimpleNamespace
 
 import coc
 import hikari
@@ -22,6 +25,32 @@ _task = None
 _channel_locks = {}
 SCAN_INTERVAL_SECONDS = 60
 FETCH_CONCURRENCY = 4
+
+
+@asynccontextmanager
+async def delivery_client():
+    """Feature-owned REST client; ambiguous HTTP failures must reach the store."""
+    token = os.getenv("DISCORD_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("War feed credentials are unavailable.")
+    app = hikari.impl.RESTApp(
+        max_retries=0, http_settings=hikari.impl.HTTPSettings(max_redirects=None))
+    await app.start()
+    try:
+        async with app.acquire(token, hikari.TokenType.BOT) as rest:
+            yield rest
+    finally:
+        await app.close()
+
+
+async def run_worker(db, client):
+    try:
+        async with delivery_client() as rest:
+            await loop(db, client, SimpleNamespace(rest=rest))
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        log_failure(_log, "war-feed.lifecycle", error)
 
 
 def _hash(value):
@@ -209,6 +238,7 @@ async def scan_clan(db, client, bot, config):
     tag = config["_id"]
 
     async def status(error=None, detail="Monitoring this clan.", **extra):
+        extra.setdefault("preparation_error", None)
         await store.record_status(
             tag, settings_updated_at=config.get("updated_at"),
             settings_version=config.get("version"), observation_sequence=sequence,
@@ -224,9 +254,17 @@ async def scan_clan(db, client, bot, config):
             return False
         current = await client.get_current_war(tag)
         wars = [current]
+        preparation_error = None
         if current is None or getattr(current, "state", None) == "notInWar" or getattr(current, "is_cwl", False):
-            preparation = await client.get_current_war(tag, cwl_round=coc.WarRound.current_preparation)
-            wars.append(preparation)
+            try:
+                preparation = await client.get_current_war(tag, cwl_round=coc.WarRound.current_preparation)
+            except coc.Maintenance:
+                raise
+            except Exception as error:
+                log_failure(_log, "war-feed.preparation", error)
+                preparation_error = type(error).__name__
+            else:
+                wars.append(preparation)
         coc_maintenance.note_success()
         if coc_maintenance.in_maintenance():
             await status("Maintenance", "War feed continues when maintenance ends.")
@@ -258,7 +296,13 @@ async def scan_clan(db, client, bot, config):
             await publish_board(store, bot, config, snapshot, client=client, sequence=sequence)
             needs_attention = needs_attention or board_needs_attention(await store.get_board(key))
         if needs_attention:
-            await status("BoardUnconfirmed", "A war board update was not confirmed. Check the channel.", war_start=last_start)
+            await status("BoardUnconfirmed", "A war board update was not confirmed. Check the channel.",
+                         preparation_error=preparation_error, war_start=last_start)
+            return False
+        elif preparation_error:
+            await status("PreparationUnavailable", "Current war checked; CWL preparation could not be checked.",
+                         preparation_error=preparation_error, war_start=last_start)
+            return False
         elif not tracked:
             await status(detail="Waiting for an active war.")
         else:
@@ -314,11 +358,10 @@ async def start(
     event: hikari.StartedEvent,
     mongo: MongoClient = lightbulb.di.INJECTED,
     coc_client: coc.Client = lightbulb.di.INJECTED,
-    bot: hikari.GatewayBot = lightbulb.di.INJECTED,
 ):
     global _task
     if _task is None or _task.done():
-        _task = asyncio.create_task(loop(mongo, coc_client, bot), name="war-feed")
+        _task = asyncio.create_task(run_worker(mongo, coc_client), name="war-feed")
 
 
 @loader.listener(hikari.StoppingEvent)

@@ -78,7 +78,11 @@ The worker uses public `get_current_war` for the fighting or final war. For a
 CWL or absent result it also requests `coc.WarRound.current_preparation`, covering
 first-round preparation and the next preparation war while the current round is
 still fighting or final. Identical war identities are processed once per scan;
-a regular active war uses only one public current-war call. Complete rosters,
+a regular active war uses only one public current-war call. A non-maintenance
+preparation lookup failure does not discard a valid current war: that board
+still updates, while status separately reports that preparation could not be
+checked. A preparation maintenance response stops delivery of both results.
+Complete rosters,
 attack ownership and order, counts, percentages, timings, and CWL attack allowance
 are validated before rendering. Missing or inconsistent required data causes a
 visible check failure rather than an invented empty war. No ClashKing or
@@ -98,6 +102,16 @@ then waits 60 seconds after each completed scan, with at most four clan checks
 at once. It reuses `run_periodic`, `log_failure`, and `cancel_and_wait`. A
 process-local lock keeps scheduled parts in the same channel together; HTTP
 sample sends run in another process and do not share that lock.
+
+Scheduled War feed delivery owns a separate public Hikari `RESTApp` with
+`max_retries=0`, acquired as a Bot REST client from the existing `DISCORD_TOKEN`
+environment source. Its lifecycle is bound to the worker task and it closes on
+shutdown or failure. `HTTPSettings(max_redirects=None)` disables redirects.
+Creates and edits both use this client, so a timeout, connection error, or
+500/502/503/504 response reaches the durable uncertain-delivery path after one
+HTTP attempt. GatewayBot's REST configuration and other workers are unchanged.
+Confirmed Discord rate-limit handling remains the SDK's responsibility; it is
+separate from retrying an ambiguous delivery.
 
 Before creating a part or editing a message, the worker verifies the clan still
 exists and the enabled settings identity and selected destination still match.
@@ -163,7 +177,7 @@ with majority writes. They add no changes to existing reminder collections.
 | --- | --- |
 | `war_feed_settings` | Clan-tag `_id`; `enabled`, `channel_id`, `cwl_channel_id`, monotonic `version`, `updated_at`, and `updated_by`. Missing settings normalize to Off with empty destinations. Saves compare the prior version. |
 | `war_feed_boards` | Scheduled `_id` combines clan tag and UTC war-start milliseconds; CWL also includes war tag. Stores `clan_tag`, `war_start`, `war_tag`, `channel_id`, `round_number`, cached `opponent` and lookup state, ordered `message_ids`, `last_order`, timestamps, revision, and per-part hash, claim token, message ID, state, attempted marker, operation kind, owning guard, and repost count. The board also stores observed sequence, phase and order, and its guard token, phase and planning deadline. Active phases are `preparation` or `inWar`; `warEnded` may exist while final delivery is pending, and confirmed completion becomes `final`. |
-| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, a revision used to reject stale status writes, the separately incremented `scan_sequence` that orders provider observations, and `checked_sequence` for the persisted check. |
+| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, a revision used to reject stale status writes, the separately incremented `scan_sequence` that orders provider observations, and `checked_sequence` for the persisted check. A separate `preparation_error` class records partial CWL preparation lookup failure without treating the current war as absent. |
 
 Sample receipts also live in `war_feed_boards`, under `test:<UUID>` with
 `test: true`, actor, destination, state, ordered message IDs, and timestamps.
