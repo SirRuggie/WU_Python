@@ -13,7 +13,7 @@ from utils import coc_maintenance
 from utils.background import cancel_and_wait, log_failure, run_periodic
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.mongo import MongoClient
-from utils.war_feed_store import WarFeedStore, board_key
+from utils.war_feed_store import WarFeedStore, board_key, board_needs_attention
 from utils.war_reminder_health import settings_identity
 
 loader = lightbulb.Loader()
@@ -42,38 +42,56 @@ def _attachment(serialized):
     return {}
 
 
-async def _create(store, bot, config, channel_id, key, index, payload, digest, claim, attachment):
-    """Claim exists before this call; uncertainty permanently prevents a retry."""
+async def _ready(store, config, channel_id, key, index, claim, guard):
+    """Undo only a known-unsent claim if admission changes before transport."""
+    try:
+        if coc_maintenance.in_maintenance():
+            raise coc.Maintenance()
+        ready = await current_settings(store, config, channel_id)
+    except BaseException:
+        await asyncio.shield(store.abort_part(key, index, claim["token"], guard=guard))
+        raise
+    if not ready:
+        await store.abort_part(key, index, claim["token"], guard=guard)
+        return False
+    try:
+        return bool(await store.begin_attempt(key, index, claim["token"], guard=guard))
+    except BaseException:
+        # No REST invocation occurred: an uncertain Mongo acknowledgement alone
+        # must not turn a known-unsent part into an ambiguous Discord delivery.
+        await asyncio.shield(store.abort_admission(key, index, claim["token"], guard=guard))
+        raise
+
+
+async def _create(store, bot, config, channel_id, key, index, payload, digest, claim, attachment, guard):
+    """Only an atomic attempt marker authorizes REST; uncertainty never retries."""
     token = claim["token"]
-    if coc_maintenance.in_maintenance():
-        await store.finish_part(key, index, token, state="failed")
-        raise coc.Maintenance()
-    if not await current_settings(store, config, channel_id):
-        await store.finish_part(key, index, token, state="failed")
+    if not await _ready(store, config, channel_id, key, index, claim, guard):
         return False
     try:
         message = await bot.rest.create_message(
             int(channel_id), components=payload, flags=hikari.MessageFlag.IS_COMPONENTS_V2,
             mentions_everyone=False, role_mentions=False, user_mentions=False,
             nonce=store.nonce(key, index, claim.get("reposts", 0)), **attachment)
-        await store.finish_part(key, index, token, state="sent", digest=digest, message_id=message.id)
-        return True
+        return bool(await store.finish_part(key, index, token, guard=guard,
+                                           state="sent", digest=digest, message_id=message.id))
     except asyncio.CancelledError:
-        # A durable sending claim is also interpreted as uncertain after restart.
+        # The guard is deliberately non-expiring while Discord may be in flight.
         raise
     except (hikari.BadRequestError, hikari.ForbiddenError, hikari.NotFoundError):
-        await store.finish_part(key, index, token, state="failed")
+        await store.finish_part(key, index, token, guard=guard, state="failed")
         raise
     except Exception:
-        await store.finish_part(key, index, token, state="unconfirmed")
+        await store.finish_part(key, index, token, guard=guard, state="unconfirmed")
         raise
 
 
-async def publish_board(store, bot, config, snapshot, opponent=None, *, client=None):
-    from utils import war_feed as feed
+async def publish_board(store, bot, config, snapshot, opponent=None, *, client=None, sequence=None):
     channel_id = config.get("cwl_channel_id") if snapshot["is_cwl"] else config.get("channel_id")
     if not channel_id:
         return
+    if sequence is None:
+        sequence = await store.next_scan(snapshot["tag"])
     lock = _channel_locks.setdefault(int(channel_id), asyncio.Lock())
     async with lock:
         if not await current_settings(store, config, channel_id):
@@ -83,83 +101,91 @@ async def publish_board(store, bot, config, snapshot, opponent=None, *, client=N
                 or channel.type not in (hikari.ChannelType.GUILD_TEXT, hikari.ChannelType.GUILD_NEWS)):
             raise ValueError("Select a text or announcement channel in this server.")
         board = await store.ensure_board(snapshot, channel_id, opponent)
-        if (board["state"] == "final" or max((a["order"] for a in snapshot["attacks"]), default=0)
-                < board["last_order"]):
-            return
         if board["channel_id"] != str(channel_id):
             raise ValueError("The board uses a previous channel. Check the existing board.")
-        if board.get("opponent_state") == "pending" and client is not None:
-            if await store.claim_opponent(board["_id"]):
-                try:
-                    card = feed.opponent_card(await client.get_clan(snapshot["opponent_tag"]))
-                except asyncio.CancelledError:
-                    raise
-                except coc.Maintenance:
-                    coc_maintenance.note_maintenance()
-                    raise
-                except Exception:
-                    card = {}
-                await store.finish_opponent(board["_id"], card)
-            board = await store.get_board(board["_id"])
-        if board.get("opponent_state") == "fetching":
-            # An interrupted metadata read does not authorize another API read.
-            # Partial details are displayed as unavailable by the renderer.
-            board = {**board, "opponent": {}}
-        payloads = feed.render_board(snapshot, opponent=board.get("opponent"))
-        serialized = feed.serialize_board(payloads)
-        hashes = [_hash(payload) for payload in serialized]
-        key = board_key(snapshot)
-        for index, (payload, digest) in enumerate(zip(payloads, hashes)):
-            if coc_maintenance.in_maintenance():
-                raise coc.Maintenance()
-            if not await current_settings(store, config, channel_id):
-                return
-            board = await store.get_board(key)
-            if board["state"] == "final":
-                return
-            parts = board["parts"]
-            if index >= len(parts):
-                claim = await store.claim_part(key, index, digest)
-                if not claim:
-                    return
-                if not await _create(store, bot, config, channel_id, key, index, payload, digest, claim,
-                                     _attachment(serialized[index])):
-                    return
-                continue
-            part = parts[index]
-            if part["state"] != "sent":
-                return
-            if part["hash"] == digest:
-                continue
-            claim = await store.claim_edit(key, index, digest)
-            if not claim:
-                return
-            if not await current_settings(store, config, channel_id):
-                await store.finish_part(key, index, claim["token"], state="sent")
-                return
-            if coc_maintenance.in_maintenance():
-                await store.finish_part(key, index, claim["token"], state="sent")
-                raise coc.Maintenance()
+        key = board["_id"]
+        guard = await store.acquire_guard(key, snapshot, sequence)
+        if not guard:
+            return
+        try:
+            await _publish_parts(store, bot, config, snapshot, board, channel_id, guard, client)
+        finally:
+            # Planning is recoverable; attempting is never released by cleanup.
+            await asyncio.shield(store.release_guard(key, guard))
+
+
+async def _publish_parts(store, bot, config, snapshot, board, channel_id, guard, client):
+    from utils import war_feed as feed
+    key = board["_id"]
+    if board.get("opponent_state") == "pending" and client is not None:
+        if await store.claim_opponent(key):
             try:
-                await bot.rest.edit_message(
-                    int(channel_id), int(claim["message_id"]), components=payload,
-                    mentions_everyone=False, role_mentions=False, user_mentions=False,
-                    **_attachment(serialized[index]))
-            except hikari.NotFoundError:
-                replacement = await store.claim_replacement(key, index, claim["token"], digest)
-                if not replacement or replacement.get("blocked"):
-                    return
-                if not await _create(store, bot, config, channel_id, key, index, payload, digest, replacement,
-                                     _attachment(serialized[index])):
-                    return
+                card = feed.opponent_card(await client.get_clan(snapshot["opponent_tag"]))
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                await store.finish_part(key, index, claim["token"], state="unconfirmed")
+            except coc.Maintenance:
+                coc_maintenance.note_maintenance()
                 raise
-            else:
-                await store.finish_part(key, index, claim["token"], state="sent", digest=digest)
-        await store.finish_scan(key, snapshot, hashes)
+            except Exception:
+                card = {}
+            await store.finish_opponent(key, card)
+        board = await store.get_board(key)
+    if board.get("opponent_state") == "fetching":
+        board = {**board, "opponent": {}}
+    payloads = feed.render_board(snapshot, opponent=board.get("opponent"))
+    serialized = feed.serialize_board(payloads)
+    hashes = [_hash(payload) for payload in serialized]
+    for index, (payload, digest) in enumerate(zip(payloads, hashes)):
+        if coc_maintenance.in_maintenance():
+            raise coc.Maintenance()
+        if not await current_settings(store, config, channel_id):
+            return
+        board = await store.get_board(key)
+        if board["state"] == "final":
+            return
+        parts = board["parts"]
+        if index >= len(parts):
+            claim = await store.claim_part(key, index, digest, guard=guard)
+            if not claim or not await _create(
+                    store, bot, config, channel_id, key, index, payload, digest, claim,
+                    _attachment(serialized[index]), guard):
+                return
+            continue
+        part = parts[index]
+        if part["state"] == "missing":
+            claim = await store.claim_replacement(key, index, None, digest, guard=guard)
+            if not claim or claim.get("blocked") or not await _create(
+                    store, bot, config, channel_id, key, index, payload, digest, claim,
+                    _attachment(serialized[index]), guard):
+                return
+            continue
+        if part["state"] != "sent":
+            return
+        if part["hash"] == digest:
+            continue
+        claim = await store.claim_edit(key, index, digest, guard=guard)
+        if not claim or not await _ready(store, config, channel_id, key, index, claim, guard):
+            return
+        try:
+            await bot.rest.edit_message(
+                int(channel_id), int(claim["message_id"]), components=payload,
+                mentions_everyone=False, role_mentions=False, user_mentions=False,
+                **_attachment(serialized[index]))
+        except hikari.NotFoundError:
+            replacement = await store.claim_replacement(key, index, claim["token"], digest, guard=guard)
+            if not replacement or replacement.get("blocked") or not await _create(
+                    store, bot, config, channel_id, key, index, payload, digest, replacement,
+                    _attachment(serialized[index]), guard):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await store.finish_part(key, index, claim["token"], guard=guard, state="unconfirmed")
+            raise
+        else:
+            if not await store.finish_part(key, index, claim["token"], guard=guard, state="sent", digest=digest):
+                return
+    await store.finish_scan(key, snapshot, hashes, guard=guard)
 
 
 async def _round_number(client, clan_tag, war, board):
@@ -167,7 +193,9 @@ async def _round_number(client, clan_tag, war, board):
         return None
     if board and board.get("round_number") is not None:
         return board["round_number"]
-    group = await client.get_league_group(clan_tag)
+    group = getattr(war, "league_group", None)
+    if group is None:
+        group = await client.get_league_group(clan_tag)
     war_tag = getattr(war, "war_tag", None)
     matches = [index for index, tags in enumerate(group.rounds, 1) if war_tag in tags]
     if len(matches) != 1 or not 1 <= matches[0] <= 7:
@@ -192,26 +220,48 @@ async def scan_clan(db, client, bot, config):
         if coc_maintenance.in_maintenance():
             await status("Maintenance", "War feed continues when maintenance ends.")
             return False
-        war = await client.get_current_war(tag)
+        sequence = await store.next_scan(tag)
+        current = await client.get_current_war(tag)
+        wars = [current]
+        if current is None or getattr(current, "state", None) == "notInWar" or getattr(current, "is_cwl", False):
+            preparation = await client.get_current_war(tag, cwl_round=coc.WarRound.current_preparation)
+            wars.append(preparation)
         coc_maintenance.note_success()
         if coc_maintenance.in_maintenance():
             await status("Maintenance", "War feed continues when maintenance ends.")
             return False
-        snapshot = feed.snapshot(war, tag)
-        if snapshot is None:
+        seen = set()
+        tracked = False
+        final_only = True
+        needs_attention = False
+        last_start = None
+        for war in wars:
+            snapshot = feed.snapshot(war, tag)
+            if snapshot is None:
+                continue
+            if snapshot["is_cwl"] and not config.get("cwl_channel_id"):
+                await status(detail="CWL not posted.")
+                return
+            key = board_key(snapshot)
+            if key in seen:
+                continue
+            seen.add(key)
+            tracked = True
+            last_start = snapshot["start"]
+            board = await store.get_board(key)
+            if board and board["state"] == "final":
+                continue
+            final_only = False
+            if snapshot["is_cwl"]:
+                snapshot["round_number"] = await _round_number(client, tag, war, board)
+            await publish_board(store, bot, config, snapshot, client=client, sequence=sequence)
+            needs_attention = needs_attention or board_needs_attention(await store.get_board(key))
+        if needs_attention:
+            await status("BoardUnconfirmed", "A war board update was not confirmed. Check the channel.", war_start=last_start)
+        elif not tracked:
             await status(detail="Waiting for an active war.")
-            return
-        if snapshot["is_cwl"] and not config.get("cwl_channel_id"):
-            await status(detail="CWL not posted.")
-            return
-        board = await store.get_board(board_key(snapshot))
-        if board and board["state"] == "final":
-            await status(detail="Final board saved.", war_start=snapshot["start"])
-            return
-        if snapshot["is_cwl"]:
-            snapshot["round_number"] = await _round_number(client, tag, war, board)
-        await publish_board(store, bot, config, snapshot, client=client)
-        await status(detail="Tracking this war.", war_start=snapshot["start"])
+        else:
+            await status(detail="Final board saved." if final_only else "Tracking this war.", war_start=last_start)
     except asyncio.CancelledError:
         raise
     except coc.Maintenance:

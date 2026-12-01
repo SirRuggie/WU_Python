@@ -73,7 +73,11 @@ Regular wars use **War feed channel**. CWL has one board per round war, labeled
 **CWL · Round N of 7**, and uses **CWL channel**. An empty CWL destination means
 **CWL not posted**; it never falls back to the regular channel.
 
-The worker uses the public Clash client `get_current_war`. Complete rosters,
+The worker uses public `get_current_war` for the fighting or final war. For a
+CWL or absent result it also requests `coc.WarRound.current_preparation`, covering
+first-round preparation and the next preparation war while the current round is
+still fighting or final. Identical war identities are processed once per scan;
+a regular active war uses only one public current-war call. Complete rosters,
 attack ownership and order, counts, percentages, timings, and CWL attack allowance
 are validated before rendering. Missing or inconsistent required data causes a
 visible check failure rather than an invented empty war. No ClashKing or
@@ -100,11 +104,33 @@ The destination's guild and text/news type are checked before board delivery.
 Turning a clan Off or changing settings stops subsequent updates from the old
 scan. Maintenance is checked again at delivery boundaries.
 
-The storage owner inserts a unique board before any part is sent. Each new part
-gets a durable `sending` claim before Discord is called. A later part is claimed
+Before provider I/O, a majority-written per-clan sequence orders observations
+across independent workers. The storage owner inserts a unique board before any
+part is sent. Publication then acquires a persistent board guard through CAS.
+Its token fences every part claim, transport admission, receipt, and completion.
+An older observation or a backward phase/order transition is rejected, including
+preparation arriving after battle day with the same attack order.
+
+The guard has a 45-second lease only while planning. An expired planning guard
+can be replaced, recovering only its durably unattempted claims. Immediately
+before REST, one atomic update marks both the part as attempted and the guard as
+`attempting`. An attempting guard never expires or permits a concurrent sender:
+Discord cannot enforce a Mongo fencing token on an already in-flight request.
+Confirmed receipts return the guard to planning; normal cleanup releases it.
+An interrupted attempting guard stays actionable until the channel is checked.
+
+Each new part gets a durable `sending` claim before Discord is called. A later part is claimed
 only after all existing parts have confirmed delivery. Content edits use a
 revision-checked claim and a stored hash. Older attack-order snapshots cannot
 regress a completed scan's `last_order`; final boards cannot be reopened.
+
+A settings change, maintenance, or cancellation before any REST invocation
+releases only that owner's known-unsent claim: a new part is removed, an edit
+restores the confirmed hash, and a replacement remains known missing without
+spending its once-only replacement allowance. The next valid scan can continue
+without manual repair. An uncertain Mongo attempt-marker acknowledgement is
+also recoverable when the still-running caller knows it never invoked REST.
+A process death cannot supply that proof.
 
 If a send may have reached Discord, a timeout or other ambiguous failure leaves
 it `unconfirmed`. A stopped process can leave it `sending` or `editing`. None of
@@ -135,8 +161,8 @@ with majority writes. They add no changes to existing reminder collections.
 | Collection | Stored data |
 | --- | --- |
 | `war_feed_settings` | Clan-tag `_id`; `enabled`, `channel_id`, `cwl_channel_id`, monotonic `version`, `updated_at`, and `updated_by`. Missing settings normalize to Off with empty destinations. Saves compare the prior version. |
-| `war_feed_boards` | Scheduled `_id` combines clan tag and UTC war-start milliseconds; CWL also includes war tag. Stores `clan_tag`, `war_start`, `war_tag`, `channel_id`, `round_number`, cached `opponent` and lookup state, ordered `message_ids`, `last_order`, timestamps, revision, and per-part hash, claim token, message ID, state, and repost count. Active phases are `preparation` or `inWar`; `warEnded` may exist while final delivery is pending, and confirmed completion becomes `final`. |
-| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, and a revision used to reject stale status writes. |
+| `war_feed_boards` | Scheduled `_id` combines clan tag and UTC war-start milliseconds; CWL also includes war tag. Stores `clan_tag`, `war_start`, `war_tag`, `channel_id`, `round_number`, cached `opponent` and lookup state, ordered `message_ids`, `last_order`, timestamps, revision, and per-part hash, claim token, message ID, state, attempted marker, operation kind, owning guard, and repost count. The board also stores observed sequence, phase and order, and its guard token, phase and planning deadline. Active phases are `preparation` or `inWar`; `warEnded` may exist while final delivery is pending, and confirmed completion becomes `final`. |
+| `war_feed_status` | Clan-tag `_id`; actual scanned `settings_updated_at` and `settings_version`, `checked_at`, error and short detail, applicable war start, a revision used to reject stale status writes, and the separately incremented `scan_sequence` that orders provider observations. |
 
 Sample receipts also live in `war_feed_boards`, under `test:<UUID>` with
 `test: true`, actor, destination, state, ordered message IDs, and timestamps.
@@ -149,12 +175,16 @@ descending creation time. Mongo's unique `_id` enforces board identity.
 Health reuses the shared reminder timestamp and settings-identity helpers. A
 current check must correspond to the actual saved settings. Unchanged checks
 refresh at 120-second intervals; changed status or a new settings identity writes
-immediately. Late results for older settings or an older check cannot overwrite
+immediately. The observation counter is incremented separately once per clan
+scan; it does not advance the check's liveness timestamp. Late results for older settings or an older check cannot overwrite
 a newer status. A check older than 180 seconds, or more than 60 seconds in the
 future, needs attention. Newly changed settings can show **Awaiting check** for
 up to 180 seconds. Off, Not set up, Monitoring, Clash maintenance, and check or
 board failures are distinct states. An unresolved part claim shows **Check
-board** even if the latest provider read succeeded.
+board** even if the latest provider read succeeded. A processed current CWL
+board's ambiguity is also persisted in clan status so a newer preparation board
+cannot mask it in the overview. Known-unsent planning or missing-part recovery
+shows **Awaiting update**, rather than requiring a manual retry.
 
 ## Rollout and verification
 
@@ -200,6 +230,7 @@ and its worker remain separate.
 Edits do not notify; optional opponent details can remain unavailable for a war;
 and paging can exceed four messages when the Discord budget requires it. The
 separate feed worker adds a second current-war Clash read per enabled clan per
-scan, roughly once a minute, alongside reminders. **Later:** share the war fetch
+scan, roughly once a minute, alongside reminders. CWL selection can also need
+the separate preparation lookup described above. **Later:** share the war fetch
 between the two workers without merging their distinct scheduling and delivery
 ownership. Clan-activity (`📈`) channels and other providers remain out of scope.

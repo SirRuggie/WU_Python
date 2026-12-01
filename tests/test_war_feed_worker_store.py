@@ -69,6 +69,10 @@ class Rows:
         self.writes += 1
         return NS(matched_count=int(not created), upserted_id=row['_id'] if created else None)
 
+    async def find_one_and_update(self, query, update, **kwargs):
+        await self.update_one(query, update, upsert=kwargs.get("upsert", False))
+        return await self.find_one(query)
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -139,11 +143,12 @@ def test_board_unique_key_claim_cas_wrong_receipt_and_restart(env):
                                              store.ensure_board(snap(), CHANNEL, {}))
         assert first['_id'] == second['_id'] and len(store.boards.rows) == 1
         key = first['_id']
-        a, b = await asyncio.gather(store.claim_part(key, 0, 'a'), store.claim_part(key, 0, 'a'))
+        guard = await store.acquire_guard(key, snap(), await store.next_scan("#P0Y"))
+        a, b = await asyncio.gather(store.claim_part(key, 0, 'a', guard=guard), store.claim_part(key, 0, 'a', guard=guard))
         assert sum(bool(value) for value in (a, b)) == 1
-        assert await store.claim_part(key, 1, 'b') is None
-        assert await store.finish_part(key, 0, 'wrong', state='sent', message_id=1) is None
-        assert await store.claim_part(key, 0, 'a') is None
+        assert await store.claim_part(key, 1, 'b', guard=guard) is None
+        assert await store.finish_part(key, 0, 'wrong', guard=guard, state='sent', message_id=1) is None
+        assert await store.claim_part(key, 0, 'a', guard=guard) is None
         assert (await store.get_board(key))['parts'][0]['state'] == 'sending'
     run(check())
 
@@ -209,7 +214,9 @@ def test_restart_or_uncertain_claim_never_resends(env, state):
     store, _, bot = env
     async def check():
         board = await store.ensure_board(snap(), CHANNEL, {})
-        claim = await store.claim_part(board['_id'], 0, 'old')
+        guard = await store.acquire_guard(board['_id'], snap(), await store.next_scan('#P0Y'))
+        claim = await store.claim_part(board['_id'], 0, 'old', guard=guard)
+        await store.begin_attempt(board['_id'], 0, claim['token'], guard=guard)
         store.boards.rows[board['_id']]['parts'][0]['state'] = state
         await worker.publish_board(store, bot, CONFIG, snap(), {})
         bot.rest.create_message.assert_not_awaited()
@@ -324,7 +331,7 @@ def test_setting_change_after_claim_prevents_send(env, monkeypatch):
     monkeypatch.setattr(store, 'claim_part', claim)
     run(worker.publish_board(store, bot, CONFIG, snap(), {}))
     bot.rest.create_message.assert_not_awaited()
-    assert store.boards.rows[board_key(snap())]['parts'][0]['state'] == 'failed'
+    assert store.boards.rows[board_key(snap())]['parts'] == []
 
 
 def test_footer_file_transmitted_on_create_and_edit_only_on_footer_part(env):
@@ -394,4 +401,289 @@ def test_sample_request_claim_is_permanent_distinct_and_terminal(env):
         row = await store.get_board('test:' + request_id)
         assert row['test'] is True and row['state'] == 'unconfirmed' and row['message_ids'] == ['123']
         assert not await store.claim_test(request_id, clan_tag='#P0Y', channel_id=CHANNEL, actor='fixture')
+    run(check())
+
+
+def test_maintenance_after_claim_releases_known_unsent_part_and_recovers(env, monkeypatch):
+    import coc
+    store, _, bot = env
+    maintenance = [False]
+    monkeypatch.setattr(worker.coc_maintenance, 'in_maintenance', lambda: maintenance[0])
+    original = store.claim_part
+    async def claim(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        maintenance[0] = True
+        return result
+    async def check():
+        monkeypatch.setattr(store, 'claim_part', claim)
+        with pytest.raises(coc.Maintenance):
+            await worker.publish_board(store, bot, CONFIG, snap(), {})
+        board = await store.get_board(board_key(snap()))
+        assert board['parts'] == [] and 'guard' not in board
+        bot.rest.create_message.assert_not_awaited()
+        maintenance[0] = False
+        monkeypatch.setattr(store, 'claim_part', original)
+        await worker.publish_board(store, bot, CONFIG, snap(), {})
+        bot.rest.create_message.assert_awaited_once()
+    run(check())
+
+
+def test_settings_changed_after_edit_claim_restores_original_content(env, monkeypatch):
+    store, _, bot = env
+    async def check():
+        await worker.publish_board(store, bot, CONFIG, snap(), {})
+        before = await store.get_board(board_key(snap()))
+        original = store.claim_edit
+        async def claim(*args, **kwargs):
+            result = await original(*args, **kwargs)
+            store.settings.rows['#P0Y']['version'] += 1
+            return result
+        monkeypatch.setattr(store, 'claim_edit', claim)
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['new']]), {})
+        after = await store.get_board(board_key(snap()))
+        assert after['parts'][0]['hash'] == before['parts'][0]['hash']
+        assert after['parts'][0]['state'] == 'sent' and 'guard' not in after
+        bot.rest.edit_message.assert_not_awaited()
+        monkeypatch.setattr(store, 'claim_edit', original)
+        await worker.publish_board(store, bot, await store.get_settings('#P0Y'), snap(payloads=[['new']]), {})
+        bot.rest.edit_message.assert_awaited_once()
+    run(check())
+
+
+def test_unattempted_replacement_keeps_allowance_and_recovers_missing_message(env, monkeypatch):
+    store, _, bot = env
+    async def check():
+        await worker.publish_board(store, bot, CONFIG, snap(), {})
+        original = store.claim_replacement
+        async def claim(*args, **kwargs):
+            result = await original(*args, **kwargs)
+            store.settings.rows['#P0Y']['version'] += 1
+            return result
+        monkeypatch.setattr(store, 'claim_replacement', claim)
+        bot.rest.edit_message.side_effect = hikari.NotFoundError('fixture', {}, b'', 'missing')
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['new']]), {})
+        board = await store.get_board(board_key(snap()))
+        assert board['parts'][0]['state'] == 'missing' and board['parts'][0]['reposts'] == 0
+        assert health(CONFIG, None, board, NOW)[0] == 'pending'
+        monkeypatch.setattr(store, 'claim_replacement', original)
+        await worker.publish_board(store, bot, await store.get_settings('#P0Y'), snap(payloads=[['new']]), {})
+        assert bot.rest.create_message.await_count == 2
+        assert (await store.get_board(board_key(snap())))['parts'][0]['reposts'] == 1
+    run(check())
+
+
+def test_cancelled_admission_before_attempt_recovers_without_ambiguity(env, monkeypatch):
+    store, _, bot = env
+    original = worker.current_settings
+    entered = asyncio.Event()
+    async def current(*args):
+        board = await store.get_board(board_key(snap()))
+        if board and board['parts'] and board['parts'][0].get('attempted') is False:
+            entered.set()
+            await asyncio.Event().wait()
+        return await original(*args)
+    async def check():
+        monkeypatch.setattr(worker, 'current_settings', current)
+        task = asyncio.create_task(worker.publish_board(store, bot, CONFIG, snap(), {}))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        board = await store.get_board(board_key(snap()))
+        assert board['parts'] == [] and 'guard' not in board
+        monkeypatch.setattr(worker, 'current_settings', original)
+        await worker.publish_board(store, bot, CONFIG, snap(), {})
+        bot.rest.create_message.assert_awaited_once()
+    run(check())
+
+
+def test_expired_planning_guard_fences_old_owner_and_recovers_only_unsent(env):
+    store, _, _ = env
+    async def check():
+        board = await store.ensure_board(snap(), CHANNEL, {})
+        key = board['_id']
+        first = await store.acquire_guard(key, snap(), 1, now=NOW)
+        claim = await store.claim_part(key, 0, 'old', guard=first)
+        second = await store.acquire_guard(key, snap(), 2, now=NOW + timedelta(seconds=46))
+        assert second and second != first
+        assert not await store.begin_attempt(key, 0, claim['token'], guard=first)
+        assert (await store.get_board(key))['parts'] == []
+        fresh = await store.claim_part(key, 0, 'new', guard=second)
+        assert await store.begin_attempt(key, 0, fresh['token'], guard=second)
+        assert not await store.acquire_guard(key, snap(), 3, now=NOW + timedelta(days=1))
+        assert health(CONFIG, None, await store.get_board(key), NOW)[0] == 'attention'
+    run(check())
+
+
+def test_independent_workers_cannot_overlap_transport_even_after_lease_time(env, monkeypatch):
+    store, _, bot = env
+    started, finish = asyncio.Event(), asyncio.Event()
+    async def send(*args, **kwargs):
+        started.set()
+        await finish.wait()
+        return NS(id=123)
+    bot.rest.create_message.side_effect = send
+    async def check():
+        first = asyncio.create_task(worker.publish_board(store, bot, CONFIG, snap(), {}, sequence=1))
+        await started.wait()
+        # Separate process-local lock inventory and expired wall clock cannot steal REST.
+        monkeypatch.setattr(worker, '_channel_locks', {})
+        key = board_key(snap())
+        store.boards.rows[key]['guard']['until'] = NOW - timedelta(days=1)
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['new']]), {}, sequence=2)
+        assert bot.rest.create_message.await_count == 1
+        bot.rest.edit_message.assert_not_awaited()
+        finish.set()
+        await first
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['new']]), {}, sequence=3)
+        assert bot.rest.edit_message.await_count == 1
+    run(check())
+
+
+def test_paused_stale_worker_cannot_overwrite_newer_parts_after_planning_expiry(env, monkeypatch):
+    store, _, bot = env
+    entered, resume = asyncio.Event(), asyncio.Event()
+    original = store.claim_part
+    async def claim(key, index, digest, **kwargs):
+        if index == 1 and not entered.is_set():
+            entered.set()
+            await resume.wait()
+        return await original(key, index, digest, **kwargs)
+    monkeypatch.setattr(store, 'claim_part', claim)
+    async def check():
+        old = asyncio.create_task(worker.publish_board(store, bot, CONFIG,
+            snap(payloads=[['old header'], ['old continuation']]), {}, sequence=1))
+        await entered.wait()
+        key = board_key(snap())
+        store.boards.rows[key]['guard']['until'] = NOW - timedelta(days=1)
+        monkeypatch.setattr(worker, '_channel_locks', {})
+        await worker.publish_board(store, bot, CONFIG,
+            snap(state='warEnded', payloads=[['final header'], ['final continuation']]), {}, sequence=2)
+        assert (await store.get_board(key))['state'] == 'final'
+        before = (bot.rest.create_message.await_count, bot.rest.edit_message.await_count)
+        resume.set()
+        await old
+        assert (bot.rest.create_message.await_count, bot.rest.edit_message.await_count) == before
+        assert (await store.get_board(key))['state'] == 'final'
+    run(check())
+
+
+def test_equal_attack_order_state_and_observation_cannot_regress(env):
+    store, _, bot = env
+    async def check():
+        await worker.publish_board(store, bot, CONFIG, snap(state='preparation', payloads=[['prep']]), {}, sequence=1)
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['battle']]), {}, sequence=3)
+        await worker.publish_board(store, bot, CONFIG, snap(payloads=[['older battle response']]), {}, sequence=2)
+        await worker.publish_board(store, bot, CONFIG, snap(state='preparation', payloads=[['late prep']]), {}, sequence=4)
+        assert bot.rest.edit_message.await_count == 1
+        assert (await store.get_board(board_key(snap())))['state'] == 'inWar'
+    run(check())
+
+
+@pytest.mark.parametrize('current_kind', ['none', 'battle', 'final', 'same'])
+def test_cwl_current_and_preparation_are_selected_once_per_identity(env, monkeypatch, current_kind):
+    import coc
+    import utils
+    store, db, bot = env
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    group = NS(rounds=[['#FIRST'], ['#SECOND']])
+    prep = NS(is_cwl=True, state='preparation', war_tag='#SECOND', league_group=group,
+              value=snap(state='preparation', is_cwl=True, war_tag='#SECOND', start=NOW + timedelta(days=1)))
+    current = None if current_kind == 'none' else prep if current_kind == 'same' else NS(
+        is_cwl=True, state='warEnded' if current_kind == 'final' else 'inWar',
+        war_tag='#FIRST', league_group=group,
+        value=snap(is_cwl=True, war_tag='#FIRST', state='warEnded' if current_kind == 'final' else 'inWar'))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value if war else None)
+    client = NS(get_current_war=AsyncMock(side_effect=[current, prep]), get_clan=AsyncMock(return_value={}))
+    async def check():
+        await worker.scan_clan(db, client, bot, config)
+        assert client.get_current_war.await_args_list[1].kwargs == {'cwl_round': coc.WarRound.current_preparation}
+        expected = 1 if current_kind in ('none', 'same') else 2
+        assert len(store.boards.rows) == expected
+        assert bot.rest.create_message.await_count == expected
+        assert all(row['round_number'] in (1, 2) for row in store.boards.rows.values())
+    run(check())
+
+
+def test_active_regular_war_has_no_second_provider_read(env, monkeypatch):
+    import utils
+    store, db, bot = env
+    regular = NS(is_cwl=False, state='preparation', value=snap(state='preparation'))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value)
+    client = NS(get_current_war=AsyncMock(return_value=regular), get_clan=AsyncMock(return_value={}))
+    run(worker.scan_clan(db, client, bot, CONFIG))
+    client.get_current_war.assert_awaited_once_with('#P0Y')
+
+
+def test_provider_fetch_start_sequence_fences_late_older_response(env, monkeypatch):
+    import utils
+    store, db, bot = env
+    started, finish = asyncio.Event(), asyncio.Event()
+    old = NS(is_cwl=False, state='preparation', value=snap(state='preparation', payloads=[['old prep']]))
+    new = NS(is_cwl=False, state='inWar', value=snap(payloads=[['battle']]))
+    calls = []
+    async def fetch(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            started.set()
+            await finish.wait()
+            return old
+        return new
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value)
+    client = NS(get_current_war=AsyncMock(side_effect=fetch), get_clan=AsyncMock(return_value={}))
+    async def check():
+        first = asyncio.create_task(worker.scan_clan(db, client, bot, CONFIG))
+        await started.wait()
+        await worker.scan_clan(db, client, bot, CONFIG)
+        finish.set()
+        await first
+        assert (await store.get_board(board_key(snap())))['state'] == 'inWar'
+        bot.rest.create_message.assert_awaited_once()
+        bot.rest.edit_message.assert_not_awaited()
+    run(check())
+
+
+def test_new_cwl_preparation_does_not_mask_current_ambiguous_board(env, monkeypatch):
+    import utils
+    store, db, bot = env
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    group = NS(rounds=[['#FIRST'], ['#SECOND']])
+    current = NS(is_cwl=True, state='inWar', war_tag='#FIRST', league_group=group,
+                 value=snap(is_cwl=True, war_tag='#FIRST'))
+    prep = NS(is_cwl=True, state='preparation', war_tag='#SECOND', league_group=group,
+              value=snap(state='preparation', is_cwl=True, war_tag='#SECOND', start=NOW + timedelta(days=1)))
+    monkeypatch.setattr(utils.war_feed, 'snapshot', lambda war, tag: war.value)
+    client = NS(get_current_war=AsyncMock(side_effect=[current, prep]), get_clan=AsyncMock(return_value={}))
+    async def check():
+        board = await store.ensure_board(current.value, CHANNEL, {})
+        guard = await store.acquire_guard(board['_id'], current.value, await store.next_scan('#P0Y'))
+        claim = await store.claim_part(board['_id'], 0, 'unknown', guard=guard)
+        await store.begin_attempt(board['_id'], 0, claim['token'], guard=guard)
+        await worker.scan_clan(db, client, bot, config)
+        next_board = await store.get_board(board_key(prep.value))
+        assert next_board['parts'][0]['state'] == 'sent'
+        status = await store.get_status('#P0Y')
+        assert status['error'] == 'BoardUnconfirmed'
+        assert health(config, status, next_board, datetime.now(timezone.utc))[0] == 'attention'
+    run(check())
+
+
+def test_attempt_marker_ack_failure_before_rest_is_known_unsent(env, monkeypatch):
+    store, _, bot = env
+    original = store.begin_attempt
+    async def begin(*args, **kwargs):
+        assert await original(*args, **kwargs)
+        raise TimeoutError('fixture Mongo acknowledgement lost before REST invocation')
+    async def check():
+        monkeypatch.setattr(store, 'begin_attempt', begin)
+        with pytest.raises(TimeoutError):
+            await worker.publish_board(store, bot, CONFIG, snap(), {})
+        board = await store.get_board(board_key(snap()))
+        assert board['parts'] == [] and 'guard' not in board
+        bot.rest.create_message.assert_not_awaited()
+        monkeypatch.setattr(store, 'begin_attempt', original)
+        await worker.publish_board(store, bot, CONFIG, snap(), {})
+        bot.rest.create_message.assert_awaited_once()
     run(check())

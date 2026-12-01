@@ -1,6 +1,6 @@
 """The persistent owner of war-feed settings, status and permanent board claims."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from uuid import UUID, uuid4
@@ -14,6 +14,8 @@ from utils.war_reminder_health import checked_settings, settings_identity, times
 from utils.war_reminders import war_identity
 
 DEFAULTS = {"enabled": False, "channel_id": "", "cwl_channel_id": ""}
+PLANNING_LEASE_SECONDS = 45
+_PHASE = {"preparation": 0, "inWar": 1, "warEnded": 2, "final": 2}
 
 
 class SettingsConflict(Exception):
@@ -38,14 +40,22 @@ def validate(value):
     return dict(value)
 
 
+def board_needs_attention(board):
+    """An in-flight/ambiguous or failed receipt remains actionable across boards."""
+    return ((board or {}).get("guard", {}).get("phase") == "attempting"
+            or any(part.get("state") in ("unconfirmed", "failed", "attention")
+                   or (part.get("state") in ("sending", "editing") and part.get("attempted") is not False)
+                   for part in (board or {}).get("parts", [])))
+
+
 def health(config, status, board, now):
     """Use the reminder check identity and liveness rules with feed vocabulary."""
     if not config or not config.get("channel_id"):
         return "not_configured", "Not set up", "Select a war feed channel."
     if not config.get("enabled"):
         return "off", "Off", "War feed is off."
-    if board and any(part.get("state") in ("sending", "editing", "unconfirmed", "failed", "attention")
-                     for part in board.get("parts", [])):
+    parts = (board or {}).get("parts", [])
+    if board_needs_attention(board):
         return "attention", "Check board", "A board update was not confirmed. Check the channel."
     status = status or {}
     checked = timestamp(status.get("checked_at"))
@@ -60,6 +70,8 @@ def health(config, status, board, now):
         return "maintenance", "Clash maintenance", "War feed continues when maintenance ends."
     if status.get("error"):
         return "attention", "Check failed", status.get("detail") or "Could not update the war board."
+    if any(part.get("state") == "missing" or part.get("attempted") is False for part in parts):
+        return "pending", "Awaiting update", "Waiting for the next check to update the board."
     return "tracking", "Monitoring", status.get("detail") or "Monitoring this clan."
 
 
@@ -207,6 +219,18 @@ class WarFeedStore:
             {"_id": key, "test": True, "state": "sending"}, {"$set": values})
         return bool(result.matched_count)
 
+    async def next_scan(self, tag):
+        """Order observations before provider I/O, including independent workers."""
+        for _ in range(8):
+            try:
+                row = await self.status.find_one_and_update(
+                    {"_id": tag}, {"$inc": {"scan_sequence": 1}}, upsert=True,
+                    return_document=pymongo.ReturnDocument.AFTER)
+            except DuplicateKeyError:
+                continue
+            return row["scan_sequence"]
+        raise RuntimeError("Could not order the war feed scan.")
+
     async def get_board(self, key):
         return await self.boards.find_one({"_id": key})
 
@@ -256,50 +280,161 @@ class WarFeedStore:
                 return result
         return None
 
-    async def claim_part(self, key, index, digest):
+    @staticmethod
+    def _guard_matches(board, token, *, phase=None):
+        guard = board.get("guard") or {}
+        return guard.get("token") == token and (phase is None or guard.get("phase") == phase)
+
+    @staticmethod
+    def _abort_part(board, index, token):
+        """Revert only a claim whose transport was durably never started."""
+        if index >= len(board["parts"]):
+            return False
+        part = board["parts"][index]
+        if part.get("token") != token or part.get("attempted") is not False:
+            return False
+        kind = part.get("kind")
+        if kind == "create" and index == len(board["parts"]) - 1:
+            board["parts"].pop()
+        elif kind in ("edit", "replacement"):
+            part["state"] = "missing" if kind == "replacement" else "sent"
+            for field in ("pending_hash", "token", "attempted", "kind", "guard"):
+                part.pop(field, None)
+        else:
+            return False
+        board["message_ids"] = [part["message_id"] for part in board["parts"]]
+        return True
+
+    @classmethod
+    def _abort_planning(cls, board, guard):
+        for index in reversed(range(len(board["parts"]))):
+            part = board["parts"][index]
+            if part.get("guard") == guard:
+                cls._abort_part(board, index, part.get("token"))
+
+    async def acquire_guard(self, key, snapshot, sequence, *, now=None):
+        """Fence a complete publication; never expire an in-flight Discord call."""
+        now = timestamp(now) or datetime.now(timezone.utc)
+        token = uuid4().hex
+        phase = _PHASE[snapshot["state"]]
+        order = max((attack["order"] for attack in snapshot["attacks"]), default=0)
+        def change(board):
+            if (board["state"] == "final" or sequence <= board.get("observed_sequence", 0)
+                    or phase < board.get("observed_phase", _PHASE[board["state"]])
+                    or order < max(board["last_order"], board.get("observed_order", 0))):
+                return None
+            old = board.get("guard")
+            if old:
+                if old["phase"] != "planning" or timestamp(old["until"]) > now:
+                    return None
+                self._abort_planning(board, old["token"])
+            board.update(observed_sequence=sequence, observed_phase=phase, observed_order=order,
+                         guard={"token": token, "phase": "planning", "sequence": sequence,
+                                "until": now + timedelta(seconds=PLANNING_LEASE_SECONDS)})
+            return token
+        return await self._change(key, change)
+
+    async def release_guard(self, key, guard):
+        def change(board):
+            if not self._guard_matches(board, guard, phase="planning"):
+                return None
+            self._abort_planning(board, guard)
+            board.pop("guard", None)
+            return True
+        return await self._change(key, change)
+
+    async def abort_part(self, key, index, token, *, guard):
+        def change(board):
+            if not self._guard_matches(board, guard, phase="planning"):
+                return None
+            return True if self._abort_part(board, index, token) else None
+        return await self._change(key, change)
+
+    async def abort_admission(self, key, index, token, *, guard):
+        """Caller knows REST was never invoked, even if attempt-write ack failed."""
+        def change(board):
+            if not self._guard_matches(board, guard) or index >= len(board["parts"]):
+                return None
+            part = board["parts"][index]
+            if part.get("token") != token:
+                return None
+            if board["guard"]["phase"] == "attempting":
+                if part.get("attempted") is not True:
+                    return None
+                if part.get("kind") == "replacement":
+                    part["reposts"] -= 1
+                part["attempted"] = False
+                board["guard"]["phase"] = "planning"
+            return True if self._abort_part(board, index, token) else None
+        return await self._change(key, change)
+
+    async def begin_attempt(self, key, index, token, *, guard):
+        """Last durable boundary before REST; a crash beyond here is ambiguous."""
+        def change(board):
+            if not self._guard_matches(board, guard, phase="planning"):
+                return None
+            part = board["parts"][index]
+            if part.get("token") != token or part.get("attempted") is not False:
+                return None
+            part["attempted"] = True
+            if part["kind"] == "replacement":
+                part["reposts"] = part.get("reposts", 0) + 1
+            board["guard"]["phase"] = "attempting"
+            return True
+        return await self._change(key, change)
+
+    async def claim_part(self, key, index, digest, *, guard):
         token = uuid4().hex
         def change(board):
             parts = board["parts"]
-            if (board["state"] == "final" or index != len(parts)
+            if (not self._guard_matches(board, guard, phase="planning")
+                    or board["state"] == "final" or index != len(parts)
                     or any(part["state"] != "sent" for part in parts)):
                 return None
             parts.append({"state": "sending", "hash": digest, "token": token,
-                          "message_id": None, "reposts": 0})
+                          "message_id": None, "reposts": 0, "attempted": False,
+                          "kind": "create", "guard": guard})
             return {"token": token}
         return await self._change(key, change)
 
-    async def claim_edit(self, key, index, digest):
+    async def claim_edit(self, key, index, digest, *, guard):
         token = uuid4().hex
         def change(board):
-            if board["state"] == "final" or index >= len(board["parts"]):
+            if (not self._guard_matches(board, guard, phase="planning")
+                    or board["state"] == "final" or index >= len(board["parts"])):
                 return None
             part = board["parts"][index]
             if part["state"] != "sent" or part["hash"] == digest:
                 return None
-            part.update(state="editing", token=token, pending_hash=digest)
+            part.update(state="editing", token=token, pending_hash=digest,
+                        attempted=False, kind="edit", guard=guard)
             return {"token": token, "message_id": part["message_id"]}
         return await self._change(key, change)
 
-    async def claim_replacement(self, key, index, token, digest):
-        """Replace one confirmed missing message at most once."""
+    async def claim_replacement(self, key, index, token, digest, *, guard):
+        """Replace a confirmed missing message once; no attempt, no allowance used."""
         next_token = uuid4().hex
         def change(board):
-            part = board["parts"][index]
-            if part.get("token") != token or part["state"] != "editing":
+            if not self._guard_matches(board, guard):
                 return None
+            part = board["parts"][index]
+            missing = part["state"] == "missing" and token is None
+            confirmed_404 = part.get("token") == token and part["state"] == "editing" and part.get("attempted")
+            if not (missing or confirmed_404):
+                return None
+            board["guard"].update(phase="planning", until=datetime.now(timezone.utc) + timedelta(seconds=PLANNING_LEASE_SECONDS))
             if part.get("reposts", 0) >= 1:
                 part["state"] = "attention"
                 return {"blocked": True}
-            part.update(state="sending", token=next_token, hash=digest,
-                        reposts=part.get("reposts", 0) + 1)
-            part.pop("pending_hash", None)
-            return {"token": next_token, "reposts": part["reposts"]}
+            part.update(state="sending", token=next_token, pending_hash=digest,
+                        attempted=False, kind="replacement", guard=guard)
+            return {"token": next_token, "reposts": part.get("reposts", 0) + 1}
         return await self._change(key, change)
 
-    async def finish_part(self, key, index, token, *, state, digest=None, message_id=None):
+    async def finish_part(self, key, index, token, *, guard, state, digest=None, message_id=None):
         assert state in ("sent", "unconfirmed", "failed", "attention")
         def change(board):
-            if index >= len(board["parts"]):
+            if not self._guard_matches(board, guard, phase="attempting") or index >= len(board["parts"]):
                 return None
             part = board["parts"][index]
             if part.get("token") != token or part["state"] not in ("sending", "editing"):
@@ -311,12 +446,13 @@ class WarFeedStore:
                 part["message_id"] = str(message_id)
             part.pop("pending_hash", None)
             board["message_ids"] = [p["message_id"] for p in board["parts"]]
+            board["guard"].update(phase="planning", until=datetime.now(timezone.utc) + timedelta(seconds=PLANNING_LEASE_SECONDS))
             return True
         return await self._change(key, change)
 
-    async def finish_scan(self, key, snapshot, hashes):
+    async def finish_scan(self, key, snapshot, hashes, *, guard):
         def change(board):
-            if board["state"] == "final":
+            if not self._guard_matches(board, guard, phase="planning") or board["state"] == "final":
                 return None
             if len(board["parts"]) != len(hashes) or any(
                     part["state"] != "sent" or part["hash"] != digest
