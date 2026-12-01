@@ -297,6 +297,9 @@ it("state-driven filters and explicit Discard clear selection", async () => {
   expect(
     host.querySelector('[aria-label="Mark selected replacements"]'),
   ).toBeNull();
+  expect(host.textContent).toContain(
+    "Account selection cleared because the filters changed.",
+  );
   await chooseActivity("Select accounts");
   await act(async () =>
     [...host.querySelectorAll("button")]

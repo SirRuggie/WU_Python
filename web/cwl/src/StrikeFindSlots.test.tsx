@@ -895,3 +895,92 @@ it("three instant panel edits use one entry, and Back closes while retaining app
   );
   expect(push).toHaveBeenCalledTimes(1);
 });
+
+async function controlledAccounts() {
+  const published = vi.fn();
+  let restore!: (state: string) => void;
+  function Controlled() {
+    const [state, setState] = useState("activity_view=all");
+    restore = (next) => {
+      history.replaceState({}, "", `/strikes?${next}`);
+      setState(next);
+    };
+    return (
+      <StrikeActivityRoster
+        state={state}
+        onChoose={vi.fn()}
+        onState={(next, push) => {
+          published(next, push);
+          history.replaceState(history.state, "", `/strikes?${next}`);
+          setState(next);
+        }}
+      />
+    );
+  }
+  history.replaceState({}, "", "/strikes?activity_view=all");
+  await act(async () => root.render(<Controlled />));
+  await act(async () => button("Filters").click());
+  return {
+    published,
+    restore,
+    panel: document.querySelector("dialog.action-panel")!,
+  };
+}
+it.each([
+  [0, "175000"],
+  [1, "170000"],
+])(
+  "cancels pending weight field %s when a different controlled Accounts state is restored",
+  async (field, value) => {
+    const { published, restore, panel } = await controlledAccounts();
+    await type(
+      panel.querySelectorAll<HTMLInputElement>(".strike-filter-weights input")[
+        field
+      ],
+      value,
+    );
+    await advance(150);
+    const restored = "activity_view=all&th=17";
+    await act(async () => restore(restored));
+    expect(
+      [
+        ...panel.querySelectorAll<HTMLInputElement>(
+          ".strike-filter-weights input",
+        ),
+      ].map((input) => input.value),
+    ).toEqual(["", ""]);
+    await advance(1000);
+    expect(published).not.toHaveBeenCalled();
+    expect(location.search).toBe(`?${restored}`);
+    expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
+      "Showing 8 of 16",
+    );
+  },
+);
+it("keeps pending weights through an internal controlled filter edit and Done", async () => {
+  const { published, panel } = await controlledAccounts();
+  await type(
+    panel.querySelector<HTMLInputElement>(".strike-filter-weights input")!,
+    "175000",
+  );
+  await advance(100);
+  const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
+    .find((node) => node.querySelector("span")?.textContent === "TH17")!
+    .querySelector<HTMLInputElement>("input")!;
+  await act(async () => hall.click());
+  expect(published).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    [...panel.querySelectorAll("button")]
+      .find((node) => node.textContent === "Done")!
+      .click(),
+  );
+  await advance(199);
+  expect(new URLSearchParams(location.search).has("min_weight")).toBe(false);
+  await advance(1);
+  const final = new URLSearchParams(location.search);
+  expect(final.get("th")).toBe("17");
+  expect(final.get("min_weight")).toBe("175000");
+  expect(published).toHaveBeenCalledTimes(2);
+  expect(published.mock.calls.every(([, push]) => push === false)).toBe(true);
+  expect(document.querySelector("dialog.action-panel")).toBeNull();
+});

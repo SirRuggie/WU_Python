@@ -18,6 +18,7 @@ export default function StrikeActivityFiltersPanel({
   onClose,
   onChange,
   onWeightChange,
+  restorationVersion,
   announcement,
   resultText,
 }: {
@@ -30,6 +31,7 @@ export default function StrikeActivityFiltersPanel({
   onWeightChange: (
     next: Pick<ActivityFilters, "minWeight" | "maxWeight">,
   ) => void;
+  restorationVersion: number;
   announcement: string;
   resultText: string;
 }) {
@@ -38,11 +40,11 @@ export default function StrikeActivityFiltersPanel({
   const [maxText, setMaxText] = useState(String(filters.maxWeight ?? ""));
   useEffect(
     () => setMinText(String(filters.minWeight ?? "")),
-    [filters.minWeight],
+    [filters.minWeight, restorationVersion],
   );
   useEffect(
     () => setMaxText(String(filters.maxWeight ?? "")),
-    [filters.maxWeight],
+    [filters.maxWeight, restorationVersion],
   );
   const historyOnly = draft.left === "left";
   const members = useMemo(() => strikeMemberOptions(accounts), [accounts]);

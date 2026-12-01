@@ -155,10 +155,6 @@ export default function StrikeActivityRoster({
     sort: "wars",
     direction: "desc",
   });
-  useEffect(() => {
-    setSelected([]);
-    setSelecting(false);
-  }, [filterIdentity, selectionReset]);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [loadedAt, setLoadedAt] = useState("");
@@ -234,6 +230,19 @@ export default function StrikeActivityRoster({
   const [selecting, setSelecting] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
     [bulkBusy, setBulkBusy] = useState(false);
+  const [selectionNotice, setSelectionNotice] = useState("");
+  const selectionFilterIdentity = useRef(filterIdentity);
+  useEffect(() => {
+    if (selected.length && selectionFilterIdentity.current !== filterIdentity)
+      setSelectionNotice(
+        "Account selection cleared because the filters changed.",
+      );
+    selectionFilterIdentity.current = filterIdentity;
+    setSelected([]);
+    setSelecting(false);
+    // Reset on filter restoration or explicit discard, not on selection edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterIdentity, selectionReset]);
   const writeEpoch = useRef(0);
   const bulkWorking = useCallback(
     (value: boolean) => {
@@ -404,8 +413,24 @@ export default function StrikeActivityRoster({
     });
     return () => cancelAnimationFrame(frame);
   }, [loading, focusTag, headingRef, memory, rows.length]);
-  const [selectionNotice, setSelectionNotice] = useState("");
   const weightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlledState =
+    state === undefined ? null : activityFilterQuery(filters);
+  const previousControlledState = useRef(controlledState);
+  const publishedControlledState = useRef<string | null>(null);
+  const [restorationVersion, setRestorationVersion] = useState(0);
+  useLayoutEffect(() => {
+    if (
+      controlledState !== previousControlledState.current &&
+      controlledState !== publishedControlledState.current
+    ) {
+      if (weightTimer.current) clearTimeout(weightTimer.current);
+      weightTimer.current = null;
+      setRestorationVersion((version) => version + 1);
+    }
+    previousControlledState.current = controlledState;
+    publishedControlledState.current = null;
+  }, [controlledState]);
   const latestChange = useRef(change);
   latestChange.current = change;
   useEffect(
@@ -471,7 +496,10 @@ export default function StrikeActivityRoster({
     // marker there so a nested panel's Back still lands on this panel.
     const panel = history.state?.wuActionPanel;
     if (onState) {
-      onState(activityFilterQuery(next), push);
+      // Only this next controlled-state echo belongs to our own edit. A later
+      // restored route must cancel pending weights rather than inherit them.
+      publishedControlledState.current = activityFilterQuery(next);
+      onState(publishedControlledState.current, push);
       if (panel)
         history.replaceState(spendPanelEntry(history.state, panel), "");
     } else {
@@ -751,6 +779,7 @@ export default function StrikeActivityRoster({
           onClose={() => setFilterTrigger(null)}
           onChange={(next) => change(next, false)}
           onWeightChange={changeWeights}
+          restorationVersion={restorationVersion}
           announcement={resultAnnouncement}
           resultText={resultText}
         />
