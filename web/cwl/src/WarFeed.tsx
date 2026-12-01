@@ -231,13 +231,7 @@ export default function WarFeed({
           aria-label="War feed"
           onChange={(next) => void toggle(next)}
         />
-        <span>
-          {data.settings.channel_id
-            ? data.settings.enabled
-              ? "On"
-              : "Off"
-            : "Select a channel first"}
-        </span>
+        {!data.settings.channel_id && <span>Select a channel first</span>}
         <button
           disabled={locked}
           onClick={() => (dirty ? setConfirmRefresh(true) : void load())}

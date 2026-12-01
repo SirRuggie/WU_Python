@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import ConfirmDialog from "../ConfirmDialog";
 import DiscordPreview from "../DiscordPreview";
-import goldFooter from "../assets/gold-footer.png";
 import { formatDateTime } from "../format";
 import { componentsPreview } from "./componentsPreview";
 import { feedBoardStatus, type FeedData, type FeedSettings } from "./types";
@@ -175,16 +174,6 @@ export default function TestHistory({
                   label={`Sample war board · part ${index + 1} of ${messages.length}`}
                   caption="Sample data · approximate Discord view. Preview controls do not send or open anything."
                 />
-                {message !== null &&
-                  typeof message === "object" &&
-                  "footer" in message &&
-                  message.footer === true && (
-                    <img
-                      className="discord-preview-image"
-                      src={goldFooter}
-                      alt="Gold footer · end of board"
-                    />
-                  )}
               </div>
             ))
           )}

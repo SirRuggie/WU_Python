@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkEmoji from "remark-emoji";
 import "./DiscordPreview.css";
+import goldFooter from "./assets/gold-footer.png";
 export type PreviewPart = {
   type?:
     | "text"
@@ -23,7 +24,12 @@ export type PreviewPart = {
   divider?: boolean;
   spacing?: number;
   children?: PreviewPart[];
-  items?: { url: string | null; description?: string; spoiler?: boolean }[];
+  items?: {
+    url: string | null;
+    description?: string;
+    spoiler?: boolean;
+    bundledImage?: "gold-footer";
+  }[];
   url?: string | null;
   description?: string;
   label?: string;
@@ -39,13 +45,15 @@ function PreviewImage({
   url,
   description,
   emoji = false,
+  bundledImage,
 }: {
   url?: string | null;
   description?: string;
   emoji?: boolean;
+  bundledImage?: "gold-footer";
 }) {
   const [failed, setFailed] = useState(false);
-  const src = previewUrl(url);
+  const src = bundledImage === "gold-footer" ? goldFooter : previewUrl(url);
   return src && !failed ? (
     <img
       className={emoji ? "discord-emoji" : "discord-preview-image"}
@@ -86,7 +94,12 @@ function Spoiler({
 function Media({
   item,
 }: {
-  item: { url?: string | null; description?: string; spoiler?: boolean };
+  item: {
+    url?: string | null;
+    description?: string;
+    spoiler?: boolean;
+    bundledImage?: "gold-footer";
+  };
 }) {
   const url = previewUrl(item.url);
   const body =
@@ -99,7 +112,11 @@ function Media({
         aria-label={item.description || "Video preview"}
       />
     ) : (
-      <PreviewImage url={item.url} description={item.description} />
+      <PreviewImage
+        url={item.url}
+        description={item.description}
+        bundledImage={item.bundledImage}
+      />
     );
   return item.spoiler ? (
     <Spoiler label="Show hidden media">{body}</Spoiler>

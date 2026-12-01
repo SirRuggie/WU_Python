@@ -170,7 +170,18 @@ it("renders the renderer payload and requires a destination-bound test confirmat
     components: [
       {
         type: 17,
-        components: [{ type: 10, content: "## Sample battle board" }],
+        components: [
+          { type: 10, content: "## Sample battle board" },
+          {
+            type: 12,
+            items: [
+              {
+                media: { url: "attachment://Gold_Footer.png" },
+                description: "Gold footer · end of board",
+              },
+            ],
+          },
+        ],
       },
     ],
     footer: true,
@@ -192,9 +203,13 @@ it("renders the renderer payload and requires a destination-bound test confirmat
   });
   await act(async () => vi.advanceTimersByTimeAsync(300));
   expect(host.textContent).toContain("Sample battle board");
+  const footer = host.querySelector('img[alt="Gold footer · end of board"]');
+  expect(footer).not.toBeNull();
+  expect(footer?.closest(".discord-container")).not.toBeNull();
   expect(
-    host.querySelector('img[alt="Gold footer · end of board"]'),
-  ).not.toBeNull();
+    host.querySelectorAll('img[alt="Gold footer · end of board"]'),
+  ).toHaveLength(1);
+  expect(host.textContent).not.toContain("Image unavailable");
   await act(async () => button("Send test to selected channel").click());
   expect(
     vi.mocked(api).mock.calls.some(([path]) => path.endsWith("/test")),
@@ -236,5 +251,12 @@ it("does not offer a CWL test without its own saved destination", async () => {
     "/manage/clans/%23TEST/war-feed/preview",
     "POST",
     { settings: { ...data.settings, enabled: false }, event: "cwl" },
+  );
+});
+
+it("lets the shared switch show its state exactly once", async () => {
+  await render();
+  expect(host.querySelector(".war-feed-heading")?.textContent).toBe(
+    "OffRefresh war feed",
   );
 });

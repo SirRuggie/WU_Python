@@ -53,6 +53,9 @@ export function componentsPreview(value: unknown): PreviewPart[] {
               {
                 url:
                   typeof media.media?.url === "string" ? media.media.url : null,
+                ...(media.media?.url === "attachment://Gold_Footer.png"
+                  ? { bundledImage: "gold-footer" as const }
+                  : {}),
                 description:
                   typeof media.description === "string"
                     ? media.description

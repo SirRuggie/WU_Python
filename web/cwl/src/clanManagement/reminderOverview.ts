@@ -30,11 +30,7 @@ export type OverviewData<S extends OverviewSettings = ReminderSettings> = {
   generated_at: string;
 };
 export type OverviewFilter =
-  | "all"
-  | "attention"
-  | "enabled"
-  | "off"
-  | "not_set_up";
+  "all" | "attention" | "enabled" | "off" | "not_set_up";
 /** On and Off both have a saved channel; a row without one is not set up. */
 export const notSetUp = (row: OverviewRow<OverviewSettings>) =>
   !row.settings.channel_id;

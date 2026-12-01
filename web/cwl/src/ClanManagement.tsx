@@ -53,10 +53,7 @@ export default function ClanManagement({
   const [view, setView] = useState<"overview" | "feed" | "clans" | "history">(
     initialRoute?.tab ||
       (parsePageParam("clan-management", "tab", location.search) as
-        | "clans"
-        | "overview"
-        | "feed"
-        | "history"),
+        "clans" | "overview" | "feed" | "history"),
   );
   const feedEditor = useRef<ReminderEditor | null>(null);
   const [feedChanges, setFeedChanges] = useState(0);

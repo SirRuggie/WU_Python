@@ -62,6 +62,8 @@ describe("Discord preview content safety", () => {
       "https://100.64.0.1/a",
       "https://8.8.8.8/a",
       "//evil.test/a",
+      "attachment://Gold_Footer.png",
+      "/assets/gold-footer.png",
       "/api/cwl/manage/content/recruit/artwork/../private",
     ])
       expect(previewUrl(value), value).toBeUndefined();

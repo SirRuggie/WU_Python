@@ -61,3 +61,28 @@ it("ignores malformed and unsupported components instead of treating them as HTM
   ).toEqual([]);
   expect(componentsPreview(null)).toEqual([]);
 });
+
+it("resolves only the exact reviewed bundled footer attachment", () => {
+  const [part] = componentsPreview([
+    {
+      type: 12,
+      items: [
+        {
+          media: { url: "attachment://Gold_Footer.png" },
+          description: "Gold footer",
+        },
+        { media: { url: "attachment://unknown.png" } },
+        { media: { url: "file:///tmp/Gold_Footer.png" } },
+        {
+          media: { url: "/assets/untrusted.png" },
+          bundledImage: "gold-footer",
+        },
+      ],
+    },
+  ]);
+  expect(part.items?.[0]).toMatchObject({
+    bundledImage: "gold-footer",
+    description: "Gold footer",
+  });
+  expect(part.items?.slice(1).every((item) => !item.bundledImage)).toBe(true);
+});
