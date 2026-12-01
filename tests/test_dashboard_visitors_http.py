@@ -71,7 +71,8 @@ class VisitorsHTTPTests(unittest.IsolatedAsyncioTestCase):
         counted = await self.call('GET', '/auth/me', {"Cookie": "cwl_session=" + response.cookies["cwl_session"].value})
         self.assertEqual(counted.status, 200)
         self.assertEqual(self.app["visit_store"].rows("SELECT * FROM visit_days"), [])
-        self.assertEqual(len(self.app["store"].rows("SELECT * FROM sessions WHERE user_id='300'")), 1)
+        with self.app["store"].local.read() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions WHERE user_id='300'").fetchone()[0], 1)
 
     async def test_repeat_auth_me_does_no_visit_database_work(self):
         first = await self.call('GET', '/auth/me', self.member)

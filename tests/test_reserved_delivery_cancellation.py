@@ -179,13 +179,15 @@ class PushReservationCancellation(unittest.IsolatedAsyncioTestCase):
         snapshot = push_fixture.snapshot(now)
         snapshot['views']['war']['rows'] = snapshot['views']['war']['rows'][:2]
         gate = Gate()
-        class Owner:
-            def check(self):
-                pass
-            def publish(self, db):
-                if db.execute('SELECT 1 FROM push_deliveries').fetchone():
-                    gate.wait()
-        self.app['store'].durability = Owner()
+        # Local claim commits no longer publish Mongo. Pause the actual local
+        # operation after its commit, while Store.run_writer still owns the job.
+        local = self.app['store'].local
+        claim = local.claim_delivery
+        def paused_claim(*args):
+            result = claim(*args)
+            gate.wait()
+            return result
+        local.claim_delivery = paused_claim
         with patch.object(push, 'fresh', AsyncMock(return_value=snapshot)), patch.object(push, 'send', return_value='sent') as send:
             task = asyncio.create_task(push.process_user(self.app, '100'))
             try:
@@ -197,8 +199,9 @@ class PushReservationCancellation(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(caught.exception.args, ('original',))
             finally:
                 gate.release.set()
-                self.app['store'].durability = None
-            self.assertEqual(len(self.app['store'].rows('SELECT * FROM push_deliveries')), 1)
+                local.claim_delivery = claim
+            with local.read() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM push_deliveries').fetchone()[0], 1)
             send.assert_not_called()
             await push.process_user(self.app, '100')
             send.assert_not_called()

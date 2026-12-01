@@ -66,7 +66,7 @@ class WebFoundationTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, uid, owner=False):
         raw, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-        with self.app["store"].tx() as db:
+        with self.app["store"].local.tx() as db:
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)", (hashlib.sha256(raw.encode()).hexdigest(), uid, uid, int(owner), csrf, int(time.time()) + 900))
         return {"Cookie": "cwl_session=" + raw, "X-CSRF-Token": csrf}
 
@@ -616,14 +616,14 @@ class WebFoundationTests(unittest.IsolatedAsyncioTestCase):
                     return FakeResponse({"id": "300", "username": "owner_handle", "global_name": "Current owner", "avatar": "a_0123456789abcdef0123456789abcdef"})
                 return FakeResponse([{"id": "644963518025826315", "owner": True}])
 
-        with self.app["store"].tx() as db:
+        with self.app["store"].local.tx() as db:
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES ('expired','999','expired',0,'x',?)", (int(time.time()) - 1,))
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES ('kept','998','kept',0,'x',?)", (int(time.time()) + 60,))
         with patch("cwl_web.app.aiohttp.ClientSession", return_value=FakeSession()):
             response = await self.call("GET", f"/auth/callback?state={state}&code=code",
                                        {"Cookie": "cwl_oauth_state=" + cookie + "; wu_login_page=/cwl/publish?season=12&step=announce"}, allow_redirects=False)
-        self.assertIsNone(self.app["store"].one("SELECT * FROM sessions WHERE token_hash='expired'"))
-        self.assertIsNotNone(self.app["store"].one("SELECT * FROM sessions WHERE token_hash='kept'"))
+        self.assertIsNone(self.app["store"].session("expired", 0))
+        self.assertIsNotNone(self.app["store"].session("kept", 0))
         self.assertEqual(response.status, 302)
         self.assertEqual(response.headers["Location"], "/cwl/publish?season=12&step=announce")
         self.assertEqual(response.cookies["wu_login_page"]["max-age"], "0")
@@ -631,7 +631,7 @@ class WebFoundationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(int(response.cookies["cwl_session"]["max-age"]), 30 * 86400)
         self.assertTrue(response.cookies["cwl_session"]["httponly"])
         self.assertEqual(response.cookies["cwl_session"]["samesite"], "Lax")
-        session = self.app["store"].one("SELECT * FROM sessions WHERE token_hash=?", (hashlib.sha256(raw.encode()).hexdigest(),))
+        session = self.app["store"].session(hashlib.sha256(raw.encode()).hexdigest(), 0)
         self.assertAlmostEqual(session["expires_at"] - time.time(), 30 * 86400, delta=5)
         with patch("cwl_web.app.time.time", return_value=time.time() + 29 * 86400):
             later = await self.call("GET", "/auth/me", {"Cookie": "cwl_session=" + raw})
@@ -700,9 +700,8 @@ class WebFoundationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await response.json())["user"],
                              {"id": "100", "username": "old_name", "display_name": "old_name", "avatar_url": None})
             self.assertEqual(old_app["store"].one("SELECT player_name FROM signups")["player_name"], "Alpha")
-            self.assertEqual({row["name"] for row in old_app["store"].rows("PRAGMA table_info(sessions)")},
-                             {"token_hash", "user_id", "username", "guild_owner", "csrf", "expires_at", "display_name", "avatar_url", "is_bot"})
-            self.assertEqual(old_app["store"].one("SELECT is_bot FROM sessions")["is_bot"], 0)
+            self.assertEqual(old_app["store"].rows("PRAGMA table_info(sessions)"), [])
+            self.assertEqual(old_app["store"].session(hashlib.sha256(raw.encode()).hexdigest(), 0)["is_bot"], 0)
         finally:
             await old_client.close()
 

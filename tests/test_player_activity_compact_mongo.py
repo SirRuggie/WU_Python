@@ -206,7 +206,7 @@ def test_authenticated_http_125_cold_fill_core_failure_and_explicit_diagnostics(
             await web_client.start_server()
             def headers(user_id):
                 token, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-                with app['store'].tx() as sql:
+                with app['store'].local.tx() as sql:
                     sql.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)',
                         (hashlib.sha256(token.encode()).hexdigest(), str(user_id), 'Fixture', 0, csrf, int(time.time())+900))
                 return {'Cookie': 'cwl_session='+token, 'X-CSRF-Token': csrf}

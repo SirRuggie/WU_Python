@@ -304,8 +304,9 @@ async def route_fixture(tmp_path, *, admin=True, missing_fields=False, absent=Fa
         return {'owner_id': '999'}
     app['server_management_discord'] = discord
     with app['store'].tx() as conn:
-        conn.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)',
-            (hashlib.sha256(b'fixture-token').hexdigest(), '123', 'Fixture', 0, 'fixture-csrf', int(time.time()) + 900))
+        with app['store'].local.tx() as local_db:
+            local_db.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)',
+                (hashlib.sha256(b'fixture-token').hexdigest(), '123', 'Fixture', 0, 'fixture-csrf', int(time.time()) + 900))
         conn.execute('INSERT INTO grants(user_id,granted_by,permissions) VALUES (?,?,?)', ('123', 'fixture', '["fwa"]'))
     headers = {'Cookie': 'cwl_session=fixture-token', 'X-CSRF-Token': 'fixture-csrf'}
     try:

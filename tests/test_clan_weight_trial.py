@@ -194,7 +194,7 @@ class WeightTrialTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('sheet-test-import',result['last_saved']['name'])
         self.assertEqual(result['members'][0]['weight'],149000)
         store.save(roster,[{'tag':'#P2Y','weight':150000,'revision':1}], '100', 'Saved Discord name')
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute("DELETE FROM sessions WHERE user_id='100'")
         self.assertEqual(store.last_saved('#R2Y')['actor_name'],'Saved Discord name')
 

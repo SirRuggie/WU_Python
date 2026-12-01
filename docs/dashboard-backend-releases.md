@@ -790,3 +790,32 @@ Before Part 2 READY, verify that the installed scheduled backup job executes thi
 updated script from the root checkout and that the main checkout is at the merged
 revision. Record that proof in the Part 2 review. This uses the existing systemd
 configuration.
+
+
+### Part 2 startup move and release gate (December 1, 2026)
+
+Part 1 is verified live at `c623f5c73cefd143bee26faf30ba6f2a0a9c8449`
+(Shaka 1439). Ruggie supplied "release 290 part 2" on December 1, 2026
+(Shaka 1486), conditional on Shaka APPROVED naming the full Part 2 head SHA.
+This authorizes the one-time row move and removal of the two legacy tables.
+
+Before activation, verify the scheduled `cwl-backup` unit runs
+`tools/backup/cwl_backup.py` from the updated root checkout. The job must capture
+both the SQLite-backup local artifact and its completion receipt; no systemd
+change is required. Retain a verified main SQLite backup before migration and
+record every other table's schema/content/count evidence and session/claim counts.
+Build from the clean merged/tagged checkout using the normal release procedure.
+
+Startup runs the move under the existing database lock before HTTP, workers and
+schema publish. Verify the local marker, matching receipt and exact migrated
+session/claim counts, legacy-table absence, service readiness, public assets and
+unchanged protected counts. The startup orphan cleanup deliberately removes
+claims with no durable parent; record any such rows separately from the exact
+migration readback. Any unexplained mismatch, startup or smoke failure triggers
+immediate code rollback to Part 1; preserve both databases and the receipt. Never
+restore a database to roll back code. Never use pre-A2 code after the move.
+
+Restore a damaged/lost local ledger only from its verified SQLite backup together
+with the matching completion receipt, while the dashboard is stopped. Mongo is
+not a source for reconstructing session or send-receipt state after completion.
+See [local startup and recovery](dashboard-local-tables.md#startup-migration-and-recovery).

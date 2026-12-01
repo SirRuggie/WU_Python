@@ -61,7 +61,7 @@ class NonMemberSignInTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, uid):
         raw, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-        with self.app["store"].tx() as db:
+        with self.app["store"].local.tx() as db:
             db.execute("INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)",
                        (hashlib.sha256(raw.encode()).hexdigest(), uid, uid, 0, csrf, int(time.time()) + 900))
         return {"Cookie": "cwl_session=" + raw, "X-CSRF-Token": csrf}
@@ -120,7 +120,7 @@ class NonMemberSignInTests(unittest.IsolatedAsyncioTestCase):
                                        {"Cookie": "cwl_oauth_state=" + cookie}, allow_redirects=False)
         self.assertEqual(response.status, 302)
         raw = response.cookies["cwl_session"].value
-        return self.app["store"].one("SELECT * FROM sessions WHERE token_hash=?", (hashlib.sha256(raw.encode()).hexdigest(),))
+        return self.app["store"].session(hashlib.sha256(raw.encode()).hexdigest(), 0)
 
     async def test_sign_in_no_longer_needs_the_server(self):
         session = await self.sign_in([{"id": "1", "owner": True}])

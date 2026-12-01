@@ -76,7 +76,7 @@ class OwnerPrankTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, uid):
         raw, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-        with self.app['store'].tx() as db:
+        with self.app['store'].local.tx() as db:
             db.execute('INSERT INTO sessions(token_hash,user_id,username,guild_owner,csrf,expires_at) VALUES (?,?,?,?,?,?)',
                        (hashlib.sha256(raw.encode()).hexdigest(), uid, uid, 0, csrf,
                         int(time.time()) + 900))

@@ -1998,9 +1998,14 @@ startup pending verified local restore. The independent local completion receipt
 preserves that expectation across an old Mongo restore.
 
 Part 1 implements compatibility with completed local storage and moves zero rows.
-Other dashboard tables remain durable. Part 2 owns the row move and legacy-table
-removal and requires the separate owner instruction `release 290 part 2` before
-production release. Later E/L unchanged.
+Other dashboard tables remain durable. Part 2 implements the startup row move,
+exact source-field verification and local marker/receipt commit before legacy-table
+removal. Repeated startup and old Mongo restores never re-import completed rows.
+Full local validation runs at open/backup; per-operation checks read only the marker.
+Ruggie supplied `release 290 part 2` on December 1, 2026 (Shaka 1486); release
+remains gated on full-head Shaka approval and verified backups/counts. Status:
+Part 2 implementation prepared for independent review; no production action in
+this implementation batch. Later E/L unchanged.
 
 290 Part 1 review corrections (Shaka 1433): partial logout uses JSON 503 with a
 `signed_out: true` marker, clears the cookie and reuses signed-out browser cleanup
