@@ -187,3 +187,55 @@ it("uses amber tokens for all three warning selectors and keeps numerical summar
     );
   }
 });
+
+it("allows a full destination with a red regular-overflow count and one pending request", async () => {
+  const selected = [account(176000)];
+  const occupants = Array.from({ length: 30 }, (_, index) =>
+    account(176000, `#OLD${index}`, "#X"),
+  );
+  let release!: (value: boolean) => void;
+  onAssign.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await render(selected);
+  await act(async () =>
+    root!.render(
+      <RosterAssignPanel
+        roster={{
+          revision: 7,
+          accounts: [...occupants, ...selected],
+          clans: clans.map((clan) => ({
+            ...clan,
+            assigned_count: clan.tag === "#X" ? 30 : 0,
+          })),
+          undo: null,
+        }}
+        selectedAccounts={selected}
+        hiddenTags={[]}
+        busy={false}
+        trigger={null}
+        onClose={() => {}}
+        onAssign={onAssign}
+      />,
+    ),
+  );
+  expect(card("Alpha").disabled).toBe(false);
+  expect(card("Alpha").textContent).toContain("30 → 31 / 30 (+1 over)");
+  expect(
+    card("Alpha").querySelector(".roster-assign-clan-count.is-over"),
+  ).not.toBeNull();
+  expect(card("Alpha").textContent).toContain("1 over clan size");
+  await act(async () => {
+    card("Alpha").click();
+    card("Alpha").click();
+  });
+  expect(onAssign).toHaveBeenCalledTimes(1);
+  await act(async () => release(true));
+  const css = readFileSync("src/RosterAssignPanel.css", "utf8");
+  expect(
+    css.split(".roster-assign-clan-count.is-over {")[1].split("}")[0],
+  ).toContain("var(--wu-danger)");
+});

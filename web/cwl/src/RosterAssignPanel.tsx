@@ -242,17 +242,6 @@ export default function RosterAssignPanel({
                     projectedFillerCount,
                     clan.effective_capacity,
                   );
-                  const regularIncoming = selectedAccounts.filter(
-                    (a) => !a.roster_filler && a.assigned_clan_tag !== clan.tag,
-                  ).length;
-                  const currentlyFull =
-                    regularIncoming > 0 &&
-                    currentCount >= clan.effective_capacity;
-                  const projectedOverCapacity =
-                    regularIncoming > 0 &&
-                    currentCount + regularIncoming > clan.effective_capacity;
-                  const unavailableDestination =
-                    currentlyFull || projectedOverCapacity;
                   const range = comparisonWeightRange(clan);
                   const outsideCount = selectedAccounts.filter(
                     (account) =>
@@ -260,15 +249,8 @@ export default function RosterAssignPanel({
                       outsideComparisonRange(account.effective_weight, clan),
                   ).length;
                   const unchanged = incomingCount === 0;
-                  const disabled =
-                    unavailable || unavailableDestination || unchanged;
-                  const reason = currentlyFull
-                    ? "Full"
-                    : projectedOverCapacity
-                      ? "Over clan size"
-                      : unchanged
-                        ? "Already assigned"
-                        : null;
+                  const disabled = unavailable || unchanged;
+                  const reason = unchanged ? "Already assigned" : null;
                   return (
                     <li key={clan.tag}>
                       <button
@@ -285,9 +267,24 @@ export default function RosterAssignPanel({
                             <strong>{clan.name}</strong>{" "}
                             <small>{clan.tag}</small>
                           </span>
-                          <span className="roster-assign-clan-count">
+                          <span
+                            className={`roster-assign-clan-count${projectedCapacity.over ? " is-over" : ""}`}
+                          >
                             {currentCount} → {projectedCount} /{" "}
                             {clan.effective_capacity}
+                            {projectedCapacity.regularOverflow > 0 && (
+                              <>
+                                <span aria-hidden="true">
+                                  {" "}
+                                  (+{projectedCapacity.regularOverflow} over)
+                                </span>
+                                <span className="roster-assign-visually-hidden">
+                                  {" "}
+                                  {projectedCapacity.regularOverflow} over clan
+                                  size
+                                </span>
+                              </>
+                            )}
                             {projectedCapacity.fillerLabel && (
                               <small> · {projectedCapacity.fillerLabel}</small>
                             )}

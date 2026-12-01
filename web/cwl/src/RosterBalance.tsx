@@ -1,7 +1,7 @@
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import { useEffect, useRef, useState } from "react";
-import { Button, Input } from "./rosterUi/primitives";
+import { Button, Input, StatusPill } from "./rosterUi/primitives";
 import { ArrowLeft, Check, Eye, X, LockKeyhole } from "lucide-react";
 import ActionPanel from "./ActionPanel";
 import { api, ApiError, type Pool } from "./api";
@@ -39,6 +39,7 @@ const reasons: Record<string, string> = {
   missing_weight: "Missing weight",
   source_unavailable: "Weight source unavailable",
   full: "Matching clans are full",
+  leader_clan_full: "Leader's clan is full",
   no_eligible_rule: "No clan matches the pool and weight rules",
 };
 const totalText = (value: number | null) =>
@@ -135,7 +136,7 @@ export default function RosterBalance({
         .map((c) => c.tag)
     : hosts;
   const allowed = automatic
-    ? !!chosenPool && candidates.length > 0 && targetTags.length > 0
+    ? !!chosenPool && targetTags.length > 0
     : hosts.length >= 2 && tags.length > 0 && tags.length <= 50;
   const summary = preview
     ? planPresentation(
@@ -442,6 +443,32 @@ export default function RosterBalance({
                 changes; members see no change until you publish.
               </p>
             )}
+            {!!preview.leader_unavailable?.length && (
+              <p className="roster-leader-notice">
+                Leader check unavailable for{" "}
+                {preview.leader_unavailable
+                  .map(
+                    (tag) =>
+                      roster.clans.find((clan) => clan.tag === tag)?.name ||
+                      "Unavailable clan",
+                  )
+                  .join(", ")}
+              </p>
+            )}
+            {!!preview.leader_notes?.length && (
+              <ul className="roster-leader-notice">
+                {preview.leader_notes.map((note) => (
+                  <li key={note.tag}>
+                    {roster.accounts.find((account) => account.tag === note.tag)
+                      ?.player_name || note.tag}{" "}
+                    · Leader of {clanName(note.leader_clan_tag)} ·{" "}
+                    {note.assigned_clan_tag
+                      ? `assigned to ${clanName(note.assigned_clan_tag)}`
+                      : "held unassigned"}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="roster-plan-totals">
               {summary?.clans.map(({ clan, before, after }) => (
                 <div key={clan.tag}>
@@ -479,6 +506,9 @@ export default function RosterBalance({
                         {clanName(a?.assigned_clan_tag ?? null)} →{" "}
                         {clanName(p.assigned_clan_tag)}
                       </span>
+                      {p.leader && (
+                        <StatusPill tone="neutral">Leader</StatusPill>
+                      )}
                       {split && (
                         <small>
                           Split from other accounts ·{" "}

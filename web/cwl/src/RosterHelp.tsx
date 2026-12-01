@@ -9,6 +9,12 @@ export default function RosterHelp() {
         assigned accounts.
       </p>
       <p>Locked accounts do not move. Assign locks an account.</p>
+      <p>
+        An account that is Leader or Co-leader of a hosting clan goes to that
+        clan. It ignores the weight range. If the clan is full, it stays
+        unassigned.
+      </p>
+      <p>Leader roles update every 2 minutes.</p>
       <h3>One member, many accounts</h3>
       <p>
         Auto-place keeps a member's accounts in the same clan when it can. Main
@@ -28,7 +34,7 @@ export default function RosterHelp() {
         Heaviest accounts go first, to the clan with the fewest accounts, then
         the lowest total weight.
       </p>
-      <p>Accounts with no weight stay unplaced.</p>
+      <p>Other accounts with no weight stay unplaced.</p>
       <h3>Balance</h3>
       <p>
         Balance moves only the accounts you select. It does not keep a member's

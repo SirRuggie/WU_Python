@@ -325,7 +325,11 @@ class LiveProviders:
             th = item.get("townHallLevel")
             if th is not None and (type(th) is not int or not 0 < th < 100):
                 raise ProviderUnavailable("Invalid Clash clan member Town Hall")
-            members.append({"tag": player_tag, "name": item["name"], "town_hall": th, "clan_position": item.get("clanRank") if type(item.get("clanRank")) is int and 1 <= item["clanRank"] <= 50 else None})
+            members.append({
+                "tag": player_tag, "name": item["name"], "town_hall": th,
+                "role": item.get("role") if item.get("role") in ("leader", "coLeader", "admin", "member") else None,
+                "clan_position": item.get("clanRank") if type(item.get("clanRank")) is int and 1 <= item["clanRank"] <= 50 else None,
+            })
         return {"tag": clan_tag, "name": body["name"], "members": members}
 
     async def weight_war_lineup(self, value):
@@ -549,7 +553,7 @@ class FixtureProviders:
     def __init__(self, owner_id):
         self.owner_id = str(owner_id)
         self.players = {
-            "#P2Y": {"tag": "#P2Y", "name": "Dev Scout", "town_hall": 16, "current_clan_tag": "#R2Y", "current_clan_name": "Fixture Family"},
+            "#P2Y": {"tag": "#P2Y", "name": "Dev Scout", "town_hall": 16, "current_clan_tag": "#R2Y", "current_clan_name": "Fixture Family", "role": "coLeader"},
             "#Q2Y": {"tag": "#Q2Y", "name": "Dev Guardian", "town_hall": 15, "current_clan_tag": "#R2Y", "current_clan_name": "Fixture Family"},
             "#G2Y": {"tag": "#G2Y", "name": "Dev Wanderer", "town_hall": 14, "current_clan_tag": "#J2Y", "current_clan_name": "Other Fixture Clan"},
         }
@@ -608,7 +612,8 @@ class FixtureProviders:
         clan_tag = tag(value)
         clan = await self.clan(clan_tag)
         return {**clan, "members": [{"tag": row["tag"], "name": row["name"],
-                                     "town_hall": row.get("town_hall")}
+                                     "town_hall": row.get("town_hall"),
+                                     "role": row.get("role") if row.get("role") in ("leader", "coLeader", "admin", "member") else None}
                                      for row in self.players.values()
                                      if row.get("current_clan_tag") == clan_tag]}
 

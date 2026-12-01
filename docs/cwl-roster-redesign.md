@@ -1,3 +1,10 @@
+## Manual overfill and leader Auto-place, December 1, 2026
+
+Manual Assign, Details, Swap and Undo allow overfill with a red count warning.
+Auto-place places eligible Leader and Co-leader accounts in their same-pool
+hosting clan first, within clan size. Status: implementation for review, PR
+#456. Later: none.
+
 ## Clan card row on desktop, December 1, 2026
 
 Bug: on desktop the Build clan card row hid its scrollbar and had no arrows, so mouse users could not reach clans past the right edge. Decision (Ruggie): D1 = A, keep one row; on desktop with a mouse show a thin scrollbar and Previous/Next clan buttons only on overflow, like Compare clans (rejected: scrollbar only; wrap onto more lines). Phone unchanged. Frontend only. Later: none.
@@ -306,12 +313,11 @@ Released frontend-only via PR #25 at `e6353fb9ef77244a6b366550f030d7fd8e75daf7`,
 
 ## Behavior contracts (apply to all releases)
 
-- **Balance algorithm:** KEEP the current `cwl_balance.py` behavior (spreads identical weights across clans, then evens out lower total weight). Release 3 only adds an opt-in overflow step. Auto-place keeps `_auto_plan` (unassigned only, heaviest first, eligible non-full clan with the lowest assigned count, then lowest total weight, then tag) and keeps one member's accounts (same `signups.user_id` and pool) in one clan where capacity and weight rules allow: anchor on the clan with the most locked, then assigned, accounts of that member; otherwise fewest clans. Preview lists splits (`full`, `weight_rule`, `locked_split`). Approved 2026-11-28.
+- **Balance algorithm:** KEEP the current `cwl_balance.py` behavior (spreads identical weights across clans, then evens out lower total weight). Release 3 only adds an opt-in overflow step. Auto-place keeps `_auto_plan` (unassigned only, heaviest first, eligible non-full clan with the lowest assigned count, then lowest total weight, then tag) and keeps one member's accounts (same `signups.user_id` and pool) in one clan where capacity and weight rules allow: anchor on the clan with the most locked, then assigned, accounts of that member; otherwise fewest clans. Preview lists splits (`full`, `weight_rule`, `locked_split`). Approved 2026-11-28. Leader rule (approved 2026-12-01): an unassigned, unlocked account that is Leader or Co-leader of a same-pool hosting clan goes to that clan first, ignoring its weight range and missing weight, never over clan size (`leader_clan_full`). It anchors the member's group. Role comes from the official clan member list, read in parallel with a 4-second cap and a 2-minute cache; GET roster never waits. Assigned or locked leaders never move; preview lists them. Leader roles update every 2 minutes. GET uses cached roles and may start one shared background read before the response completes; it never awaits that read. Preview and Apply share the cache. A changed observed plan returns 409. Pending role checks refresh display hints through same-revision metadata polling; failed checks are unavailable and retry after a 30-second cooldown.
 - **Overfill (Release 3):**
-  - Manual Assign may overfill, with a red warning (`15/15 → 17/15 (+2 over)`).
+  - Manual Assign, Details, Swap and Undo may overfill, with a red `(+N over)` count. Built 2026-12-01.
   - Balance and Auto-place fill to capacity first; leftovers appear in the preview with an opt-in "Allow overfill".
   - Finalize may publish over-capacity clans with a warning only, never a block.
-  - Today the backend rejects overfill (both assignment endpoints).
 - **Locks** protect only against automatic moves (Auto-place; Balance unless "Include locked"). Manual Assign sets a lock; Unassign clears it. Pool switch and signup removal ignore locks, but their confirmations list any locked accounts affected.
 - **Missing weights:** excluded from Balance and Auto-place with a stated reason; manual assignment allowed. Never treated as 0. Totals and averages use known weights only, with an "N of M weighed" note.
 - **Confirm vs. Undo:**
@@ -413,7 +419,7 @@ Compare additions X1/X2: phone rail selection follows the snapped card only afte
 ## Backend facts (from code discovery)
 
 - Endpoints (prefix `/api/cwl`):
-  - `PATCH /seasons/{id}/roster/{tag}` and `PATCH /seasons/{id}/roster/assignments` (both reject over-capacity)
+  - `PATCH /seasons/{id}/roster/{tag}` and `PATCH /seasons/{id}/roster/assignments` (both allow manual over-capacity placements)
   - `POST /seasons/{id}/staff-signup-changes`
   - `POST /seasons/{id}/roster/auto-preview` and `/auto-apply` (apply recomputes and rejects a changed preview)
   - `POST /seasons/{id}/roster/undo`
@@ -436,7 +442,7 @@ Compare additions X1/X2: phone rail selection follows the snapped card only afte
 
 - **Release 2 — Details as a linked hybrid panel:** desktop right-side panel / phone full-screen sheet, `?account=<encodedTag>` on the existing route. This replaces the own-page plan by Ruggie's choice, for fewer taps per player. Back closes; list, scroll, filters and selection stay mounted. Placement uses instant revision-checked saves + Undo; weight keeps its own Save; Remove signup stays confirmed.
 - **Release 3 — backend:**
-  - Swap or Undo into an over-full clan still returns 409 "Hosting clan exceeds capacity" (`cwl_web/app.py` swap/undo capacity guards). B1 makes this reachable; resolve with Release 3’s overfill policy, not in Clan settings CS2.
+  - Manual Assign, Details, Swap and Undo may overfill. Destination, revision and undo ownership checks still apply. Built 2026-12-01.
   - B1 (war size below assigned count) brought forward into Clan settings, Ruggie-approved and released in `clan-settings-1`. B2 removes the unused lower_league application field while retaining its stored column.
   - Atomic larger selections: raise the 50 limit in one transaction; never sequential batches.
   - Overfill policy (contracts above), the Balance opt-in overflow step, and a Finalize publish warning.

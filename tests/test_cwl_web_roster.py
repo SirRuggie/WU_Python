@@ -41,6 +41,9 @@ class Providers:
         return {"source": "fixture", "status": "ok", "checked_at": "2026-10-14T00:00:00Z",
                 "clans": [{"tag": "#R2Y", "name": "Family", "type": "Tactical"}]}
 
+    async def clan_roster(self, value):
+        return {"tag": value, "members": []}
+
     async def weights(self, tags):
         if self.fail_weights:
             raise ProviderUnavailable("FWA source unavailable")
@@ -96,6 +99,11 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                                    json={"revision": await self.revision(), "pool": pool, "capacity": 15,
                                          "min_weight": 150000, "max_weight": 180000})
         self.assertEqual(response.status, 200)
+        # These existing weight/capacity cases model a successful role read
+        # with no leaders. Dedicated leader tests clear this fixture cache.
+        self.app.setdefault('roster_leader_cache', {})[value] = (time.monotonic(), set())
+        self.app.setdefault('roster_leader_failures', {}).pop(value, None)
+
 
     async def test_saved_roster_does_not_wait_for_any_live_provider(self):
         import asyncio
@@ -466,7 +474,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status, 400)
                     self.assertEqual((await response.json())["error"], "Invalid hosting rule update")
 
-    async def test_capacity_is_hard_limit_for_manual_assignment(self):
+    async def test_details_may_overfill_manual_assignment(self):
         await self.signup("lazy", "#Q2Y", True)
         await self.host("#C2Y", "main")
         filler = ["#P2Y" + c for c in "0289PYLQGRJCUV"] + ["#P2Y00"]
@@ -476,11 +484,16 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                            "VALUES (?,?,?,?,?,?,?)", (self.sid, value, "999", "main", 0, value, 16))
                 db.execute("INSERT INTO roster_entries(season_id,tag,assigned_clan_tag) VALUES (?,?,?)",
                            (self.sid, value, "#C2Y"))
+        before_revision = await self.revision()
         response = await self.call("PATCH", f"/seasons/{self.sid}/roster/%23Q2Y", self.owner,
-                                   json={"revision": await self.revision(), "assigned_clan_tag": "#C2Y"})
-        self.assertEqual(response.status, 409)
+                                   json={"revision": before_revision, "assigned_clan_tag": "#C2Y"})
+        self.assertEqual(response.status, 200)
         row = self.app["store"].one("SELECT assigned_clan_tag FROM roster_entries WHERE season_id=? AND tag='#Q2Y'", (self.sid,))
-        self.assertIsNone(row)
+        self.assertEqual(row["assigned_clan_tag"], "#C2Y")
+
+        self.assertEqual((await response.json())["revision"], before_revision + 1)
+        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 16)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_audit WHERE tag='#Q2Y' AND action='manual_roster_edit'")), 1)
 
     async def test_tampered_auto_plan_and_weight_restore(self):
         await self.signup("main", "#P2Y")
@@ -567,17 +580,15 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                            (self.sid, player_tag, "#C2Y"))
         response = await self.call("PATCH", f"/seasons/{self.sid}/roster/assignments", self.owner,
                                    json=payload)
-        self.assertEqual(response.status, 409)
-        self.assertEqual(self.app["store"].rows("SELECT * FROM roster_entries WHERE tag IN ('#P2Y','#Q2Y')"), [])
-        response = await self.call("PATCH", f"/seasons/{self.sid}/roster/assignments", self.owner,
-                                   json={**payload, "tags": ["#P2Y"]})
         self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())["revision"], payload["revision"] + 1)
+        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 51)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_audit WHERE action='bulk_roster_assign'")), 2)
         response = await self.call("PATCH", f"/seasons/{self.sid}/roster/assignments", self.owner,
-                                   json={**payload, "tags": ["#Q2Y"]})
+                                   json=payload)
         self.assertEqual(response.status, 409)
-        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 50)
 
-    async def test_bulk_respects_configured_capacity_and_rolls_back(self):
+    async def test_bulk_may_overfill_configured_capacity(self):
         await self.signup("main", "#P2Y")
         await self.signup("lazy", "#Q2Y", True)
         await self.host("#C2Y", "main")
@@ -588,11 +599,16 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                            "VALUES (?,?,?,?,?,?,?)", (self.sid, player_tag, "999", "main", 0, player_tag, 16))
                 db.execute("INSERT INTO roster_entries(season_id,tag,assigned_clan_tag) VALUES (?,?,?)",
                            (self.sid, player_tag, "#C2Y"))
+        before_revision = await self.revision()
         response = await self.call("PATCH", f"/seasons/{self.sid}/roster/assignments", self.owner,
-                                   json={"revision": await self.revision(), "tags": ["#P2Y", "#Q2Y"],
+                                   json={"revision": before_revision, "tags": ["#P2Y", "#Q2Y"],
                                          "assigned_clan_tag": "#C2Y"})
-        self.assertEqual(response.status, 409)
-        self.assertEqual(self.app["store"].rows("SELECT * FROM roster_entries WHERE tag IN ('#P2Y','#Q2Y')"), [])
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_entries WHERE tag IN ('#P2Y','#Q2Y')")), 2)
+
+        self.assertEqual((await response.json())["revision"], before_revision + 1)
+        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 16)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_audit WHERE action='bulk_roster_assign'")), 2)
 
     async def test_archive_removes_destination_but_retains_existing_assignment(self):
         await self.signup("main", "#P2Y")
@@ -895,7 +911,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
             db.execute("INSERT INTO roster_entries(season_id,tag,assigned_clan_tag,kept,manual_weight) "
                        "VALUES (?,?,?,?,?)", (self.sid, "#Q2Y", "#R2Y", 1, 168000))
             for host, prefix in (("#C2Y", "A"), ("#R2Y", "B")):
-                for index in range(14):
+                for index in range(15):
                     value = f"#FILL{prefix}{index}"
                     db.execute("INSERT INTO signups(season_id,tag,user_id,pool,prefer_crystal_1_or_lower,player_name,town_hall) "
                                "VALUES (?,?,?,?,?,?,?)", (self.sid, value, "999", "main", 0, value, 16))
@@ -906,6 +922,9 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                                    json={"revision": before_revision, "left_tag": "#P2Y",
                                          "right_tag": "#Q2Y"})
         self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())["revision"], before_revision + 1)
+        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 16)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_audit WHERE action='roster_swap'")), 2)
         rows = {row["tag"]: row for row in self.app["store"].rows(
             "SELECT tag,assigned_clan_tag,kept,manual_weight FROM roster_entries WHERE tag IN ('#P2Y','#Q2Y')")}
         self.assertEqual((rows["#P2Y"]["assigned_clan_tag"], rows["#Q2Y"]["assigned_clan_tag"]),
@@ -1004,7 +1023,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertIsNone(self.app["store"].one("SELECT assigned_clan_tag FROM roster_entries WHERE tag='#P2Y'")["assigned_clan_tag"])
 
-    async def test_undo_capacity_guard_rolls_back_entire_action(self):
+    async def test_undo_may_restore_into_full_clan(self):
         await self.signup("main", "#P2Y")
         await self.host("#C2Y", "main")
         response = await self.call("PATCH", f"/seasons/{self.sid}/roster/%23P2Y", self.owner,
@@ -1024,9 +1043,13 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
                            (self.sid, value, "#C2Y"))
         response = await self.call("POST", f"/seasons/{self.sid}/roster/undo", self.owner,
                                    json={"revision": roster["revision"], "undo_id": undo["id"]})
-        self.assertEqual(response.status, 409)
-        self.assertIsNone(self.app["store"].one("SELECT assigned_clan_tag FROM roster_entries WHERE tag='#P2Y'")["assigned_clan_tag"])
-        self.assertIsNone(self.app["store"].one("SELECT consumed_at FROM roster_undo WHERE id=?", (undo["id"],))["consumed_at"])
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.app["store"].one("SELECT assigned_clan_tag FROM roster_entries WHERE tag='#P2Y'")["assigned_clan_tag"], "#C2Y")
+        self.assertIsNotNone(self.app["store"].one("SELECT consumed_at FROM roster_undo WHERE id=?", (undo["id"],))["consumed_at"])
+
+        self.assertEqual((await response.json())["revision"], roster["revision"] + 1)
+        self.assertEqual(self.app["store"].one("SELECT COUNT(*) AS n FROM roster_entries WHERE assigned_clan_tag='#C2Y'")["n"], 16)
+        self.assertEqual(len(self.app["store"].rows("SELECT * FROM roster_audit WHERE action='roster_undo_account'")), 1)
 
     async def test_noop_auto_apply_keeps_undo_and_publication_invalidates_it(self):
         await self.signup("main", "#P2Y")

@@ -75,6 +75,11 @@
 .roster-balance-panel li small {
   display: block;
 }
+.roster-balance-panel li > .roster-ui-status.is-neutral {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+}
 .roster-balance-panel summary {
   min-height: 44px;
   display: flex;
@@ -92,4 +97,8 @@
 .roster-plan-pools [aria-pressed="true"] {
   border-color: var(--wu-accent);
   color: var(--wu-accent);
+}
+
+.roster-balance-panel .roster-leader-notice {
+  color: var(--wu-text-muted);
 }

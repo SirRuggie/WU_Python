@@ -28,6 +28,10 @@ it("keeps Auto-place help closed until selected, then returns focus to the ?", a
     await act(async () => trigger.click());
     const dialog = document.querySelector<HTMLDialogElement>("dialog")!;
     expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain("Leader roles update every 2 minutes");
+    expect(dialog.textContent).toContain(
+      "An account that is Leader or Co-leader of a hosting clan goes to that clan.",
+    );
     expect(
       [...dialog.querySelectorAll("h3")].map((h) => h.textContent),
     ).toEqual(["Auto-place", "One member, many accounts", "Order", "Balance"]);

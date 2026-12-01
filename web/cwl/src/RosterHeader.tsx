@@ -167,7 +167,7 @@ export default function RosterHeader({
   const canAutoPlace =
     canRoster &&
     !archived &&
-    unplaced > 0 &&
+    accounts.length > 0 &&
     !!roster?.clans.some((clan) => !clan.archived);
   const assignedClanTags = new Set(
     allAccounts.map((account) => account.assigned_clan_tag).filter(Boolean),

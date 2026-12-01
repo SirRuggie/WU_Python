@@ -66,7 +66,7 @@ class FillerReworkHTTP(unittest.IsolatedAsyncioTestCase):
                 1,
             )
 
-    async def test_filler_overflow_allows_seat_neutral_swaps_but_regular_overflow_blocks_regular(
+    async def test_manual_swaps_allow_filler_and_regular_overflow(
         self,
     ):
         for value in ("#P2Y", "#Q2Y", "#G2Y"):
@@ -115,8 +115,16 @@ class FillerReworkHTTP(unittest.IsolatedAsyncioTestCase):
                 "INSERT INTO roster_entries(season_id,tag,assigned_clan_tag) VALUES (?,'#V2Y','#R2Y')",
                 (self.sid,),
             )
-        denied = await swap("#P2Y", "#V2Y")
-        self.assertEqual(denied.status, 409)
+        swapped = await swap("#P2Y", "#V2Y")
+        self.assertEqual(swapped.status, 200, await swapped.text())
+        self.assertEqual(self.app["store"].one(
+            "SELECT assigned_clan_tag FROM roster_entries WHERE season_id=? AND tag='#P2Y'", (self.sid,)
+        )["assigned_clan_tag"], "#R2Y")
+        self.assertEqual(self.app["store"].one(
+            "SELECT assigned_clan_tag FROM roster_entries WHERE season_id=? AND tag='#V2Y'", (self.sid,)
+        )["assigned_clan_tag"], "#J2Y")
+        with self.app["store"].tx() as db:
+            self.assertEqual(marks.assigned_counts(db, self.sid, "#J2Y"), (16, 0))
 
     async def test_swap_and_move_undo_restore_filler_overflow_exactly(self):
         for tag in ("#P2Y", "#Q2Y", "#G2Y"):
