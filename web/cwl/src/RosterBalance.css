@@ -75,6 +75,11 @@
 .roster-balance-panel li small {
   display: block;
 }
+.roster-balance-panel li > .roster-ui-status.is-neutral {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+}
 .roster-balance-panel summary {
   min-height: 44px;
   display: flex;
