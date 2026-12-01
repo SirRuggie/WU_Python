@@ -5,6 +5,7 @@ const path = require("node:path");
 const { chromium } = require("playwright");
 
 const styles = [
+  "../src/tokens.css",
   "../src/memberTour/tour.css",
   "../src/ownerPrank/ownerPrank.css",
 ]
@@ -44,6 +45,16 @@ const assets = fs
         await page
           .locator(".owner-prank-character")
           .evaluate((image) => image.decode());
+        // Measure the settled card, after its entrance transform has finished.
+        await page
+          .locator(".owner-prank-card")
+          .evaluate((card) =>
+            Promise.all(
+              card
+                .getAnimations({ subtree: true })
+                .map((animation) => animation.finished),
+            ),
+          );
         const bounds = await page.evaluate(() => {
           const rect = (selector) => {
             const { left, right, top, bottom, width, height } = document

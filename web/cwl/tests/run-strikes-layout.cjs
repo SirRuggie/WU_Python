@@ -41,7 +41,8 @@ const server = createServer((req, res) => {
         : file.endsWith(".html")
           ? "text/html"
           : "application/octet-stream";
-    res.writeHead(200, { "Content-Type": type }).end(readFileSync(file));
+    const bytes = readFileSync(file);
+    res.writeHead(200, { "Content-Type": type }).end(bytes);
   } catch {
     res.writeHead(404).end();
   }
@@ -59,7 +60,7 @@ server.listen(0, "127.0.0.1", () => {
     { stdio: "inherit", env: process.env },
   );
   test.on("exit", (code) => {
-    process.exitCode = code || 0;
+    process.exitCode = code === 0 ? 0 : code || 1;
     server.close();
     rmSync(temp, { recursive: true, force: true });
   });

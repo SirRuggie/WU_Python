@@ -249,6 +249,15 @@ async function checkFades(page, selector) {
       await phone.reload();
       await phone.locator(".roster-player-card").first().waitFor();
       const line = phone.locator(".publication-awareness");
+      if (state === "published") {
+        const compact = phone.locator('.roster-header-status[role="status"]');
+        await compact.getByText("Published v3", { exact: true }).waitFor();
+        assert.equal(await compact.innerText(), "Published v3");
+        assert.equal(await line.isVisible(), false);
+        const tools = phone.locator(".roster-header-summary");
+        assert.equal(await tools.getAttribute("open"), null);
+        await tools.locator(":scope > summary").click();
+      }
       await line.waitFor();
       await phone.getByText(expected).waitFor({ state: "visible" });
       const text = (await line.innerText()).replace(/\s+/g, " ");
@@ -376,16 +385,16 @@ async function checkFades(page, selector) {
     );
     await missingCapacity.click();
     await phone
-      .getByRole("button", { name: "Hosting clans", exact: true })
+      .getByRole("tab", { name: "Hosting clans", exact: true })
       .waitFor();
     const selectedClan = phone.locator(".clan-settings-row.is-selected");
     await selectedClan.waitFor();
     assert.match(await selectedClan.innerText(), /Funnies/);
     await phone
-      .getByRole("button", { name: "Accounts & signups", exact: true })
+      .getByRole("tab", { name: "Accounts & signups", exact: true })
       .click();
     await phone.locator(".roster-player-card").first().waitFor();
-    const settingsTab = phone.getByRole("button", {
+    const settingsTab = phone.getByRole("tab", {
       name: "Hosting clans",
       exact: true,
     });
@@ -401,7 +410,7 @@ async function checkFades(page, selector) {
       "returning to Hosting clans moved focus into the list",
     );
     passes.push("capacity focus consumed once; tab return preserves focus");
-    await phone.getByRole("button", { name: /Missing weights/ }).click();
+    await phone.getByRole("tab", { name: /^Missing weights/ }).click();
     await phone.locator(".publication-awareness").waitFor();
     assert.match(
       await phone.locator(".publication-awareness").innerText(),
@@ -441,13 +450,13 @@ async function checkFades(page, selector) {
 
     passes.push("amber alert: >=44px target, >=12px text, >=4.5 contrast");
     await phone
-      .getByRole("button", { name: "Accounts & signups", exact: true })
+      .getByRole("tab", { name: "Accounts & signups", exact: true })
       .click();
     await phone.locator(".roster-player-card").first().waitFor();
     const seasonRow = await phone
-      .locator(".roster-header-publication")
+      .locator(".roster-header-season")
       .evaluate((node) => {
-        const button = node.querySelector("button");
+        const button = node.querySelector(".roster-menu-current");
         const r = button.getBoundingClientRect();
         return {
           width: r.width,
@@ -463,6 +472,11 @@ async function checkFades(page, selector) {
       seasonRow.width < 160 && seasonRow.right <= 360,
       "phone season control stretched",
     );
+    assert.equal(
+      seasonRow.standaloneFinalizeCount,
+      0,
+      "Standalone Finalize control duplicates workflow navigation",
+    );
     await phone.evaluate(() =>
       window.scrollTo({ top: 0, behavior: "instant" }),
     );
@@ -475,7 +489,7 @@ async function checkFades(page, selector) {
       "phone season control remains compact after Draft field removal",
     );
     await phone
-      .getByRole("button", { name: "Compare clans", exact: true })
+      .getByRole("tab", { name: "Compare clans", exact: true })
       .click();
     await phone
       .getByRole("note", { name: /Now in .+/ })

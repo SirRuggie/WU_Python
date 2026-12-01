@@ -201,6 +201,60 @@ const ping = {
       });
   }
   try {
+    if (process.argv.includes("--roster-density-only")) {
+      const { context, page } = await pageFor(staff, 360);
+      await setup(page, staff, "count=125");
+      assert((await page.request.post(staff + "/api/cwl/dev/login")).ok());
+      const before = (
+        await (await page.request.get(staff + "/qa/state")).json()
+      ).current;
+      await page.goto(staff + "/cwl/roster?season=1");
+      await page.locator(".roster-player-card").first().waitFor();
+      await ready(page);
+      const metrics = await checkRosterHeader251(page, {
+        count: 125,
+        density: true,
+      });
+      await noOverflow(page);
+      await shot(page, "roster-density", 360);
+      const after = (await (await page.request.get(staff + "/qa/state")).json())
+        .current;
+      assert.deepEqual(
+        after,
+        before,
+        "Density review changed protected fixture state",
+      );
+      assert.deepEqual(writes, []);
+      assert.deepEqual(errors, []);
+      const result = {
+        mode: "roster-density-only",
+        width: 360,
+        height: 800,
+        count: 125,
+        metrics,
+        before,
+        after,
+        writes,
+        errors,
+      };
+      fs.writeFileSync(
+        path.join(output, "roster-density-results.json"),
+        JSON.stringify(result, null, 2),
+      );
+      console.log(
+        JSON.stringify({
+          mode: result.mode,
+          width: 360,
+          count: 125,
+          firstAccountY: metrics.firstAccount.y,
+          banner: metrics.banner,
+          writes,
+          errors,
+        }),
+      );
+      await context.close();
+      return;
+    }
     for (const width of [320, 360, 390, 1024, 1280, 1440])
       for (const count of [26, 65, 125]) {
         const { context, page, mode } = await pageFor(staff, width);

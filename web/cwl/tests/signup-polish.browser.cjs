@@ -93,26 +93,55 @@ const base = `http://127.0.0.1:${port}`;
       await page.locator(".account-select input").first().waitFor();
       await page.waitForTimeout(150);
       await measure(2);
-      const unobscured = await page.evaluate(() => {
-        const name = document
-          .querySelector(".account-list .signed-up-name")
-          .getBoundingClientRect();
+      const firstAccount = page.locator(".account-list .account-card").first();
+      await firstAccount.evaluate((account) =>
+        account.scrollIntoView({ block: "center" }),
+      );
+      const unobscured = await firstAccount.evaluate((account) => {
+        const name = account.querySelector(".signed-up-name");
+        const nameRect = name.getBoundingClientRect();
+        const card = account.getBoundingClientRect();
         const bar = document
           .querySelector(".signup-flow .submit-bar")
           .getBoundingClientRect();
+        const topbar = document.querySelector(".topbar");
+        const topInset =
+          topbar && getComputedStyle(topbar).position === "sticky"
+            ? topbar.getBoundingClientRect().bottom
+            : 0;
+        const hit = document.elementFromPoint(
+          nameRect.left + nameRect.width / 2,
+          nameRect.top + nameRect.height / 2,
+        );
         return {
-          pass: name.top >= 0 && name.bottom <= Math.min(innerHeight, bar.top),
-          nameTop: name.top,
-          nameBottom: name.bottom,
+          pass:
+            card.top >= Math.max(0, topInset) &&
+            card.bottom <= Math.min(innerHeight, bar.top) &&
+            nameRect.top >= card.top &&
+            nameRect.bottom <= card.bottom &&
+            name.contains(hit),
+          name: name.textContent,
+          cardTop: card.top,
+          cardBottom: card.bottom,
+          nameTop: nameRect.top,
+          nameBottom: nameRect.bottom,
           barTop: bar.top,
+          topInset,
           viewport: innerHeight,
         };
       });
       assert(
         unobscured.pass,
-        "first account name must be visible above the sticky bar: " +
+        "first account must scroll fully clear of the sticky bar: " +
           JSON.stringify(unobscured),
       );
+      results.push({ width, stage: "first-account-scrolled", ...unobscured });
+      if (out)
+        await page.screenshot({
+          path: `${out}/first-account-scrolled-${width}.jpg`,
+          type: "jpeg",
+          quality: 80,
+        });
       await page.locator(".account-select input").first().check();
       await page.locator(".submit-bar .primary").click();
       await page.locator(".signup-review").waitFor();

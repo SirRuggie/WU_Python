@@ -31,6 +31,11 @@ async function assertNoOverflow(page, label) {
 }
 
 async function inspectTotal(locator, expected, label) {
+  assert.equal(
+    await locator.count(),
+    1,
+    `${label}: expected exactly one total`,
+  );
   const text = (await locator.innerText()).replace(/\s+/g, " ");
   assert.match(text, expected, `${label}: wrong total`);
   const geometry = await locator.evaluate((node) => {
@@ -128,7 +133,7 @@ async function runWidth(browser, width, errors, writes) {
     await assignRow.waitFor();
     const assignTotal = assignRow
       .locator(".roster-assign-clan-meta > span")
-      .first();
+      .filter({ hasText: /^Current total(?: |:)/ });
     geometry.assignTotal = await inspectTotal(
       assignTotal,
       /Current total 4,512\.5k/,
@@ -151,7 +156,7 @@ async function runWidth(browser, width, errors, writes) {
       .filter({ hasText: "Warriors Unite!" });
     await target.waitFor();
     geometry.balanceTotal = await inspectTotal(
-      target.locator("small").first(),
+      target.locator("small").filter({ hasText: /\bTotal(?: |:)/ }),
       /Total 4,512\.5k/,
       `${width} Balance target`,
     );
@@ -180,7 +185,7 @@ async function runWidth(browser, width, errors, writes) {
     for (const [index, row] of (await totals.locator("div").all()).entries()) {
       geometry.previewTotals.push(
         await inspectTotal(
-          row.locator("span").last(),
+          row.locator("span").filter({ hasText: /\bTotal(?: |:)/ }),
           /Total/,
           `${width} Balance preview row ${index + 1}`,
         ),

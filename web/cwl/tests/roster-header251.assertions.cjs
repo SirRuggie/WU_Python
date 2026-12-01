@@ -106,7 +106,7 @@ async function checkRosterHeader251(
     metrics.documentWidth <= metrics.width,
     "Document must not scroll horizontally",
   );
-  if (count === 125 && metrics.width === 360) {
+  if (density && count === 125 && metrics.width === 360) {
     assert.equal(
       metrics.banner,
       false,
@@ -258,8 +258,40 @@ async function checkRosterHeader251(
   const available = roster.accounts.filter(
     (account) => account.pool === "main" && !account.kept,
   ).length;
-  for (const size of [15, 30]) {
+  async function openSelect() {
+    // Bring the trigger clear of the viewport edge before opening its popover.
+    // Opening while automatic scrolling settles can dismiss the real menu.
+    await select.evaluate(async (node) => {
+      node.scrollIntoView({ block: "center", behavior: "instant" });
+      let previous = null;
+      let stable = 0;
+      for (let frame = 0; frame < 120; frame++) {
+        await new Promise(requestAnimationFrame);
+        const rect = node.getBoundingClientRect();
+        const current = JSON.stringify([
+          scrollY,
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+        ]);
+        stable = current === previous ? stable + 1 : 0;
+        previous = current;
+        if (stable >= 3) return;
+      }
+      throw new Error("Select trigger scroll geometry did not settle");
+    });
     await select.click();
+    await page.locator(".roster-action-popover").evaluate(async (node) => {
+      await Promise.all(
+        node
+          .getAnimations({ subtree: true })
+          .map((animation) => animation.finished),
+      );
+    });
+  }
+  for (const size of [15, 30]) {
+    await openSelect();
     await page
       .getByRole("menuitem", { name: `Select ${size}`, exact: true })
       .click();
@@ -269,11 +301,11 @@ async function checkRosterHeader251(
       ),
     );
   }
-  await select.click();
+  await openSelect();
   await page
     .getByRole("menuitem", { name: "Clear selection", exact: true })
     .click();
-  await select.click();
+  await openSelect();
   assert.equal(
     await page
       .getByRole("menuitem", { name: "Clear selection", exact: true })
