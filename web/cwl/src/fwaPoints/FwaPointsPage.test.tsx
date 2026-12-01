@@ -1,0 +1,291 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import ServerManagement from "../ServerManagement";
+import { ApiError } from "../api";
+const transport = vi.hoisted(() => vi.fn());
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  api: transport,
+}));
+vi.mock("../useCompactPreview", () => ({ default: () => false }));
+const endpoint = "/manage/operations/fwa_points";
+const section = {
+  id: "fwa_points",
+  label: "FWA points",
+  description: "Shared settings",
+  group: "War",
+  endpoint,
+  allowed: true,
+};
+const records = [
+  { id: "settings", label: "Settings", endpoint: endpoint + "/settings" },
+  { id: "P0Y", label: "Fixture one", endpoint: endpoint + "/P0Y" },
+  { id: "Q2L", label: "Fixture two", endpoint: endpoint + "/Q2L" },
+];
+const saved = {
+  ...section,
+  revision: 7,
+  fields: [
+    {
+      key: "enabled",
+      label: "Monitoring enabled",
+      type: "boolean",
+      value: true,
+      readonly: true,
+    },
+    {
+      key: "auto_post",
+      label: "Auto-post war plans",
+      type: "boolean",
+      value: false,
+      description:
+        "Posts Win, Lose and Blacklisted plans when the result is known.",
+    },
+  ],
+  actions: [
+    { id: "enable", label: "Resume monitoring" },
+    { id: "disable", label: "Pause monitoring" },
+  ],
+};
+let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (node) =>
+      node.textContent?.trim() === name ||
+      node.getAttribute("aria-label") === name,
+  )!;
+async function click(name: string) {
+  await act(async () => button(name).click());
+}
+async function render() {
+  await act(async () => root.render(<ServerManagement area="fwa-settings" />));
+}
+async function open() {
+  await render();
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent?.startsWith("FWA points"))!
+      .click(),
+  );
+}
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.history.replaceState({}, "", "/server/fwa");
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  window.requestAnimationFrame = (callback) =>
+    window.setTimeout(() => callback(0), 0);
+  transport.mockReset().mockImplementation(async (url, method, body) => {
+    if (url === "/manage") return { sections: [section] };
+    if (url === endpoint) return { ...section, documents: records, fields: [] };
+    if (url === endpoint + "/settings")
+      return method === "PATCH"
+        ? {
+            ...saved,
+            revision: 8,
+            fields: saved.fields.map((field) =>
+              field.key === "auto_post"
+                ? { ...field, value: body.values.auto_post }
+                : field,
+            ),
+          }
+        : saved;
+    if (url === endpoint + "/P0Y")
+      return {
+        ...section,
+        label: "Fixture one",
+        revision: 1,
+        readonly: true,
+        fields: [
+          {
+            key: "verdict",
+            label: "Latest result",
+            type: "text",
+            value: "Win",
+          },
+        ],
+      };
+    if (url === endpoint + "/Q2L") throw new Error("Fixture unavailable");
+    if (method === "POST") return { message: "Saved" };
+    return { entries: [] };
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+it("shows saved status and one confirmed action without loading hidden clans or history", async () => {
+  await open();
+  expect(host.querySelector("h1")?.textContent).toBe("FWA points");
+  expect(host.textContent).toContain(
+    "Watches points for every family FWA clan.",
+  );
+  expect(host.textContent).toContain("On");
+  expect(button("Pause monitoring")).toBeTruthy();
+  expect(button("Resume monitoring")).toBeUndefined();
+  expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+  expect(button("Save changes")).toBeUndefined();
+  expect(
+    transport.mock.calls.some(
+      ([url]) => url === endpoint + "/P0Y" || url.startsWith("/manage/history"),
+    ),
+  ).toBe(false);
+  await click("Pause monitoring");
+  expect(document.querySelector("dialog[open]")).toBeTruthy();
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+  await click("Cancel");
+  expect(transport.mock.calls.some(([, method]) => method === "POST")).toBe(
+    false,
+  );
+});
+it("saves only explicit edits with revision and cancel restores the saved value", async () => {
+  await open();
+  const checkbox = () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => checkbox().click());
+  expect(button("Save changes")).toBeTruthy();
+  await click("Cancel");
+  expect(checkbox().checked).toBe(false);
+  await act(async () => checkbox().click());
+  await act(async () => {
+    button("Save changes").click();
+    button("Save changes").click();
+  });
+  const calls = transport.mock.calls.filter(([, method]) => method === "PATCH");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][2]).toMatchObject({
+    revision: 7,
+    values: { auto_post: true },
+  });
+  expect(checkbox().checked).toBe(true);
+  expect(button("Save changes")).toBeUndefined();
+});
+it("preserves edits after a conflict", async () => {
+  await open();
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) => {
+    if (method === "PATCH") throw new ApiError("changed", 409);
+    return original(url, method, body);
+  });
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await click("Save changes");
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(true);
+  expect(host.textContent).toContain("Your edits are still here");
+});
+it("loads clan results only on its tab, isolates failures and replaces the URL", async () => {
+  await open();
+  const historyLength = window.history.length;
+  await click("Clans 2");
+  expect(host.textContent).toContain("Win");
+  expect(host.textContent).toContain("Not available");
+  expect(
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("Clans 2");
+  expect(new URLSearchParams(window.location.search).get("points")).toBe(
+    "clans",
+  );
+  expect(window.history.length).toBe(historyLength);
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find(
+        (node) =>
+          node.textContent?.includes("Fixture one") &&
+          node.textContent?.includes("Win"),
+      )!
+      .click(),
+  );
+  expect(
+    host.querySelector('[aria-label="Fixture one record"]')?.textContent,
+  ).toContain("Latest resultWin");
+  await click("Settings");
+  expect(host.querySelector('input[type="checkbox"]')).toBeTruthy();
+});
+it("restores the FWA points page and tab from the URL on refresh", async () => {
+  window.history.replaceState({}, "", "/server/fwa?points=clans");
+  await render();
+  expect(host.querySelector("h1")?.textContent).toBe("FWA points");
+  expect(
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("Clans 2");
+});
+it("labels removed history and offers no restore action", async () => {
+  await open();
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url.startsWith("/manage/history?")
+      ? {
+          entries: [
+            {
+              id: "legacy",
+              actor_name: "Fixture staff",
+              at: "2026-12-01T12:00:00Z",
+              action: "edit",
+              status: "saved",
+              changed: ["watch_list"],
+              before: { watch_list: "old" },
+              after: { watch_list: "new" },
+              restorable: false,
+            },
+          ],
+        }
+      : original(url, method, body),
+  );
+  const details = host.querySelector<HTMLDetailsElement>(".change-history")!;
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  expect(host.textContent).toContain("Extra clans (removed)");
+  expect(button("Restore this version")).toBeUndefined();
+  expect(button("Restore before this change")).toBeUndefined();
+});
+it("uses the paused saved state and hides a permission-restricted auto-post control", async () => {
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint + "/settings"
+      ? { ...saved, fields: [{ ...saved.fields[0], value: false }] }
+      : original(url, method, body),
+  );
+  await open();
+  expect(host.textContent).toContain("Paused");
+  expect(button("Resume monitoring")).toBeTruthy();
+  expect(button("Pause monitoring")).toBeUndefined();
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+});
+it("shows the family-clan recovery link for an empty clan list", async () => {
+  const original = transport.getMockImplementation()!;
+  transport.mockImplementation(async (url, method, body) =>
+    url === endpoint
+      ? { ...section, documents: [records[0]], fields: [] }
+      : original(url, method, body),
+  );
+  await open();
+  await click("Clans 0");
+  expect(host.textContent).toContain(
+    "No FWA clans. Set a clan's type to FWA in Family clans.",
+  );
+  expect(
+    host.querySelector<HTMLAnchorElement>('a[href="/clans"]')?.textContent,
+  ).toBe("Family clans");
+  expect(
+    transport.mock.calls.some(
+      ([, method]) => method === "POST" || method === "PATCH",
+    ),
+  ).toBe(false);
+});

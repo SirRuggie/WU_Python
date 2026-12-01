@@ -1,5 +1,7 @@
 import { Info, TriangleAlert } from "lucide-react";
 import TownHallRecords from "./TownHallRecords";
+import FwaPointsPage from "./fwaPoints/FwaPointsPage";
+import { replacePageParam } from "./pageUrlState";
 import LoadError from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
@@ -75,6 +77,9 @@ export default function ServerManagement({
     [statusUrl, setStatusUrl] = useState(""),
     [actionResult, setActionResult] = useState<ManagementResult | null>(null);
   const pickerCopy = recordPickerCopy(documents);
+  const fwaPoints =
+    selected?.id === "fwa_points" &&
+    sectionEndpoint(selected).startsWith("/manage/operations/fwa_points");
   const [previewStatus, setPreviewStatus] = useState(""),
     [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit"),
     [helpSlot, setHelpSlot] = useState<HTMLElement | null>(null);
@@ -251,7 +256,25 @@ export default function ServerManagement({
     setConflict(false);
     setBusy(true);
     try {
-      const result = await api<ManagementDocument>(endpoint(section));
+      let result = await api<ManagementDocument>(endpoint(section));
+      if (turn !== sequence.current) return;
+      if (
+        section.id === "fwa_points" &&
+        endpoint(section) === "/manage/operations/fwa_points" &&
+        result.documents
+      ) {
+        setDocuments(
+          result.documents.map((record) => ({ ...section, ...record })),
+        );
+        const settings = result.documents.find(
+          (record) => record.id === "settings",
+        );
+        if (!settings?.endpoint)
+          throw new Error("FWA points settings are unavailable.");
+        result = await api<ManagementDocument>(settings.endpoint);
+        if (turn !== sequence.current) return;
+        setSelected({ ...section, endpoint: settings.endpoint });
+      }
       if (turn === sequence.current) {
         if (
           result.documents &&
@@ -303,6 +326,7 @@ export default function ServerManagement({
   const home = async () => {
     if (!(await mayLeave())) return;
     ++sequence.current;
+    if (fwaPoints) replacePageParam("fwa-settings", "points", "");
     setSelected(null);
     setActionResult(null);
     setDocuments([]);
@@ -329,6 +353,20 @@ export default function ServerManagement({
     autoOpened.current = true;
     void open(directSection);
   });
+  useEffect(() => {
+    if (
+      selected ||
+      busy ||
+      error ||
+      area !== "fwa-settings" ||
+      !new URLSearchParams(window.location.search).has("points")
+    )
+      return;
+    const section = sections.find(
+      (item) => item.id === "fwa_points" && item.allowed !== false,
+    );
+    if (section) void open(section);
+  }, [sections, selected, busy, error, area]);
   const townHallSection = sections.find(
     (section) => section.id === "town_halls" && section.allowed !== false,
   );
@@ -504,6 +542,33 @@ export default function ServerManagement({
       setBusy(false);
     }
   };
+  const managementActions =
+    selected && document ? (
+      <ManagementActions
+        fwaPoints={!!fwaPoints}
+        selected={selected}
+        document={document}
+        draft={draft}
+        busy={busy}
+        dirty={dirty}
+        statusUrl={statusUrl}
+        ask={ask}
+        writing={writing}
+        sequence={sequence}
+        requestIds={requestIds}
+        pendingKeys={pendingKeys}
+        checkAction={checkAction}
+        setBusy={setBusy}
+        setError={setError}
+        setNotice={setNotice}
+        setActionResult={setActionResult}
+        setDraft={setDraft}
+        setPreview={setPreview}
+        setSelected={setSelected}
+        setDocument={setDocument}
+        setDocuments={setDocuments}
+      />
+    ) : null;
   const areaInfo = area ? managementAreas[area] : null;
   return (
     <section
@@ -526,7 +591,8 @@ export default function ServerManagement({
                   }
                 />
               )}
-            {(document?.id === "town_halls" && document.label) ||
+            {(fwaPoints && "FWA points") ||
+              (document?.id === "town_halls" && document.label) ||
               (selected?.id === directSection?.id && areaInfo?.title) ||
               selected?.label ||
               areaInfo?.title ||
@@ -534,6 +600,7 @@ export default function ServerManagement({
           </h1>
         }
         description={
+          (fwaPoints && "Watches points for every family FWA clan.") ||
           document?.description ||
           selected?.description ||
           areaInfo?.description ||
@@ -566,7 +633,7 @@ export default function ServerManagement({
         disabled={busy || !!statusUrl}
         onRetry={() =>
           selected
-            ? void open(selected)
+            ? void open(selected, !!fwaPoints)
             : setCatalogAttempt((value) => value + 1)
         }
         retryLabel={
@@ -660,7 +727,7 @@ export default function ServerManagement({
           open={openTownHall}
         />
       )}
-      {selected && documents.length > 0 && !groupedTownHalls && (
+      {selected && documents.length > 0 && !groupedTownHalls && !fwaPoints && (
         <ManagementRecordNavigation
           documents={documents}
           selected={selected}
@@ -720,48 +787,76 @@ export default function ServerManagement({
               revealSelection
             />
           )}
-          <SectionTabPanel
-            id="management-editor"
-            value={mobilePane}
-            enabled={document.preview_supported}
-            className={
-              document.preview_supported
-                ? `manage-editor-layout mobile-${mobilePane}`
-                : ""
-            }
-          >
-            <ManagementEditorForm
-              selected={selected}
+          {fwaPoints ? (
+            <FwaPointsPage
               document={document}
+              currentEndpoint={endpoint(selected)}
               draft={draft}
-              busy={busy}
+              records={documents}
+              busy={busy || !!statusUrl}
               dirty={dirty}
-              conflict={conflict}
-              publishDirty={publishDirty}
-              statusUrl={statusUrl}
-              fieldPage={fieldPage}
-              compactPreview={compactPreview}
-              operationsWorkspace={operationsWorkspace}
-              onSave={(review) => void save(review)}
-              setFieldPage={setFieldPage}
-              setMobilePane={setMobilePane}
-              setDocument={setDocument}
-              setDraft={setDraft}
-              setNotice={setNotice}
-              onOpenRecord={openTownHall}
-              onOpenSharedRules={() =>
-                void open({
-                  ...selected,
-                  id: "gauntlet--family-rules",
-                  label: "Family Rules",
-                  endpoint: "/manage/content/gauntlet--family-rules",
-                })
+              actions={managementActions}
+              onChange={(value) => {
+                setDraft((current) => ({ ...current, auto_post: value }));
+                setNotice("");
+              }}
+              onSave={() => void save()}
+              onCancel={() => {
+                setDraft(fieldValues(document.fields));
+                setNotice("");
+                setConflict(false);
+                setError("");
+                setActionResult(null);
+              }}
+              onOpen={(record) =>
+                void open({ ...selected, ...record, id: "fwa_points" }, true)
               }
+              onNavigate={onNavigate}
             />
-            {document.preview_supported && previewVisible && (
-              <DiscordPreview parts={preview || []} status={previewStatus} />
-            )}
-          </SectionTabPanel>
+          ) : (
+            <SectionTabPanel
+              id="management-editor"
+              value={mobilePane}
+              enabled={document.preview_supported}
+              className={
+                document.preview_supported
+                  ? `manage-editor-layout mobile-${mobilePane}`
+                  : ""
+              }
+            >
+              <ManagementEditorForm
+                selected={selected}
+                document={document}
+                draft={draft}
+                busy={busy}
+                dirty={dirty}
+                conflict={conflict}
+                publishDirty={publishDirty}
+                statusUrl={statusUrl}
+                fieldPage={fieldPage}
+                compactPreview={compactPreview}
+                operationsWorkspace={operationsWorkspace}
+                onSave={(review) => void save(review)}
+                setFieldPage={setFieldPage}
+                setMobilePane={setMobilePane}
+                setDocument={setDocument}
+                setDraft={setDraft}
+                setNotice={setNotice}
+                onOpenRecord={openTownHall}
+                onOpenSharedRules={() =>
+                  void open({
+                    ...selected,
+                    id: "gauntlet--family-rules",
+                    label: "Family Rules",
+                    endpoint: "/manage/content/gauntlet--family-rules",
+                  })
+                }
+              />
+              {document.preview_supported && previewVisible && (
+                <DiscordPreview parts={preview || []} status={previewStatus} />
+              )}
+            </SectionTabPanel>
+          )}
           {publishDirty && (
             <p className="manage-notice">
               <TriangleAlert size={16} aria-hidden="true" />
@@ -788,29 +883,7 @@ export default function ServerManagement({
               }}
             />
           )}
-          <ManagementActions
-            selected={selected}
-            document={document}
-            draft={draft}
-            busy={busy}
-            dirty={dirty}
-            statusUrl={statusUrl}
-            ask={ask}
-            writing={writing}
-            sequence={sequence}
-            requestIds={requestIds}
-            pendingKeys={pendingKeys}
-            checkAction={checkAction}
-            setBusy={setBusy}
-            setError={setError}
-            setNotice={setNotice}
-            setActionResult={setActionResult}
-            setDraft={setDraft}
-            setPreview={setPreview}
-            setSelected={setSelected}
-            setDocument={setDocument}
-            setDocuments={setDocuments}
-          />{" "}
+          {!fwaPoints && managementActions}{" "}
           {supportsHistory(endpoint(selected)) && !document.action_only && (
             <ChangeHistory
               onBusy={(value) => {
@@ -824,14 +897,17 @@ export default function ServerManagement({
               key={endpoint(selected)}
               target={endpoint(selected)}
               revision={document.revision}
-              labels={Object.fromEntries(
-                document.fields.map((field) => [
-                  field.key,
-                  field.key.startsWith("bases.")
-                    ? `${field.group} · ${field.label}`
-                    : field.label,
-                ]),
-              )}
+              labels={{
+                watch_list: "Extra clans (removed)",
+                ...Object.fromEntries(
+                  document.fields.map((field) => [
+                    field.key,
+                    field.key.startsWith("bases.")
+                      ? `${field.group} · ${field.label}`
+                      : field.label,
+                  ]),
+                ),
+              }}
               disabled={busy || dirty || !!statusUrl}
               onRestored={async () => {
                 const result = await api<ManagementDocument>(

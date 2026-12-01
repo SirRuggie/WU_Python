@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { api } from "./api";
+import { Button } from "./rosterUi/primitives";
 import type { PreviewPart } from "./DiscordMessagePreview";
 import {
   actionConfirmation,
@@ -20,6 +21,7 @@ import {
 } from "./managementRequests";
 
 type Props = {
+  fwaPoints?: boolean;
   selected: ManagementSection;
   document: ManagementDocument;
   draft: Record<string, ManagementValue>;
@@ -44,6 +46,7 @@ type Props = {
 };
 
 export default function ManagementActions({
+  fwaPoints = false,
   selected,
   document,
   draft,
@@ -66,11 +69,16 @@ export default function ManagementActions({
   setDocument,
   setDocuments,
 }: Props) {
+  const ActionButton = fwaPoints ? Button : "button";
+  const enabled =
+    document.fields.find((field) => field.key === "enabled")?.value === true;
   return (
-    <div>
+    <div className={fwaPoints ? "fwa-points-monitor-action" : undefined}>
       {[false, true].map((advanced) => {
         const actions = (document.actions || []).filter(
-          (action) => !!action.advanced === advanced,
+          (action) =>
+            !!action.advanced === advanced &&
+            (!fwaPoints || action.id === (enabled ? "disable" : "enable")),
         );
         if (!actions.length) return null;
         const content = (
@@ -83,7 +91,7 @@ export default function ManagementActions({
                     {action.disabled_reason}
                   </p>
                 )}
-                <button
+                <ActionButton
                   className={action.primary ? "primary" : undefined}
                   aria-disabled={
                     busy ||
@@ -224,8 +232,12 @@ export default function ManagementActions({
                     }
                   }}
                 >
-                  {action.label}
-                </button>
+                  {fwaPoints
+                    ? enabled
+                      ? "Pause monitoring"
+                      : "Resume monitoring"
+                    : action.label}
+                </ActionButton>
               </div>
             ))}
           </div>
