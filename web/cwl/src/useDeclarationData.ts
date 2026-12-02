@@ -56,12 +56,12 @@ export default function useDeclarationData(season: string) {
         read<DeclarationData["publication"]>(`${path}/publication`, signal),
       ]);
       if (signal.aborted) throw signal.reason;
-      if (
-        publication.published &&
-        arrival.source === "published" &&
-        publication.published.version !== arrival.version
-      )
-        throw new Error("Publication changed during read");
+      const coherent = publication.published
+        ? arrival.source === "published" &&
+          Number.isInteger(arrival.version) &&
+          publication.published.version === arrival.version
+        : arrival.source === "draft" && arrival.version === null;
+      if (!coherent) throw new Error("Publication changed during read");
       let publishedAccounts: DeclarationData["publishedAccounts"];
       if (publication.published && arrival.source === "published") {
         const exported = await read<{

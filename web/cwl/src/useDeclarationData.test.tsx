@@ -28,7 +28,8 @@ beforeEach(() => {
           JSON.stringify(
             url.includes("arrival-check")
               ? {
-                  source: "published",
+                  source: "draft",
+                  version: null,
                   accounts: [
                     {
                       tag: "#P",
@@ -38,7 +39,7 @@ beforeEach(() => {
                     },
                   ],
                 }
-              : { accounts: [], clans: [] },
+              : { accounts: [], clans: [], published: null },
           ),
         ),
     ),
@@ -94,7 +95,8 @@ function pendingLocations() {
     if (!String(url).includes("arrival-check")) return original(url, options);
     return new Response(
       JSON.stringify({
-        source: "published",
+        source: "draft",
+        version: null,
         updating,
         accounts: [
           {
@@ -224,7 +226,7 @@ it("148 failed explicit read stays failed when a later background poll succeeds"
 });
 
 function publishedLocations() {
-  let version = 1;
+  let version: number | null = 1;
   let source = "published";
   let rejectFull = false;
   vi.mocked(fetch).mockImplementation(async (url) => {
@@ -248,7 +250,10 @@ function publishedLocations() {
     if (path.includes("/publication"))
       return new Response(
         JSON.stringify({
-          published: { version: rejectFull ? version + 1 : version },
+          published:
+            source === "draft"
+              ? null
+              : { version: rejectFull ? (version ?? 0) + 1 : version },
         }),
       );
     if (path.includes("export-preview"))
@@ -256,11 +261,11 @@ function publishedLocations() {
         JSON.stringify({ rows: [], summary: { published_version: version } }),
       );
     return new Response(
-      JSON.stringify({ revision: version, accounts: [], clans: [] }),
+      JSON.stringify({ revision: version ?? 1, accounts: [], clans: [] }),
     );
   });
   return {
-    change(nextVersion: number, nextSource = "published") {
+    change(nextVersion: number | null, nextSource = "published") {
       version = nextVersion;
       source = nextSource;
     },
@@ -296,7 +301,7 @@ it("reads published metadata once across the sixty-second locations window", asy
 });
 it.each([
   [2, "published"],
-  [1, "draft"],
+  [null, "draft"],
 ])(
   "reloads once when locations change publication identity to %s/%s",
   async (version, source) => {
@@ -309,7 +314,7 @@ it.each([
     expect(endpointReads("/publication")).toHaveLength(2);
     expect(value.data!.arrival.version).toBe(version);
     expect(value.data!.arrival.source).toBe(source);
-    expect(value.data!.roster.revision).toBe(version);
+    expect(value.data!.roster.revision).toBe(version ?? 1);
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(endpointReads("/roster")).toHaveLength(2);
   },
@@ -378,4 +383,43 @@ it("ignores a late locations-only response after changing season", async () => {
   expect(value.data).toBe(second);
   expect(value.data!.arrival.version).toBe(1);
   expect(endpointReads("/seasons/2/roster")).toHaveLength(1);
+});
+
+it.each([
+  "published arrival with no publication",
+  "draft arrival with a publication",
+])("rejects a full-read race with %s", async (scenario) => {
+  publishedLocations();
+  await act(async () => root.render(<Probe />));
+  const initial = value.data;
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const path = String(url);
+    if (
+      scenario === "published arrival with no publication" &&
+      path.includes("/publication")
+    )
+      return new Response(JSON.stringify({ published: null }));
+    if (
+      scenario === "draft arrival with a publication" &&
+      path.includes("arrival-check")
+    )
+      return new Response(
+        JSON.stringify({
+          source: "draft",
+          version: null,
+          accounts: [],
+          updating: false,
+        }),
+      );
+    return original(url, options);
+  });
+  let id = 0;
+  await act(async () => {
+    id = value.refresh();
+  });
+  expect(value.data).toBe(initial);
+  expect(value.data!.arrival.source).toBe("published");
+  expect(value.refreshResult).toEqual({ id, status: "failed" });
+  expect(endpointReads("export-preview")).toHaveLength(1);
 });
