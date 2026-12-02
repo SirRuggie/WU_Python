@@ -40,8 +40,7 @@ Every part uses the shared gold Components V2 container. The final part carries
   and the available opponent clan level, war wins, win streak, location, war
   league, and public-war-log status.
 - Battle day: both sides' stars and destruction percentage, attacks used and
-  available, relative end time, and defense totals: stars given up and triples
-  allowed. Defenses are not listed individually.
+  available, and relative end time. Defenses are not listed individually.
 - Attack rows: our attacks only, sorted by official attack order. Each row has
   the attacker's map position, Town Hall and escaped name; target position and
   Town Hall; stars; destruction percentage; and a triple marker. Both map

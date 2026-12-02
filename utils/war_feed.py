@@ -148,7 +148,6 @@ def snapshot(war, clan_tag, *, round_number=None):
         'opponent_stars': _integer(opponent.stars, 'stars', 0, size * 3),
         'opponent_destruction': _percentage(opponent.destruction),
         'attacks_used': len(attacks), 'opponent_attacks_used': len(defenses),
-        'defense_triples': len({attack['defender_tag'] for attack in defenses if attack['triple']}),
     }
 
 
@@ -200,8 +199,7 @@ def _header(war, opponent):
     available = war['team_size'] * war['limit']
     lines = [heading, status,
              f"★ {war['stars']} — {war['opponent_stars']} · {war['destruction']:.2f}% — {war['opponent_destruction']:.2f}%",
-             f"Attacks used / available: {war['attacks_used']}/{available} — {war['opponent_attacks_used']}/{available}",
-             f"Defense: {war['opponent_stars']} stars given up · {war['defense_triples']} triples allowed"]
+             f"Attacks used / available: {war['attacks_used']}/{available} — {war['opponent_attacks_used']}/{available}"]
     if final:
         missed = [f"{safe(member['name'], 40)} ({war['limit'] - member['used']} unused)"
                   for member in war['members'] if member['used'] < war['limit']]
@@ -311,5 +309,4 @@ def sample_snapshot(clan_name='Sample FWA Clan', *, scenario='battle'):
             'stars': min(size * 3, count * 3), 'destruction': min(100.0, count * 100 / size),
             'opponent_stars': 0 if scenario == 'prep' else 32,
             'opponent_destruction': 0.0 if scenario == 'prep' else 74.5,
-            'attacks_used': count, 'opponent_attacks_used': opposing_used,
-            'defense_triples': 0 if scenario == 'prep' else 7}
+            'attacks_used': count, 'opponent_attacks_used': opposing_used}
