@@ -57,14 +57,20 @@ function AlertText({ alert }: { alert: UpgradeAlert }) {
     </>
   );
 }
-function AlertLink({ alert }: { alert: UpgradeAlert }) {
+function AlertLink({
+  alert,
+  historyFor,
+}: {
+  alert: UpgradeAlert;
+  historyFor?: string;
+}) {
   const url = messageUrl(alert);
   return url ? (
     <a
       href={url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Open ${alert.player_name || alert.player_tag}'s TH${alert.town_hall} alert in Discord`}
+      aria-label={`Open ${alert.player_name || alert.player_tag}'s TH${alert.town_hall} alert in Discord${historyFor ? ` from recent alerts for ${historyFor}` : ""}`}
     >
       Open in Discord
     </a>
@@ -171,7 +177,8 @@ function RecentAlerts({
                   <li
                     key={`${alert.player_tag}-${alert.town_hall}-${alert.claimed_at}-${index}`}
                   >
-                    <AlertText alert={alert} /> <AlertLink alert={alert} />
+                    <AlertText alert={alert} />{" "}
+                    <AlertLink alert={alert} historyFor={name} />
                   </li>
                 ))}
               </ul>

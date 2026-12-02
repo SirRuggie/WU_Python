@@ -128,6 +128,17 @@ it("fetches recent alerts only on first open and preserves them across the overv
   expect(api).toHaveBeenCalledTimes(1);
   await openRecent();
   expect(api).toHaveBeenCalledWith("/manage/th-upgrade-alerts/%23AAA/recent");
+  const discordLinks = [
+    ...host.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]'),
+  ];
+  expect(discordLinks.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Open AxeL <img>'s TH16 alert in Discord",
+    "Open AxeL <img>'s TH16 alert in Discord from recent alerts for Alpha",
+  ]);
+  expect(discordLinks.map((link) => link.textContent)).toEqual([
+    "Open in Discord",
+    "Open in Discord",
+  ]);
   await act(async () => vi.advanceTimersByTimeAsync(30000));
   expect(recent().open).toBe(true);
   expect(
