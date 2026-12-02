@@ -221,7 +221,7 @@
   line-height: 1.3;
 }
 
-@media (min-width: 651px) and (hover: hover) and (pointer: fine) {
+@media (min-width: 651px) {
   .roster-clan-chips-frame {
     display: block;
     min-width: 0;

@@ -314,7 +314,7 @@ computed free-space numbers.
   - Two rows below 400px; floating bottom-center on desktop. The page gets a measured bottom spacer so the bar never covers content.
 - **Stat chips:** one horizontally scrolling row (`125 signed · 111 unplaced · Auto-place · 3 no weight`). Tapping one sets a filter.
 - **Clan capacity cards:**
-  - Mobile 78vw (next card peeks in); desktop 240–360px; equal height; scroll-snap; edge fade. Phones: no visible scrollbar, mandatory snap. Desktop with a mouse (>650px, hover + fine pointer): thin visible scrollbar, proximity snap, no end padding, and Previous/Next clan buttons (44px) above the row, right-aligned, shown only on overflow and disabled at each end. Arrow scrolling is instant with reduced motion or keyboard activation.
+  - Mobile 78vw (next card peeks in); desktop 240–360px; equal height; scroll-snap; edge fade. Phones: no visible scrollbar, mandatory snap. Desktop (>650px; width only, because Chrome on Linux can report `pointer: none` with a mouse): thin visible scrollbar, proximity snap, no end padding, and Previous/Next clan buttons (44px) above the row, right-aligned, shown only on overflow and disabled at each end. Arrow scrolling is instant with reduced motion or keyboard activation.
   - Full name (wraps, never truncated) + `5 / 15` right-aligned.
   - `Total 698k` at the same size/weight as the count; "4 of 5 weighed" small and muted, only when incomplete.
   - Thin capacity bar pinned to the bottom (green with room, amber full, red over).

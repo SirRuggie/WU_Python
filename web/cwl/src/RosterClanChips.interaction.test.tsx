@@ -324,12 +324,10 @@ describe("desktop clan scrolling", () => {
     expect(arrow("next")).toBeNull();
   });
 
-  it("omits navigation outside the desktop pointer query and responds to changes", async () => {
+  it("omits navigation at phone widths and responds to width changes", async () => {
     desktop = false;
     await render();
-    expect(window.matchMedia).toHaveBeenCalledWith(
-      "(min-width: 651px) and (hover: hover) and (pointer: fine)",
-    );
+    expect(window.matchMedia).toHaveBeenCalledWith("(min-width: 651px)");
     expect(arrow("next")).toBeNull();
     desktop = true;
     await act(async () => mediaChange!());
@@ -337,6 +335,22 @@ describe("desktop clan scrolling", () => {
     desktop = false;
     await act(async () => mediaChange!());
     expect(arrow("next")).toBeNull();
+  });
+
+  it("shows overflow arrows at desktop width when pointer and hover are unavailable", async () => {
+    vi.mocked(window.matchMedia).mockImplementation(
+      (query) =>
+        ({
+          matches: query === "(min-width: 651px)",
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as MediaQueryList,
+    );
+    await render();
+    expect(window.matchMedia("(hover: hover)").matches).toBe(false);
+    expect(window.matchMedia("(pointer: fine)").matches).toBe(false);
+    expect(arrow("previous")).not.toBeNull();
+    expect(arrow("next")).not.toBeNull();
   });
 
   it("keeps scroll controls usable while clan filtering is busy", async () => {
