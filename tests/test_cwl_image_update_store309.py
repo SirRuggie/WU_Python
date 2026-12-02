@@ -282,3 +282,31 @@ def test_explicit_failed_conversion_retry_preserves_frozen_review(fixture):
     assert images.begin_image_update_step(replacement, nonce, 'New clan')
     receipt, acquired = images.claim_closing_conversion(replacement, '#P0Y', nonce, frozen)
     assert acquired and receipt['message_id'] == CLOSING
+
+
+def test_original_sequence_finishes_before_automatic_run(fixture):
+    store, images = fixture
+    with store.tx() as db:
+        sequence(db)
+        db.execute("UPDATE roster_image_sequences SET status='ready'")
+        enqueue_image_updates(db, 1, 1, 'publisher')
+    assert images.pending_image_updates() == []
+    assert images.claim_image_update(1, 'main', 1) is None
+    with store.tx() as db:
+        db.execute("UPDATE roster_image_sequences SET status='complete'")
+    assert len(images.pending_image_updates()) == 1
+    assert images.claim_image_update(1, 'main', 1)
+
+
+def test_auto_claim_requires_owner_step_mentions_and_saved_destination(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}, 'name': 'New clan'}
+    with pytest.raises(ImageConflict):
+        images.claim(1, 'main', '#P0Y', 1, 'c' * 24, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job)
+    with pytest.raises(ImageConflict):
+        images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', '222222222222222222', None, frozen, 'publisher', image_update_job=job)
+    with pytest.raises(ImageConflict):
+        images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, {'payload': {'allowed_mentions': {'parse': ['everyone']}}}, 'publisher', image_update_job=job)
+    receipt, acquired = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job)
+    assert acquired and receipt['actor_id'] == 'publisher'

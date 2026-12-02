@@ -259,6 +259,7 @@ class RosterImageStore:
             return [dict(row) for row in db.execute("SELECT q.* FROM roster_image_update_intents q WHERE q.state='queued' "
                 'AND q.target_version=(SELECT MAX(n.target_version) FROM roster_image_update_intents n WHERE n.season_id=q.season_id AND n.pool=q.pool) '
                 "AND NOT EXISTS(SELECT 1 FROM roster_image_update_intents r WHERE r.season_id=q.season_id AND r.pool=q.pool AND r.state='running') "
+                "AND NOT EXISTS(SELECT 1 FROM roster_image_sequences s WHERE s.season_id=q.season_id AND s.pool=q.pool AND s.status IN ('ready','awaiting_announcement')) "
                 'ORDER BY q.created_at,q.season_id,q.pool')]
 
     def claim_image_update(self, sid, pool, version):
@@ -268,6 +269,8 @@ class RosterImageStore:
             if not row or row['state'] != 'queued':
                 return None
             if db.execute("SELECT 1 FROM roster_image_update_intents WHERE season_id=? AND pool=? AND state='running'", (sid, pool)).fetchone():
+                return None
+            if db.execute("SELECT 1 FROM roster_image_sequences WHERE season_id=? AND pool=? AND status IN ('ready','awaiting_announcement')", (sid, pool)).fetchone():
                 return None
             token = secrets.token_hex(12)
             db.execute("UPDATE roster_image_update_intents SET state='running',owner_token=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=? AND state='queued'", (token, sid, pool, version))
@@ -1070,7 +1073,7 @@ class RosterImageStore:
                 raise ImageConflict('Previous clan is not confirmed; stop and check its status')
         raise ImageConflict('Clan is not part of the reviewed sequence')
 
-    def claim(self, sid, pool, clan, version, request_id, operation, channel, message, payload, actor, *, confirm_duplicate=False, sequence_id=None, announcement_channel=None):
+    def claim(self, sid, pool, clan, version, request_id, operation, channel, message, payload, actor, *, confirm_duplicate=False, sequence_id=None, announcement_channel=None, image_update_job=None):
         """Atomic durable intent; no external call is made with the transaction held."""
         with self.store.tx() as db:
             prior = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone()
@@ -1100,7 +1103,23 @@ class RosterImageStore:
                 if (operation == 'drop') == (old['status'] == 'dropped'):
                     return dict(old), False
             # Recheck the saved destination after asynchronous render/validation.
-            if operation == 'post' and sequence_id is not None:
+            if image_update_job is not None:
+                job = self._update_row(db, image_update_job)
+                if (not self._update_current(db, image_update_job) or not job
+                        or job['confirmation_pending'] or job['current_request_id'] != request_id
+                        or (job['season_id'], job['pool'], job['target_version'], job['actor_id']) != (sid, pool, version, actor)
+                        or payload.get('payload', {}).get('allowed_mentions') != {'parse': []}):
+                    raise ImageConflict('The automatic image update changed')
+                if old and old['status'] in ('sending', 'uncertain'):
+                    raise ImageConflict('Check Discord before updating this clan')
+                closing = db.execute('SELECT status FROM roster_image_sequence_closing WHERE sequence_id=?', (job['sequence_id'],)).fetchone() if job['sequence_id'] else None
+                if closing and closing['status'] in ('sending', 'uncertain'):
+                    raise ImageConflict('Check the closing note before updating images')
+                if operation == 'post' and channel != job['channel_id']:
+                    raise ImageConflict('The announcement destination changed')
+                if operation != 'post' and (not old or old['message_id'] != message or old['channel_id'] != channel):
+                    raise ImageConflict('The posted message changed. Refresh before editing.')
+            elif operation == 'post' and sequence_id is not None:
                 self._check_sequence_image(db, sequence_id, sid, pool, clan, version,
                                            request_id, channel, payload)
             elif operation == 'post' and announcement_channel is not None:
