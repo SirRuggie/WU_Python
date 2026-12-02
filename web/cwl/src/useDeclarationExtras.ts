@@ -5,6 +5,7 @@ import {
 import type { FillerSaveResult } from "./RosterFillerCheckbox";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { validDeclarationExtraMembers } from "./declarationGroups";
 import type { DeclarationExtraResponse } from "./declarationExtras";
 
 /** A single explicit page-load/Refresh read. No periodic or visibility polling. */
@@ -45,6 +46,26 @@ export default function useDeclarationExtras(
     )
       .then((result) => {
         if (!disposed && current === sequence.current) {
+          if (
+            !result ||
+            typeof result !== "object" ||
+            !Array.isArray(result.clans) ||
+            !result.clans.every((clan) => {
+              if (
+                !clan ||
+                typeof clan !== "object" ||
+                typeof clan.tag !== "string" ||
+                !clan.tag ||
+                typeof clan.name !== "string" ||
+                (clan.checked_at != null && typeof clan.checked_at !== "string")
+              )
+                return false;
+              return clan.status === "current"
+                ? validDeclarationExtraMembers(clan)
+                : clan.status === "unavailable";
+            })
+          )
+            throw new Error("Malformed clan members response");
           if (result.source !== source || result.basis !== basis)
             throw new Error(
               "Roster changed. Refresh the page before checking members.",

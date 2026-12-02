@@ -4,6 +4,58 @@ import { summarizeArrivalReadiness } from "./arrivalReadiness";
 import type { DeclarationData } from "./declarationData";
 import type { RosterSnapshot } from "./roster";
 import { discordContact } from "./DiscordContact";
+export function validDeclarationExtraMembers(
+  value: unknown,
+): value is DeclarationExtraClan {
+  if (!value || typeof value !== "object") return false;
+  const extra = value as DeclarationExtraClan;
+  const validMember = (value: unknown) => {
+    if (!value || typeof value !== "object") return false;
+    const member = value as Record<string, unknown>;
+    return (
+      typeof member.tag === "string" &&
+      member.tag.length > 0 &&
+      typeof member.name === "string" &&
+      typeof member.context === "string" &&
+      (member.town_hall === null ||
+        (typeof member.town_hall === "number" &&
+          Number.isFinite(member.town_hall))) &&
+      (member.assigned_clan_tag === null ||
+        typeof member.assigned_clan_tag === "string")
+    );
+  };
+  return (
+    extra.status === "current" &&
+    typeof extra.tag === "string" &&
+    extra.tag.length > 0 &&
+    typeof extra.name === "string" &&
+    Array.isArray(extra.extras) &&
+    typeof extra.count === "number" &&
+    extra.count === extra.extras.length &&
+    [extra.extras, extra.low_th, extra.fillers, extra.unpublished].every(
+      (members) =>
+        members == null ||
+        (Array.isArray(members) && members.every(validMember)),
+    ) &&
+    extra.unpublished_count !== null &&
+    (extra.unpublished_count === undefined ||
+      extra.unpublished_count === (extra.unpublished || []).length) &&
+    (extra.unpublished || []).every(
+      (member) => member.not_published_yet === true,
+    )
+  );
+}
+export function declarationFillers(extra?: DeclarationExtraClan) {
+  if (!validDeclarationExtraMembers(extra)) return [];
+  return [
+    ...new Map(
+      [...(extra?.low_th || []), ...(extra?.fillers || [])].map((member) => [
+        member.tag,
+        member,
+      ]),
+    ).values(),
+  ];
+}
 export function declarationGroups(
   data: DeclarationData,
   snapshot: RosterSnapshot,
@@ -11,6 +63,7 @@ export function declarationGroups(
   now: number,
   extras: DeclarationExtraClan[] = [],
 ) {
+  const validExtras = extras.filter(validDeclarationExtraMembers);
   const map = new Map<
     string,
     {
@@ -36,7 +89,7 @@ export function declarationGroups(
       });
     map.get(key)!.accounts.push(a);
   }
-  for (const extra of extras) {
+  for (const extra of validExtras) {
     if (
       extra.status === "current" &&
       extra.fillers?.length &&
@@ -68,7 +121,7 @@ export function declarationGroups(
   }
   return [...map.values()]
     .map((g) => {
-      const extra = extras.find(
+      const extra = validExtras.find(
         (c) => c.tag === g.tag && c.status === "current",
       );
       const observed = (a: { tag: string }) =>
@@ -99,23 +152,49 @@ export function declarationGroups(
           comparisonLocation(observed(a), g.tag, now, g.name).state ===
             "missing",
       );
-      const presentFillers =
-        extra?.fillers?.filter(
-          (f) =>
-            !accounts.some((a) => a.tag === f.tag) &&
-            comparisonLocation(observed(f), g.tag, now, g.name).state ===
-              "arrived",
-        ) || [];
+      const presentFillers = [
+        ...new Map(extra?.fillers?.map((f) => [f.tag, f])).values(),
+      ].filter(
+        (f) =>
+          !accounts.some((a) => a.tag === f.tag) &&
+          comparisonLocation(observed(f), g.tag, now, g.name).state ===
+            "arrived",
+      );
+      const departedExtraTags = [
+        ...new Set(
+          [
+            ...(extra?.low_th || []),
+            ...(extra?.fillers || []),
+            ...(extra?.extras || []),
+            ...(extra?.unpublished || []),
+          ]
+            .filter((member) => {
+              const location = records[member.tag];
+              return (
+                Date.parse(location?.current_clan_checked_at || "") >
+                  Date.parse(extra?.checked_at || "") &&
+                comparisonLocation(location, g.tag, now, g.name).state ===
+                  "missing"
+              );
+            })
+            .map((member) => member.tag),
+        ),
+      ];
+      const displayFillers = declarationFillers(extra).filter(
+        (member) => !departedExtraTags.includes(member.tag),
+      );
       const readiness = summarizeArrivalReadiness(
-        [
-          ...accounts.map((a) => ({
-            ...a,
-            current_clan_tag: observed(a)?.current_clan_tag ?? null,
-            current_clan_name: observed(a)?.current_clan_name ?? null,
-            current_clan_checked_at: observed(a)?.current_clan_checked_at,
-            assigned_clan_name: g.name,
-          })),
-          ...presentFillers.map((f) => ({
+        accounts.map((a) => ({
+          ...a,
+          current_clan_tag: observed(a)?.current_clan_tag ?? null,
+          current_clan_name: observed(a)?.current_clan_name ?? null,
+          current_clan_checked_at: observed(a)?.current_clan_checked_at,
+          assigned_clan_name: g.name,
+        })),
+        {
+          now,
+          capacity: g.capacity,
+          fillers: presentFillers.map((f) => ({
             tag: f.tag,
             assigned_clan_tag: g.tag,
             assigned_clan_name: g.name,
@@ -123,8 +202,7 @@ export function declarationGroups(
             current_clan_name: observed(f)?.current_clan_name ?? null,
             current_clan_checked_at: observed(f)?.current_clan_checked_at,
           })),
-        ],
-        { now, capacity: g.capacity },
+        },
       );
       const cwl = data.arrival.cwl_clans?.find(
         (row) => row.clan_tag.toUpperCase() === g.tag.toUpperCase(),
@@ -141,6 +219,10 @@ export function declarationGroups(
         checkedAt: checkedTimes.length ? Math.min(...checkedTimes) : undefined,
         key: g.tag || `unassigned:${g.pool}`,
         accounts,
+        arrivedTags: accounts.filter(arrived).map((a) => a.tag),
+        displayFillers,
+        departedExtraTags,
+        fillerCount: displayFillers.length,
         late,
         missingCount: accounts.filter(
           (a) =>

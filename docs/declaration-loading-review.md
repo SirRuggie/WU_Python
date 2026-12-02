@@ -21,3 +21,12 @@ Each hosting clan has a spin status and check age at the top of its pool.
 The `cwl_clans` field comes from saved participation sync state. Observations
 can be up to 15 minutes behind the game, and the field is empty when sync
 is off and there are no saved observations for the season and cycle.
+
+## One section per clan (2026-12-02)
+
+The top spin list is removed. A closed row shows the clan status and a muted
+line for in-clan count, nonzero extras and check age. Sort on full reads and
+pool changes, and preserve order during location follow-ups.
+
+Clan cards use neutral surfaces. Status colour appears on the edge and status
+word. Saved CWL started or ended uses the existing muted surface.

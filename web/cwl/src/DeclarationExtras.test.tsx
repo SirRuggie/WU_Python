@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 vi.mock("./townHallRegistry", async () => {
-  const { townHallRegistryTestFixture } = await import(
-    "./townHallRegistryTestFixture"
-  );
+  const { townHallRegistryTestFixture } =
+    await import("./townHallRegistryTestFixture");
   return townHallRegistryTestFixture();
 });
 import { act } from "react";
@@ -40,7 +39,7 @@ it("distinguishes empty, failed and never-checked observations", async () => {
       />,
     ),
   );
-  expect(host.textContent).toContain("0 players not on the roster");
+  expect(host.textContent).toBe("");
   await act(async () =>
     root.render(
       <DeclarationExtras
@@ -82,8 +81,10 @@ it("lists account identity and context without a send action or external HTML", 
       />,
     ),
   );
-  expect(host.textContent).toContain("⚠ 1 player not on the roster");
-  expect(host.textContent).toContain("TH 16");
+  expect(host.querySelector("details")).toBeNull();
+  expect(host.querySelector("img.town-hall-icon")?.getAttribute("alt")).toBe(
+    "Town Hall 16",
+  );
   expect(host.textContent).toContain("Assigned to Other clan");
   expect(host.querySelector(".player-card-name-text")?.textContent).toBe(
     "<img src=x> @everyone",
@@ -140,9 +141,7 @@ it("separates a neutral draft move from intruders without changing account count
       />,
     ),
   );
-  expect(host.textContent).toContain(
-    "1 player not on the roster · 1 not published yet",
-  );
+  expect(host.querySelector("details")).toBeNull();
   expect(host.textContent).toContain("Moved here · not published yet");
   expect(host.querySelector(".is-unpublished")?.textContent).not.toContain(
     "Assigned to Fixture",
@@ -159,12 +158,8 @@ it("separates a neutral draft move from intruders without changing account count
       />,
     ),
   );
-  expect(host.querySelector("details")?.classList.contains("is-neutral")).toBe(
-    true,
-  );
-  expect(host.textContent).toContain(
-    "0 players not on the roster · 1 not published yet",
-  );
+  expect(host.querySelector("details")).toBeNull();
+  expect(host.querySelectorAll(".declaration-member-account")).toHaveLength(1);
 });
 it("does not turn incomplete unpublished counts into zero", async () => {
   await act(async () =>
@@ -215,7 +210,35 @@ it("uses one identity and DM across low TH, intruder and unpublished categories"
   expect(host.querySelectorAll(".discord-identity-compact")).toHaveLength(1);
   expect(host.querySelectorAll("a.discord-contact")).toHaveLength(1);
   expect(host.querySelectorAll(".declaration-member-account")).toHaveLength(3);
-  expect(host.textContent).toContain(
-    "1 player not on the roster · 1 not published yet · 1 low TH in clan",
+  expect(host.textContent).not.toContain("low TH in clan");
+});
+
+it("validates raw member counts before filtering newer departed tags", async () => {
+  await act(async () =>
+    root.render(
+      <DeclarationExtras
+        row={{ ...base, count: 1, extras: [] }}
+        excludeTags={["#DEPARTED"]}
+        loading={false}
+        error=""
+        now={Date.now()}
+      />,
+    ),
   );
+  expect(host.textContent).toContain("Could not check clan members");
+  expect(host.querySelector(".declaration-member-account")).toBeNull();
+});
+
+it("retains the unavailable state for malformed unpublished rows", async () => {
+  await act(async () =>
+    root.render(
+      <DeclarationExtras
+        row={{ ...base, unpublished: {} as any }}
+        loading={false}
+        error=""
+        now={Date.now()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Could not check clan members");
 });

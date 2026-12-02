@@ -17,9 +17,11 @@ type Member = NonNullable<DeclarationExtraClan["extras"]>[number];
 export default function DeclarationMemberMarks({
   rows,
   control,
+  search = "",
 }: {
   rows: Member[];
   control?: DeclarationMarkControl;
+  search?: string;
 }) {
   const groups = new Map<string, { userId?: string; accounts: Member[] }>();
   for (const row of rows) {
@@ -54,7 +56,8 @@ export default function DeclarationMemberMarks({
               {group.accounts.map((member, index) => (
                 <li
                   key={member.tag}
-                  className={`declaration-member-account${member.not_published_yet === true ? " is-unpublished" : ""}`}
+                  data-declaration-account={member.tag}
+                  className={`declaration-member-account${search && [member.name, member.tag].some((value) => value.toLowerCase().includes(search)) ? " is-match" : ""}${member.not_published_yet === true ? " is-unpublished" : ""}`}
                 >
                   <AccountCard
                     className="declaration-member-card"
@@ -78,15 +81,18 @@ export default function DeclarationMemberMarks({
                           userId={group.userId}
                           compact
                           className="declaration-member-dm"
+                          label={
+                            <>
+                              <span aria-hidden="true">DM ↗</span>
+                              <span className="sr-only">
+                                Message {member.name} on Discord
+                              </span>
+                            </>
+                          }
                         />
                       )
                     }
-                    meta={[
-                      member.town_hall
-                        ? `TH ${member.town_hall}`
-                        : "TH unavailable",
-                      <code key="tag">{member.tag}</code>,
-                    ]}
+                    meta={[<code key="tag">{member.tag}</code>]}
                     status={{
                       tone: "neutral",
                       content:

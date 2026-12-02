@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 vi.mock("./townHallRegistry", async () => {
-  const { townHallRegistryTestFixture } = await import(
-    "./townHallRegistryTestFixture"
-  );
+  const { townHallRegistryTestFixture } =
+    await import("./townHallRegistryTestFixture");
   return townHallRegistryTestFixture();
 });
 import { act } from "react";
@@ -101,9 +100,7 @@ it("groups one person across three accounts and saves only the checked account",
   expect(
     host.querySelectorAll(".shared-account-card.declaration-member-card"),
   ).toHaveLength(3);
-  expect(host.querySelector(".account-card-meta")?.textContent).toBe(
-    "TH 9 · #P",
-  );
+  expect(host.querySelector(".account-card-meta")?.textContent).toBe("#P");
   expect(host.querySelector(".account-card-status")?.textContent).toBe(
     "Assigned to Fixture",
   );
@@ -175,7 +172,7 @@ it("keeps checked and disabled controls, unpublished wording and missing TH in t
     "Unpublished account",
   );
   expect(card.querySelector(".account-card-meta")?.textContent).toBe(
-    "TH unavailable · #UNKNOWN",
+    "#UNKNOWN",
   );
   expect(card.querySelector(".account-card-status")?.textContent).toBe(
     "Moved here · not published yet",

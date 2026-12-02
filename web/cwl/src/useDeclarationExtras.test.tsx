@@ -69,11 +69,24 @@ it("two quick receipt updates keep both members and mark revisions without fetch
     clans: [
       {
         tag: "A",
+        name: "Amber",
         status: "current",
         checked_at: "now",
         extras: [
-          { tag: "X", name: "X", town_hall: 16 },
-          { tag: "Y", name: "Y", town_hall: 16 },
+          {
+            tag: "X",
+            name: "X",
+            town_hall: 16,
+            context: "Not signed up",
+            assigned_clan_tag: null,
+          },
+          {
+            tag: "Y",
+            name: "Y",
+            town_hall: 16,
+            context: "Not signed up",
+            assigned_clan_tag: null,
+          },
         ],
         count: 2,
       },
@@ -125,4 +138,36 @@ it("148 failed explicit extras read is not repaired by a later automatic basis r
     successId = current.refresh();
   });
   expect(current.refreshResult).toEqual({ id: successId, status: "success" });
+});
+
+it.each([undefined, null, {}, [null], ["clan"]])(
+  "rejects malformed clans envelope before acceptance (%j)",
+  async (clans) => {
+    mock.api.mockResolvedValue({ source: "published", basis: 1, clans });
+    await act(async () => root.render(<Probe />));
+    expect(host.textContent).toBe("Could not check clan members");
+    expect(current.data).toBeUndefined();
+    expect(mock.api).toHaveBeenCalledTimes(1);
+  },
+);
+it("rejects malformed current member arrays without accepting a zero", async () => {
+  mock.api.mockResolvedValue({
+    source: "published",
+    basis: 1,
+    clans: [
+      {
+        tag: "#A",
+        name: "Amber",
+        status: "current",
+        checked_at: null,
+        count: 0,
+        extras: [],
+        unpublished: [null],
+        unpublished_count: 1,
+      },
+    ],
+  });
+  await act(async () => root.render(<Probe />));
+  expect(host.textContent).toBe("Could not check clan members");
+  expect(current.data).toBeUndefined();
 });

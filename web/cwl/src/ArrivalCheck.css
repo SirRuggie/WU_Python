@@ -50,16 +50,13 @@
   border: 0;
   border-radius: 0;
   text-align: left;
-  background: var(--wu-danger-surface);
+  background: var(--wu-surface);
   color: var(--wu-text);
   -webkit-text-fill-color: currentColor;
 }
 .arrival-check .is-ready .declaration-clan-toggle {
-  background: var(--wu-success-surface);
+  background: var(--wu-surface);
   color: var(--wu-text);
-}
-.arrival-check .is-ready .declaration-clan-toggle > span:nth-of-type(2) {
-  color: var(--wu-success);
 }
 .arrival-check :is(.is-not-ready, .is-ready) .declaration-clan-toggle {
   position: relative;
@@ -337,54 +334,78 @@
   }
 }
 
-.declaration-spin-status {
-  display: grid;
-  gap: var(--wu-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.arrival-check .declaration-spin-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wu-space-1) var(--wu-space-2);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--wu-space-2) var(--wu-space-3);
-  text-align: left;
-  border: 1px solid var(--roster-border);
-  border-radius: var(--wu-radius-md);
-  background: var(--roster-surface);
-  color: var(--roster-text);
-}
-.declaration-spin-line > span {
-  flex: 1 1 140px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-weight: var(--wu-weight-bold);
-}
-.declaration-spin-line > strong {
-  color: var(--wu-warning);
-  font-size: var(--wu-text-sm);
-}
-.declaration-spin-line.is-ready > strong {
-  color: var(--wu-success);
-}
-.declaration-spin-line > small {
-  width: 100%;
-  color: var(--roster-text-muted);
-  font-size: var(--wu-text-xs);
-}
-.arrival-check .declaration-spin-line.is-started,
 .arrival-check .declaration-clan.is-started,
 .arrival-check .is-started .declaration-clan-toggle {
   background: var(--roster-surface-raised);
 }
-.declaration-spin-line.is-started > strong {
-  color: var(--roster-text);
+.arrival-check .declaration-clan-toggle {
+  background: var(--wu-surface);
+  color: var(--wu-text);
+  position: relative;
 }
-.declaration-spin-line:focus-visible {
-  outline: 2px solid var(--wu-focus);
-  outline-offset: 2px;
+.arrival-check .declaration-clan-toggle:hover {
+  background: var(--wu-surface-raised);
+}
+.arrival-check .declaration-clan-toggle:active {
+  background: var(--wu-surface-soft);
+}
+.declaration-clan-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.declaration-clan-state {
+  font-size: var(--wu-text-sm);
+}
+.arrival-check .is-not-ready .declaration-clan-state {
+  color: var(--roster-danger);
+}
+.arrival-check .is-ready .declaration-clan-state {
+  color: var(--wu-success);
+}
+.arrival-check .declaration-clan-toggle small {
+  color: var(--wu-text-muted);
+  padding-left: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.arrival-check.roster-ui
+  .player-card.declaration-player:is(
+    .compare-account-arrived,
+    .compare-account-missing
+  ) {
+  --player-card-fill: var(--wu-surface);
+  --player-card-glow: transparent;
+  background: var(--wu-surface);
+  border-color: var(--wu-border-subtle);
+}
+.arrival-check .declaration-player.compare-account-arrived::before {
+  content: none;
+}
+.declaration-in-clan > button {
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-1);
+  min-height: 44px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--wu-text-muted);
+}
+.declaration-in-clan > div {
+  display: grid;
+  gap: var(--wu-space-1);
+}
+
+.arrival-check
+  .declaration-clan:is(
+    .is-ready,
+    .is-not-ready,
+    .is-started,
+    .is-checking,
+    .is-unassigned
+  )
+  .declaration-clan-toggle
+  > small {
+  color: var(--wu-text-muted);
 }

@@ -17,13 +17,16 @@ import { useDashboardPermission } from "./DashboardPermissions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useDeclarationData from "./useDeclarationData";
 import { declarationSnapshot } from "./declarationData";
-import { declarationGroups } from "./declarationGroups";
+import {
+  declarationGroups,
+  validDeclarationExtraMembers,
+} from "./declarationGroups";
 import DeclarationClan from "./DeclarationClan";
 import DeclarationPingPanel, {
   type PingAttention,
 } from "./DeclarationPingPanel";
 import useDeclarationExtras from "./useDeclarationExtras";
-import DeclarationExtras from "./DeclarationExtras";
+import DeclarationExtras, { declarationExtraRows } from "./DeclarationExtras";
 import useStaffDetailsPage from "./useStaffDetailsPage";
 import { useCwlPool } from "./CwlPoolTabs";
 import { hiddenPublicationStatus } from "./publicationStatus";
@@ -137,7 +140,74 @@ export default function ArrivalCheck({
         : [],
     [data, context, records, now, extras.data],
   );
-  function applySavedMark(saved?: FillerSaveResult) {
+  type MarkFocusTarget = {
+    tag: string;
+    name: string;
+    clan: string;
+    undo?: boolean;
+  };
+  const markFocus = useRef<MarkFocusTarget | null>(null);
+  const markOrigins = useRef(new Map<string, MarkFocusTarget>());
+  const [markMoveMessage, setMarkMoveMessage] = useState("");
+  function rememberMarkFocus() {
+    const element = document.activeElement;
+    const row = element?.closest<HTMLElement>("[data-declaration-account]");
+    const clan = element?.closest<HTMLElement>("[data-declaration-clan]");
+    const focused =
+      element instanceof HTMLInputElement &&
+      element.type === "checkbox" &&
+      row?.dataset.declarationAccount &&
+      clan?.dataset.declarationClan
+        ? {
+            tag: row.dataset.declarationAccount,
+            name:
+              element.getAttribute("aria-label")?.replace(/^Filler: /, "") ||
+              "Player",
+            clan: clan.dataset.declarationClan,
+          }
+        : null;
+    if (focused) {
+      markFocus.current = focused;
+      markOrigins.current.set(focused.tag, focused);
+    }
+  }
+  useLayoutEffect(() => {
+    const target = markFocus.current;
+    if (!target || undoBusy || explicitRefreshing) return;
+    const frame = requestAnimationFrame(() => {
+      if (markFocus.current !== target) return;
+      markFocus.current = null;
+      const clan = [
+        ...(root.current?.querySelectorAll<HTMLElement>(
+          "[data-declaration-clan]",
+        ) || []),
+      ].find((element) => element.dataset.declarationClan === target.clan);
+      const row = [
+        ...(clan?.querySelectorAll<HTMLElement>("[data-declaration-account]") ||
+          []),
+      ].find((element) => element.dataset.declarationAccount === target.tag);
+      const checkbox = row?.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      );
+      if (checkbox) checkbox.focus({ preventScroll: true });
+      else {
+        const toggle = clan?.querySelector<HTMLButtonElement>(
+          ".declaration-clan-toggle",
+        );
+        (toggle || root.current)?.focus({ preventScroll: true });
+        setMarkMoveMessage(
+          `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
+        );
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [extras.data, localMarks, undoBusy, explicitRefreshing]);
+  function applySavedMark(
+    saved?: FillerSaveResult,
+    focusTarget?: MarkFocusTarget,
+  ) {
+    if (focusTarget) markFocus.current = focusTarget;
+    else rememberMarkFocus();
     if (!saved?.tag || typeof saved.roster_filler !== "boolean") {
       setMarkUndo(null);
       refresh();
@@ -169,6 +239,7 @@ export default function ArrivalCheck({
   );
   fillerQueue.configure(
     (saved) => {
+      rememberMarkFocus();
       const last = saved[saved.length - 1];
       setMarkUndo(last?.undo ? last : null);
       setUndoError("");
@@ -224,12 +295,16 @@ export default function ArrivalCheck({
     }
     fillerQueue.observeRows([
       ...(extras.data?.clans
-        .flatMap((clan) => [
-          ...(clan.extras || []),
-          ...(clan.fillers || []),
-          ...(clan.low_th || []),
-          ...(clan.unpublished || []),
-        ])
+        .flatMap((clan) =>
+          validDeclarationExtraMembers(clan)
+            ? [
+                ...(clan.extras || []),
+                ...(clan.fillers || []),
+                ...(clan.low_th || []),
+                ...(clan.unpublished || []),
+              ]
+            : [],
+        )
         .map((row) => ({
           tag: row.tag,
           name: row.name,
@@ -285,6 +360,20 @@ export default function ArrivalCheck({
       : undefined;
   async function undoMark() {
     if (!markUndo?.undo || undoPending.current || fillerQueue.working) return;
+    const origin = markUndo.tag
+      ? markOrigins.current.get(markUndo.tag)
+      : undefined;
+    const group = groups.find((candidate) =>
+      candidate.accounts.some((account) => account.tag === markUndo.tag),
+    );
+    const focusAfterUndo = markUndo.tag
+      ? {
+          tag: markUndo.tag,
+          name: fillerQueue.row(markUndo.tag)?.name || origin?.name || "Player",
+          clan: origin?.clan || group?.key || "",
+          undo: true,
+        }
+      : undefined;
     undoPending.current = true;
     fillerQueue.setWriteBusy(true);
     fillerQueue.clearUndo();
@@ -297,7 +386,7 @@ export default function ArrivalCheck({
         { revision: fillerQueue.latestRevision, undo_id: markUndo.undo.id },
       );
       setMarkUndo(null);
-      applySavedMark(restored);
+      applySavedMark(restored, focusAfterUndo);
     } catch (cause) {
       setMarkUndo(null);
       setUndoError(
@@ -309,7 +398,53 @@ export default function ArrivalCheck({
       setUndoBusy(false);
     }
   }
-  const poolGroups = groups.filter((g) => g.pool === pool);
+  const sortSnapshot = useRef<{
+    roster: unknown;
+    pool: string;
+    keys: string[];
+    extrasSettled: boolean;
+  } | null>(null);
+  if (
+    data &&
+    (sortSnapshot.current?.roster !== data.roster ||
+      sortSnapshot.current?.pool !== pool ||
+      (!sortSnapshot.current.extrasSettled &&
+        !!extras.data &&
+        !extras.loading &&
+        !extras.error))
+  ) {
+    const sorted = [...groups]
+      .filter((group) => group.pool === pool)
+      .sort(
+        (a, b) =>
+          Number(!a.tag) - Number(!b.tag) ||
+          Number(a.started || a.readiness.ready) -
+            Number(b.started || b.readiness.ready) ||
+          Number(a.started) - Number(b.started) ||
+          b.missingCount - a.missingCount ||
+          a.name.localeCompare(b.name),
+      );
+    sortSnapshot.current = {
+      roster: data.roster,
+      pool,
+      keys: sorted.map((group) => group.key),
+      extrasSettled: !!extras.data && !extras.loading && !extras.error,
+    };
+  }
+  const groupOrder = sortSnapshot.current?.keys || [];
+  const poolGroups = groups
+    .filter((g) => g.pool === pool)
+    .sort((a, b) => {
+      const position = (key: string) => {
+        const index = groupOrder.indexOf(key);
+        return index === -1 ? groupOrder.length : index;
+      };
+      return position(a.key) - position(b.key) || a.name.localeCompare(b.name);
+    });
+  function extraCounts(clan: NonNullable<typeof extras.data>["clans"][number]) {
+    const group = groups.find((candidate) => candidate.tag === clan.tag);
+    return declarationExtraRows(clan, group?.departedExtraTags);
+  }
   const visible = poolGroups.filter(
     (g) =>
       (!onlyNotReady ||
@@ -319,8 +454,9 @@ export default function ArrivalCheck({
         !!extras.data?.clans.find(
           (c) =>
             c.tag === g.tag &&
-            c.status === "current" &&
-            (c.count || 0) + (c.unpublished_count || 0) > 0,
+            extraCounts(c).valid &&
+            extraCounts(c).notOnRosterCount + extraCounts(c).unpublishedCount >
+              0,
         )),
   );
   const needle = search.trim().toLowerCase();
@@ -345,6 +481,9 @@ export default function ArrivalCheck({
     setLocalMarks({});
     setMarkUndo(null);
     setUndoError("");
+    markOrigins.current.clear();
+    markFocus.current = null;
+    setMarkMoveMessage("");
     setExpanded([]);
     setSearch("");
     setActiveClan("");
@@ -366,7 +505,9 @@ export default function ArrivalCheck({
       g.accounts.some((a) => a.tag === directTag.current),
     );
     if (!group) return;
+    const target = directTag.current;
     directTag.current = null;
+    setSearch(target);
     setPool(group.pool);
     setActiveClan(group.key);
     setExpanded([group.key]);
@@ -393,12 +534,14 @@ export default function ArrivalCheck({
         : ("unavailable" as const)
       : undefined;
   const pendingHosts = hosts.filter((g) => !g.started);
-  const unknownHosts = pendingHosts.some((g) => !!locationStatus(g));
+  const selectedPendingHosts = pendingHosts.filter((g) => g.pool === pool);
+  const unknownHosts = selectedPendingHosts.some((g) => !!locationStatus(g));
   const extraOnlyHosts =
     extras.data?.clans.filter((c) => !groups.some((g) => g.tag === c.tag)) ||
     [];
   const failedExtras =
-    (extras.data?.clans.filter((c) => c.status !== "current").length || 0) +
+    (extras.data?.clans.filter((c) => !declarationExtraRows(c).valid).length ||
+      0) +
     groups.filter(
       (g) =>
         g.pool === "lazy" &&
@@ -426,6 +569,48 @@ export default function ArrivalCheck({
       onRefreshControl(null);
     };
   }, [onRefreshControl, checkedAt, refreshBusy, fillerWorking, error]);
+  const missingTotal = selectedPendingHosts.reduce(
+    (total, group) => total + group.late.length,
+    0,
+  );
+  const extrasTotal =
+    pool === "lazy"
+      ? extras.data?.clans.reduce(
+          (total, clan) => total + extraCounts(clan).notOnRosterCount,
+          0,
+        ) || 0
+      : 0;
+  const unpublishedTotal =
+    pool === "lazy"
+      ? extras.data?.clans.reduce(
+          (total, clan) => total + extraCounts(clan).unpublishedCount,
+          0,
+        ) || 0
+      : 0;
+  const summaryParts = [
+    unknownHosts
+      ? checking || data?.arrival.updating
+        ? "Checking locations…"
+        : "Locations unavailable"
+      : missingTotal
+        ? `${countLabel(missingTotal, "player")} not in their clan`
+        : "",
+    pool === "lazy"
+      ? extras.error
+        ? "Could not check clan members"
+        : extras.loading || !extras.data
+          ? "Checking clan members…"
+          : extrasTotal
+            ? `${countLabel(extrasTotal, "player")} ${failedExtras ? "confirmed " : ""}not on the roster`
+            : ""
+      : "",
+    unpublishedTotal
+      ? `${unpublishedTotal} ${failedExtras ? "confirmed " : ""}not published yet`
+      : "",
+    pool === "lazy" && failedExtras
+      ? `${countLabel(failedExtras, "clan")} could not be checked`
+      : "",
+  ].filter(Boolean);
   return (
     <>
       {!onRefreshControl && (
@@ -441,8 +626,12 @@ export default function ArrivalCheck({
         ref={root}
         className="arrival-check roster-ui"
         aria-label="Declaration readiness"
+        tabIndex={-1}
       >
         {confirmation}
+        <span className="sr-only" role="status">
+          {markMoveMessage}
+        </span>
         {fillerQueue.notSaved.length > 0 && (
           <section aria-label="Filler marks not saved">
             <p role="alert">
@@ -492,25 +681,7 @@ export default function ArrivalCheck({
           <>
             <div className="declaration-overview">
               <p className="declaration-summary" role="status">
-                {unknownHosts && (checking || data.arrival.updating)
-                  ? "Checking locations… · "
-                  : unknownHosts
-                    ? "Locations unavailable · "
-                    : ""}
-                {!unknownHosts &&
-                  `${pendingHosts.reduce((n, g) => n + g.late.length, 0)} players not in their clan · `}
-                {extras.error
-                  ? "Could not check clan members"
-                  : extras.loading || !extras.data
-                    ? "Checking clan members…"
-                    : `${extras.data.clans.reduce((n, c) => n + (c.count || 0), 0)} ${failedExtras ? "confirmed " : ""}players not on the roster`}
-                {!!extras.data?.clans.some(
-                  (c) => (c.unpublished_count || 0) > 0,
-                ) &&
-                  ` · ${extras.data.clans.reduce((n, c) => n + (c.unpublished_count || 0), 0)} ${failedExtras ? "confirmed " : ""}not published yet`}
-                {failedExtras > 0 &&
-                  ` · ${countLabel(failedExtras, "clan")} could not be checked`}
-                {" · "}
+                {summaryParts.length > 0 && `${summaryParts.join(" · ")} · `}
                 <span className="declaration-last-checked">
                   {checkedAt
                     ? `Last checked ${comparisonAge(checkedAt, now)}`
@@ -626,78 +797,6 @@ export default function ArrivalCheck({
                   />
                 }
               />
-              <ul
-                className="declaration-spin-status"
-                aria-label={`${pool === "main" ? "Main" : "Lazy"} clan spin status`}
-              >
-                {visible
-                  .filter((group) => group.tag)
-                  .map((group) => {
-                    const status = locationStatus(group);
-                    const label = group.started
-                      ? group.cwlState?.state === "ENDED"
-                        ? "CWL ended"
-                        : "CWL started"
-                      : status
-                        ? status === "checking"
-                          ? "Checking…"
-                          : "Locations unavailable"
-                        : group.readiness.refreshToConfirm
-                          ? "Refresh to confirm"
-                          : group.readiness.ready
-                            ? "Ready to spin"
-                            : group.readiness.needed === null
-                              ? "Clan size not set"
-                              : `Needs ${group.readiness.needed}`;
-                    const age = group.started
-                      ? group.cwlState?.observed_at
-                        ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
-                        : ""
-                      : group.checkedAt !== undefined
-                        ? `checked ${comparisonAge(group.checkedAt, now)}`
-                        : "";
-                    return (
-                      <li key={group.key}>
-                        <button
-                          type="button"
-                          className={`declaration-spin-line ${group.started ? "is-started" : !status && group.readiness.ready ? "is-ready" : ""}`}
-                          onClick={() => {
-                            setOnlyNotReady(false);
-                            setOnlyExtras(false);
-                            openClan(group.key, false);
-                            requestAnimationFrame(() => {
-                              const section = [
-                                ...(root.current?.querySelectorAll<HTMLElement>(
-                                  "[data-declaration-clan]",
-                                ) || []),
-                              ].find(
-                                (node) =>
-                                  node.dataset.declarationClan === group.key,
-                              );
-                              const button =
-                                section?.querySelector<HTMLButtonElement>(
-                                  ".declaration-clan-toggle",
-                                );
-                              button?.focus({ preventScroll: true });
-                              button?.scrollIntoView({
-                                block: "start",
-                                behavior: matchMedia(
-                                  "(prefers-reduced-motion: reduce)",
-                                ).matches
-                                  ? "auto"
-                                  : "smooth",
-                              });
-                            });
-                          }}
-                        >
-                          <span>{group.name}</span>
-                          <strong>{label}</strong>
-                          {age && <small>{age}</small>}
-                        </button>
-                      </li>
-                    );
-                  })}
-              </ul>
               {filtersOpen && (
                 <ActionPanel
                   title="Filter Declaration check"
@@ -739,9 +838,6 @@ export default function ArrivalCheck({
                 records={records}
                 now={now}
                 locationStatus={locationStatus(group)}
-                suppressUnavailableLabel={
-                  unknownHosts && !checking && !data.arrival.updating
-                }
                 search={needle}
                 extra={extras.data?.clans.find((c) => c.tag === group.tag)}
                 extraLoading={extras.loading}
@@ -768,7 +864,9 @@ export default function ArrivalCheck({
                 .filter(
                   (c) =>
                     !onlyExtras ||
-                    (c.count || 0) + (c.unpublished_count || 0) > 0,
+                    extraCounts(c).notOnRosterCount +
+                      extraCounts(c).unpublishedCount >
+                      0,
                 )
                 .map((c) => (
                   <section className="declaration-extra-only" key={c.tag}>

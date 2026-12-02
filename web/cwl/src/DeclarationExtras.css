@@ -1,30 +1,7 @@
-.declaration-extras {
-  margin: var(--wu-space-2) var(--wu-space-3);
-  min-width: 0;
-}
-.declaration-extras {
-  color: var(--roster-warning);
-}
-.declaration-clan.is-not-ready > .declaration-extras {
-  background: var(--wu-danger-surface);
-}
-.declaration-clan.is-ready > .declaration-extras {
-  background: var(--wu-success-surface);
-}
-.declaration-extras summary {
-  min-height: 44px;
-  display: list-item;
-  align-content: center;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.declaration-extras p,
 .declaration-extras-status {
   font-size: var(--wu-text-sm);
   color: var(--wu-text-muted);
-  margin: var(--wu-space-2) var(--wu-space-3);
   overflow-wrap: anywhere;
-  text-wrap: pretty;
 }
 .declaration-member-list {
   list-style: none;
@@ -35,7 +12,7 @@
 .declaration-member-list > li {
   overflow-wrap: anywhere;
 }
-.arrival-check .declaration-clan > .declaration-extras-status {
+.arrival-check .declaration-extras-status {
   margin: var(--wu-space-2) var(--wu-space-3);
 }
 .declaration-extras-filter {
