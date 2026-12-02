@@ -17,7 +17,7 @@ after a committed minimum or base edit. A superseded read cannot refill the cach
 it retries once within the same eight-second budget, then becomes unavailable.
 Existing unknown clan values
 can be preserved unchanged; another unknown value cannot be selected and saved.
-Family role IDs remain in their existing table until prompt 246.
+Family role IDs are stored in `town_hall_roles`; batch 283 completed the shared role-mapping move.
 
 Dashboard select-option values are strings for the existing HTML controls; the
 Lowest FWA Town Hall draft is converted to a canonical integer before Save. The
@@ -86,8 +86,8 @@ migration or release is implied by these instructions.
 
 Code rollback reads the untouched legacy weight record and old code emoji maps.
 Registry edits made after release will therefore be absent from old code after a
-rollback. Never restore a database to roll back code. Base sections/storage move
-in prompt 245; the family role mapping moves in prompt 246.
+rollback. Never restore a database to roll back code. Base sections/storage moved in prompt 245; batch 283 completed the family
+role-mapping move to `town_hall_roles`.
 
 Add history is recorded as `create`. Its before-side is not restorable: creation
 does not authorize deletion of a level. The saved after-side and ordinary
@@ -167,3 +167,9 @@ Rollback requires the 1184-compatible 244 code: it reads schema2, preserves base
 and stamps non-base revisions on ordinary admin saves. Its base bank still reads
 the unchanged legacy `fwa_config`, so base edits made after 245 release are not
 visible after code rollback. Never restore a database to roll back code.
+
+## TH roles (283)
+
+TH roles are stored separately in `town_hall_roles`, schema 1, under the guild key. `utils/town_halls.py` owns validation, revision CAS and the joined levels/emoji/roles reader. The registry remains schema 1/2 without embedded roles; removed levels hide retained role entries. The level editor saves registry fields first, then the role revision; a partial save retains the role draft and explains which write succeeded. Role edits use Town Halls history action `role`. `migrate_town_halls.py --roles` is dry-run by default and writes only the new role document, preserving registry and Warrior settings byte-for-byte. See [Roles and clan links](roles-and-clan-links.md) for safety and release steps.
+
+1394 removed-level precedence is retained: its saved role is hidden from every menu, even if a legacy Server roles row still uses it. For an active level,1399 gives the Town Hall menu sole control of a stored duplicate. No counterpart row is automatically deleted.

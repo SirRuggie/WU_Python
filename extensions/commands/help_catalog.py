@@ -20,10 +20,10 @@ HELP_CATEGORIES = {
             ("/cards", "Update your card collection and find family trade matches."),
             ("/todo", "Show what your linked Clash accounts still need to do."),
             ("/clear-my-dms", "Delete this bot's past messages from your private DM."),
-            ("/family-links", "Manage your own family roles and open clan links."),
             ("/slap", "Send a playful slap GIF to another member."),
         ],
         "notes": [
+            "Use the Roles and clan links channel to manage your roles and open clan links.",
             "Right-click a user → **Apps → Get User ID** to copy their Discord ID.",
             "Right-click a message → **Apps → Get Message ID** to copy its ID.",
         ],

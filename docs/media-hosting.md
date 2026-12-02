@@ -44,8 +44,8 @@ venv against the exact pinned version and is not in doubt.
 
 | Class | Count | Written by | Rendered where | Needs |
 |---|---|---|---|---|
-| **Static art** | 20 fixed URLs, hard-coded in code (`WU_Logo.png`, six `server_banners/*.png`, seven `misc_images` GIF/JPG/PNG, `Default_FWA_Base.jpg`, `TH_Weight.png`, `CW_Leagues.png`, `Denied.png`, `FWA.png`, `WU_FWA_Ticket.jpg`) | nobody, they never change | recruit questions, setup posts, info hub, ticket panels, `/family-links` | full size in galleries; the logo also as a thumbnail |
-| **Clan logos and banners** | one each per family clan, `clan_data.logo` / `clan_data.banner` | Clan dashboard native logo/banner upload modals or a pasted logo URL | `/todo` thumbnail (**the hot path**), clan dashboard thumbnail, `/family-links` gallery, `/clan list` | thumbnail size almost everywhere; full size rarely |
+| **Static art** | 20 fixed URLs, hard-coded in code (`WU_Logo.png`, six `server_banners/*.png`, seven `misc_images` GIF/JPG/PNG, `Default_FWA_Base.jpg`, `TH_Weight.png`, `CW_Leagues.png`, `Denied.png`, `FWA.png`, `WU_FWA_Ticket.jpg`) | nobody, they never change | recruit questions, setup posts, info hub, ticket panels, the Roles and clan links panel | full size in galleries; the logo also as a thumbnail |
+| **Clan logos and banners** | one each per family clan, `clan_data.logo` / `clan_data.banner` | Clan dashboard native logo/banner upload modals or a pasted logo URL | `/todo` thumbnail (**the hot path**), clan dashboard thumbnail, the Roles and clan links panel gallery, `/clan list` | thumbnail size almost everywhere; full size rarely |
 | **FWA base images** | two per Town Hall level, `fwa_data` document `fwa_config`, maps `war_base_images` / `active_base_images`, copied into `utils.constants` at startup | FWA dashboard native war/active upload modals or image URL controls | `/fwa bases`, new-TH upgrade flow, recruit questions | full resolution, rarely viewed |
 
 Everything together is well under 1 GB. Storage is irrelevant; **egress and
@@ -110,7 +110,7 @@ the URL for display. Every send and every edit, with no caching anywhere:
 
 Scope: every `Thumbnail(media=url)` and `MediaItem(media=url)` in the bot,
 which is all 20 static URLs, the clan dashboard, `/clan list`,
-`/family-links`, the ticket panels and `/todo`. The Supercell clan badges
+the Roles and clan links panel, the ticket panels and `/todo`. The Supercell clan badges
 `/todo` falls back to and the guild icon URLs are downloaded the same way (not
 our bill, but latency on every render). Classic embeds are **not** affected:
 `serialize_embed` already skipped `files.WebResource` in 2.3.5. Resources are

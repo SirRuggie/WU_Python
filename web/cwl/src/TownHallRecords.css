@@ -59,10 +59,14 @@
 }
 .town-hall-record-name {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: var(--wu-space-3);
   font-size: 1rem;
   font-weight: var(--wu-weight-medium);
+}
+.town-hall-record-name > span {
+  min-width: 0;
 }
 .town-hall-record-name img,
 .town-hall-record-name .town-hall-fallback {
@@ -102,6 +106,15 @@
   min-height: 44px;
   align-items: center;
   width: fit-content;
+}
+.town-hall-switcher .town-hall-fallback,
+.town-hall-switcher .search-picker-icon img {
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 1px;
+  flex-basis: 24px;
+  font-size: 0.625rem;
 }
 .town-hall-records a:focus-visible,
 .town-hall-other > summary:focus-visible,
@@ -147,4 +160,13 @@
   .town-hall-record-bases {
     padding-left: 0;
   }
+}
+
+.town-hall-role-name {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--wu-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  margin-top: 0.25rem;
 }

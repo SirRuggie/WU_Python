@@ -16,6 +16,7 @@ they cannot execute the old clan introduction or information handlers.
 Existing posted messages and clan database records are not deleted.
 
 The clan dashboard package still provides shared FWA editing and clan helpers
-used by current features. `/manage`, recruitment, and `/family-links` remain
-available. The `/family-links` action `view_clan_info` is a separate current
-feature and is not part of the retired info hub.
+used by current features. `/manage`, recruitment, and the **Roles and clan links**
+channel controls remain available. The `/family-links` slash command is retired.
+The legacy `view_clan_info` action still uses the current clan reader and is not
+part of the retired info hub.

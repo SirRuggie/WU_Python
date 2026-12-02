@@ -97,7 +97,7 @@ async def home(data, c, mongo, note=""):
     clans = await core.clans(mongo, c)
     member = c["member"]
     held = set(member.role_ids)
-    th = [k for k, v in cfg["townhalls"].items() if int(v) in held]
+    th = [k for k, v in (cfg["townhalls"] or {}).items() if int(v) in held]
     names = [
         f"{r.get('emoji') or ''} {r['name']}".strip()
         for r in clans
@@ -115,7 +115,11 @@ async def home(data, c, mongo, note=""):
         for key, (icon, label) in standard.items()
         if int(cfg["roles"][key]) in held
     ]
-    town_halls = [f"{town_hall_emoji(level)} TH{level}" for level in th]
+    town_halls = (
+        ["Unavailable. Ask an administrator to review Town Hall roles."]
+        if cfg["townhalls"] is None
+        else [f"{town_hall_emoji(level)} TH{level}" for level in th]
+    )
 
     def listing(values, empty, budget=450):
         shown = []
@@ -284,14 +288,17 @@ def role_menu(sid, operation):
 
 def th_menu(data, c, cfg):
     sid = data["_id"]
+    townhalls = core.require_town_hall_roles(cfg)
+    if not townhalls:
+        return panel("Town Hall roles", Text(content="No roles to show right now."), *back(sid))
     row = Row()
     menu = row.add_text_menu(
         f"warrior:{sid}:set_th",
         placeholder="Select all Town Hall roles this member should have",
         min_values=1,
-        max_values=len(cfg["townhalls"]),
+        max_values=len(townhalls),
     )
-    for level, rid in cfg["townhalls"].items():
+    for level, rid in townhalls.items():
         menu.add_option(
             f"TH{level}", str(rid), is_default=int(rid) in c["member"].role_ids
         )
@@ -405,7 +412,7 @@ async def settings_page(data, c, mongo, page=0):
     if not c["actor_permissions"] & hikari.Permissions.ADMINISTRATOR:
         raise core.SetupError("Administrator permission is required for settings.")
     cfg = await core.settings(mongo, c["guild"].id)
-    keys = [(group, key) for group in cfg for key in cfg[group]]
+    keys = [(group, key) for group in cfg if group != "townhalls" for key in cfg[group]]
     page = max(0, min(page, (len(keys) - 1) // 25))
     row = Row()
     menu = row.add_text_menu(
@@ -477,6 +484,8 @@ async def action(
         return
     if verb == "setting":
         selected = ctx.interaction.values[0]
+        if selected.startswith("townhalls:"):
+            raise core.SetupError("Set Town Hall roles in the dashboard Town Halls page.")
         await ctx.respond_with_modal(
             title="Warrior server setting",
             custom_id=f"warrior_form:{sid}:setting:{selected}",
@@ -542,17 +551,17 @@ async def action(
             output = th_menu(data, c, cfg)
         elif verb == "set_th":
             selected = {int(x) for x in ctx.interaction.values}
-            allowed = set(map(int, cfg["townhalls"].values()))
+            allowed = set(map(int, core.require_town_hall_roles(cfg).values()))
             if not selected.issubset(allowed):
                 raise core.SetupError(
                     "Town Hall settings changed. Refresh and select again."
                 )
             # Add first. Do not strip working roles if replacements cannot be added.
-            result = await core.change_roles(bot, mongo, c, add=selected)
+            result = await core.change_roles(bot, mongo, c, add=selected, town_hall_only=True)
             role_result = result
             if not result["failed"]:
                 removed = await core.change_roles(
-                    bot, mongo, c, remove=allowed - selected
+                    bot, mongo, c, remove=allowed - selected, town_hall_only=True
                 )
                 for key in result:
                     result[key] += removed[key]
@@ -640,7 +649,7 @@ async def action(
                 output = await clan_menu(data, c, mongo, tour=True)
             else:
                 roles = (
-                    list(cfg["townhalls"].values())
+                    list(core.require_town_hall_roles(cfg).values())
                     if operation == "clear_th"
                     else [r["role_id"] for r in await core.clans(mongo, c)]
                 )
@@ -648,6 +657,7 @@ async def action(
                     bot,
                     mongo,
                     c,
+                    town_hall_only=operation == "clear_th",
                     **(
                         {"add": roles}
                         if operation == "all_clans"
@@ -815,6 +825,8 @@ async def form(
                 raise core.SetupError("Administrator permission is required.")
             _, group, key = verb.split(":")
             cfg = await core.settings(mongo, c["guild"].id)
+            if group == "townhalls":
+                raise core.SetupError("Set Town Hall roles in the dashboard Town Halls page.")
             if group not in cfg or key not in cfg[group]:
                 raise core.SetupError("Unknown setting.")
             value = int(modal_value(ctx, "id"))
@@ -826,6 +838,9 @@ async def form(
                 ):
                     raise core.SetupError("Select a text channel in this server.")
             else:
+                # Configuration changes must preserve separation from TH roles.
+                # An unreadable map cannot establish that a role is unassigned.
+                core.require_town_hall_roles(cfg)
                 role = next((r for r in c["roles"] if r.id == value), None)
                 if not core.role_allowed(c, role):
                     raise core.SetupError(

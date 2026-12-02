@@ -18,6 +18,9 @@ def admin_permissions(monkeypatch):
     # Existing244 tests exercise the admin contract;245 role combinations have
     # separate permission regressions and do not inherit this fixture.
     monkeypatch.setattr(api.bases, 'permissions', AsyncMock(return_value=(True, False)))
+    from cwl_web import server_roles
+    monkeypatch.setattr(server_roles, 'role_choices', AsyncMock(return_value=([], {})))
+    monkeypatch.setattr(api.registry, 'load_roles', AsyncMock(return_value={'revision':0, 'roles':{}, 'exists':False}))
 
 
 def run_async(fn):
@@ -30,6 +33,17 @@ def run_async(fn):
 def fixture():
     doc = registry(); doc['_id'] = str(shared.GUILD_ID)
     return doc
+
+
+def test_role_inventory_unknown_is_distinct_from_deleted_or_unset():
+    roles = {'revision': 1, 'roles': {'19': '44'}}
+    unknown = api.document(fixture(), '19', roles=roles)
+    fetched = api.document(fixture(), '19', roles=roles, role_options=[], role_names={})
+    assert next(row for row in unknown['documents'] if row['id'] == '19')['role_name'] == 'Role details unavailable'
+    assert next(row for row in fetched['documents'] if row['id'] == '19')['role_name'] == 'Deleted role'
+    assert next(row for row in fetched['documents'] if row['id'] == '12')['role_name'] == 'No role'
+    assert 'options' not in next(field for field in unknown['fields'] if field['key'] == 'role')
+    assert next(field for field in fetched['fields'] if field['key'] == 'role')['options'] == []
 
 
 @asynccontextmanager
@@ -51,9 +65,9 @@ def test_grouped_list_and_level_documents():
     assert records[2]['list_group'] == 'fwa'
     assert records[-1]['list_group'] == 'other'
     assert all('group' not in row for row in records)
-    assert [row['key'] for row in api.document(doc,'19')['fields']] == ['emoji','min','max']
+    assert [row['key'] for row in api.document(doc,'19')['fields']] == ['emoji','role','min','max']
     assert all(row['group']=='Town Hall' for row in api.document(doc,'19')['fields'])
-    assert len(api.document(doc,'11')['fields'])==1
+    assert len(api.document(doc,'11')['fields'])==2
     assert api.document(doc,'11')['help']=='Weights and bases are for TH12 and up.'
     assert api.document(doc,'add')['create'] is True
     assert api.document(doc,'add')['fields'][0]['value']==21
@@ -181,6 +195,26 @@ async def test_registry_save_invalidates_member_maximum_cache():
         assert 'town_halls_member_cache' not in req.app
         assert json.loads((await api.member_list(req)).text)[1]['weight_max']==200000
     assert load.await_count==3
+
+
+@run_async
+@pytest.mark.parametrize('send_role', [False, True])
+async def test_weight_save_preserves_unavailable_unchanged_role_without_discord(send_role):
+    from cwl_web import server_roles
+    values = {'emoji': '', 'min': 181000, 'max': 200000}
+    if send_role:
+        values['role'] = '44'
+    req = request(values=values)
+    req.json.return_value['role_revision'] = 3
+    saved = fixture(); saved['revision'] = 8
+    current_roles = {'revision': 3, 'roles': {'19': '44'}}
+    with patch.object(shared, 'require_manage', AsyncMock(return_value={'user_id': '123'})), patch.object(shared, 'mongo', mongo), patch.object(api, 'required', AsyncMock(return_value=fixture())), patch.object(api.registry, 'load_roles', AsyncMock(return_value=current_roles)), patch.object(api.registry, 'save', AsyncMock(return_value=saved)) as persist, patch.object(api.registry, 'save_roles', AsyncMock()) as save_roles, patch.object(server_roles, 'role_choices', AsyncMock(side_effect=AssertionError('unexpected Discord preflight'))) as choices, patch.object(shared, 'queue_action', AsyncMock(return_value=web.json_response({}))), patch.object(change_history, 'record_committed', AsyncMock()):
+        result = json.loads((await api.save(req)).text)
+    persist.assert_awaited_once()
+    choices.assert_not_awaited()
+    save_roles.assert_not_awaited()
+    assert result['role_revision'] == 3
+    assert next(field for field in result['fields'] if field['key'] == 'role')['value'] == '44'
 
 
 @run_async
