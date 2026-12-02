@@ -1704,3 +1704,75 @@ it("opens a direct linked in-clan account inside its collapsed player list", asy
     history.replaceState(null, "", previous);
   }
 });
+
+it("keeps a newer missing rostered filler above extras and in Copy mentions", async () => {
+  const account = state.value.data.arrival.accounts[0];
+  account.user_id = "505227988229554179";
+  for (const row of state.value.data.arrival.accounts) {
+    row.pool = "lazy";
+    row.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  state.value.records[account.tag] = {
+    ...account,
+    current_clan_tag: "#ELSE",
+    current_clan_checked_at: new Date(now).toISOString(),
+  };
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now - 60000).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: account.tag,
+              name: account.player_name,
+              town_hall: 18,
+              roster_filler: true,
+              context: "Filler",
+              assigned_clan_tag: "#A",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  await render();
+  const toggle = toggles().find((button) =>
+    button.textContent?.includes("Amber"),
+  )!;
+  expect(toggle.textContent).toContain("Needs 1");
+  expect(toggle.textContent).toContain("1 missing");
+  expect(toggle.textContent).not.toContain("1 filler");
+  await act(async () => toggle.click());
+  const section = host.querySelector('[data-declaration-clan="#A"]')!;
+  expect(section.querySelector(".declaration-player")?.textContent).toContain(
+    account.player_name,
+  );
+  expect(section.querySelectorAll(".declaration-member-account")).toHaveLength(
+    0,
+  );
+  await act(async () =>
+    section
+      .querySelector<HTMLButtonElement>(".declaration-copy button")!
+      .click(),
+  );
+  expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+    "<@505227988229554179>",
+  );
+});

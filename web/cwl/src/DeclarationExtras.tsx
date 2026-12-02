@@ -37,6 +37,7 @@ export default function DeclarationExtras({
   error,
   now,
   section = "all",
+  excludeTags = [],
 }: {
   row?: DeclarationExtraClan;
   markControl?: DeclarationMarkControl;
@@ -44,6 +45,7 @@ export default function DeclarationExtras({
   error: string;
   now: number;
   section?: "all" | "fillers" | "other";
+  excludeTags?: string[];
 }) {
   const members = declarationExtraRows(row);
   if (section === "other" && (loading || error || !members.valid)) return null;
@@ -64,6 +66,9 @@ export default function DeclarationExtras({
       : section === "other"
         ? members.other
         : [...members.fillers, ...members.other];
-  if (!rows.length) return null;
-  return <DeclarationMemberMarks rows={rows} control={markControl} />;
+  const visibleRows = rows.filter(
+    (member) => !excludeTags.includes(member.tag),
+  );
+  if (!visibleRows.length) return null;
+  return <DeclarationMemberMarks rows={visibleRows} control={markControl} />;
 }

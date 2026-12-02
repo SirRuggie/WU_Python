@@ -66,7 +66,8 @@ export default function DeclarationClan({
   );
   const extraRows = declarationExtraRows(extra);
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
-  const missingRows = missing.filter((account) => !fillerTags.has(account.tag));
+  const missingRows = missing;
+  const missingTags = missing.map((account) => account.tag);
   const presentRows = present.filter((account) => !fillerTags.has(account.tag));
   useEffect(() => {
     if (
@@ -111,7 +112,15 @@ export default function DeclarationClan({
     group.tag && !locationStatus
       ? `${arrivedCount}/${group.capacity ?? "—"} in clan`
       : "",
-    group.fillerCount ? countLabel(group.fillerCount, "filler") : "",
+    extraRows.fillers.filter((member) => !missingTags.includes(member.tag))
+      .length
+      ? countLabel(
+          extraRows.fillers.filter(
+            (member) => !missingTags.includes(member.tag),
+          ).length,
+          "filler",
+        )
+      : "",
     extraRows.other.length ? `${extraRows.other.length} not on roster` : "",
     group.started
       ? group.cwlState?.observed_at
@@ -216,6 +225,7 @@ export default function DeclarationClan({
               error={extraError}
               now={now}
               section="fillers"
+              excludeTags={missingTags}
             />
           )}
           {group.tag && group.pool === "lazy" && (
@@ -226,6 +236,7 @@ export default function DeclarationClan({
               error={extraError}
               now={now}
               section="other"
+              excludeTags={missingTags}
             />
           )}
           {presentRows.length > 0 && (
