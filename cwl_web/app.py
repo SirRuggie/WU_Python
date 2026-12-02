@@ -561,7 +561,14 @@ async def seasons(request):
     await _store(request).run_tx(_seasons_transaction_1)
     from .member_timing import seasons_timing
     timing = await seasons_timing(request, [row['id'] for row in rows])
-    return web.json_response({"seasons": [_season_dict(row) | dates | {"cwl_month": months.get(row['id'])} for row, dates in zip(rows, timing)], "member_season": selection})
+    snapshots = {}
+    if _editor(request, session):
+        from utils.home_roster_snapshots import get as home_snapshot
+        with _store(request).read() as db:
+            snapshots = {row['id']: home_snapshot(db, row['id']) for row in rows}
+    return web.json_response({"seasons": [_season_dict(row) | dates | {"cwl_month": months.get(row['id'])}
+                                         | ({"home_snapshot": snapshots[row['id']]} if row['id'] in snapshots else {})
+                                         for row, dates in zip(rows, timing)], "member_season": selection})
 
 
 async def set_member_season(request):
@@ -2255,6 +2262,9 @@ async def publish_roster(request):
                  account["source_checked_at"], account["source_modified_at"],
                  account["manual_weight"], account["effective_weight"], int(account["kept"])),
             )
+        from utils.home_roster_snapshots import request as request_home_snapshot
+        if version == 1:
+            request_home_snapshot(db, sid, version, now=now)
         published = _publication_meta(_latest_publication(db, sid))
         from utils.cwl_roster_image_store import announced_image_pools, enqueue_image_updates
         confirmed_pools = announced_image_pools(db, sid, native_announcements)
@@ -2268,6 +2278,9 @@ async def publish_roster(request):
     _outcome = await _store(request).run_tx(_publish_roster_transaction_1)
     if _outcome is not None:
         return _outcome[1]
+    wake = request.app.get('home_roster_wake')
+    if wake is not None:
+        wake.set()
     return web.json_response({"published": published, "image_update_queued_pools": image_update_queued_pools,
                               "image_update_confirmation_pending_pools": image_update_confirmation_pending_pools}, status=201)
 
@@ -2443,6 +2456,8 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     app.cleanup_ctx.append(declaration_lifecycle)
     from .roster_sequence_jobs import lifecycle as roster_sequence_lifecycle
     app.cleanup_ctx.append(roster_sequence_lifecycle)
+    from .home_roster import lifecycle as home_roster_lifecycle, routes as home_roster_routes
+    app.cleanup_ctx.append(home_roster_lifecycle)
     app["store"] = Store(db_path, durability=durability)
     app["declaration_absence_coordinator"] = declaration_absence_marks.Coordinator()
     app["live_access"] = live_access
@@ -2567,6 +2582,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     routes.extend(strike_routes)
     routes.extend(push_routes())
     from . import search, town_halls, server_roles, th_upgrade_alerts, member_role_runs, member_timezones, war_reminders, war_feed, staff_overview, clan_history, clan_usage, manage_clans, server_management, manage_roles, manage_tickets, manage_returns, manage_operations, manage_content, manage_return_bulk, manage_return_channels, text_commands, change_history, member_events, member_events_insights, owner_prank, world_clocks
+    app.add_routes(home_roster_routes)
     app.cleanup_ctx.append(owner_prank.lifecycle)
     app.cleanup_ctx.append(search.lifecycle)
     app.cleanup_ctx.append(th_upgrade_alerts.lifecycle)

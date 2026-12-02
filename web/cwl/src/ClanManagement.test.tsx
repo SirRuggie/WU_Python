@@ -474,3 +474,72 @@ it("opens TH upgrade Channels using the authorized directory record and restores
       .mock.calls.some(([, method]) => method === "PATCH" || method === "PUT"),
   ).toBe(false);
 });
+
+it.each(["FWA", "fwa", "CWL"])(
+  "loads Come home only for a saved FWA clan on Details (%s)",
+  async (type) => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (url, method, body) => {
+      if (url === "/manage/clans")
+        return {
+          clans: [{ ...clan, type }],
+          types: ["FWA", "CWL"],
+          town_halls: [],
+        } as never;
+      if (url.includes("/home-roster?"))
+        return {
+          snapshot: { status: "saved", saved_at: "2026-12-02T00:00:00Z" },
+          clan_tag: clan.tag,
+          clan_name: clan.name,
+          players: [],
+          checked_at: "2026-12-02T01:00:00Z",
+        } as never;
+      return original(url, method, body);
+    });
+    const seasons = [
+      {
+        id: 5,
+        label: "December 2026",
+        status: "draft",
+        signup_open: false,
+        home_snapshot: {
+          status: "saved" as const,
+          saved_at: "2026-12-02T00:00:00Z",
+        },
+      },
+    ];
+    await act(async () =>
+      root.render(
+        <ClanManagement
+          onDirty={onDirty}
+          seasons={seasons}
+          currentSeasonId={5}
+          initialRoute={{ tab: "clans", tag: clan.tag, section: "Roles" }}
+        />,
+      ),
+    );
+    expect(api).not.toHaveBeenCalledWith(
+      expect.stringContaining("/home-roster?"),
+    );
+    await act(async () =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '#clan-settings [role="tab"]',
+        ),
+      ]
+        .find((item) => item.textContent === "Details")!
+        .click(),
+    );
+    expect(host.querySelector('[aria-label="Come home"]') !== null).toBe(
+      type.toUpperCase() === "FWA",
+    );
+    expect(vi.mocked(api).mock.calls.filter((call) => call[1])).toHaveLength(0);
+    if (type.toUpperCase() === "FWA") {
+      const panel = host.querySelector('[id="clan-panel-0"]')!;
+      expect(panel.firstElementChild?.getAttribute("aria-label")).toBe(
+        "Come home",
+      );
+      expect(host.textContent).toContain("Everyone in this snapshot is home.");
+    }
+  },
+);

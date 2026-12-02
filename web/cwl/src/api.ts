@@ -19,7 +19,12 @@ export type Session = {
   /** Warriors United server member; null when Discord could not answer. */
   server_member?: boolean | null;
 };
+export type HomeSnapshot = {
+  status: "pending" | "saved" | "failed";
+  saved_at: string | null;
+};
 export type Season = {
+  home_snapshot?: HomeSnapshot | null;
   history_only?: boolean | number;
   /** Resolved by the existing Results month settings owner. */
   cwl_month?: string | null;

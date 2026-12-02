@@ -1,0 +1,52 @@
+.home-roster {
+  min-width: 0;
+  padding-bottom: var(--wu-space-4);
+  margin-bottom: var(--wu-space-4);
+  border-bottom: 1px solid var(--wu-border);
+}
+.home-roster-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}
+.home-roster-heading h3,
+.home-roster-heading p {
+  margin: 0 0 var(--wu-space-1);
+}
+.home-roster-players {
+  list-style: none;
+  padding: 0;
+  margin: var(--wu-space-3) 0;
+}
+.home-roster-players li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--wu-space-3);
+  padding: var(--wu-space-2) 0;
+  border-bottom: 1px solid var(--wu-border);
+  overflow-wrap: anywhere;
+}
+.home-roster-player,
+.home-roster-context {
+  display: grid;
+  align-content: start;
+  gap: var(--wu-space-1);
+  min-width: 0;
+}
+.home-roster-player span,
+.home-roster-context {
+  font-size: 14px;
+}
+@media (max-width: 480px) {
+  .home-roster-players li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--wu-space-1);
+  }
+  .home-roster-context {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--wu-space-2);
+  }
+}
