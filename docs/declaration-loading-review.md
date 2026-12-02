@@ -32,3 +32,5 @@ Clan cards use neutral surfaces. Status colour appears on the edge and status
 word. Saved CWL started or ended uses the existing muted surface.
 
 Staff can select Didn't join on a missing player row or in its profile popup. The card moves that player to the collapsed Didn't join line.
+
+Each clan row has an Open ↗ link to the clan in Clash of Clans (2026-12-02); it does not toggle the card.

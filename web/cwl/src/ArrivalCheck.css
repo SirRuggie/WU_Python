@@ -31,7 +31,15 @@
   overflow: hidden;
   background: var(--roster-surface);
 }
-.declaration-clan h2 {
+.declaration-clan-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background: var(--wu-surface);
+}
+.declaration-clan-heading h2 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-size: var(--wu-text-xl);
   font-weight: var(--wu-weight-bold);
@@ -39,8 +47,8 @@
   text-wrap: balance;
 }
 .arrival-check .declaration-clan-toggle {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--wu-space-1) var(--wu-space-2);
   width: 100%;
@@ -79,7 +87,7 @@
   font-weight: var(--wu-weight-bold);
 }
 .declaration-clan-toggle small {
-  width: 100%;
+  grid-column: 2 / -1;
   font-size: var(--wu-text-xs);
   font-weight: var(--wu-weight-regular);
 }
@@ -89,9 +97,25 @@
   small {
   color: var(--wu-text);
 }
-.declaration-clan-toggle:focus-visible {
+.declaration-clan-toggle:focus-visible,
+.declaration-clan-open:focus-visible {
   outline: 2px solid var(--wu-focus);
   outline-offset: 2px;
+}
+.arrival-check .declaration-clan-open {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wu-space-1);
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: var(--wu-space-3);
+  font-size: var(--wu-text-sm);
+  font-weight: var(--wu-weight-bold);
+  white-space: nowrap;
+  color: var(--wu-text);
+  text-decoration: underline;
 }
 .declaration-clan-content {
   display: grid;
@@ -335,6 +359,7 @@
 }
 
 .arrival-check .declaration-clan.is-started,
+.arrival-check .is-started .declaration-clan-heading,
 .arrival-check .is-started .declaration-clan-toggle {
   background: var(--roster-surface-raised);
 }
@@ -350,12 +375,14 @@
   background: var(--wu-surface-soft);
 }
 .declaration-clan-name {
-  flex: 1 1 120px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .declaration-clan-state {
   font-size: var(--wu-text-sm);
+  white-space: nowrap;
 }
 .arrival-check .is-not-ready .declaration-clan-state {
   color: var(--roster-danger);
@@ -365,7 +392,6 @@
 }
 .arrival-check .declaration-clan-toggle small {
   color: var(--wu-text-muted);
-  padding-left: 24px;
   font-variant-numeric: tabular-nums;
 }
 .arrival-check.roster-ui
