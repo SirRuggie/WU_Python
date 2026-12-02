@@ -17,7 +17,10 @@ import { useDashboardPermission } from "./DashboardPermissions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useDeclarationData from "./useDeclarationData";
 import { declarationSnapshot } from "./declarationData";
-import { declarationGroups } from "./declarationGroups";
+import {
+  declarationGroups,
+  validDeclarationExtraMembers,
+} from "./declarationGroups";
 import DeclarationClan from "./DeclarationClan";
 import DeclarationPingPanel, {
   type PingAttention,
@@ -292,12 +295,16 @@ export default function ArrivalCheck({
     }
     fillerQueue.observeRows([
       ...(extras.data?.clans
-        .flatMap((clan) => [
-          ...(clan.extras || []),
-          ...(clan.fillers || []),
-          ...(clan.low_th || []),
-          ...(clan.unpublished || []),
-        ])
+        .flatMap((clan) =>
+          validDeclarationExtraMembers(clan)
+            ? [
+                ...(clan.extras || []),
+                ...(clan.fillers || []),
+                ...(clan.low_th || []),
+                ...(clan.unpublished || []),
+              ]
+            : [],
+        )
         .map((row) => ({
           tag: row.tag,
           name: row.name,

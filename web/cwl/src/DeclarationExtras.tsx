@@ -2,7 +2,10 @@ import DeclarationMemberMarks, {
   type DeclarationMarkControl,
 } from "./DeclarationMemberMarks";
 import { comparisonAge } from "./comparisonLocation";
-import { declarationFillers } from "./declarationGroups";
+import {
+  declarationFillers,
+  validDeclarationExtraMembers,
+} from "./declarationGroups";
 import type { DeclarationExtraClan } from "./declarationExtras";
 import "./DeclarationExtras.css";
 
@@ -10,16 +13,9 @@ export function declarationExtraRows(
   row?: DeclarationExtraClan,
   excludeTags: readonly string[] = [],
 ) {
-  const unpublished = row?.unpublished || [];
-  const valid =
-    row?.status === "current" &&
-    typeof row.count === "number" &&
-    Array.isArray(row.extras) &&
-    row.count === row.extras.length &&
-    Array.isArray(unpublished) &&
-    row.unpublished_count !== null &&
-    (row.unpublished_count ?? unpublished.length) === unpublished.length &&
-    unpublished.every((member) => member.not_published_yet === true);
+  const safeRow = validDeclarationExtraMembers(row) ? row : undefined;
+  const valid = !!safeRow;
+  const unpublished = safeRow?.unpublished || [];
   const included = (member: { tag: string }) =>
     !excludeTags.includes(member.tag);
   const unique = (members: NonNullable<DeclarationExtraClan["extras"]>) => [
@@ -27,10 +23,12 @@ export function declarationExtraRows(
       members.filter(included).map((member) => [member.tag, member]),
     ).values(),
   ];
-  const fillers = valid ? unique(declarationFillers(row)) : [];
+  const fillers = valid ? unique(declarationFillers(safeRow)) : [];
   const fillerTags = new Set(fillers.map((member) => member.tag));
   const notOnRoster = valid
-    ? unique(row.extras || []).filter((member) => !fillerTags.has(member.tag))
+    ? unique(safeRow?.extras || []).filter(
+        (member) => !fillerTags.has(member.tag),
+      )
     : [];
   const notPublished = valid ? unique(unpublished) : [];
   const other = unique(

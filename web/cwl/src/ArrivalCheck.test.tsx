@@ -1963,7 +1963,8 @@ it("announces an assigned filler moving into collapsed rostered players after un
   input.focus();
   await act(async () => input.click());
   await act(
-    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    async () =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
@@ -1980,7 +1981,8 @@ it("announces an assigned filler moving into collapsed rostered players after un
   undo.focus();
   await act(async () => undo.click());
   await act(
-    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    async () =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
@@ -2121,7 +2123,8 @@ it("restores filler and Undo focus within the originating clan when an assigned 
   input.focus();
   await act(async () => input.click());
   await act(
-    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    async () =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,
@@ -2143,7 +2146,8 @@ it("restores filler and Undo focus within the originating clan when an assigned 
     }),
   );
   await act(
-    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    async () =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,
@@ -2228,3 +2232,45 @@ it("omits newer departed marked unpublished accounts from every extra display an
     "No checked clans have players who are not on the roster",
   );
 });
+
+it.each([null, {}, [null], [{}]])(
+  "keeps malformed unpublished members unavailable without crashing (%j)",
+  async (unpublished) => {
+    for (const account of state.value.data.arrival.accounts) {
+      account.pool = "lazy";
+      account.hosting_pool = "lazy";
+    }
+    localStorage.setItem("wu-staff-cwl-pool", "lazy");
+    const malformed = unpublished === null ? [null] : unpublished;
+    extraState.value = {
+      loading: false,
+      error: "",
+      refresh: vi.fn(),
+      data: {
+        source: "published",
+        basis: 1,
+        clans: [
+          {
+            tag: "#A",
+            name: "Amber",
+            capacity: 15,
+            status: "current",
+            checked_at: new Date(now).toISOString(),
+            count: 0,
+            extras: [],
+            unpublished: malformed,
+            unpublished_count: 1,
+          },
+        ],
+      },
+    };
+    await render();
+    const toggle = toggles().find((button) =>
+      button.textContent?.includes("Amber"),
+    )!;
+    expect(toggle.textContent).not.toMatch(/not published yet|not on roster/);
+    await act(async () => toggle.click());
+    expect(host.textContent).toContain("Could not check clan members");
+    expect(host.querySelector(".declaration-member-account")).toBeNull();
+  },
+);
