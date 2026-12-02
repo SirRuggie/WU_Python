@@ -695,6 +695,8 @@ it("hides marks on archived seasons and Ping uses the shared observed filler loc
               name: account.player_name,
               town_hall: 16,
               assigned_here: true,
+              assigned_clan_tag: "#A",
+              context: "Assigned to Amber",
               roster_filler: true,
             },
           ],
@@ -905,6 +907,7 @@ it("includes unpublished-only clans in both extras filters and the separate top-
       name: `Moved ${name} ${i}`,
       town_hall: 16,
       context: `Assigned to ${name}`,
+      assigned_clan_tag: tag,
       not_published_yet: true,
     })),
   });
