@@ -262,13 +262,13 @@ class RosterImageStore:
     @staticmethod
     def _uncertain_update(db, sid, pool):
         return db.execute("SELECT j.* FROM roster_image_update_intents j WHERE j.season_id=? AND j.pool=? "
-            "AND j.state='uncertain' AND (EXISTS(SELECT 1 FROM roster_image_requests r WHERE r.season_id=j.season_id AND r.pool=j.pool AND r.status IN ('sending','uncertain')) "
+            "AND j.state='uncertain' AND (EXISTS(SELECT 1 FROM roster_image_posts r WHERE r.season_id=j.season_id AND r.pool=j.pool AND r.status IN ('sending','uncertain')) "
             "OR EXISTS(SELECT 1 FROM roster_image_sequence_closing c WHERE c.sequence_id=j.sequence_id AND c.status IN ('sending','uncertain'))) "
             'ORDER BY j.target_version DESC LIMIT 1', (sid, pool)).fetchone()
 
     @staticmethod
     def _unresolved_delivery(db, sid, pool):
-        return bool(db.execute("SELECT 1 FROM roster_image_requests WHERE season_id=? AND pool=? AND status IN ('sending','uncertain')", (sid, pool)).fetchone()
+        return bool(db.execute("SELECT 1 FROM roster_image_posts WHERE season_id=? AND pool=? AND status IN ('sending','uncertain')", (sid, pool)).fetchone()
             or db.execute("SELECT 1 FROM roster_image_sequence_closing c JOIN roster_image_sequences s USING(sequence_id) WHERE s.season_id=? AND s.pool=? AND c.status IN ('sending','uncertain')", (sid, pool)).fetchone())
 
     def pending_image_updates(self):
@@ -373,15 +373,37 @@ class RosterImageStore:
             db.execute('UPDATE roster_image_update_intents SET state=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?', (status, error, *self._update_key(job)))
             return dict(self._update_row(db, job))
 
+    def abandon_image_update_step(self, job, request_id, error=None):
+        """Release only a step that has no durable external request claim."""
+        with self.store.tx() as db:
+            row = self._update_row(db, job)
+            if (not row or row['state'] != 'running' or row['owner_token'] != job.get('owner_token')
+                    or row['current_request_id'] != request_id):
+                return False
+            if (db.execute('SELECT 1 FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone()
+                    or db.execute('SELECT 1 FROM roster_image_sequence_closing WHERE request_id=?', (request_id,)).fetchone()):
+                return False
+            state = 'stopped' if self._update_current(db, job) else 'superseded'
+            db.execute('UPDATE roster_image_update_intents SET state=?,current_request_id=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?',
+                       (state, error, *self._update_key(job)))
+            return True
+
     def recover_image_updates(self):
         """Run once on worker startup; preserve interruption as an unknown outcome."""
         with self.store.tx() as db:
             jobs = db.execute("SELECT * FROM roster_image_update_intents WHERE state='running'").fetchall()
             for job in jobs:
                 request_id = job['current_request_id']
-                receipt = db.execute('SELECT 1 FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone() if request_id else None
-                closing = db.execute('SELECT 1 FROM roster_image_sequence_closing WHERE request_id=?', (request_id,)).fetchone() if request_id else None
-                if request_id and (receipt or closing):
+                receipt = db.execute('SELECT status FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone() if request_id else None
+                closing = db.execute('SELECT status FROM roster_image_sequence_closing WHERE request_id=?', (request_id,)).fetchone() if request_id else None
+                confirmed = receipt or closing
+                step = job['step']
+                if confirmed and confirmed['status'] in ('posted', 'dropped'):
+                    step += 1
+                    error, state = None, 'complete' if step == job['total'] else 'queued'
+                elif confirmed and confirmed['status'] == 'failed':
+                    error, state = 'Delivery failed; review before retrying', 'stopped'
+                elif request_id and confirmed:
                     error = 'Delivery interrupted; check Discord before retrying'
                     db.execute("UPDATE roster_image_requests SET status='uncertain',error=? WHERE request_id=? AND status='sending'", (error, request_id))
                     db.execute("UPDATE roster_image_posts SET status='uncertain',error=? WHERE request_id=? AND status='sending'", (error, request_id))
@@ -389,7 +411,7 @@ class RosterImageStore:
                     state = 'uncertain'
                 else:
                     error, state = None, 'queued'
-                db.execute('UPDATE roster_image_update_intents SET state=?,owner_token=NULL,current_request_id=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?', (state, error, *self._update_key(job)))
+                db.execute('UPDATE roster_image_update_intents SET state=?,step=?,owner_token=NULL,current_request_id=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?', (state, step, error, *self._update_key(job)))
 
     def resume_image_update(self, sid, pool, version, actor):
         """Explicit send-authorized retry; unknown outcomes require existing recovery."""

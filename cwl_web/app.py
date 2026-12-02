@@ -2121,9 +2121,10 @@ async def publication_preview(request):
             "SELECT COALESCE(MAX(version),0)+1 FROM roster_publications WHERE season_id=?", (sid,),
         ).fetchone()[0]
         revision = _revision(db, sid)
+        announced_pools = sorted(announced_image_pools(db, sid, native_announcements))
         result = {
-            "announced_pools": sorted(announced_image_pools(db, sid, native_announcements)),
-            "image_update_confirmation_pending_pools": confirmation_pending,
+            "announced_pools": announced_pools,
+            "image_update_confirmation_pending_pools": [pool for pool in confirmation_pending if pool not in announced_pools],
             "last_publication": dict(last_publication) if last_publication is not None else None,
             "next_version": next_version,
             "draft_revision": revision,

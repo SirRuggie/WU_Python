@@ -345,3 +345,35 @@ def test_new_publish_does_not_hide_or_replay_ambiguous_closing(fixture):
     assert images.image_update_status(1, 'main')['target_version'] == 1
     assert images.pending_image_updates() == []
     assert images.claim_image_update(1, 'main', 2) is None
+
+
+def test_new_publication_before_claim_releases_only_owned_known_unsent_step(fixture):
+    store, images = fixture
+    old = planned(images, queued(store, images))
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'next', native())
+    assert images.abandon_image_update_step(old, REQUEST)
+    assert images.image_update(1, 'main', 1)['state'] == 'superseded'
+    assert images.claim_image_update(1, 'main', 2)
+
+
+def test_durable_receipt_cannot_be_abandoned_as_unsent(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
+    assert not images.abandon_image_update_step(job, REQUEST)
+    assert images.image_update(1, 'main', 1)['state'] == 'running'
+
+
+def test_restart_after_confirmed_receipt_advances_without_resend(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    receipt, _ = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
+    images.finish(receipt, 'posted', ANNOUNCEMENT)
+    images.recover_image_updates()
+    recovered = images.image_update(1, 'main', 1)
+    assert recovered['state'] == 'complete' and recovered['step'] == 1
+    assert images.pending_image_updates() == []

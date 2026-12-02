@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import test_cwl_web_roster as fixtures
-from test_cwl_roster_images import RosterImageTests
+import test_cwl_roster_images as image_fixtures
 
 from cwl_web.app import _bump
 
@@ -20,7 +20,7 @@ class PublicationImageIntentTests(unittest.IsolatedAsyncioTestCase):
     signup = fixtures.RosterTests.signup
     revision = fixtures.RosterTests.revision
     host = fixtures.RosterTests.host
-    publish = RosterImageTests.publish
+    publish = image_fixtures.RosterImageTests.publish
 
     async def prepare_republish(self):
         await self.publish()
