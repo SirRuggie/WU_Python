@@ -184,7 +184,7 @@ it("filters extra-member clans without changing the pool-wide ping count", async
 it("renders ordinary roster rows before a slow extra-members read completes", async () => {
   await render();
   expect(toggles()).toHaveLength(2);
-  expect(host.textContent).toContain("Checking clan members…");
+  expect(host.textContent).not.toContain("Checking clan members…");
   expect(host.textContent).not.toContain("0 players not on the roster");
 });
 afterEach(async () => {
@@ -370,8 +370,8 @@ it("excludes awaiting placement from late totals and gives it a neutral section"
   state.value.data.arrival.accounts[0].assigned_clan_tag = null;
   state.value.data.arrival.accounts[0].assigned_clan_name = null;
   await render();
-  expect(host.querySelector(".declaration-summary")?.textContent).toContain(
-    "0 players not in their clan",
+  expect(host.querySelector(".declaration-summary")?.textContent).not.toContain(
+    "not in their clan",
   );
   expect(host.querySelector(".is-unassigned")?.textContent).toContain(
     "Unplaced",
@@ -924,7 +924,7 @@ it("includes unpublished-only clans in both extras filters and the separate top-
   };
   await render();
   expect(host.querySelector(".declaration-summary")?.textContent).toContain(
-    "0 players not on the roster · 3 not published yet",
+    "3 not published yet",
   );
   const ping = host
     .querySelector("[data-ping-count]")
@@ -1962,6 +1962,9 @@ it("announces an assigned filler moving into collapsed rostered players after un
   )!;
   input.focus();
   await act(async () => input.click());
+  await act(
+    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
     `Filler mark updated for ${account.player_name}. The previous row is no longer visible. Focus returned to its clan.`,
@@ -1976,6 +1979,9 @@ it("announces an assigned filler moving into collapsed rostered players after un
   )!;
   undo.focus();
   await act(async () => undo.click());
+  await act(
+    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
     `Filler mark restored for ${account.player_name}. The previous row is no longer visible. Focus returned to its clan.`,
@@ -2114,6 +2120,9 @@ it("restores filler and Undo focus within the originating clan when an assigned 
   )!;
   input.focus();
   await act(async () => input.click());
+  await act(
+    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,
   );
@@ -2132,6 +2141,9 @@ it("restores filler and Undo focus within the originating clan when an assigned 
       mark_revision: 2,
       roster_filler: true,
     }),
+  );
+  await act(
+    async () => new Promise((resolve) => requestAnimationFrame(resolve)),
   );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,

@@ -170,31 +170,35 @@ export default function ArrivalCheck({
   }
   useLayoutEffect(() => {
     const target = markFocus.current;
-    if (!target) return;
-    markFocus.current = null;
-    const clan = [
-      ...(root.current?.querySelectorAll<HTMLElement>(
-        "[data-declaration-clan]",
-      ) || []),
-    ].find((element) => element.dataset.declarationClan === target.clan);
-    const row = [
-      ...(clan?.querySelectorAll<HTMLElement>("[data-declaration-account]") ||
-        []),
-    ].find((element) => element.dataset.declarationAccount === target.tag);
-    const checkbox = row?.querySelector<HTMLInputElement>(
-      'input[type="checkbox"]',
-    );
-    if (checkbox) checkbox.focus({ preventScroll: true });
-    else {
-      const toggle = clan?.querySelector<HTMLButtonElement>(
-        ".declaration-clan-toggle",
+    if (!target || undoBusy || explicitRefreshing) return;
+    const frame = requestAnimationFrame(() => {
+      if (markFocus.current !== target) return;
+      markFocus.current = null;
+      const clan = [
+        ...(root.current?.querySelectorAll<HTMLElement>(
+          "[data-declaration-clan]",
+        ) || []),
+      ].find((element) => element.dataset.declarationClan === target.clan);
+      const row = [
+        ...(clan?.querySelectorAll<HTMLElement>("[data-declaration-account]") ||
+          []),
+      ].find((element) => element.dataset.declarationAccount === target.tag);
+      const checkbox = row?.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
       );
-      (toggle || root.current)?.focus({ preventScroll: true });
-      setMarkMoveMessage(
-        `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
-      );
-    }
-  }, [extras.data, localMarks]);
+      if (checkbox) checkbox.focus({ preventScroll: true });
+      else {
+        const toggle = clan?.querySelector<HTMLButtonElement>(
+          ".declaration-clan-toggle",
+        );
+        (toggle || root.current)?.focus({ preventScroll: true });
+        setMarkMoveMessage(
+          `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
+        );
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [extras.data, localMarks, undoBusy, explicitRefreshing]);
   function applySavedMark(
     saved?: FillerSaveResult,
     focusTarget?: MarkFocusTarget,
