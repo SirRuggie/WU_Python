@@ -4,6 +4,16 @@ import { summarizeArrivalReadiness } from "./arrivalReadiness";
 import type { DeclarationData } from "./declarationData";
 import type { RosterSnapshot } from "./roster";
 import { discordContact } from "./DiscordContact";
+export function declarationFillers(extra?: DeclarationExtraClan) {
+  return [
+    ...new Map(
+      [...(extra?.low_th || []), ...(extra?.fillers || [])].map((member) => [
+        member.tag,
+        member,
+      ]),
+    ).values(),
+  ];
+}
 export function declarationGroups(
   data: DeclarationData,
   snapshot: RosterSnapshot,
@@ -99,23 +109,26 @@ export function declarationGroups(
           comparisonLocation(observed(a), g.tag, now, g.name).state ===
             "missing",
       );
-      const presentFillers =
-        extra?.fillers?.filter(
-          (f) =>
-            !accounts.some((a) => a.tag === f.tag) &&
-            comparisonLocation(observed(f), g.tag, now, g.name).state ===
-              "arrived",
-        ) || [];
+      const presentFillers = [
+        ...new Map(extra?.fillers?.map((f) => [f.tag, f])).values(),
+      ].filter(
+        (f) =>
+          !accounts.some((a) => a.tag === f.tag) &&
+          comparisonLocation(observed(f), g.tag, now, g.name).state ===
+            "arrived",
+      );
       const readiness = summarizeArrivalReadiness(
-        [
-          ...accounts.map((a) => ({
-            ...a,
-            current_clan_tag: observed(a)?.current_clan_tag ?? null,
-            current_clan_name: observed(a)?.current_clan_name ?? null,
-            current_clan_checked_at: observed(a)?.current_clan_checked_at,
-            assigned_clan_name: g.name,
-          })),
-          ...presentFillers.map((f) => ({
+        accounts.map((a) => ({
+          ...a,
+          current_clan_tag: observed(a)?.current_clan_tag ?? null,
+          current_clan_name: observed(a)?.current_clan_name ?? null,
+          current_clan_checked_at: observed(a)?.current_clan_checked_at,
+          assigned_clan_name: g.name,
+        })),
+        {
+          now,
+          capacity: g.capacity,
+          fillers: presentFillers.map((f) => ({
             tag: f.tag,
             assigned_clan_tag: g.tag,
             assigned_clan_name: g.name,
@@ -123,8 +136,7 @@ export function declarationGroups(
             current_clan_name: observed(f)?.current_clan_name ?? null,
             current_clan_checked_at: observed(f)?.current_clan_checked_at,
           })),
-        ],
-        { now, capacity: g.capacity },
+        },
       );
       const cwl = data.arrival.cwl_clans?.find(
         (row) => row.clan_tag.toUpperCase() === g.tag.toUpperCase(),
@@ -141,6 +153,7 @@ export function declarationGroups(
         checkedAt: checkedTimes.length ? Math.min(...checkedTimes) : undefined,
         key: g.tag || `unassigned:${g.pool}`,
         accounts,
+        fillerCount: declarationFillers(extra).length,
         late,
         missingCount: accounts.filter(
           (a) =>
