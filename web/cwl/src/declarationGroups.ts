@@ -117,14 +117,29 @@ export function declarationGroups(
           comparisonLocation(observed(f), g.tag, now, g.name).state ===
             "arrived",
       );
-      const displayFillers = declarationFillers(extra).filter((member) => {
-        const location = records[member.tag];
-        return !(
-          Date.parse(location?.current_clan_checked_at || "") >
-            Date.parse(extra?.checked_at || "") &&
-          comparisonLocation(location, g.tag, now, g.name).state === "missing"
-        );
-      });
+      const departedExtraTags = [
+        ...new Set(
+          [
+            ...(extra?.low_th || []),
+            ...(extra?.fillers || []),
+            ...(extra?.extras || []),
+            ...(extra?.unpublished || []),
+          ]
+            .filter((member) => {
+              const location = records[member.tag];
+              return (
+                Date.parse(location?.current_clan_checked_at || "") >
+                  Date.parse(extra?.checked_at || "") &&
+                comparisonLocation(location, g.tag, now, g.name).state ===
+                  "missing"
+              );
+            })
+            .map((member) => member.tag),
+        ),
+      ];
+      const displayFillers = declarationFillers(extra).filter(
+        (member) => !departedExtraTags.includes(member.tag),
+      );
       const readiness = summarizeArrivalReadiness(
         accounts.map((a) => ({
           ...a,
@@ -163,6 +178,7 @@ export function declarationGroups(
         accounts,
         arrivedTags: accounts.filter(arrived).map((a) => a.tag),
         displayFillers,
+        departedExtraTags,
         fillerCount: displayFillers.length,
         late,
         missingCount: accounts.filter(

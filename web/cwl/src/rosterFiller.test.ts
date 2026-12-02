@@ -265,3 +265,34 @@ it("shows observed low TH rows unless a newer location confirms departure", () =
   expect(departed.fillerCount).toBe(2);
   expect(departed.readiness.arrivedCount).toBe(2);
 });
+
+it("shares unique departed tags across filler, low TH, extra and unpublished rows", () => {
+  const { roster, data, extra } = fixture();
+  const marked = {
+    ...extra.fillers![1],
+    tag: "#DEPARTED",
+    not_published_yet: true,
+  };
+  const intruder = { ...marked, tag: "#EXTRA", not_published_yet: false };
+  extra.low_th = [marked];
+  extra.fillers = [marked, marked];
+  extra.unpublished = [marked];
+  extra.extras = [marked, intruder];
+  const location = {
+    current_clan_tag: "#ELSE",
+    current_clan_name: "Elsewhere",
+    current_clan_checked_at: new Date(now + 1000).toISOString(),
+  };
+  const group = declarationGroups(
+    data,
+    roster,
+    { "#DEPARTED": location, "#EXTRA": location },
+    now,
+    [extra],
+  )[0];
+  expect(group.departedExtraTags).toEqual(["#DEPARTED", "#EXTRA"]);
+  expect(group.displayFillers).toEqual([]);
+  expect(group.fillerCount).toBe(0);
+  expect(group.late).toEqual([]);
+  expect(group.checkingCount).toBe(1);
+});
