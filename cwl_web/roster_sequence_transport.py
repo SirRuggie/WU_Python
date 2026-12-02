@@ -15,12 +15,15 @@ from .server_management import discord, GUILD_ID
 
 
 class SequenceTransport:
-    def __init__(self, app):
+    def __init__(self, app, *, before_call=None):
+        self.before_call = before_call
         self.request = SimpleNamespace(app=app)
         self.storage = RosterImageStore(app['store'])
 
     async def _destination(self, channel):
         try:
+            if self.before_call is not None:
+                await self.before_call()
             destination = await discord(self.request, 'GET', f'/channels/{channel}')
         except Exception as exc:
             # No message request has been attempted yet.
@@ -75,9 +78,11 @@ class SequenceTransport:
         return {**frozen, 'nonce': nonce, 'enforce_nonce': True}
 
     async def _post(self, channel, **kwargs):
+        if self.before_call is not None:
+            await self.before_call()
         try:
             response = await discord(self.request, 'POST', f'/channels/{channel}/messages',
-                                     roster_delivery=True, **kwargs)
+                                     roster_delivery=True, allow_redirects=False, **kwargs)
         except web.HTTPTooManyRequests as exc:
             raise SequenceRateLimit(float(json.loads(exc.text)['retry_after'])) from exc
         except (web.HTTPForbidden, web.HTTPNotFound) as exc:

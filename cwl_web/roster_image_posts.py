@@ -50,6 +50,7 @@ async def posts(request):
     storage = store(request)
     result = storage.posts(sid)
     from .roster_image_destination import new_post_destination
+    result['image_updates'] = {pool: storage.image_update_status(sid, pool) for pool in ('main', 'lazy')}
     result['destinations'] = {}
     result['closings'] = {}
     for pool in ('main', 'lazy'):
@@ -67,7 +68,9 @@ async def posts(request):
 
 
 def routes():
-    return [web.get('/api/cwl/roster-image-channels', channels),
+    from .roster_image_updates import retry
+    return [web.post('/api/cwl/seasons/{season_id}/roster-image-update/{pool}/retry', retry),
+            web.get('/api/cwl/roster-image-channels', channels),
             web.put('/api/cwl/roster-image-channels', configure),
             web.get('/api/cwl/seasons/{season_id}/roster-image-posts', posts),
             web.post('/api/cwl/seasons/{season_id}/roster-image-posts/{tag}', deliver),
@@ -105,15 +108,8 @@ def groups_for(publication):
 
 
 async def deliver(request):
-    import asyncio
-    import json
-    import math
-    import aiohttp
     from .app import _json, _sid
     from .providers import tag as parse_tag
-    from .roster_images import metadata, render
-    from .server_management import DiscordDeliveryUncertain, DiscordItemNotFound
-    from utils.cwl_roster_image_store import ImageConflict
     actor = staff(request, send=True)
     body = await _json(request)
     if (set(body) - {'confirm_duplicate'} != {'pool', 'version', 'request_id'}
@@ -131,6 +127,29 @@ async def deliver(request):
     operation = request.match_info.get('operation', 'post')
     if operation not in ('post', 'update', 'drop', 'dismiss'):
         raise web.HTTPNotFound()
+    return await execute_delivery(
+        request, actor=actor, sid=sid, pool=pool, clan=clan, version=version,
+        nonce=nonce, operation=operation, confirm_duplicate=body.get('confirm_duplicate', False),
+    )
+
+
+async def execute_delivery(request, *, actor, sid, pool, clan, version, nonce, operation,
+                           confirm_duplicate=False, before_call=None, destination=None,
+                           conversion_job=None, update_job=None):
+    """The shared manual and automatic image delivery transaction and transport."""
+    import asyncio
+    import json
+    import math
+    import aiohttp
+    from .roster_images import metadata, render
+    from .server_management import DiscordDeliveryUncertain, DiscordItemNotFound
+    from utils.cwl_roster_image_store import ImageConflict
+
+    async def transport(method, path, **kwargs):
+        if before_call is not None:
+            await before_call()
+        return await discord(request, method, path, **kwargs)
+
     storage = store(request)
     if operation == 'dismiss':
         try:
@@ -151,9 +170,9 @@ async def deliver(request):
     if pub['version'] != version:
         raise web.HTTPConflict(text='A newer roster is published. Refresh before posting images.')
     previous = storage.current(sid, pool, clan)
-    if operation == 'post' and has_active_image_message(previous):
+    if operation == 'post' and conversion_job is None and has_active_image_message(previous):
         raise web.HTTPConflict(text='This clan already has a message · use Update')
-    if operation == 'post' and previous and previous['status'] == 'uncertain' and not body.get('confirm_duplicate'):
+    if operation == 'post' and previous and previous['status'] == 'uncertain' and not confirm_duplicate:
         raise web.HTTPConflict(text='This clan may already have posted · confirm Post again anyway')
     if previous and previous['status'] in ('posted', 'dropped') and previous['posted_version'] == version:
         if (operation == 'drop') == (previous['status'] == 'dropped'):
@@ -167,7 +186,7 @@ async def deliver(request):
                         and version > uncertain['target_version'] and (clan not in groups or groups[clan]['pool'] != pool))
         if uncertain and uncertain['operation'] != operation and not (returned_clan or removed_clan):
             raise web.HTTPConflict(text="Try the post again yourself before you change this message.")
-    if previous and previous['status'] in ('uncertain', 'failed') and operation != 'post':
+    if previous and previous['status'] in ('uncertain', 'failed') and (operation != 'post' or before_call is not None):
         prior = storage.receipt(previous['request_id'])
         if prior and prior['operation'] == operation and prior['target_version'] == version:
             frozen = json.loads(prior['payload_json'])
@@ -189,23 +208,25 @@ async def deliver(request):
             channel = previous['channel_id']
         else:
             from .roster_image_destination import new_post_destination
-            channel = await new_post_destination(request, sid, pool)
+            channel = destination or await new_post_destination(request, sid, pool)
         message_id = None
     else:
         if not previous or not previous['message_id']:
             raise web.HTTPConflict(text='No posted message to edit.')
         channel, message_id = previous['channel_id'], previous['message_id']
-    destination = await discord(request, 'GET', f'/channels/{channel}')
-    if str(destination.get('guild_id')) != str(GUILD_ID) or destination.get('type') not in (0, 5):
+    found_destination = await transport('GET', f'/channels/{channel}')
+    if str(found_destination.get('guild_id')) != str(GUILD_ID) or found_destination.get('type') not in (0, 5):
         raise web.HTTPBadRequest(text="Select a text channel in this server.")
     if frozen is None:
-        if operation != 'drop':
+        if operation != 'drop' and before_call is None:
             await metadata(request, group)
         from utils.cwl_roster_messages import clan_image_message, clan_name
         payload = ({'content': f"{clan_name(group['name'])} is no longer hosting · Roster v{version}",
                     'allowed_mentions': {'parse': []}, 'attachments': [], 'components': []}
                    if operation == 'drop' else clan_image_message(group['name'], clan))
         frozen = {'payload': payload, 'season_label': season['label'], 'name': group['name'], 'league': group['league']}
+    if frozen['payload'].get('allowed_mentions') != {'parse': []}:
+        raise web.HTTPConflict(text='Roster images must disable mentions')
     images = []
     if operation != 'drop':
         # Retry inputs come from the receipt and immutable publication rows, never live metadata.
@@ -216,14 +237,18 @@ async def deliver(request):
         images = await asyncio.gather(*(asyncio.to_thread(render, {'label': frozen['season_label']}, pub, group, page) for page in range(1, pages + 1)))
     completed_claim = []
     def claim_image():
-        result = storage.claim(sid, pool, clan, version, nonce, operation, channel, message_id, frozen, actor['user_id'], confirm_duplicate=body.get('confirm_duplicate', False), announcement_channel=channel if operation == 'post' else None)
+        if conversion_job is not None:
+            result = storage.claim_closing_conversion(conversion_job, clan, nonce, frozen)
+        else:
+            result = storage.claim(sid, pool, clan, version, nonce, operation, channel, message_id, frozen, actor['user_id'], confirm_duplicate=confirm_duplicate, announcement_channel=channel if operation == 'post' else None,
+                                   **({'image_update_job': update_job} if update_job is not None else {}))
         completed_claim.append(result)
         return result
     try:
         # Recheck after rendering; current announcement state may have changed.
         if operation == 'post' and not (previous and previous['status'] in ('failed', 'uncertain')):
             from .roster_image_destination import new_post_destination
-            if await new_post_destination(request, sid, pool) != channel:
+            if (destination or await new_post_destination(request, sid, pool)) != channel:
                 raise ImageConflict('The announcement destination changed; review again')
         receipt, acquired = await storage.store.run_writer(claim_image)
     except asyncio.CancelledError:
@@ -234,11 +259,13 @@ async def deliver(request):
         raise web.HTTPConflict(text=str(exc)) from None
     if not acquired:
         return delivery_response(receipt)
+    if conversion_job is not None:
+        message_id = receipt['message_id']
     payload = dict(frozen['payload'])
     if operation == 'post':
         payload.update(nonce=nonce, enforce_nonce=True)
     payload['attachments'] = [{'id': i, 'filename': f'roster-{clan[1:]}-{i+1}.png'} for i in range(len(images))]
-    method = 'POST' if operation == 'post' else 'PATCH'
+    method = 'PATCH' if conversion_job is not None else 'POST' if operation == 'post' else 'PATCH'
     path = f'/channels/{channel}/messages' + (f'/{message_id}' if message_id else '')
     async def send_message():
         if images:
@@ -246,18 +273,19 @@ async def deliver(request):
             form.add_field('payload_json', json.dumps(payload))
             for i, png in enumerate(images):
                 form.add_field(f'files[{i}]', png, filename=payload['attachments'][i]['filename'], content_type='image/png')
-            return await discord(request, method, path, data=form, roster_delivery=True)
-        return await discord(request, method, path, json=payload, roster_delivery=True)
+            return await transport(method, path, data=form, roster_delivery=True, allow_redirects=False)
+        return await transport(method, path, json=payload, roster_delivery=True, allow_redirects=False)
     reposted = False
     try:
         try:
             result = await send_message()
         except DiscordItemNotFound as exc:
-            if exc.discord_code != 10008 or operation != 'update':
+            if exc.discord_code != 10008 or (operation != 'update' and conversion_job is None):
                 raise
             completed_replacement = []
             def replace_deleted():
-                replacement = storage.repost_deleted(receipt)
+                replacement = (storage.finish_closing_conversion(conversion_job, receipt, 'failed', deleted=True)
+                               if conversion_job is not None else storage.repost_deleted(receipt))
                 completed_replacement.append(replacement)
                 return replacement
             try:
@@ -288,7 +316,10 @@ async def deliver(request):
         return delivery_response((await persist_delivery_result(storage.store.run_writer(lambda: storage.finish(receipt, 'uncertain', error='Check Discord: this clan may have posted')))))
     except web.HTTPException as exc:
         return delivery_response((await persist_delivery_result(storage.store.run_writer(lambda: storage.finish(receipt, 'failed', error=exc.text)))))
-    result = await persist_delivery_result(storage.store.run_writer(
-        lambda: storage.finish(receipt, 'dropped' if operation == 'drop' else 'posted', message_id,
-                               error='Reposted (old message was deleted)' if reposted else None)))
+    def finish_confirmed():
+        if conversion_job is not None and not reposted:
+            return storage.finish_closing_conversion(conversion_job, receipt, 'posted', message_id)
+        return storage.finish(receipt, 'dropped' if operation == 'drop' else 'posted', message_id,
+                              error='Reposted (old message was deleted)' if reposted else None)
+    result = await persist_delivery_result(storage.store.run_writer(finish_confirmed))
     return delivery_response(result)

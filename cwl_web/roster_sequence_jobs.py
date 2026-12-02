@@ -21,6 +21,7 @@ class SequenceJobs:
         self.request = SimpleNamespace(app=app)
         self.storage = RosterImageStore(app['store'])
         self.tasks = {}
+        self.update_lock = asyncio.Lock()
 
     async def authorized(self, job):
         uid = job['actor_id']
@@ -33,6 +34,38 @@ class SequenceJobs:
                 return 'cwl_send' in effective(document, uid, member.get('roles', []))
             grant = await mongo.bot_config.find_one({'_id': 'dashboard-access:' + uid}) or {}
             return 'cwl_send' in expand_legacy(grant.get('permissions', []))
+
+    async def authorized_publish(self, job):
+        uid = job['actor_id']
+        if uid in OWNER_IDS:
+            return True
+        member = await discord(self.request, 'GET', f'/guilds/{GUILD_ID}/members/{uid}')
+        async with _mongo(self.request) as mongo:
+            document = await AccessRepository(mongo.bot_config).read()
+            if document is not None:
+                return 'cwl_publish' in effective(document, uid, member.get('roles', []))
+            grant = await mongo.bot_config.find_one({'_id': 'dashboard-access:' + uid}) or {}
+            return 'cwl_publish' in expand_legacy(grant.get('permissions', []))
+
+    async def _run_image_update(self, job, key):
+        from .roster_image_updates import ImageUpdateWorker
+        try:
+            async with self.update_lock:
+                await ImageUpdateWorker(self.app, self.authorized_publish).advance(job)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOG.exception('Automatic roster image pass failed for season %s pool %s',
+                          job['season_id'], job['pool'])
+        finally:
+            self.tasks.pop(key, None)
+
+    async def authorized_sequence(self, job):
+        update = self.storage.image_update(job['season_id'], job['pool'])
+        if (job.get('announcement_message_id') and update
+                and update['target_version'] > job['target_version']):
+            return False
+        return await self.authorized(job)
 
     async def advance(self, sequence_id, *, resume=False):
         if resume:
@@ -79,7 +112,12 @@ class SequenceJobs:
             except ImageConflict as exc:
                 (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, str(exc))))
                 return
-        worker = SequenceWorker(self.storage, SequenceTransport(self.app), self.authorized)
+        async def before_call():
+            from utils.cwl_roster_sequence import SequenceRejected
+            if not await self.authorized_sequence(job):
+                raise SequenceRejected('A newer publication or changed permission stopped this sequence')
+        worker = SequenceWorker(self.storage, SequenceTransport(self.app, before_call=before_call),
+                                self.authorized_sequence)
         result = await worker.advance(sequence_id, resume=resume)
         if result['status'] in ('stopped', 'uncertain'):
             where = result.get('clan_tag') or result.get('step') or 'sequence'
@@ -110,6 +148,10 @@ class SequenceJobs:
             self.tasks.pop('test:' + request_id, None)
 
     def poll(self):
+        for job in self.storage.pending_image_updates():
+            key = f"update:{job['season_id']}:{job['pool']}"
+            if key not in self.tasks:
+                self.tasks[key] = asyncio.create_task(self._run_image_update(job, key), name=key)
         for job in self.storage.pending_sequences():
             key = job['sequence_id']
             if key not in self.tasks:
@@ -133,6 +175,7 @@ async def lifecycle(app):
         return
     jobs = SequenceJobs(app)
     app['roster_sequence_jobs'] = jobs
+    await jobs.storage.store.run_writer(jobs.storage.recover_image_updates)
     async def loop():
         while True:
             try:

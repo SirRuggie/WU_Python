@@ -116,6 +116,7 @@ async def status(request):
                 'enabled': loaded['campaign']['messages']['roster'].get('enabled', True) and item.get('enabled', True),
                 'delivery': _delivery(await get_roster_send_status(mongo, guild_id=GUILD_ID, cycle=cycle, pool=pool)),
                 'sequence': sequence_status(sid, pool),
+                'image_update': image_store.image_update_status(sid, pool),
             }
     return web.json_response(result)
 
