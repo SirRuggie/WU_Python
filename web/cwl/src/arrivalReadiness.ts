@@ -3,6 +3,7 @@ import {
   type ComparisonLocation,
 } from "./comparisonLocation";
 export type ArrivalAccount = ComparisonLocation & {
+  didnt_join?: boolean;
   tag: string;
   assigned_clan_tag: string | null;
   assigned_clan_name?: string | null;
@@ -15,8 +16,8 @@ export function summarizeArrivalReadiness(
     fillers?: readonly ArrivalAccount[];
   },
 ) {
-  const assigned = accounts.filter((a) => a.assigned_clan_tag);
-  const assignedTags = new Set(assigned.map((a) => a.tag));
+  const assigned = accounts.filter((a) => a.assigned_clan_tag && !a.didnt_join);
+  const assignedTags = new Set(accounts.map((a) => a.tag));
   const fillers = [
     ...new Map(
       (options.fillers || [])

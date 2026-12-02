@@ -63,7 +63,14 @@ export default function ArrivalCheck({
     refreshResult,
   } = useDeclarationData(seasonId);
   const fillerQueue = useFillerMarkQueue(seasonId);
-  const fillerWorking = fillerQueue.working;
+  const absenceQueue = useFillerMarkQueue(seasonId, "declaration-absence");
+  const fillerWorking = fillerQueue.working || absenceQueue.working;
+  const [absenceMarks, setAbsenceMarks] = useState<
+    Record<string, FillerSaveResult>
+  >({});
+  const [absenceUndo, setAbsenceUndo] = useState<
+    (FillerSaveResult & { seasonId: string }) | null
+  >(null);
   const undoPending = useRef(false);
   const [localMarks, setLocalMarks] = useState<
     Record<string, FillerSaveResult>
@@ -112,20 +119,30 @@ export default function ArrivalCheck({
               ),
               accounts: declarationSnapshot(data).accounts.map((a) => {
                 const mark = localMarks[a.tag];
+                const absence = absenceMarks[`${seasonId}:${a.tag}`];
+                const current =
+                  absence &&
+                  (absence.mark_revision ?? -1) >= (a.didnt_join_revision ?? 0)
+                    ? {
+                        ...a,
+                        didnt_join: absence.roster_filler,
+                        didnt_join_revision: absence.mark_revision,
+                      }
+                    : a;
                 return mark && mark.revision > data.roster.revision
                   ? {
-                      ...a,
+                      ...current,
                       roster_filler: mark.roster_filler,
                       roster_filler_revision: mark.mark_revision,
                     }
-                  : a;
+                  : current;
               }),
             },
             version: data.arrival.version!,
             signupTags: data.roster.accounts.map((a) => a.tag),
           }
         : undefined,
-    [data, published, localMarks],
+    [data, published, localMarks, absenceMarks, seasonId],
   );
   const groups = useMemo(
     () =>
@@ -145,11 +162,12 @@ export default function ArrivalCheck({
     name: string;
     clan: string;
     undo?: boolean;
+    label?: string;
   };
   const markFocus = useRef<MarkFocusTarget | null>(null);
   const markOrigins = useRef(new Map<string, MarkFocusTarget>());
   const [markMoveMessage, setMarkMoveMessage] = useState("");
-  function rememberMarkFocus() {
+  function rememberMarkFocus(label = "Filler") {
     const element = document.activeElement;
     const row = element?.closest<HTMLElement>("[data-declaration-account]");
     const clan = element?.closest<HTMLElement>("[data-declaration-clan]");
@@ -161,9 +179,11 @@ export default function ArrivalCheck({
         ? {
             tag: row.dataset.declarationAccount,
             name:
-              element.getAttribute("aria-label")?.replace(/^Filler: /, "") ||
-              "Player",
+              element
+                .getAttribute("aria-label")
+                ?.replace(/^(?:Filler|Didn't join): /, "") || "Player",
             clan: clan.dataset.declarationClan,
+            label,
           }
         : null;
     if (focused) {
@@ -192,16 +212,18 @@ export default function ArrivalCheck({
       if (checkbox) checkbox.focus({ preventScroll: true });
       else {
         const toggle = clan?.querySelector<HTMLButtonElement>(
-          ".declaration-clan-toggle",
+          target.label === "Didn't join"
+            ? ".declaration-didnt-join button, .declaration-clan-toggle"
+            : ".declaration-clan-toggle",
         );
         (toggle || root.current)?.focus({ preventScroll: true });
         setMarkMoveMessage(
-          `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
+          `${target.label || "Filler"} mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
         );
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [extras.data, localMarks, undoBusy, explicitRefreshing]);
+  }, [extras.data, localMarks, absenceMarks, undoBusy, explicitRefreshing]);
   function applySavedMark(
     saved?: FillerSaveResult,
     focusTarget?: MarkFocusTarget,
@@ -233,10 +255,10 @@ export default function ArrivalCheck({
     explicitRefreshing ||
     undoBusy ||
     pingWorking.current;
-  useLayoutEffect(
-    () => fillerQueue.setDisabled(fillerDisabled),
-    [fillerQueue, fillerDisabled],
-  );
+  useLayoutEffect(() => {
+    fillerQueue.setDisabled(fillerDisabled || absenceQueue.working);
+    absenceQueue.setDisabled(fillerDisabled || fillerQueue.working);
+  }, [fillerQueue, absenceQueue, fillerDisabled, fillerWorking]);
   fillerQueue.configure(
     (saved) => {
       rememberMarkFocus();
@@ -254,11 +276,28 @@ export default function ArrivalCheck({
       extras.refresh();
     },
   );
+  absenceQueue.configure(
+    (saved) => {
+      rememberMarkFocus("Didn't join");
+      setAbsenceMarks((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          saved.map((mark) => [`${seasonId}:${mark.tag!}`, mark]),
+        ),
+      }));
+      const last = saved.at(-1);
+      setAbsenceUndo(last ? { ...last, seasonId } : null);
+    },
+    () => {
+      refresh();
+      extras.refresh();
+    },
+  );
   const markRefresh = useRef<{ rosterId: number; extrasId: number } | null>(
     null,
   );
   function refreshMembers() {
-    if (fillerQueue.working || explicitRefreshing) return;
+    if (fillerWorking || explicitRefreshing) return;
     setExplicitRefreshing(true);
     markRefresh.current = { rosterId: refresh(), extrasId: extras.refresh() };
   }
@@ -287,12 +326,24 @@ export default function ArrivalCheck({
       ) {
         markRefresh.current = null;
         setExplicitRefreshing(false);
-        if (data && extras.data && !error && !extras.error)
+        if (data && extras.data && !error && !extras.error) {
           fillerQueue.refreshed(
             Math.max(data.roster.revision, extras.data.revision || 0),
           );
+          absenceQueue.refreshed(data.roster.revision);
+          setAbsenceMarks({});
+          setAbsenceUndo(null);
+        }
       }
     }
+    absenceQueue.observeRows(
+      (context?.roster.accounts || []).map((row) => ({
+        tag: row.tag,
+        name: row.player_name,
+        value: !!row.didnt_join,
+        markRevision: row.didnt_join_revision || 0,
+      })),
+    );
     fillerQueue.observeRows([
       ...(extras.data?.clans
         .flatMap((clan) =>
@@ -328,6 +379,8 @@ export default function ArrivalCheck({
     error,
     extras.error,
     fillerQueue,
+    absenceQueue,
+    context,
     fillerWorking,
   ]);
   useEffect(() => {
@@ -522,6 +575,10 @@ export default function ArrivalCheck({
     archived: !!data?.arrival.season_archived,
     onFillerChanged: applySavedMark,
     fillerQueue,
+    absenceQueue:
+      canMarkRosterFiller && !data?.arrival.season_archived
+        ? absenceQueue
+        : undefined,
     onChanged: refreshMembers,
     publishedSnapshot: context,
     order: ordered.map((a) => a.tag),
@@ -632,6 +689,29 @@ export default function ArrivalCheck({
         <span className="sr-only" role="status">
           {markMoveMessage}
         </span>
+        {absenceUndo?.tag && absenceUndo.seasonId === seasonId && (
+          <div role="status" className="roster-undo-toast">
+            Didn't join {absenceUndo.roster_filler ? "marked" : "cleared"} ·{" "}
+            {absenceQueue.row(absenceUndo.tag)?.name}
+            <Button
+              disabled={
+                fillerWorking ||
+                absenceQueue.disabled ||
+                absenceQueue.row(absenceUndo.tag)?.markRevision !==
+                  absenceUndo.mark_revision
+              }
+              onClick={() => {
+                const saved = absenceUndo;
+                const row = absenceQueue.row(saved.tag!);
+                if (row && row.markRevision === saved.mark_revision)
+                  absenceQueue.enqueue(row, !saved.roster_filler);
+                setAbsenceUndo(null);
+              }}
+            >
+              Undo
+            </Button>
+          </div>
+        )}
         {fillerQueue.notSaved.length > 0 && (
           <section aria-label="Filler marks not saved">
             <p role="alert">
@@ -849,6 +929,10 @@ export default function ArrivalCheck({
                   archived: !!data.arrival.season_archived,
                   onFillerChanged: applySavedMark,
                   fillerQueue,
+                  absenceQueue:
+                    canMarkRosterFiller && !data.arrival.season_archived
+                      ? absenceQueue
+                      : undefined,
                   onChanged: refreshMembers,
                 }}
                 open={expanded.includes(group.key)}
@@ -935,11 +1019,11 @@ export default function ArrivalCheck({
               }
               onWorking={(working) => {
                 pingWorking.current = working;
-                onWorking(working || fillerQueue.working);
+                onWorking(working || fillerWorking);
               }}
               onDirty={(dirty) => {
                 pingDirty.current = dirty;
-                onDirty(dirty || fillerQueue.working);
+                onDirty(dirty || fillerWorking);
               }}
             />
           </>

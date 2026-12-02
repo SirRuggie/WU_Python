@@ -3,6 +3,7 @@ import type { FillerSaveResult } from "./RosterFillerCheckbox";
 import type { RosterSnapshot } from "./roster";
 export type StaffDetailsRequest = {
   fillerQueue?: FillerMarkQueue;
+  absenceQueue?: FillerMarkQueue;
   seasonId: string;
   tag: string;
   order?: string[];

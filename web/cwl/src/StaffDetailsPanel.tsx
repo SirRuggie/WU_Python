@@ -263,6 +263,11 @@ export default function StaffDetailsPanel({
       {request && snapshot && account && (
         <RosterPlayerDialog
           fillerQueue={request.fillerQueue}
+          absenceQueue={
+            request.viewOnly === "declaration"
+              ? request.absenceQueue
+              : undefined
+          }
           seasonId={request.seasonId}
           onFillerChanged={async (saved) => {
             if (!saved) {
