@@ -1,3 +1,4 @@
+import { imageUpdateStatus, type ImageUpdate } from "./rosterImagePosting";
 import type { ManageDelivery } from "./manageBridge";
 import type { PublicationDraft } from "./publication";
 import { publicationDate, hiddenPublicationStatus } from "./publicationStatus";
@@ -14,9 +15,13 @@ export function announcementPublicationStatus(
 }
 export function announcementDeliveryStatus(
   delivery: ManageDelivery | null | undefined,
-  publishedVersion: number | null,
+  _publishedVersion: number | null,
+  imageUpdate?: ImageUpdate | null,
 ): string {
-  if (!delivery) return "Not announced yet";
+  if (imageUpdate && imageUpdate.state !== "complete")
+    return imageUpdateStatus(imageUpdate);
+  if (!delivery)
+    return imageUpdate ? imageUpdateStatus(imageUpdate) : "Not announced yet";
   switch (delivery.status) {
     case "pending":
       return "Queued · waiting for Discord";
@@ -34,11 +39,7 @@ export function announcementDeliveryStatus(
         stamp && Number.isFinite(Date.parse(stamp))
           ? ` ${publicationDate(stamp)}`
           : "";
-      const older =
-        delivery.publication_version != null &&
-        publishedVersion != null &&
-        delivery.publication_version < publishedVersion;
-      return `Sent${date}${older ? ` for version ${delivery.publication_version} · Members now see version ${publishedVersion} through the roster link. Announcements aren't resent.` : ""}`;
+      return `Sent${date}${imageUpdate?.state === "complete" ? ` · ${imageUpdateStatus(imageUpdate)}` : ""}`;
     }
   }
 }

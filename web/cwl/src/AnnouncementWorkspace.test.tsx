@@ -408,3 +408,106 @@ it("hides saved channel IDs when the channel-name lookup fails", async () => {
     api.mock.calls.every(([, method]) => !method || method === "GET"),
   ).toBe(true);
 });
+
+const automaticRun = {
+  state: "running" as const,
+  target_version: 4,
+  step: 3,
+  total: 7,
+  current_clan: "W. U. Lazy.131",
+  error: null,
+};
+it("shows the automatic run as one pool status instead of old announcement/sequence status", async () => {
+  bridge.pools.main.delivery = {
+    status: "sent",
+    sent_at: "2026-12-01T15:05:00Z",
+    publication_version: 1,
+  };
+  bridge.pools.main.image_update = automaticRun;
+  bridge.pools.main.sequence = {
+    sequence_id: "old",
+    status: "complete",
+    announcement_confirmed: true,
+    version: 1,
+    error: null,
+    channel_id: channels[0].id,
+    clans: [],
+  };
+  await mount();
+  const card =
+    host.querySelector('[aria-label="Main CWL"]') ||
+    host.querySelector(".announcement-pool-card");
+  expect(card?.textContent).toContain("Updating images for version 4 · 3 of 7");
+  expect(card?.textContent).not.toContain(
+    "Clan images and closing note posted",
+  );
+  expect(
+    [...card!.querySelectorAll('[role="status"]')].filter(
+      (node) => !node.closest("details:not([open])"),
+    ),
+  ).toHaveLength(1);
+  expect(host.textContent).not.toContain("Members now see version");
+  expect(host.textContent).toContain(
+    "Publishing updates clan images for sent announcements. It never pings.",
+  );
+});
+it("shows stopped Retry only with send permission and leaves uncertain work check-first", async () => {
+  bridge.pools.main.delivery = { status: "sent" };
+  bridge.pools.main.image_update = {
+    ...automaticRun,
+    state: "stopped",
+    error: "Access changed",
+  };
+  await mount();
+  expect(button("Retry")).toBeDefined();
+  expect(host.textContent).toContain(
+    "Stopped at W. U. Lazy.131: Access changed",
+  );
+  await mount(false);
+  expect(button("Retry")).toBeUndefined();
+  expect(host.textContent).toContain("Stopped at W. U. Lazy.131");
+  bridge.pools.main.image_update = { ...automaticRun, state: "uncertain" };
+  await mount();
+  await click("Refresh status");
+  expect(button("Retry")).toBeUndefined();
+  expect(host.textContent).toContain(
+    "Check Discord: W. U. Lazy.131 may have posted",
+  );
+});
+it("polls automatic image work every five seconds only while visible and stops at completion", async () => {
+  vi.useFakeTimers();
+  try {
+    bridge.pools.main.delivery = { status: "sent" };
+    bridge.pools.main.image_update = { ...automaticRun, state: "queued" };
+    await mount();
+    const reads = () =>
+      api.mock.calls.filter(
+        ([path, method]) => path === "/seasons/1/manage-bridge" && !method,
+      ).length;
+    const first = reads();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(reads()).toBe(first + 1);
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
+    expect(reads()).toBe(first + 1);
+    bridge.pools.main.image_update = { ...automaticRun, state: "complete" };
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(reads()).toBe(first + 2);
+    expect(host.textContent).toContain("Discord shows version 4");
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
+    expect(reads()).toBe(first + 2);
+  } finally {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    vi.useRealTimers();
+  }
+});

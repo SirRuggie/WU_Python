@@ -1,8 +1,9 @@
+import ImageUpdateRetry from "./ImageUpdateRetry";
 import { rosterImageDimensions } from "./rosterImageDimensions";
 import { ArrowUpRight } from "lucide-react";
 import { DISCORD_GUILD_ID } from "./discordGuild";
 import { useEffect, useRef, useState } from "react";
-import { api, type Pool } from "./api";
+import { api, ApiError, type Pool } from "./api";
 import { useDashboardPermission } from "./DashboardPermissions";
 import { Button } from "./rosterUi/primitives";
 import type { AnnouncementChannel } from "./announcements";
@@ -12,6 +13,7 @@ import RosterImagesTestPanel from "./RosterImagesTestPanel";
 import SingleClanRosterTest from "./SingleClanRosterTest";
 import {
   imageConfirm,
+  imageUpdateActive,
   imageJobs,
   imagePoolStatus,
   imageRowStatus,
@@ -24,9 +26,11 @@ import "./RosterImagePosting.css";
 export default function ClanRosterImages({
   seasonId,
   version,
+  recoveryPool,
 }: {
   seasonId: string;
   version: number | null;
+  recoveryPool?: Pool | null;
 }) {
   const canSend = useDashboardPermission("cwl_send");
   const [data, setData] = useState<ImageData | null>(null),
@@ -54,11 +58,28 @@ export default function ClanRosterImages({
     running = useRef(false),
     permission = useRef(canSend);
   permission.current = canSend;
+  const readGeneration = useRef(0),
+    pollPending = useRef(false);
   async function reload(generation = active.current) {
-    const result = await api<ImageData>(
-      `/seasons/${seasonId}/roster-image-posts`,
-    );
-    if (active.current === generation) setData(result);
+    const read = ++readGeneration.current;
+    try {
+      const result = await api<ImageData>(
+        `/seasons/${seasonId}/roster-image-posts`,
+      );
+      if (active.current === generation && read === readGeneration.current) {
+        setData(result);
+        setError("");
+      }
+    } catch (caught) {
+      if (
+        active.current === generation &&
+        read === readGeneration.current &&
+        caught instanceof ApiError &&
+        [401, 403].includes(caught.status)
+      )
+        setData(null);
+      throw caught;
+    }
   }
   useEffect(() => {
     const generation = ++active.current;
@@ -87,8 +108,43 @@ export default function ClanRosterImages({
       active.current++;
     };
   }, [seasonId, version, canSend]);
+  useEffect(() => {
+    if (
+      !data ||
+      busy ||
+      !Object.values(data.image_updates || {}).some(imageUpdateActive)
+    )
+      return;
+    const timer = setInterval(() => {
+      if (document.hidden || pollPending.current) return;
+      pollPending.current = true;
+      const generation = active.current;
+      void reload(generation)
+        .catch((e) => {
+          if (active.current === generation)
+            setError(
+              e instanceof Error
+                ? e.message
+                : "Could not refresh image status.",
+            );
+        })
+        .finally(() => {
+          pollPending.current = false;
+        });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [data, busy, seasonId]);
+  const automaticBusy = Object.values(data?.image_updates || {}).some(
+    imageUpdateActive,
+  );
   async function start() {
-    if (!permission.current || running.current || !confirm || !data?.published)
+    if (
+      !permission.current ||
+      automaticBusy ||
+      running.current ||
+      !confirm ||
+      !data?.published
+    )
       return;
     const beforeSend = confirm.beforeSend;
     const jobs = confirm.jobs,
@@ -247,17 +303,27 @@ export default function ClanRosterImages({
                   messages stay in their original channels.
                 </p>
                 {destination?.reason && <p>{destination.reason}</p>}
-                {data.posts.some((post) => post.pool === pool) && (
-                  <p>New clans are added after the closing message.</p>
-                )}
                 <p role="status">{status.label}</p>
+                {data.image_updates?.[pool] && (
+                  <ImageUpdateRetry
+                    seasonId={seasonId}
+                    pool={pool}
+                    run={data.image_updates[pool]}
+                    allowed={canSend}
+                    disabled={busy || automaticBusy}
+                    onUpdated={() => reload()}
+                  />
+                )}
                 {canSend &&
                   status.action &&
                   !status.action.startsWith("Post ") && (
                     <Button
                       variant="primary"
                       disabled={
-                        busy || !jobs.length || jobs.some((j) => !j.channel)
+                        busy ||
+                        automaticBusy ||
+                        !jobs.length ||
+                        jobs.some((j) => !j.channel)
                       }
                       onClick={() =>
                         open(
@@ -269,7 +335,7 @@ export default function ClanRosterImages({
                       {status.action}
                     </Button>
                   )}
-                <details>
+                <details open={recoveryPool === pool || undefined}>
                   <summary>Clans · {rows.length}</summary>
                   <ul className="image-clan-list">
                     {rows.map((clan) => {
@@ -314,7 +380,9 @@ export default function ClanRosterImages({
                             post.error === "Message was deleted in Discord" &&
                             clan.pages > 0 && (
                               <Button
-                                disabled={busy || !post.channel_id}
+                                disabled={
+                                  busy || automaticBusy || !post.channel_id
+                                }
                                 onClick={() =>
                                   open(
                                     [
@@ -344,7 +412,7 @@ export default function ClanRosterImages({
                             )}
                           {canSend && uncertain && (
                             <Button
-                              disabled={busy}
+                              disabled={busy || automaticBusy}
                               onClick={() =>
                                 open(
                                   [
@@ -395,7 +463,7 @@ export default function ClanRosterImages({
           })}
           {canSend && (
             <Button
-              disabled={busy}
+              disabled={busy || automaticBusy}
               onClick={() => {
                 testActive.current = true;
                 setTestAll(true);
@@ -409,7 +477,7 @@ export default function ClanRosterImages({
               canSend={canSend}
               data={data}
               channels={channels}
-              busy={busy}
+              busy={busy || automaticBusy}
               progress={progress}
               error={error}
               onClose={() => {
@@ -428,9 +496,9 @@ export default function ClanRosterImages({
                 <SingleClanRosterTest
                   seasonId={seasonId}
                   version={data.published.version}
-                  disabled={busy}
+                  disabled={busy || automaticBusy}
                   acquire={() => {
-                    if (running.current) return null;
+                    if (running.current || automaticBusy) return null;
                     const generation = active.current;
                     running.current = true;
                     setBusy(true);
@@ -496,7 +564,7 @@ export default function ClanRosterImages({
           heading="Post roster images"
           text={confirm.text}
           confirmLabel="Confirm"
-          disabled={busy}
+          disabled={busy || automaticBusy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void start()}
         >
