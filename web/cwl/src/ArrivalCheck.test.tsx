@@ -1919,6 +1919,12 @@ it("announces an assigned filler moving into collapsed rostered players after un
         },
       ],
     },
+    applyMark: (saved: any) => {
+      extraState.value.data = patchDeclarationMark(
+        extraState.value.data,
+        saved,
+      );
+    },
     applyMarks: (saved: any[]) => {
       extraState.value.data = saved.reduce(
         (data, mark) => patchDeclarationMark(data, mark),
@@ -1926,12 +1932,20 @@ it("announces an assigned filler moving into collapsed rostered players after un
       );
     },
   };
-  vi.spyOn(await import("./api"), "api").mockResolvedValue({
-    tag: account.tag,
-    revision: 2,
-    mark_revision: 1,
-    roster_filler: false,
-  });
+  vi.spyOn(await import("./api"), "api")
+    .mockResolvedValueOnce({
+      tag: account.tag,
+      revision: 2,
+      mark_revision: 1,
+      roster_filler: false,
+      undo: { id: 77, label: "Change filler mark", revision: 2 },
+    })
+    .mockResolvedValueOnce({
+      tag: account.tag,
+      revision: 3,
+      mark_revision: 2,
+      roster_filler: true,
+    });
   await act(async () =>
     root.render(
       <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
@@ -1957,4 +1971,14 @@ it("announces an assigned filler moving into collapsed rostered players after un
       `.declaration-member-account[data-declaration-account="${account.tag}"]`,
     ),
   ).toBeNull();
+  const undo = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Undo",
+  )!;
+  undo.focus();
+  await act(async () => undo.click());
+  expect(
+    document.activeElement?.closest<HTMLElement>("[data-declaration-account]")
+      ?.dataset.declarationAccount,
+  ).toBe(account.tag);
+  expect(document.activeElement?.tagName).toBe("INPUT");
 });

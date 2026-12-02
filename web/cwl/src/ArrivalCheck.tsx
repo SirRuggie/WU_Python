@@ -145,7 +145,7 @@ export default function ArrivalCheck({
     const element = document.activeElement;
     const row = element?.closest<HTMLElement>("[data-declaration-account]");
     const clan = element?.closest<HTMLElement>("[data-declaration-clan]");
-    markFocus.current =
+    const focused =
       element instanceof HTMLInputElement &&
       element.type === "checkbox" &&
       row?.dataset.declarationAccount &&
@@ -158,6 +158,7 @@ export default function ArrivalCheck({
             clan: clan.dataset.declarationClan,
           }
         : null;
+    if (focused) markFocus.current = focused;
   }
   useLayoutEffect(() => {
     const target = markFocus.current;
@@ -336,6 +337,16 @@ export default function ArrivalCheck({
       : undefined;
   async function undoMark() {
     if (!markUndo?.undo || undoPending.current || fillerQueue.working) return;
+    if (markUndo.tag) {
+      const group = groups.find((candidate) =>
+        candidate.accounts.some((account) => account.tag === markUndo.tag),
+      );
+      markFocus.current = {
+        tag: markUndo.tag,
+        name: fillerQueue.row(markUndo.tag)?.name || "Player",
+        clan: group?.key || "",
+      };
+    }
     undoPending.current = true;
     fillerQueue.setWriteBusy(true);
     fillerQueue.clearUndo();
