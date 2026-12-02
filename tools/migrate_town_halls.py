@@ -282,10 +282,24 @@ async def safe_discord_roles(mongo, guild_id):
     token = os.getenv('DISCORD_TOKEN', '')
     if not token:
         raise ValueError('DISCORD_TOKEN is not set; cannot verify role safety.')
-    async with hikari.RESTApp() as app:
+    app = hikari.RESTApp()
+    await app.start()
+    try:
         async with app.acquire(token, token_type=hikari.TokenType.BOT) as rest:
             me = await rest.fetch_my_user()
-            guild, roles, member = await asyncio.gather(rest.fetch_guild(guild_id), rest.fetch_roles(guild_id), rest.fetch_member(guild_id, me.id))
+            reads = [asyncio.create_task(read) for read in (
+                rest.fetch_guild(guild_id), rest.fetch_roles(guild_id),
+                rest.fetch_member(guild_id, me.id),
+            )]
+            try:
+                guild, roles, member = await asyncio.gather(*reads)
+            finally:
+                for read in reads:
+                    if not read.done():
+                        read.cancel()
+                await asyncio.gather(*reads, return_exceptions=True)
+    finally:
+        await app.close()
     by_id = {int(role.id): role for role in roles}
     adapted = SimpleNamespace(id=guild.id, owner_id=guild.owner_id, get_role=lambda identifier: by_id.get(int(identifier)), get_member=lambda identifier: member if int(identifier) == int(me.id) else None)
     bot = SimpleNamespace(get_me=lambda: me)
