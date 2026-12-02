@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { declarationFillers, declarationGroups } from "./declarationGroups";
+import {
+  declarationFillers,
+  declarationGroups,
+  validDeclarationExtraMembers,
+} from "./declarationGroups";
 import type { DeclarationData } from "./declarationData";
 import type { RosterSnapshot } from "./roster";
 import type { DeclarationExtraClan } from "./declarationExtras";
@@ -278,6 +282,7 @@ it("shares unique departed tags across filler, low TH, extra and unpublished row
   extra.fillers = [marked, marked];
   extra.unpublished = [marked];
   extra.extras = [marked, intruder];
+  extra.count = 2;
   const location = {
     current_clan_tag: "#ELSE",
     current_clan_name: "Elsewhere",
@@ -295,4 +300,40 @@ it("shares unique departed tags across filler, low TH, extra and unpublished row
   expect(group.fillerCount).toBe(0);
   expect(group.late).toEqual([]);
   expect(group.checkingCount).toBe(1);
+});
+
+it.each(["low_th", "fillers", "extras", "unpublished"])(
+  "rejects malformed %s arrays before grouping or counting fillers",
+  (field) => {
+    const { roster, data, extra } = fixture();
+    for (const value of [{}, "broken", [null], [{ tag: "#BAD" }]]) {
+      const invalid = { ...extra, [field]: value };
+      expect(validDeclarationExtraMembers(invalid)).toBe(false);
+      const group = declarationGroups(data, roster, {}, now, [
+        invalid as DeclarationExtraClan,
+      ])[0];
+      expect(group.displayFillers).toEqual([]);
+      expect(group.departedExtraTags).toEqual([]);
+      expect(group.readiness).toMatchObject({ ready: false, arrivedCount: 0 });
+      expect(group.checkingCount).toBe(1);
+      expect(declarationFillers(invalid as DeclarationExtraClan)).toEqual([]);
+    }
+  },
+);
+
+it("allows absent optional member arrays and refuses incomplete current extras", () => {
+  const { extra } = fixture();
+  expect(validDeclarationExtraMembers(extra)).toBe(true);
+  expect(
+    validDeclarationExtraMembers({
+      ...extra,
+      low_th: null,
+      fillers: undefined,
+    }),
+  ).toBe(true);
+  expect(validDeclarationExtraMembers({ ...extra, count: 1 })).toBe(false);
+  expect(
+    validDeclarationExtraMembers({ ...extra, unpublished_count: null }),
+  ).toBe(false);
+  expect(validDeclarationExtraMembers(null)).toBe(false);
 });

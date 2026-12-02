@@ -4,7 +4,49 @@ import { summarizeArrivalReadiness } from "./arrivalReadiness";
 import type { DeclarationData } from "./declarationData";
 import type { RosterSnapshot } from "./roster";
 import { discordContact } from "./DiscordContact";
+export function validDeclarationExtraMembers(
+  value: unknown,
+): value is DeclarationExtraClan {
+  if (!value || typeof value !== "object") return false;
+  const extra = value as DeclarationExtraClan;
+  const validMember = (value: unknown) => {
+    if (!value || typeof value !== "object") return false;
+    const member = value as Record<string, unknown>;
+    return (
+      typeof member.tag === "string" &&
+      member.tag.length > 0 &&
+      typeof member.name === "string" &&
+      typeof member.context === "string" &&
+      (member.town_hall === null ||
+        (typeof member.town_hall === "number" &&
+          Number.isFinite(member.town_hall))) &&
+      (member.assigned_clan_tag === null ||
+        typeof member.assigned_clan_tag === "string")
+    );
+  };
+  return (
+    extra.status === "current" &&
+    typeof extra.tag === "string" &&
+    extra.tag.length > 0 &&
+    typeof extra.name === "string" &&
+    Array.isArray(extra.extras) &&
+    typeof extra.count === "number" &&
+    extra.count === extra.extras.length &&
+    [extra.extras, extra.low_th, extra.fillers, extra.unpublished].every(
+      (members) =>
+        members == null ||
+        (Array.isArray(members) && members.every(validMember)),
+    ) &&
+    extra.unpublished_count !== null &&
+    (extra.unpublished_count === undefined ||
+      extra.unpublished_count === (extra.unpublished || []).length) &&
+    (extra.unpublished || []).every(
+      (member) => member.not_published_yet === true,
+    )
+  );
+}
 export function declarationFillers(extra?: DeclarationExtraClan) {
+  if (!validDeclarationExtraMembers(extra)) return [];
   return [
     ...new Map(
       [...(extra?.low_th || []), ...(extra?.fillers || [])].map((member) => [
@@ -21,6 +63,7 @@ export function declarationGroups(
   now: number,
   extras: DeclarationExtraClan[] = [],
 ) {
+  const validExtras = extras.filter(validDeclarationExtraMembers);
   const map = new Map<
     string,
     {
@@ -46,7 +89,7 @@ export function declarationGroups(
       });
     map.get(key)!.accounts.push(a);
   }
-  for (const extra of extras) {
+  for (const extra of validExtras) {
     if (
       extra.status === "current" &&
       extra.fillers?.length &&
@@ -78,7 +121,7 @@ export function declarationGroups(
   }
   return [...map.values()]
     .map((g) => {
-      const extra = extras.find(
+      const extra = validExtras.find(
         (c) => c.tag === g.tag && c.status === "current",
       );
       const observed = (a: { tag: string }) =>
