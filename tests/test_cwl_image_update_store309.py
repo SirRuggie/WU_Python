@@ -1,0 +1,284 @@
+"""Publication intents and receipt transfers use synthetic SQLite only."""
+import json
+import sqlite3
+
+import pytest
+
+from cwl_web.store import Store
+from utils.cwl_roster_image_store import (
+    ImageConflict, RosterImageStore, announced_image_pools, enqueue_image_updates,
+)
+
+CHANNEL = '123456789012345678'
+ANNOUNCEMENT = '987654321098765432'
+CLOSING = '987654321098765433'
+SEQUENCE = 'a' * 24
+REQUEST = 'b' * 24
+
+
+@pytest.fixture
+def fixture(tmp_path):
+    store = Store(str(tmp_path / 'fixture.sqlite'))
+    with store.tx() as db:
+        db.execute("INSERT INTO seasons(id,label) VALUES(1,'December 2026')")
+        db.execute("INSERT INTO seasons(id,label) VALUES(2,'Other month')")
+        db.execute("INSERT INTO manage_campaign_bindings VALUES(1,'2026-12')")
+        publication(db, 1)
+    yield store, RosterImageStore(store)
+    store._writer.shutdown(wait=True)
+
+
+def publication(db, version):
+    db.execute("INSERT INTO roster_publications(season_id,version,revision,published_by,published_at,joining_instructions,assigned_count,unassigned_count,clans_json) VALUES(1,?,?, 'publisher','2026-12-01T00:00:00Z','',0,0,'[]')", (version, version))
+
+
+def native(pool='main', **changes):
+    receipt = dict(status='sent', occurrence_id=f'2026-12|roster|{pool}',
+                   channel_id=CHANNEL, message_id=ANNOUNCEMENT)
+    receipt.update(changes)
+    return {pool: dict(status='sent', cycle='2026-12', pool=pool, channel_id=CHANNEL, receipt=receipt)}
+
+
+def sequence(db):
+    db.execute("INSERT INTO roster_image_sequences(sequence_id,season_id,pool,cycle,target_version,generation,channel_id,actor_id,plan_json,status,announcement_message_id) VALUES(?,1,'main','2026-12',1,'generation',?,'sender','{}','complete',?)", (SEQUENCE, CHANNEL, ANNOUNCEMENT))
+    db.execute("INSERT INTO roster_image_sequence_closing(sequence_id,request_id,channel_id,payload_json,message_id,status) VALUES(?,?,?,?,?,'posted')", (SEQUENCE, 'c' * 24, CHANNEL, json.dumps({'allowed_mentions': {'parse': []}}), CLOSING))
+
+
+def queued(store, images, *, with_sequence=False, pending=False):
+    with store.tx() as db:
+        if with_sequence:
+            sequence(db)
+        enqueue_image_updates(db, 1, 1, 'publisher', {} if pending else native(), confirmation_pending=pending)
+    job = images.claim_image_update(1, 'main', 1)
+    assert job is not None
+    return job
+
+
+def planned(images, job, kind='post'):
+    job = images.plan_image_update(job, [dict(kind=kind, clan_tag='#P0Y', name='New clan', request_id=REQUEST)])
+    assert images.begin_image_update_step(job, REQUEST, 'New clan')
+    return job
+
+
+def test_only_confirmed_bound_modern_announcements_are_eligible(fixture):
+    store, _ = fixture
+    with store.tx() as db:
+        assert announced_image_pools(db, 1, native())['main']['channel_id'] == CHANNEL
+        assert not announced_image_pools(db, 2, native())
+        for bad in ({'message_id': ''}, {'status': 'uncertain'}, {'occurrence_id': '2026-11|roster|main'}, {'channel_id': 'foreign'}):
+            assert not announced_image_pools(db, 1, native(**bad))
+        db.execute("UPDATE manage_campaign_bindings SET cycle='2026-11' WHERE season_id=1")
+        assert not announced_image_pools(db, 1, native())
+        db.execute("UPDATE manage_campaign_bindings SET cycle='2026-12' WHERE season_id=1")
+        db.execute("UPDATE seasons SET status='archived' WHERE id=1")
+        assert not announced_image_pools(db, 1, native())
+        db.execute("UPDATE seasons SET status='draft' WHERE id=1")
+        db.execute("UPDATE roster_publications SET withdrawn_at='now' WHERE season_id=1")
+        assert not announced_image_pools(db, 1, native())
+
+
+def test_confirmed_sequence_works_without_native_provider(fixture):
+    store, _ = fixture
+    with store.tx() as db:
+        sequence(db)
+        assert announced_image_pools(db, 1)['main']['sequence_id'] == SEQUENCE
+
+
+def test_publish_transaction_intent_rolls_back_and_deduplicates(fixture):
+    store, images = fixture
+    with pytest.raises(RuntimeError):
+        with store.tx() as db:
+            publication(db, 2)
+            assert enqueue_image_updates(db, 1, 2, 'publisher', native()) == ['main']
+            raise RuntimeError('publication aborted')
+    assert images.image_update(1, 'main') is None
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'publisher', native())
+        enqueue_image_updates(db, 1, 2, 'publisher', native())
+    assert store.one('SELECT COUNT(*) n FROM roster_image_update_intents')['n'] == 1
+    assert store.one("SELECT COUNT(*) n FROM roster_audit WHERE action='roster_image_update_queued'")['n'] == 1
+    assert images.image_update(1, 'main')['actor_id'] == 'publisher'
+
+
+def test_reopen_schema_and_receipts_survive_idempotently(fixture):
+    store, images = fixture
+    queued(store, images)
+    before = store.rows('SELECT * FROM roster_image_update_intents')
+    reopened = Store(store.path)
+    try:
+        assert reopened.rows('SELECT * FROM roster_image_update_intents') == before
+        with reopened.read() as db:
+            assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    finally:
+        reopened._writer.shutdown(wait=True)
+
+
+def test_latest_intent_waits_for_inflight_old_run_then_supersedes(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'next-publisher', native())
+    assert not images.image_update_current(job)
+    assert images.pending_image_updates() == []
+    assert images.claim_image_update(1, 'main', 2) is None
+    result = images.finish_image_update_step(job, 'posted')
+    assert result['state'] == 'superseded'
+    newest = images.claim_image_update(1, 'main', 2)
+    assert newest['actor_id'] == 'next-publisher' and newest['target_version'] == 2
+    assert images.claim_image_update(1, 'main', 2) is None
+
+
+@pytest.mark.parametrize('change', ['hidden', 'archived', 'cycle'])
+def test_pre_transport_guard_rejects_changed_publication_scope(fixture, change):
+    store, images = fixture
+    job = queued(store, images)
+    with store.tx() as db:
+        if change == 'hidden':
+            db.execute("UPDATE roster_publications SET withdrawn_at='now'")
+        elif change == 'archived':
+            db.execute("UPDATE seasons SET status='archived' WHERE id=1")
+        else:
+            db.execute("UPDATE manage_campaign_bindings SET cycle='2027-01'")
+    assert not images.image_update_current(job)
+    with pytest.raises(ImageConflict):
+        images.plan_image_update(job, [])
+
+
+def test_pending_native_confirmation_never_admits_a_step(fixture):
+    store, images = fixture
+    job = queued(store, images, pending=True)
+    assert job['confirmation_pending']
+    with pytest.raises(ImageConflict):
+        images.plan_image_update(job, [])
+    assert not images.begin_image_update_step(job, REQUEST, 'New clan')
+    resolved = images.confirm_image_update(job, native())
+    assert resolved['owner_token'] == job['owner_token'] and not resolved['confirmation_pending']
+    assert resolved['announcement_message_id'] == ANNOUNCEMENT
+
+
+def test_pending_no_announcement_finishes_without_a_delivery(fixture):
+    store, images = fixture
+    job = queued(store, images, pending=True)
+    resolved = images.confirm_image_update(job, {'main': {}})
+    assert resolved['state'] == 'complete'
+    assert store.one('SELECT COUNT(*) n FROM roster_image_requests')['n'] == 0
+
+
+def test_restart_preserves_unknown_outcome_and_never_replays(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    images.recover_image_updates()
+    assert images.image_update(1, 'main')['state'] == 'uncertain'
+    assert images.pending_image_updates() == []
+    assert not images.image_update_current(job)
+    with pytest.raises(ImageConflict):
+        images.resume_image_update(1, 'main', 1, 'sender')
+
+
+def test_restart_before_any_step_can_reclaim_plan(fixture):
+    store, images = fixture
+    job = queued(store, images)
+    images.recover_image_updates()
+    replacement = images.claim_image_update(1, 'main', 1)
+    assert replacement and replacement['owner_token'] != job['owner_token']
+    assert not images.image_update_current(job)
+
+
+def test_manual_failed_retry_rotates_only_failed_step(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    assert images.finish_image_update_step(job, 'failed', 'forbidden')['state'] == 'stopped'
+    resumed = images.resume_image_update(1, 'main', 1, 'sender')
+    assert resumed['actor_id'] == 'sender'
+    assert json.loads(resumed['plan_json'])[0]['request_id'] != REQUEST
+    assert resumed['step'] == 0
+
+
+def test_closing_transfer_is_atomic_and_keeps_the_message(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    frozen = {'name': 'New clan', 'payload': {'allowed_mentions': {'parse': []}}}
+    receipt, acquired = images.claim_closing_conversion(job, '#P0Y', REQUEST, frozen)
+    assert acquired and receipt['message_id'] == CLOSING
+    assert images.closing_receipt(SEQUENCE)['status'] == 'posted'
+    duplicate, acquired = images.claim_closing_conversion(job, '#P0Y', REQUEST, frozen)
+    assert not acquired and duplicate['request_id'] == REQUEST
+    images.finish_closing_conversion(job, receipt, 'posted', message_id=CLOSING)
+    assert images.closing_receipt(SEQUENCE) is None
+    assert images.current(1, 'main', '#P0Y')['message_id'] == CLOSING
+    history = json.loads(store.one('SELECT receipt_json FROM roster_image_sequence_closing_history')['receipt_json'])
+    assert history['status'] == 'converted_to_clan'
+    assert history['message_id'] == CLOSING
+    assert images.current(1, 'main', '#P0Y')['posted_version'] == 1
+
+
+@pytest.mark.parametrize('status', ['failed', 'uncertain'])
+def test_unconfirmed_conversion_preserves_closing_receipt(fixture, status):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    before = images.closing_receipt(SEQUENCE)
+    receipt, _ = images.claim_closing_conversion(job, '#P0Y', REQUEST, {'payload': {'allowed_mentions': {'parse': []}}})
+    images.finish_closing_conversion(job, receipt, status, error='offline')
+    assert images.closing_receipt(SEQUENCE) == before
+    assert store.one('SELECT COUNT(*) n FROM roster_image_sequence_closing_history')['n'] == 0
+
+
+def test_deleted_closing_allocates_one_replacement_and_archives(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    receipt, _ = images.claim_closing_conversion(job, '#P0Y', REQUEST, {'payload': {'allowed_mentions': {'parse': []}}})
+    replacement = images.finish_closing_conversion(job, receipt, 'failed', deleted=True)
+    assert replacement['message_id'] is None and replacement['request_id'] != REQUEST
+    assert images.receipt(REQUEST)['replacement_request_id'] == replacement['request_id']
+    assert images.closing_receipt(SEQUENCE) is None
+    assert json.loads(store.one('SELECT receipt_json FROM roster_image_sequence_closing_history')['receipt_json'])['status'] == 'deleted_confirmed'
+    with pytest.raises(ImageConflict):
+        images.finish_closing_conversion(job, receipt, 'failed', deleted=True)
+
+
+def test_closing_and_conversion_refuse_mentions(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    with pytest.raises(ImageConflict):
+        images.claim_closing_conversion(job, '#P0Y', REQUEST, {'payload': {'allowed_mentions': {'parse': ['everyone']}}})
+    with pytest.raises(ImageConflict):
+        images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': ['roles']}})
+
+
+def test_explicit_closing_retry_archives_failed_attempt(fixture):
+    store, images = fixture
+    job = queued(store, images, with_sequence=True)
+    # Conversion consumes the old note before the final closing step is queued.
+    job = images.plan_image_update(job, [dict(kind='closing', request_id=REQUEST, name='Closing')])
+    with store.tx() as db:
+        db.execute('DELETE FROM roster_image_sequence_closing')
+    assert images.begin_image_update_step(job, REQUEST, 'Closing')
+    receipt, acquired = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    assert acquired
+    images.finish_image_update_closing(job, receipt, 'failed', error='rate limited', retry_after=1)
+    images.finish_image_update_step(job, 'failed', 'rate limited')
+    resumed = images.resume_image_update(1, 'main', 1, 'sender')
+    replacement = images.claim_image_update(1, 'main', 1)
+    nonce = json.loads(resumed['plan_json'])[0]['request_id']
+    assert nonce != REQUEST
+    assert images.begin_image_update_step(replacement, nonce, 'Closing')
+    _, acquired = images.claim_image_update_closing(replacement, nonce, {'allowed_mentions': {'parse': []}})
+    assert acquired
+    assert store.one('SELECT COUNT(*) n FROM roster_image_sequence_closing_history')['n'] == 1
+
+
+def test_explicit_failed_conversion_retry_preserves_frozen_review(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}}
+    receipt, _ = images.claim_closing_conversion(job, '#P0Y', REQUEST, frozen)
+    images.finish_closing_conversion(job, receipt, 'failed', error='rate limited')
+    images.finish_image_update_step(job, 'failed', 'rate limited')
+    images.resume_image_update(1, 'main', 1, 'sender')
+    replacement = images.claim_image_update(1, 'main', 1)
+    nonce = json.loads(replacement['plan_json'])[0]['request_id']
+    assert images.begin_image_update_step(replacement, nonce, 'New clan')
+    receipt, acquired = images.claim_closing_conversion(replacement, '#P0Y', nonce, frozen)
+    assert acquired and receipt['message_id'] == CLOSING
