@@ -501,7 +501,8 @@ it.each([
       published_at: "2026-11-03T03:00:00Z",
     };
     let draft = {
-      announced_pools: queued || pending ? ["main"] : [],
+      announced_pools: queued ? ["main"] : [],
+      image_update_confirmation_pending_pools: pending ? ["main"] : [],
       next_version: 1,
       draft_revision: 7,
       draft_changed: true,
@@ -592,9 +593,11 @@ it.each([
       expect(
         host.querySelector(".publication-change-list")?.textContent,
       ).toContain(
-        queued || pending
+        queued
           ? "sent announcements update their clan images"
-          : "no Discord message is sent",
+          : pending
+            ? "Discord image confirmation pending; verified announcements may update their clan images"
+            : "no Discord message is sent",
       );
       await act(async () => publish.click());
       const confirm = [
@@ -602,9 +605,11 @@ it.each([
       ].find((button) => button.textContent?.trim() === "Publish roster")!;
       expect(confirm).toBeDefined();
       expect(document.querySelector("dialog")?.textContent).toContain(
-        queued || pending
+        queued
           ? "Sent announcements update their clan images."
-          : "No Discord message is sent.",
+          : pending
+            ? "Discord image confirmation is pending; verified announcements may update their clan images."
+            : "No Discord message is sent.",
       );
       await act(async () => confirm.click());
       if (revokeDuringPublish) {

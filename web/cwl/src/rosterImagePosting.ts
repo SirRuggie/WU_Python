@@ -7,6 +7,8 @@ export type ImageUpdate = {
   step: number;
   total: number;
   current_clan: string | null;
+  closing_recovery_required?: boolean;
+  recovery_revision?: string | null;
   error: string | null;
 };
 export const imageUpdateActive = (run?: ImageUpdate | null) =>

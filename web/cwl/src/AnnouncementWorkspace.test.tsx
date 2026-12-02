@@ -511,3 +511,23 @@ it("polls automatic image work every five seconds only while visible and stops a
     vi.useRealTimers();
   }
 });
+
+it("uses closing check-first recovery when the automatic run requires it", async () => {
+  bridge.pools.main.delivery = { status: "sent" };
+  bridge.pools.main.image_update = {
+    ...automaticRun,
+    state: "uncertain",
+    current_clan: "Closing note",
+    closing_recovery_required: true,
+    recovery_revision: "closing-review",
+  };
+  await mount();
+  await click("Check Discord");
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "The closing note may already have posted",
+  );
+  expect(document.querySelector("dialog")?.textContent).toContain("#main-cwl");
+  expect(host.textContent).not.toContain("closing-review");
+  expect(button("Retry")).toBeUndefined();
+  expect(api.mock.calls.some(([, method]) => method === "POST")).toBe(false);
+});

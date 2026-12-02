@@ -49,6 +49,7 @@ export default function ImageUpdateRetry({
       !current.allowed ||
       current.disabled ||
       current.run.state !== "stopped" ||
+      current.run.closing_recovery_required ||
       current.run.target_version !== review.version ||
       current.seasonId !== review.seasonId ||
       current.pool !== review.pool
@@ -87,7 +88,8 @@ export default function ImageUpdateRetry({
       if (mounted.current) setBusy(false);
     }
   }
-  if (!allowed || run.state !== "stopped") return null;
+  if (!allowed || run.state !== "stopped" || run.closing_recovery_required)
+    return null;
   return (
     <>
       {error && <p role="alert">{error}</p>}

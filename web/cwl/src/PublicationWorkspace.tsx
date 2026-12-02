@@ -445,7 +445,7 @@ export default function PublicationWorkspace({
               : `Publish version ${draft.next_version}?`
           }
           confirmLabel="Publish roster"
-          text={`Publish the current draft for Main and Lazy? ${countLabel(draft.preview.accounts.length, "account")}: ${formatNumber(draft.preview.assigned_count)} assigned and ${formatNumber(draft.preview.unassigned_count)} unplaced. Members will see these assignments. ${draft.announced_pools?.length ? "Sent announcements update their clan images." : "No Discord message is sent."}`}
+          text={`Publish the current draft for Main and Lazy? ${countLabel(draft.preview.accounts.length, "account")}: ${formatNumber(draft.preview.assigned_count)} assigned and ${formatNumber(draft.preview.unassigned_count)} unplaced. Members will see these assignments. ${draft.announced_pools?.length ? "Sent announcements update their clan images." : draft.image_update_confirmation_pending_pools?.length ? "Discord image confirmation is pending; verified announcements may update their clan images." : "No Discord message is sent."}`}
           onCancel={() => setConfirmRevision(null)}
           onConfirm={() => void publish()}
           disabled={!canPublish}

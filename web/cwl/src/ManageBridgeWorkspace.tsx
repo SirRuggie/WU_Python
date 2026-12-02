@@ -1,3 +1,4 @@
+import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import CwlNextLink from "./CwlNextLink";
@@ -877,8 +878,32 @@ export default function ManageBridgeWorkspace({
                               onUpdated={() => load(false)}
                             />
                           )}
+                          {entry.image_update?.closing_recovery_required && (
+                            <ImageUpdateClosingRecovery
+                              seasonId={seasonId}
+                              pool={pool}
+                              run={entry.image_update}
+                              channelName={
+                                channels.find(
+                                  (channel) => channel.id === entry.channel_id,
+                                )?.name
+                                  ? `#${channels.find((channel) => channel.id === entry.channel_id)!.name}`
+                                  : "the reviewed channel"
+                              }
+                              allowed={canManage}
+                              disabled={
+                                busy ||
+                                loading ||
+                                !!bridgeError ||
+                                !bridge.worker_ready ||
+                                !bridge.published_version
+                              }
+                              onUpdated={() => load(false)}
+                            />
+                          )}
                           {canManage &&
                             entry.image_update?.state === "uncertain" &&
+                            !entry.image_update.closing_recovery_required &&
                             onImageRecovery && (
                               <Button onClick={() => onImageRecovery(pool)}>
                                 Check Discord

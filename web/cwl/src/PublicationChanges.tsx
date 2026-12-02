@@ -90,7 +90,9 @@ export default function PublicationChanges({
         For Main and Lazy ·{" "}
         {draft.announced_pools?.length
           ? "sent announcements update their clan images"
-          : "no Discord message is sent"}
+          : draft.image_update_confirmation_pending_pools?.length
+            ? "Discord image confirmation pending; verified announcements may update their clan images"
+            : "no Discord message is sent"}
       </p>
       {error ? (
         <p role="alert">{error} Use Refresh draft to try again.</p>

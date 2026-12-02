@@ -116,3 +116,13 @@ it("ignores a retry error from a season left while its request was pending", asy
   expect(host.textContent).not.toContain("Old season error");
   expect(updated).not.toHaveBeenCalled();
 });
+
+it("never bypasses required closing recovery with generic stopped Retry", async () => {
+  await render(true, {
+    ...run,
+    closing_recovery_required: true,
+    recovery_revision: "closing-review",
+  });
+  expect(button("Retry")).toBeUndefined();
+  expect(api).not.toHaveBeenCalled();
+});

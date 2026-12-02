@@ -1,3 +1,4 @@
+import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
 import { rosterImageDimensions } from "./rosterImageDimensions";
 import { ArrowUpRight } from "lucide-react";
@@ -309,6 +310,21 @@ export default function ClanRosterImages({
                     seasonId={seasonId}
                     pool={pool}
                     run={data.image_updates[pool]}
+                    allowed={canSend}
+                    disabled={busy || automaticBusy}
+                    onUpdated={() => reload()}
+                  />
+                )}
+                {data.image_updates?.[pool]?.closing_recovery_required && (
+                  <ImageUpdateClosingRecovery
+                    seasonId={seasonId}
+                    pool={pool}
+                    run={data.image_updates[pool]!}
+                    channelName={
+                      config?.channel_name
+                        ? `#${config.channel_name}`
+                        : "the reviewed channel"
+                    }
                     allowed={canSend}
                     disabled={busy || automaticBusy}
                     onUpdated={() => reload()}
