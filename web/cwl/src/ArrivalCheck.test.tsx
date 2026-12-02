@@ -36,6 +36,7 @@ vi.mock("./DeclarationPingPanel", () => ({
   },
 }));
 import ArrivalCheck from "./ArrivalCheck";
+import { clanDeepLink } from "./publication";
 import { staffDetailsEvent } from "./staffDetailsRequest";
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement;
 const now = Date.now();
@@ -199,6 +200,73 @@ const render = async (onFinalize?: () => void) =>
 const toggles = () => [
   ...host.querySelectorAll<HTMLButtonElement>(".declaration-clan-toggle"),
 ];
+it("opens the clan in Clash without toggling its card", async () => {
+  await render();
+  const clan = host.querySelector('[data-declaration-clan="#A"]')!;
+  const toggle = clan.querySelector<HTMLButtonElement>(
+    ".declaration-clan-toggle",
+  )!;
+  const link = clan.querySelector<HTMLAnchorElement>(".declaration-clan-open")!;
+  expect(link.href).toBe(clanDeepLink("#A"));
+  expect(link.textContent).toBe("Open ");
+  expect(link.getAttribute("aria-label")).toBe("Open Amber in Clash of Clans");
+  expect(link.target).toBe("_blank");
+  expect(link.rel).toBe("noopener noreferrer");
+  expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  expect(link.closest("button, summary")).toBeNull();
+  expect([
+    ...clan.querySelectorAll(
+      ".declaration-clan-heading button, .declaration-clan-heading a",
+    ),
+  ]).toEqual([toggle, link]);
+  const bubbled = vi.fn();
+  document.addEventListener("click", bubbled);
+  link.addEventListener("click", (event) => event.preventDefault());
+  const selected = new MouseEvent("click", { bubbles: true, cancelable: true });
+  await act(async () => link.dispatchEvent(selected));
+  expect(bubbled).not.toHaveBeenCalled();
+  document.removeEventListener("click", bubbled);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await act(async () =>
+    link.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("omits the clan link for unplaced players", async () => {
+  state.value.data.arrival.accounts[0].assigned_clan_tag = null;
+  state.value.data.arrival.accounts[0].assigned_clan_name = null;
+  await render();
+  expect(
+    host.querySelector(".is-unassigned .declaration-clan-open"),
+  ).toBeNull();
+  expect(host.querySelectorAll(".declaration-clan-open")).toHaveLength(2);
+});
+
+it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
+  "retains the clan link for %s clans",
+  async (savedState) => {
+    state.value.data.arrival.cwl_clans = [
+      {
+        clan_tag: "#B",
+        state: savedState,
+        observed_at: new Date(now).toISOString(),
+      },
+    ];
+    await render();
+    const link = host.querySelector<HTMLAnchorElement>(
+      '[data-declaration-clan="#B"] .declaration-clan-open',
+    )!;
+    expect(link.href).toBe(clanDeepLink("#B"));
+    expect(link.getAttribute("aria-label")).toBe(
+      "Open Blaze in Clash of Clans",
+    );
+  },
+);
 it("filters ready clans without changing pool-wide ready counts and exposes a counted ActionPanel", async () => {
   state.value.records["#P0000"] = {
     ...state.value.records["#P0000"],

@@ -1,7 +1,8 @@
 import type { DeclarationMarkControl } from "./DeclarationMemberMarks";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import { countLabel } from "./countLabel";
+import { clanDeepLink } from "./publication";
 import { Button } from "./rosterUi/primitives";
 import {
   declarationMentions,
@@ -169,25 +170,39 @@ export default function DeclarationClan({
       data-declaration-clan={group.key}
       className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus || refreshToConfirm ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
     >
-      <h2>
-        <button
-          type="button"
-          className="declaration-clan-toggle"
-          aria-expanded={open}
-          aria-controls={panelId}
-          aria-label={`${group.name}, ${status}`}
-          onClick={onToggle}
-        >
-          {open ? (
-            <ChevronDown aria-hidden="true" size={16} />
-          ) : (
-            <ChevronRight aria-hidden="true" size={16} />
-          )}
-          <span className="declaration-clan-name">{group.name}</span>
-          <span className="declaration-clan-state">{status}</span>
-          {summary && <small>{summary}</small>}
-        </button>
-      </h2>
+      <div className="declaration-clan-heading">
+        <h2>
+          <button
+            type="button"
+            className="declaration-clan-toggle"
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-label={`${group.name}, ${status}`}
+            onClick={onToggle}
+          >
+            {open ? (
+              <ChevronDown aria-hidden="true" size={16} />
+            ) : (
+              <ChevronRight aria-hidden="true" size={16} />
+            )}
+            <span className="declaration-clan-name">{group.name}</span>
+            <span className="declaration-clan-state">{status}</span>
+            {summary && <small>{summary}</small>}
+          </button>
+        </h2>
+        {group.tag && (
+          <a
+            className="declaration-clan-open"
+            href={clanDeepLink(group.tag)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open ${group.name} in Clash of Clans`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            Open <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
+        )}
+      </div>
       {group.tag && group.capacity === null && (
         <a
           className="declaration-settings"
