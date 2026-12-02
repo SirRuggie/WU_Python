@@ -160,6 +160,8 @@ it("newer individual location evidence wins over an older filler clan observatio
   expect(group.late.map((a) => a.tag)).toEqual(["#A"]);
   expect(group.arrivedTags).toEqual([]);
   expect(group.readiness.arrivedCount).toBe(1);
+  expect(group.displayFillers.map((member) => member.tag)).toEqual(["#B"]);
+  expect(group.fillerCount).toBe(1);
 });
 
 it("Ping missing count uses the same observation as late and excludes newer off-roster departures", () => {
@@ -180,6 +182,8 @@ it("Ping missing count uses the same observation as late and excludes newer off-
   expect(group.late).toHaveLength(0);
   expect(group.missingCount).toBe(0);
   expect(group.readiness.arrivedCount).toBe(1);
+  expect(group.displayFillers.map((member) => member.tag)).toEqual(["#A"]);
+  expect(group.fillerCount).toBe(1);
 });
 it("unavailable filler observations cannot add off-roster readiness", () => {
   const { roster, data, extra } = fixture();
@@ -239,4 +243,25 @@ it("unions low TH and filler tags for one count without granting unmarked low TH
   expect(group.readiness.arrivedCount).toBe(2);
   expect(group.readiness.assignedCount).toBe(1);
   expect(group.readiness.needed).toBe(13);
+});
+
+it("shows observed low TH rows unless a newer location confirms departure", () => {
+  const { roster, data, extra } = fixture();
+  const low = { ...extra.fillers![1], tag: "#LOW", roster_filler: false };
+  extra.low_th = [low];
+  const elsewhere = {
+    current_clan_tag: "#ELSE",
+    current_clan_name: "Elsewhere",
+    current_clan_checked_at: new Date(now - 1000).toISOString(),
+  };
+  const group = (location = elsewhere) =>
+    declarationGroups(data, roster, { "#LOW": location }, now, [extra])[0];
+  expect(group().displayFillers.map((row) => row.tag)).toContain("#LOW");
+  const departed = group({
+    ...elsewhere,
+    current_clan_checked_at: new Date(now + 1000).toISOString(),
+  });
+  expect(departed.displayFillers.map((row) => row.tag)).not.toContain("#LOW");
+  expect(departed.fillerCount).toBe(2);
+  expect(departed.readiness.arrivedCount).toBe(2);
 });
