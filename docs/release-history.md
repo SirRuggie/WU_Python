@@ -1,5 +1,71 @@
 # Release and rollback history
 
+## CWL announcement images follow Publish (309) — December 1, 2026
+
+Released PR [#462](https://github.com/SirRuggie/WU_Python/pull/462), merged
+revision `9e022dc6bb4f47d27ab9c690361b491b97fa0f53`, tag
+`cwl-images-follow-publish-309-1` (tag object
+`c5df2f561b6d423fff85a9606753a38743a891a6`). Shaka approved the full source
+head `9bb4cafcb89252d7ef55838116e7569d001471ae` in handoff 1511. Handoff 1512
+quoted Ruggie's “release 309” at `2026-12-02T03:24:26Z`, authorizing the
+backend/frontend release and its additive SQLite table. Publish now queues image
+updates for an announced pool while preserving its announcement. The next qualifying Publish may update the pool’s previously sent clan images
+in Discord.
+
+The verified backup preceded staging and activation. SQLite online backup
+`.local/release-309/before.sqlite3` passed integrity and readback verification,
+mode `0400`, SHA256
+`f48680ea1ae82e28ce9720043bc1d05fbd8f81610921938ba8731afb56958337`.
+The completed local ledger and receipt were backed up and verified together.
+Mongo backups covered four databases and 90 collections, with gzip readback and
+archive hashes verified. These were sequential collection dumps. Evidence also
+records all 74 pre-release SQLite table counts and 45 lineup-rule rows.
+
+A clean tagged isolated checkout staged the immutable frontend and exported
+2,839 backend files. All 188 staged frontend files matched the reviewed build.
+The switch ran from `2026-12-02T03:38:52Z` to `03:39:09Z`. The backend reached
+active PID `1678968` from
+`backend/9e022dc6bb4f47d27ab9c690361b491b97fa0f53`, config returned 200,
+and its new invocation had zero tracebacks. Static service PID `2252` and bot
+PID `1611434` stayed at their observed identities; the bot retained `a0b541ca`.
+The frontend-routing and storage-guard drop-ins retained their exact hashes.
+
+The public page and entry asset matched the staged release. Entry
+`assets/index-CKaRHPyA.js` SHA256
+`5c6509d55f06ea77bbd3beba6a6c7acedc2a0f479c224293cee9ea73aad83775`.
+The six Announcements, Publication and Roster feature hashes in the completion
+record were measured from staged files. The public verification covered the
+page and entry asset.
+
+All ten season/pool signup, assigned, lock and publication-version rows matched
+before and after. Season 1 Main stayed 23/23/23 and Lazy 147/146/131, both with
+versions 1–6. Season 5 Main stayed 30/30/30 and Lazy 137/136/29, both with
+versions 1–4. Seasons 2–4 kept zero counts and empty publication versions in
+both pools. Startup added only `roster_image_update_intents`, its primary-key
+index and `roster_image_updates_pending`; existing schema matched, and the new
+table held zero rows. The release performed no live Discord test or database
+restore.
+
+Source validation used isolated synthetic fixtures. The exact approved head
+passed 10,865 backend tests with 134 skips and 583 subtests, plus 3,180 frontend
+tests in 445 files, type/build, scoped formatting and reminder checks. Five
+controls passed and five mutations were killed. The self-contained source
+review contains 16 fixture screenshots and a fake-Discord delivery trace.
+Independent source and artifact reviews accepted that evidence. Shaka's
+read-only production SMOKE in handoff 1515 confirmed the current symlink,
+public entry, config 200, backend PID/cwd and zero tracebacks. Shaka skipped
+signed-in UI and accepted the recorded count table, then closed 309.
+
+Release evidence is `.local/release-309/`, including `backup.json`,
+`baseline.json`, `staged.json` and `completion.json`. Completion SHA256
+`bd35e5ce39b929e6b714ad6ccc08328af4330bb6cddb1476256df7b873f1986f`.
+Retained frontend and backend rollback target is
+`a0b541ca57c8c45f44332cfc0a7e0159ad34167b`. Any later recovery requires fresh
+current-state guards and the documented code/asset rollback procedure. Preserve
+the additive table and delivery receipts during code rollback. Never restore a
+database to roll back code.
+
+
 ## Wording, shared Lazy rule and bridge startup race (284) — November 28, 2026
 
 Shaka reported release of PR [#434](https://github.com/SirRuggie/WU_Python/pull/434),
