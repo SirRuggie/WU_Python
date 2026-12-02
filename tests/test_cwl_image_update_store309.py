@@ -377,3 +377,74 @@ def test_restart_after_confirmed_receipt_advances_without_resend(fixture):
     recovered = images.image_update(1, 'main', 1)
     assert recovered['state'] == 'complete' and recovered['step'] == 1
     assert images.pending_image_updates() == []
+
+
+def test_automatic_closing_reclaims_only_failed_known_unsent_receipt(fixture):
+    store, images = fixture
+    job = queued(store, images, with_sequence=True)
+    with store.tx() as db:
+        db.execute("UPDATE roster_image_sequence_closing SET status='failed',message_id=NULL,error='Publish superseded initial send'")
+    original = images.closing_receipt(SEQUENCE)
+    job = images.plan_image_update(job, [dict(kind='closing', request_id=REQUEST, name='Closing')])
+    assert images.begin_image_update_step(job, REQUEST, 'Closing')
+    replacement, acquired = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    assert acquired and replacement['request_id'] == REQUEST and replacement['message_id'] is None
+    history = json.loads(store.one('SELECT receipt_json FROM roster_image_sequence_closing_history')['receipt_json'])
+    assert history == original
+    _, acquired = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    assert not acquired
+
+
+@pytest.mark.parametrize(('status', 'message'), [('sending', None), ('uncertain', None), ('posted', CLOSING), ('failed', CLOSING)])
+def test_closing_reclaim_preserves_unknown_or_known_message_receipt(fixture, status, message):
+    store, images = fixture
+    job = queued(store, images, with_sequence=True)
+    job = images.plan_image_update(job, [dict(kind='closing', request_id=REQUEST, name='Closing')])
+    assert images.begin_image_update_step(job, REQUEST, 'Closing')
+    with store.tx() as db:
+        db.execute('UPDATE roster_image_sequence_closing SET status=?,message_id=?', (status, message))
+    original = images.closing_receipt(SEQUENCE)
+    result, acquired = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    assert not acquired and result == original
+    assert store.one('SELECT COUNT(*) n FROM roster_image_sequence_closing_history')['n'] == 0
+
+
+def test_later_publish_can_retry_known_failed_closing_conversion(fixture):
+    store, images = fixture
+    old = planned(images, queued(store, images, with_sequence=True))
+    frozen = {'name': 'Old revision', 'payload': {'allowed_mentions': {'parse': []}}}
+    receipt, _ = images.claim_closing_conversion(old, '#P0Y', REQUEST, frozen)
+    images.finish_closing_conversion(old, receipt, 'failed', error='Forbidden before write')
+    images.finish_image_update_step(old, 'failed', 'Forbidden before write')
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'next-publisher')
+    newest = images.claim_image_update(1, 'main', 2)
+    nonce = 'd' * 24
+    newest = images.plan_image_update(newest, [dict(kind='post', clan_tag='#P0Y', request_id=nonce, name='Current clan')])
+    assert images.begin_image_update_step(newest, nonce, 'Current clan')
+    receipt, acquired = images.claim_closing_conversion(newest, '#P0Y', nonce,
+        {'name': 'Current revision', 'payload': {'allowed_mentions': {'parse': []}}})
+    assert acquired and receipt['message_id'] == CLOSING and receipt['target_version'] == 2
+
+
+def test_conversion_clears_only_proven_failed_prior_clan_mapping(fixture):
+    store, images = fixture
+    old = planned(images, queued(store, images, with_sequence=True))
+    receipt, _ = images.claim_closing_conversion(old, '#P0Y', REQUEST, {'payload': {'allowed_mentions': {'parse': []}}})
+    images.finish_closing_conversion(old, receipt, 'failed', error='Known rejection')
+    images.finish_image_update_step(old, 'failed', 'Known rejection')
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'next-publisher')
+    new = images.claim_image_update(1, 'main', 2)
+    nonce = 'd' * 24
+    new = images.plan_image_update(new, [dict(kind='post', clan_tag='#Q0Y', request_id=nonce, name='Replacement clan')])
+    assert images.begin_image_update_step(new, nonce, 'Replacement clan')
+    receipt, _ = images.claim_closing_conversion(new, '#Q0Y', nonce, {'payload': {'allowed_mentions': {'parse': []}}})
+    images.finish_closing_conversion(new, receipt, 'posted', message_id=CLOSING)
+    prior = images.current(1, 'main', '#P0Y')
+    assert prior['status'] == 'dismissed' and prior['message_id'] is None
+    assert images.receipt(REQUEST)['status'] == 'failed' and images.receipt(REQUEST)['message_id'] == CLOSING
+    assert images.current(1, 'main', '#Q0Y')['message_id'] == CLOSING
+    assert store.one("SELECT COUNT(*) n FROM roster_audit WHERE action='roster_image_failed_conversion_released'")['n'] == 1

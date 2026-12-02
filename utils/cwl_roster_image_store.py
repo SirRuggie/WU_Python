@@ -461,9 +461,11 @@ class RosterImageStore:
             old_request = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (old_post['request_id'],)).fetchone() if old_post else None
             failed_conversion = bool(old_post and old_request and old_post['status'] == 'failed'
                 and old_request['status'] == 'failed' and old_request['operation'] == 'post'
-                and old_request['target_version'] == job['target_version']
+                and old_request['target_version'] <= job['target_version']
                 and old_request['message_id'] == closing['message_id'] == old_post['message_id']
-                and json.loads(old_request['payload_json']) == frozen)
+                and old_request['channel_id'] == closing['channel_id'] == old_post['channel_id']
+                and (old_request['target_version'] < job['target_version']
+                     or json.loads(old_request['payload_json']) == frozen))
             if (has_active_image_message(old_post) and not failed_conversion
                     or old_post and old_post['status'] in ('sending', 'uncertain')):
                 raise ImageConflict('This clan already has an image receipt')
@@ -485,6 +487,16 @@ class RosterImageStore:
         db.execute('INSERT INTO roster_image_sequence_closing_history(request_id,sequence_id,receipt_json) VALUES(?,?,?)',
                    (closing['request_id'], job['sequence_id'], json.dumps(archived, sort_keys=True)))
         db.execute('DELETE FROM roster_image_sequence_closing WHERE sequence_id=? AND request_id=?', (job['sequence_id'], closing['request_id']))
+        failed_mappings = db.execute("SELECT p.* FROM roster_image_posts p JOIN roster_image_requests r ON r.request_id=p.request_id "
+            "WHERE p.season_id=? AND p.pool=? AND p.status='failed' AND r.status='failed' AND r.operation='post' "
+            'AND p.message_id=? AND r.message_id=p.message_id AND p.channel_id=? AND r.channel_id=p.channel_id',
+            (job['season_id'], job['pool'], closing['message_id'], closing['channel_id'])).fetchall()
+        for failed in failed_mappings:
+            db.execute("UPDATE roster_image_posts SET message_id=NULL,status='dismissed',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND request_id=? AND status='failed'",
+                       (failed['id'], failed['request_id']))
+            db.execute('INSERT INTO roster_audit(season_id,tag,actor_id,action,after_json) VALUES(?,?,?,?,?)',
+                       (job['season_id'], failed['clan_tag'], job['actor_id'], 'roster_image_failed_conversion_released',
+                        json.dumps({'request_id': failed['request_id'], 'old_closing_message_id': closing['message_id']})))
 
     def finish_closing_conversion(self, job, receipt, status, message_id=None, error=None, deleted=False):
         if status not in ('posted', 'failed', 'uncertain') or (deleted and status != 'failed'):
@@ -527,7 +539,15 @@ class RosterImageStore:
                 raise ImageConflict('The closing note is not the active step')
             prior = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (current['sequence_id'],)).fetchone()
             if prior:
-                return dict(prior), False
+                if (prior['status'] != 'failed' or prior['message_id']
+                        or prior['request_id'] == request_id):
+                    return dict(prior), False
+                if prior['channel_id'] != current['channel_id']:
+                    raise ImageConflict('The closing destination changed')
+                db.execute('INSERT INTO roster_image_sequence_closing_history(request_id,sequence_id,receipt_json) VALUES(?,?,?)',
+                           (prior['request_id'], current['sequence_id'], json.dumps(dict(prior), sort_keys=True)))
+                db.execute('DELETE FROM roster_image_sequence_closing WHERE sequence_id=? AND request_id=?',
+                           (current['sequence_id'], prior['request_id']))
             db.execute("INSERT INTO roster_image_sequence_closing(sequence_id,request_id,channel_id,payload_json,status) VALUES(?,?,?,?,'sending')",
                        (current['sequence_id'], request_id, current['channel_id'], json.dumps(payload, sort_keys=True)))
             return dict(db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (current['sequence_id'],)).fetchone()), True
