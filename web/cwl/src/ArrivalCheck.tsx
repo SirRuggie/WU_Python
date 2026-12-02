@@ -137,9 +137,12 @@ export default function ArrivalCheck({
         : [],
     [data, context, records, now, extras.data],
   );
-  const markFocus = useRef<{ tag: string; name: string; clan: string } | null>(
-    null,
-  );
+  const markFocus = useRef<{
+    tag: string;
+    name: string;
+    clan: string;
+    undo?: boolean;
+  } | null>(null);
   const [markMoveMessage, setMarkMoveMessage] = useState("");
   function rememberMarkFocus() {
     const element = document.activeElement;
