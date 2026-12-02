@@ -47,3 +47,27 @@ stable nonce. An interrupted or uncertain send stays claimed. Any existing
 claim for that player and TH prevents another send, including after restart.
 This gives at most one send attempt per player and TH. A restart can also lose
 an event that was queued only in memory before a claim was written.
+
+## Dashboard
+
+Open **Clans → TH upgrades** after **War feed** to see each active FWA clan's
+configured Chat channel and latest alert. **Change in Channels** opens the
+clan's existing Channels settings. A missing or invalid channel shows
+**No chat channel · alerts skipped**. **No alerts yet** is a normal state.
+
+Alerts show **Sent**, **Failed**, or **Status unknown** for an unconfirmed
+claim. For an unknown status, check the channel. A sent alert includes an
+**Open in Discord** link when the stored message reference is valid. Player
+names come from player activity when available, with the player tag as a
+fallback. **Recent alerts** loads the last ten when opened and has its own
+refresh control. The overview refresh does not reload open alert histories.
+
+Both read-only routes require the Clans Manage permission:
+
+- `GET /api/cwl/manage/th-upgrade-alerts/overview`
+- `GET /api/cwl/manage/th-upgrade-alerts/{tag}/recent`
+
+Recent alerts are ordered by newest claim. The alert store uses an index on
+`clan_tag` and descending `claimed_at` for the clan history. This tab has no
+write action, delivery switch or test send. Changes made separately in Channels
+follow that page's existing save flow.

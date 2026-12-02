@@ -418,3 +418,59 @@ it("reminder summary pluralizes saved times while off", async () => {
   await click("+ 12h");
   expect(host.textContent).toContain("Off · 2 times saved");
 });
+it("opens TH upgrade Channels using the authorized directory record and restores row focus", async () => {
+  const prior = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation(async (...args) => {
+    if (args[0] === "/manage/th-upgrade-alerts/overview")
+      return {
+        generated_at: "2026-12-02T00:00:00Z",
+        clans: [
+          {
+            tag: clan.tag,
+            name: "Summary clan",
+            type: "FWA",
+            chat_channel_id: "",
+            last_alert: null,
+          },
+        ],
+      } as never;
+    return prior(...args);
+  });
+  const onNavigate = vi.fn();
+  await act(async () =>
+    root.render(
+      <ClanManagement
+        initialRoute={{ tab: "upgrades" }}
+        onDirty={onDirty}
+        onNavigate={onNavigate}
+      />,
+    ),
+  );
+  const link = host.querySelector<HTMLAnchorElement>(
+    '[aria-label="Change chat channel for Summary clan"]',
+  )!;
+  await act(async () => link.click());
+  expect(onNavigate).toHaveBeenLastCalledWith({
+    tab: "clans",
+    tag: clan.tag,
+    section: "Channels",
+  });
+  expect(
+    host.querySelector('#clan-settings [aria-selected="true"]')?.textContent,
+  ).toBe("Channels");
+  expect(host.textContent).toContain("Test clan");
+  expect(host.querySelector(".clan-actions")?.textContent).toContain(
+    "0 unsaved changes",
+  );
+  expect(button("Save").disabled).toBe(true);
+  await click("TH upgrades");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(document.activeElement).toBe(
+    host.querySelector('[aria-label="Change chat channel for Summary clan"]'),
+  );
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.some(([, method]) => method === "PATCH" || method === "PUT"),
+  ).toBe(false);
+});

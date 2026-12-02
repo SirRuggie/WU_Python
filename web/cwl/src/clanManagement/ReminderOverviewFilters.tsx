@@ -32,6 +32,7 @@ export function overviewCategories(rows: OverviewRow<OverviewSettings>[]) {
 export default function ReminderOverviewFilters({
   rows,
   statusLabel = "Reminder status",
+  readOnly = false,
   query,
   names,
   channelsReady,
@@ -42,6 +43,7 @@ export default function ReminderOverviewFilters({
 }: {
   rows: OverviewRow<OverviewSettings>[];
   statusLabel?: string;
+  readOnly?: boolean;
   query: string;
   names: Map<string, string>;
   channelsReady: boolean;
@@ -67,34 +69,37 @@ export default function ReminderOverviewFilters({
       }
     >
       <div className="overview-filter-sections">
-        <div>
-          <h3>Type</h3>
-          <FilterChips
-            className="filter-chips--flow"
-            label="Clan type"
-            options={["", ...overviewCategories(rows)].map((category) => ({
-              value: category,
-              label: category || "All",
-              count: count(draft.filter, category),
-            }))}
-            value={draft.category}
-            onChange={(category) => setDraft({ ...draft, category })}
-            variant="pill"
-            role="group"
-          />
-        </div>
+        {!readOnly && (
+          <div>
+            <h3>Type</h3>
+            <FilterChips
+              className="filter-chips--flow"
+              label="Clan type"
+              options={["", ...overviewCategories(rows)].map((category) => ({
+                value: category,
+                label: category || "All",
+                count: count(draft.filter, category),
+              }))}
+              value={draft.category}
+              onChange={(category) => setDraft({ ...draft, category })}
+              variant="pill"
+              role="group"
+            />
+          </div>
+        )}
         <div>
           <h3>Status</h3>
           <FilterChips
             className="filter-chips--flow"
             label={statusLabel}
-            options={(Object.keys(statusLabels) as OverviewFilter[]).map(
-              (filter) => ({
-                value: filter,
-                label: statusLabels[filter],
-                count: count(filter, draft.category),
-              }),
-            )}
+            options={(readOnly
+              ? (["all", "attention"] as OverviewFilter[])
+              : (Object.keys(statusLabels) as OverviewFilter[])
+            ).map((filter) => ({
+              value: filter,
+              label: statusLabels[filter],
+              count: count(filter, draft.category),
+            }))}
             value={draft.filter}
             onChange={(filter) => setDraft({ ...draft, filter })}
             variant="pill"

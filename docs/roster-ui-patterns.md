@@ -360,6 +360,7 @@ edge treatment.
 
 ## Layout and format rules
 
+- The clan overview shell's read-only mode links to settings without a switch.
 - Short settings pages place Save inside the settings card. Use `SectionTabs`
   to open a section's record list.
 - Touch targets ≥44×44 (WCAG 2.5.8 AA minimum is 24px; Apple 44pt, Material 48dp).

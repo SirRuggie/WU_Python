@@ -146,3 +146,100 @@
     max-width: none;
   }
 }
+.upgrade-row .upgrade-status {
+  --roster-radius-pill: var(--wu-radius-pill);
+  --roster-border-subtle: var(--wu-border-subtle);
+  --roster-surface-raised: var(--wu-surface-raised);
+  --roster-text-muted: var(--wu-text-muted);
+  --roster-warning: var(--wu-warning);
+  grid-column: 2;
+  grid-row: 1;
+}
+.upgrade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wu-space-2);
+}
+.upgrade-actions a,
+.upgrade-recent summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.upgrade-actions a {
+  padding: var(--wu-space-1) var(--wu-space-2);
+}
+.upgrade-recent {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.upgrade-recent > summary {
+  cursor: pointer;
+}
+.upgrade-recent-content {
+  padding-top: var(--wu-space-2);
+}
+.upgrade-recent-content > .refresh-icon-button {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.upgrade-recent-content ul {
+  padding-left: var(--wu-space-4);
+}
+.upgrade-recent-content li {
+  margin: var(--wu-space-2) 0;
+  overflow-wrap: anywhere;
+}
+.upgrade-recent-content li > a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.upgrade-alert .history-time,
+.upgrade-recent .history-time {
+  display: inline;
+}
+.upgrade-alert .history-time > summary,
+.upgrade-recent .history-time > summary {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.upgrade-row a:focus-visible,
+.upgrade-recent summary:focus-visible {
+  outline: 2px solid var(--wu-focus);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .upgrade-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .upgrade-row .overview-row-text {
+    display: contents;
+  }
+  .upgrade-row .overview-row-name {
+    grid-column: 1;
+    grid-row: 1;
+    flex-wrap: wrap;
+  }
+  .upgrade-row .overview-row-line {
+    grid-column: 1 / -1;
+  }
+  .upgrade-row .upgrade-status {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .upgrade-actions {
+    grid-column: 1 / -1;
+  }
+}

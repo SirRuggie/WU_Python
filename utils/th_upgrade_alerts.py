@@ -16,6 +16,7 @@ from hikari.impl import (
 from pymongo.errors import DuplicateKeyError
 
 from utils import town_halls
+from utils.player_activity_polling import active_clan
 from utils.constants import WU_GOLD
 from utils.fwa_war_plan_service import safe
 from utils.strike_store import tag
@@ -128,6 +129,54 @@ class ThUpgradeAlertStore:
     """One permanent insert claim per player and new Town Hall level."""
     def __init__(self, mongo):
         self.collection = mongo.th_upgrade_alerts
+        self.mongo = mongo
+
+    async def ensure_indexes(self):
+        """Create the dashboard history index during application startup."""
+        await self.collection.create_index(
+            [('clan_tag', 1), ('claimed_at', -1)], name='clan_upgrade_history')
+
+    async def active_fwa_clans(self):
+        """Read the same active FWA family used by the alert detector."""
+        fields = {'_id': 0, 'tag': 1, 'name': 1, 'type': 1, 'chat_channel_id': 1,
+                  'archived': 1, 'removed': 1, 'deleted': 1, 'removed_at': 1,
+                  'deleted_at': 1, 'active': 1, 'status': 1}
+        rows = await self.mongo.clans.find({'type': 'FWA'}, fields).to_list(length=None)
+        valid = []
+        for row in rows:
+            try:
+                normalized = tag(row.get('tag'))
+            except (TypeError, ValueError):
+                continue
+            if row.get('type') == 'FWA' and active_clan(row):
+                valid.append({**row, 'tag': normalized})
+        return sorted(valid, key=lambda row: (str(row.get('name') or '').casefold(), row['tag']))
+
+    async def active_fwa_clan(self, clan_tag):
+        row = await self.mongo.clans.find_one({'tag': tag(clan_tag)})
+        if row and row.get('type') == 'FWA' and active_clan(row):
+            return row
+        return None
+
+    async def latest_alert(self, clan_tag):
+        row = await self.collection.find_one(
+            {'clan_tag': tag(clan_tag)}, sort=[('claimed_at', -1), ('_id', -1)])
+        return (await self._player_names([row]))[0] if row else None
+
+    async def recent_alerts(self, clan_tag):
+        rows = await self.collection.find({'clan_tag': tag(clan_tag)}).sort(
+            [('claimed_at', -1), ('_id', -1)]).limit(10).to_list(length=10)
+        return await self._player_names(rows)
+
+    async def _player_names(self, rows):
+        player_tags = sorted({row['player_tag'] for row in rows
+                              if isinstance(row.get('player_tag'), str)})
+        players = await self.mongo.player_activity.find(
+            {'tag': {'$in': player_tags}}, {'_id': 0, 'tag': 1, 'name': 1}).to_list(length=None)
+        names = {row.get('tag'): row['name'] for row in players
+                 if isinstance(row.get('name'), str) and row['name'].strip()}
+        return [{**row, 'player_name': names.get(row.get('player_tag'), row.get('player_tag'))}
+                for row in rows]
 
     @staticmethod
     def key(event):
