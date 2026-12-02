@@ -2,6 +2,7 @@ import DeclarationMemberMarks, {
   type DeclarationMarkControl,
 } from "./DeclarationMemberMarks";
 import { comparisonAge } from "./comparisonLocation";
+import { declarationFillers } from "./declarationGroups";
 import type { DeclarationExtraClan } from "./declarationExtras";
 import "./DeclarationExtras.css";
 
@@ -15,16 +16,7 @@ export function declarationExtraRows(row?: DeclarationExtraClan) {
     row.unpublished_count !== null &&
     (row.unpublished_count ?? unpublished.length) === unpublished.length &&
     unpublished.every((member) => member.not_published_yet === true);
-  const fillers = valid
-    ? [
-        ...new Map(
-          [...(row.low_th || []), ...(row.fillers || [])].map((member) => [
-            member.tag,
-            member,
-          ]),
-        ).values(),
-      ]
-    : [];
+  const fillers = valid ? declarationFillers(row) : [];
   const fillerTags = new Set(fillers.map((member) => member.tag));
   const other = valid
     ? [

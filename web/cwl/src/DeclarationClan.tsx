@@ -1,5 +1,5 @@
 import type { DeclarationMarkControl } from "./DeclarationMemberMarks";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { countLabel } from "./countLabel";
 import { Button } from "./rosterUi/primitives";
@@ -40,6 +40,7 @@ export default function DeclarationClan({
   extraError?: string;
   locationStatus?: "checking" | "unavailable";
 }) {
+  const section = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
   const mentions = declarationMentions(group.late);
@@ -96,13 +97,21 @@ export default function DeclarationClan({
             : needed === null
               ? "Clan size not set"
               : `Needs ${needed}`;
+  useEffect(() => {
+    if (!search || !open) return;
+    const frame = requestAnimationFrame(() =>
+      section.current
+        ?.querySelector<HTMLElement>(".declaration-player.is-match")
+        ?.scrollIntoView({ block: "nearest", behavior: "auto" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [search, open, inClanOpen]);
   const summary = [
+    !group.started && group.missingCount ? `${group.missingCount} missing` : "",
     group.tag && !locationStatus
       ? `${arrivedCount}/${group.capacity ?? "—"} in clan`
       : "",
-    extraRows.fillers.length
-      ? countLabel(extraRows.fillers.length, "filler")
-      : "",
+    group.fillerCount ? countLabel(group.fillerCount, "filler") : "",
     extraRows.other.length ? `${extraRows.other.length} not on roster` : "",
     group.started
       ? group.cwlState?.observed_at
@@ -134,6 +143,7 @@ export default function DeclarationClan({
   }
   return (
     <section
+      ref={section}
       data-declaration-clan={group.key}
       className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus || refreshToConfirm ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
     >

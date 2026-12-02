@@ -351,7 +351,6 @@ export default function ArrivalCheck({
             Number(b.started || b.readiness.ready) ||
           Number(a.started) - Number(b.started) ||
           b.missingCount - a.missingCount ||
-          (b.readiness.needed || 0) - (a.readiness.needed || 0) ||
           a.name.localeCompare(b.name),
       );
     sortSnapshot.current = {
