@@ -605,3 +605,37 @@ def test_malformed_stored_town_hall_document_leaves_desk_available(monkeypatch, 
     stored.find_one.assert_awaited_once_with({"_id": "10"})
     with pytest.raises(core.SetupError, match="Ask an administrator"):
         ui.th_menu({"_id": "1"}, context(), cfg)
+
+
+@pytest.mark.parametrize("mapping", [None, {"15": 60}])
+def test_admin_role_setting_refuses_unknown_or_duplicate_town_hall_role(monkeypatch, mapping):
+    c, m = context(), mongo()
+    c["actor_permissions"] = P.ADMINISTRATOR
+    m.warrior_settings.update_one = AsyncMock()
+    monkeypatch.setattr(core, "context", AsyncMock(return_value=c))
+    monkeypatch.setattr(core, "session", AsyncMock(return_value=({"_id": "1"}, c)))
+    monkeypatch.setattr(core, "settings", AsyncMock(return_value={"roles": core.STANDARD, "channels": core.CHANNELS, "townhalls": mapping}))
+    monkeypatch.setattr(ui, "modal_value", lambda *_: "60")
+    ctx = S(user=S(id=20), interaction=S(create_initial_response=AsyncMock(), edit_initial_response=AsyncMock()))
+    run(ui.form(ctx, "1:setting:roles:family", mongo=m, bot=object()))
+    m.warrior_settings.update_one.assert_not_awaited()
+    rendered = repr(ctx.interaction.edit_initial_response.call_args)
+    expected = core.TOWN_HALL_SETTINGS_UNAVAILABLE if mapping is None else "already assigned to another Warrior setting"
+    assert expected in rendered
+
+
+def test_admin_channel_setting_still_saves_with_malformed_town_hall_roles(monkeypatch):
+    c, m = context(), mongo()
+    c["actor_permissions"] = P.ADMINISTRATOR
+    m.warrior_settings.update_one = AsyncMock()
+    monkeypatch.setattr(core, "context", AsyncMock(return_value=c))
+    monkeypatch.setattr(core, "session", AsyncMock(return_value=({"_id": "1"}, c)))
+    monkeypatch.setattr(core, "role_map", AsyncMock(side_effect=ValueError("private malformed mapping")))
+    monkeypatch.setattr(core, "clans", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ui, "modal_value", lambda *_: "100")
+    rest = S(fetch_channel=AsyncMock(return_value=S(guild_id=10, type=hikari.ChannelType.GUILD_TEXT)))
+    ctx = S(user=S(id=20), interaction=S(create_initial_response=AsyncMock(), edit_initial_response=AsyncMock()))
+    run(ui.form(ctx, "1:setting:channels:help", mongo=m, bot=S(rest=rest)))
+    m.warrior_settings.update_one.assert_awaited_once()
+    assert m.warrior_settings.update_one.call_args.args[1]["$set"]["channels.help"] == 100
+    assert "Server setting saved" in repr(ctx.interaction.edit_initial_response.call_args)

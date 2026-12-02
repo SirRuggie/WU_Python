@@ -838,6 +838,9 @@ async def form(
                 ):
                     raise core.SetupError("Select a text channel in this server.")
             else:
+                # Configuration changes must preserve separation from TH roles.
+                # An unreadable map cannot establish that a role is unassigned.
+                core.require_town_hall_roles(cfg)
                 role = next((r for r in c["roles"] if r.id == value), None)
                 if not core.role_allowed(c, role):
                     raise core.SetupError(
@@ -846,7 +849,7 @@ async def form(
             if group != "channels" and any(
                 int(rid) == value
                 for g in ("roles", "townhalls")
-                for k, rid in (cfg[g] or {}).items()
+                for k, rid in cfg[g].items()
                 if (g, k) != (group, key)
             ):
                 raise core.SetupError(
