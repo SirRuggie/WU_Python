@@ -180,7 +180,20 @@ def test_only_two_get_routes_and_registration():
     from pathlib import Path
     app = (Path(__file__).resolve().parents[1] / 'cwl_web/app.py').read_text()
     assert 'app.cleanup_ctx.append(th_upgrade_alerts.lifecycle)' in app
-    assert 'for module in (search, town_halls, th_upgrade_alerts,' in app
+    import ast
+    tree = ast.parse(app)
+    assert any(
+        isinstance(node, ast.For)
+        and isinstance(node.target, ast.Name) and node.target.id == 'module'
+        and isinstance(node.iter, (ast.Tuple, ast.List))
+        and any(isinstance(item, ast.Name) and item.id == 'th_upgrade_alerts'
+                for item in node.iter.elts)
+        and any(ast.unparse(statement) == 'routes.extend(module.routes)'
+                for statement in node.body)
+        for node in ast.walk(tree)
+    )
+    assert any(isinstance(node, ast.Call) and ast.unparse(node) == 'app.add_routes(routes)'
+               for node in ast.walk(tree))
 
 
 def test_clan_removed_during_recent_read_returns404(fixture, monkeypatch):

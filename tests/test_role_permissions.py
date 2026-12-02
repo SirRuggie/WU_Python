@@ -53,7 +53,7 @@ class FakeCollection:
 
 def test_help_catalog_covers_every_registered_slash_path_after_role_addition():
     paths = command_paths()
-    expected_catalog_total = 33
+    expected_catalog_total = 32
 
     # Retired event and management commands are absent; management lives in /manage.
     assert len(paths) == expected_catalog_total
@@ -63,6 +63,7 @@ def test_help_catalog_covers_every_registered_slash_path_after_role_addition():
     )
     assert "/profile" in paths and "/accounts" not in paths
     assert "/manage" in paths
+    assert "/family-links" not in paths
     assert "/clan info" not in paths and "/clan list" not in paths
     assert {"/content dashboard", "/cwl dashboard", "/cwl rosters", "/clan dashboard"}.isdisjoint(paths)
     assert not any(path.startswith("/fwasync ") for path in paths)
