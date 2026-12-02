@@ -1606,3 +1606,116 @@ it("shows each clan's readiness and age without treating stale checks as ready",
   expect(lines[0].textContent).not.toContain("Ready to spin");
   expect(lines[0].textContent).toContain("checked 6m ago");
 });
+
+it("includes empty hosting clans with their needed capacity and keeps pools and ping scope separate", async () => {
+  state.value.data.roster.clans.push(
+    { tag: "#C", name: "Cedar", pool: "main", capacity: 15, archived: false },
+    {
+      tag: "#L",
+      name: "Lazy empty",
+      pool: "lazy",
+      capacity: 30,
+      archived: false,
+    },
+    {
+      tag: "#OLD",
+      name: "Archived",
+      pool: "main",
+      capacity: 15,
+      archived: true,
+    },
+    {
+      tag: "#FAMILY",
+      name: "Family only",
+      pool: null,
+      capacity: 15,
+      archived: false,
+    },
+  );
+  await render();
+  const lines = () => [
+    ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
+  ];
+  expect(lines()).toHaveLength(3);
+  const empty = lines().find((line) => line.textContent?.includes("Cedar"))!;
+  expect(empty.textContent).toContain("Needs 15");
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "1/3 ready",
+  );
+  expect(
+    host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
+  ).toBe("1");
+  await act(async () => empty.click());
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  const details = host.querySelector('[data-declaration-clan="#C"]')!;
+  expect(details.querySelectorAll(".declaration-player")).toHaveLength(0);
+  expect(
+    details.querySelector<HTMLButtonElement>(".declaration-copy button")
+      ?.disabled,
+  ).toBe(true);
+  const lazy = [
+    ...host.querySelectorAll<HTMLButtonElement>(".declaration-pools button"),
+  ].find((button) => button.textContent?.startsWith("Lazy"))!;
+  await act(async () => lazy.click());
+  expect(lines()).toHaveLength(1);
+  expect(lines()[0].textContent).toContain("Lazy empty");
+  expect(lines()[0].textContent).toContain("Needs 30");
+  expect(
+    host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
+  ).toBe("0");
+  expect(host.textContent).not.toContain("Archived");
+  expect(host.textContent).not.toContain("Family only");
+});
+
+it("includes saved started empty hosts but excludes them from Not ready only", async () => {
+  state.value.data.roster.clans.push({
+    tag: "#EMPTY",
+    name: "Empty started",
+    pool: "main",
+    capacity: 15,
+    archived: false,
+  });
+  state.value.data.arrival.cwl_clans = [
+    {
+      clan_tag: "#EMPTY",
+      state: "PREPARATION",
+      observed_at: new Date(now - 120000).toISOString(),
+    },
+  ];
+  await render();
+  const line = [
+    ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
+  ].find((button) => button.textContent?.includes("Empty started"))!;
+  expect(line.textContent).toContain("CWL started");
+  expect(line.textContent).toContain("updated 2m ago");
+  expect(line.textContent).not.toMatch(/Needs|Ready to spin/);
+  expect(
+    host
+      .querySelector('[data-declaration-clan="#EMPTY"]')
+      ?.classList.contains("is-started"),
+  ).toBe(true);
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "1/2 ready",
+  );
+  expect(
+    host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
+  ).toBe("1");
+  const filters = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Filters",
+  )!;
+  await act(async () => filters.click());
+  const checkbox = [...document.querySelectorAll("dialog label")]
+    .find((label) => label.textContent === "Not ready only")!
+    .querySelector<HTMLInputElement>("input")!;
+  await act(async () => checkbox.click());
+  expect(host.querySelector('[data-declaration-clan="#EMPTY"]')).toBeNull();
+  expect(
+    [...host.querySelectorAll(".declaration-spin-line")].some((button) =>
+      button.textContent?.includes("Empty started"),
+    ),
+  ).toBe(false);
+  expect(host.querySelectorAll(".declaration-spin-line")).toHaveLength(1);
+  expect(host.querySelectorAll(".declaration-clan")).toHaveLength(1);
+});
