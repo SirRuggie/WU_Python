@@ -32,6 +32,26 @@ def safe_error(error: Exception | str) -> str:
     return 'Tracking check failed'
 
 
+async def regular_before_prep(collection, guild_id: int, clan_tag: str, before):
+    """Select newest possible regular prep; unknown evidence blocks fallback.
+
+    Explicit CWL and friendly observations are safe to skip. The caller
+    validates regular classification and completeness after selection.
+    """
+    row = await collection.find_one(
+        {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
+         'war.type': {'$nin': ['cwl', 'friendly']}, 'war.preparation_start_time': {'$lt': utc(before)}},
+        sort=[('war.preparation_start_time', -1), ('_id', -1)])
+    if row is None:
+        return None
+    war = dict(row.get('war') or {})
+    # BSON datetimes are UTC, and default PyMongo reads return them naive.
+    for field in ('preparation_start_time', 'start_time', 'end_time'):
+        if isinstance(war.get(field), datetime):
+            war[field] = utc(war[field])
+    return war
+
+
 class StrikeTracking:
     def __init__(self, mongo):
         self.mongo = mongo

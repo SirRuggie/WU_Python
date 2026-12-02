@@ -2424,3 +2424,32 @@ This mark does not affect bonuses, raffles, infractions, participation results
 or strikes. Saving it leaves the roster revision and publication unchanged.
 The additive SQLite migration creates `declaration_absence_marks` and its audit
 table. Existing tables and rows require no backfill.
+
+## FWA home roster snapshot (2026-12-02)
+
+D1. Save each FWA clan's full Clash member list with player tag, name, Town
+Hall and clan role. Resolve Discord links when staff view the snapshot.
+
+D2. The first season publish requests one snapshot in the publication
+transaction. A dashboard background job collects it without delaying the
+publish response. The request survives a restart. The job retries for up to
+six hours, and the season shows staff when the snapshot was saved or failed.
+Later publishes and withdrawals leave the snapshot in place.
+
+D3. Keep every player returned by the home clan read. Add a player from that
+clan's latest regular war that started preparation before publish only if the
+player is in a family CWL clan when the snapshot runs. Label the sources
+“In clan at publish” and “In last war only”.
+
+D4. Staff see the “Come home” card above the settings on the existing FWA clan
+Details tab when the current or latest season has a snapshot. Once saved, it
+lists players who are away, their current family clan and their link status.
+Show up to five players first and keep the rest behind “Show all”. Copy
+mentions for uniquely linked players to the clipboard.
+
+The dashboard SQLite store owns the snapshot and its player records through
+`utils/home_roster_snapshots.py`. The December 2026 backfill uses the regular
+war preparation cutoff at 2026-12-02 00:00 UTC and keeps only players now in
+family CWL clans. The approved one-time production backfill belongs to the
+separate batch 317 release window after backup and counts. See
+[Home roster snapshots](home-roster-snapshots.md) for the job and CLI.

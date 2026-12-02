@@ -2118,6 +2118,8 @@ function App() {
                 <ClanManagement
                   key={familyVisit}
                   initialRoute={familyRoute}
+                  seasons={seasons}
+                  currentSeasonId={memberSeason.season_id}
                   onWorking={setFamilyWorking}
                   onDirty={setManageDirty}
                   onNavigate={(route, replace = false) => {

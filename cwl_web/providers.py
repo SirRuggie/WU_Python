@@ -104,7 +104,7 @@ class LiveProviders:
             await self._owned_mongo.close()
             self._owned_mongo = None
 
-    async def family_clans(self):
+    async def family_clans(self, *, strict=False):
         """Read the existing directory through the shared pool, without index writes."""
         if not self.mongo_uri:
             raise ProviderUnavailable("Family-clan directory is not configured")
@@ -131,20 +131,63 @@ class LiveProviders:
             raise ProviderUnavailable("Family-clan directory unavailable") from exc
         result = {}
         for doc in docs:
-            if not isinstance(doc, dict) or doc.get("archived") or doc.get("removed"):
+            if not isinstance(doc, dict):
+                if strict:
+                    raise ProviderUnavailable('Incomplete family clan directory')
+                continue
+            if doc.get("archived") or doc.get("removed"):
                 continue
             try:
                 value = tag(doc.get("tag"))
             except ValueError:
+                if strict:
+                    raise ProviderUnavailable('Incomplete family clan directory') from None
                 continue
             name = doc.get("name")
             if not isinstance(name, str) or not name.strip():
+                if strict:
+                    raise ProviderUnavailable('Incomplete family clan directory')
                 continue
+            if strict and (value in result or not isinstance(doc.get('type'), str)):
+                raise ProviderUnavailable('Incomplete family clan directory')
             result[value] = {"tag": value, "name": name.strip(), "type": doc.get("type") if isinstance(doc.get("type"), str) else "Unknown"}
         if not result:
             raise ProviderUnavailable("No eligible family clans found in bot directory")
         return {"source": "bot_mongo", "status": "ok", "checked_at": datetime.now(timezone.utc).isoformat(),
                 "clans": sorted(result.values(), key=lambda clan: clan["name"].casefold())}
+
+    async def home_roster_directory(self):
+        return await self.family_clans(strict=True)
+
+    def snapshot_mongo(self):
+        """Return the shared read-only upstream pool used by snapshot adapters."""
+        if self._mongo_client is not None:
+            return self._mongo_client
+        if not self.mongo_uri:
+            raise ProviderUnavailable('Home snapshot sources unavailable')
+        if self._owned_mongo is None:
+            self._owned_mongo = AsyncMongoClient(self.mongo_uri, connect=False, serverSelectionTimeoutMS=5000,
+                                                timeoutMS=5000, maxPoolSize=20)
+        return self._owned_mongo
+
+    async def home_roster_war(self, clan_tag, before):
+        from utils.strike_tracking import regular_before_prep
+        collection = collection_for(self.snapshot_mongo(), 'strike_war_snapshots', routes=self.routes)
+        return await regular_before_prep(collection, 644963518025826315, clan_tag, before)
+
+    async def home_roster_links(self, player_tags):
+        return await lookup_links(player_tags=player_tags)
+
+    async def home_roster_member_names(self, user_ids):
+        from utils.member_events import MemberEventStore
+        source = MemberEventStore(collection_for(self.snapshot_mongo(), 'member_events', routes=self.routes))
+        result = {}
+        for uid in sorted(user_ids):
+            row = await source.latest_identity(644963518025826315, int(uid))
+            name = (row or {}).get('display_name')
+            if isinstance(name, str) and name.strip() and name != str(uid):
+                result[str(uid)] = name[:120]
+        return result
 
     async def weights(self, tags):
         """Read FWA Stats' public player weights once per 15-minute cache window."""
@@ -570,7 +613,19 @@ class FixtureProviders:
 
     async def family_clans(self):
         return {"source": "fixture", "status": "ok", "checked_at": datetime.now(timezone.utc).isoformat(),
-                "clans": [{"tag": "#R2Y", "name": "Fixture Family"}]}
+                "clans": [{"tag": "#R2Y", "name": "Fixture Family", "type": "FWA"}]}
+
+    async def home_roster_directory(self):
+        return await self.family_clans()
+
+    async def home_roster_war(self, clan_tag, before):
+        return None
+
+    async def home_roster_links(self, player_tags):
+        return [(value, self.owner_id, True) for value in player_tags if value in self.players]
+
+    async def home_roster_member_names(self, user_ids):
+        return {self.owner_id: 'Fixture member'} if self.owner_id in user_ids else {}
 
     async def linked_owner(self, value):
         return self.owner_id if tag(value) in self.players else None
@@ -613,7 +668,7 @@ class FixtureProviders:
         clan = await self.clan(clan_tag)
         return {**clan, "members": [{"tag": row["tag"], "name": row["name"],
                                      "town_hall": row.get("town_hall"),
-                                     "role": row.get("role") if row.get("role") in ("leader", "coLeader", "admin", "member") else None}
+                                     "role": row.get("role") if row.get("role") in ("leader", "coLeader", "admin", "member") else "member"}
                                      for row in self.players.values()
                                      if row.get("current_clan_tag") == clan_tag]}
 

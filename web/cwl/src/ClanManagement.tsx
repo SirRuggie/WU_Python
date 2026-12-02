@@ -10,7 +10,8 @@ import {
   type ClanRoute,
 } from "./clanManagement/routes";
 import { useCallback, useEffect, useState, useRef } from "react";
-import { api, apiUpload } from "./api";
+import { api, apiUpload, type Season } from "./api";
+import HomeRosterCard from "./clanManagement/HomeRosterCard";
 import { useClanChoices } from "./useClanChoices";
 import WarFeed from "./WarFeed";
 import FeedOverview from "./clanManagement/FeedOverview";
@@ -45,9 +46,13 @@ export default function ClanManagement({
   initialRoute,
   onWorking,
   onNavigate,
+  seasons = [],
+  currentSeasonId = null,
 }: {
   onDirty: (value: boolean) => void;
   initialRoute?: ClanRoute;
+  seasons?: Season[];
+  currentSeasonId?: number | null;
   onWorking?: (busy: boolean) => void;
   onNavigate?: (route: ClanRoute, replace?: boolean) => void;
 }) {
@@ -786,23 +791,37 @@ export default function ClanManagement({
                             onEditor={receiveFeedEditor}
                           />
                         ) : (
-                          <ClanFields
-                            section={item}
-                            draft={draft}
-                            saved={saved}
-                            disabled={disabled}
-                            dirty={clanDirty}
-                            data={data}
-                            channels={channels}
-                            roles={roles}
-                            memberQuery={memberQuery}
-                            setMemberQuery={setMemberQuery}
-                            members={members}
-                            memberError={memberError}
-                            change={change}
-                            action={action}
-                            upload={upload}
-                          />
+                          <>
+                            {item === "Details" &&
+                              saved?.type.toUpperCase() === "FWA" && (
+                                <HomeRosterCard
+                                  key={saved.tag}
+                                  clanTag={saved.tag}
+                                  seasons={seasons}
+                                  currentSeasonId={currentSeasonId}
+                                  active={
+                                    section === "Details" && !sectionCollapsed
+                                  }
+                                />
+                              )}
+                            <ClanFields
+                              section={item}
+                              draft={draft}
+                              saved={saved}
+                              disabled={disabled}
+                              dirty={clanDirty}
+                              data={data}
+                              channels={channels}
+                              roles={roles}
+                              memberQuery={memberQuery}
+                              setMemberQuery={setMemberQuery}
+                              members={members}
+                              memberError={memberError}
+                              change={change}
+                              action={action}
+                              upload={upload}
+                            />
+                          </>
                         )}
                       </div>
                     </div>

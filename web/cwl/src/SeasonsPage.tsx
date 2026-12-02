@@ -35,6 +35,7 @@ import {
   type SeasonState,
 } from "./seasonFlow";
 import { useDashboardPermission } from "./DashboardPermissions";
+import HomeSnapshotStatus from "./clanManagement/HomeSnapshotStatus";
 
 type Props = {
   actorId?: string;
@@ -313,6 +314,7 @@ export default function SeasonsPage({
                 ? "Shown to members"
                 : "Not shown to members"}
             </p>
+            <HomeSnapshotStatus snapshot={season.home_snapshot} />
             <ol className="season-lifecycle" aria-label="Season steps">
               {lifecycleStepStates(
                 season,
