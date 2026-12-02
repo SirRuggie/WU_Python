@@ -2411,3 +2411,16 @@ link gold and reserve red player edges for missing rostered accounts.
 D5. Show missing rostered players and Copy mentions first, then fillers,
 players not on the roster, and a closed in-clan list. Keep existing mark and
 Undo behavior, with focus retained or the movement announced.
+
+### Didn't join mark (2026-12-02)
+
+Staff can mark an account as Didn't join for one season from the Declaration
+check player row or profile popup. Marked accounts leave the missing list and
+declaration pings. Ready skips the per-account in-clan check for those accounts
+and still requires the clan's 15 or 30 players. The clan card lists marked
+accounts under a closed Didn't join section.
+
+This mark does not affect bonuses, raffles, infractions, participation results
+or strikes. Saving it leaves the roster revision and publication unchanged.
+The additive SQLite migration creates `declaration_absence_marks` and its audit
+table. Existing tables and rows require no backfill.
