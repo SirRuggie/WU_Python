@@ -1539,7 +1539,12 @@ it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
       .querySelector<HTMLInputElement>("input")!;
     await act(async () => checkbox.click());
     expect(toggles()).toHaveLength(0);
-    await act(async () => line.click());
+    expect(host.querySelectorAll(".declaration-spin-line")).toHaveLength(0);
+    await act(async () => checkbox.click());
+    const startedLine = [
+      ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
+    ].find((button) => button.textContent?.includes("Blaze"))!;
+    await act(async () => startedLine.click());
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });

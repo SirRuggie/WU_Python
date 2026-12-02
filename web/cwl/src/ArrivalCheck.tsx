@@ -630,7 +630,7 @@ export default function ArrivalCheck({
                 className="declaration-spin-status"
                 aria-label={`${pool === "main" ? "Main" : "Lazy"} clan spin status`}
               >
-                {poolGroups
+                {visible
                   .filter((group) => group.tag)
                   .map((group) => {
                     const status = locationStatus(group);
