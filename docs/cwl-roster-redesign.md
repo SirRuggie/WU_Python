@@ -963,7 +963,8 @@ moves an account; normal capacity warnings may return. Publication remains a
 placement snapshot; current player marks are independently overlaid for staff.
 
 Declaration extras remain scoped to Lazy hosting clans. Marked fillers in an
-observed clan count toward readiness once, even without a roster assignment;
+observed clan count once toward the 15/30 in-clan count, but a clan is Ready only
+when every rostered account is also in the clan (2026-12-02);
 assigned fillers outside their destination remain missing and pingable. Unmarked
 TH 9 and below are not intruders and do not count as fillers. Unknown TH retains
 the prior not-on-roster flag. Low TH and filler rows use collapsed neutral lists;
@@ -2388,3 +2389,25 @@ away-player tallies. The Arrival Check field comes from the existing saved
 participation sync and adds no live provider call.
 
 Later. Declaration pings for a clan whose CWL has started: decide whether to block or warn.
+
+## Declaration check one section per clan (2026-12-02, batch 315)
+
+D1. Count Low TH and other fillers once by player tag. Put one fillers count
+and any not-on-roster count on the clan row, with zero parts hidden.
+
+D2. Ready requires a fresh in-clan check for every rostered account and at
+least the configured 15 or 30 in-clan players. Needs uses the larger of the
+rostered missing count and the capacity shortfall. Keep checking, unavailable
+and refresh-to-confirm states. Started and ended shading takes precedence.
+
+D3. Show one row per hosting clan with its status and check age. Keep pool
+tabs as the readiness totals. Sort most missing first, then by name, with
+ready and started clans last. Order refreshes on full reads and pool changes.
+
+D4. Use neutral cards with green Ready and red Needs status text and edge.
+Use the existing muted surface for started or ended clans. Keep title and
+link gold and reserve red player edges for missing rostered accounts.
+
+D5. Show missing rostered players and Copy mentions first, then fillers,
+players not on the roster, and a closed in-clan list. Keep existing mark and
+Undo behavior, with focus retained or the movement announced.
