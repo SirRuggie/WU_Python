@@ -2,7 +2,13 @@ import { searchInputProps } from "../inputProps";
 import { formatDateTime, formatTime } from "../format";
 import LoadError from "../LoadError";
 import { clanCategory } from "./ClanCategories";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { api, ApiError } from "../api";
 import Switch from "../rosterUi/Switch";
 import type { AnnouncementChannel } from "../announcements";
@@ -44,6 +50,21 @@ export type OverviewFeature<S extends OverviewSettings> = {
   summary: (settings: S, names: Map<string, string>, ready: boolean) => string;
   noDelivery: string;
   deliveryName?: (status: string) => string;
+  /** Read-only overviews expose destinations and history without settings controls. */
+  readOnly?: boolean;
+  loading?: string;
+  normalize?: (data: unknown) => OverviewData<S>;
+  renderRow?: (
+    row: OverviewRow<S>,
+    context: {
+      names: Map<string, string>;
+      channelsReady: boolean;
+      active: boolean;
+      remember: (element: HTMLAnchorElement | null) => void;
+      onOpen: () => void;
+      onDenied: () => void;
+    },
+  ) => ReactNode;
 };
 export default function ClanFeatureOverview<S extends OverviewSettings>({
   feature,
@@ -68,16 +89,19 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     pending = useRef(false),
     inflight = useRef(new Set<string>()),
     heading = useRef<HTMLHeadingElement>(null);
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const buttons = useRef(
+    new Map<string, HTMLButtonElement | HTMLAnchorElement>(),
+  );
   const load = useCallback(async () => {
     if (pending.current) return;
     pending.current = true;
     const turn = ++generation.current;
     setLoading(true);
     try {
-      const result = await api<OverviewData<S>>(
+      const response = await api<OverviewData<S>>(
         `/manage/${feature.slug}/overview`,
       );
+      const result = feature.normalize ? feature.normalize(response) : response;
       if (turn === generation.current) {
         // A row with a save in flight keeps its local state until that save ends.
         setData((old) => ({
@@ -107,7 +131,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         setLoading(false);
       }
     }
-  }, [feature.slug]);
+  }, [feature]);
   useEffect(() => {
     if (!active) return;
     void load();
@@ -138,6 +162,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     );
   }
   async function toggle(row: OverviewRow<S>, next: boolean) {
+    if (feature.readOnly) return;
     const tag = row.clan.tag;
     if (inflight.current.has(tag)) return;
     inflight.current.add(tag);
@@ -232,7 +257,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         <p role="status">
           {error
             ? "Overview unavailable. Select Try again to load your clans."
-            : `Loading family ${feature.noun}…`}
+            : feature.loading || `Loading family ${feature.noun}…`}
         </p>
       ) : (
         <>
@@ -257,6 +282,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           {panelTrigger && (
             <ReminderOverviewFilters
               rows={rows}
+              readOnly={feature.readOnly}
               statusLabel={
                 feature.slug === "war-reminders"
                   ? "Reminder status"
@@ -302,8 +328,10 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           </p>
           {!rows.length ? (
             <div className="overview-empty">
-              <h3>Your family starts here</h3>
-              <p>{feature.empty}</p>
+              <h3>
+                {feature.readOnly ? "No FWA clans" : "Your family starts here"}
+              </h3>
+              {feature.empty && <p>{feature.empty}</p>}
               <button onClick={onAdd}>Add a clan</button>
             </div>
           ) : !visible.length ? (
@@ -333,6 +361,28 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               aria-label={`${feature.name} by clan`}
             >
               {visible.map((row) => {
+                if (feature.readOnly && feature.renderRow) {
+                  const tag = row.clan.tag;
+                  return feature.renderRow(row, {
+                    names,
+                    channelsReady,
+                    active,
+                    remember: (element) => {
+                      if (element) buttons.current.set(tag, element);
+                      else buttons.current.delete(tag);
+                    },
+                    onOpen: () => onOpen(row.clan),
+                    onDenied: () => {
+                      ++generation.current;
+                      pending.current = false;
+                      setLoading(false);
+                      setData(null);
+                      setError(
+                        "Your session or permission changed. Select Try again to reload.",
+                      );
+                    },
+                  });
+                }
                 const state = rowHealth(row, ids, channelsReady),
                   config = row.settings,
                   tag = row.clan.tag,
@@ -388,7 +438,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                         </p>
                       )}
                     </div>
-                    {setUp && (
+                    {!feature.readOnly && setUp && (
                       <Switch
                         checked={config.enabled}
                         disabled={busyTags.includes(tag)}
@@ -409,7 +459,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               })}
             </ul>
           )}
-          <p className="overview-note">{feature.note}</p>
+          {feature.note && <p className="overview-note">{feature.note}</p>}
         </>
       )}
     </section>

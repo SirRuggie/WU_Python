@@ -8,7 +8,7 @@ export const clanSections = [
 ] as const;
 export type ClanSection = (typeof clanSections)[number];
 export type ClanRoute = {
-  tab: "clans" | "overview" | "feed" | "history";
+  tab: "clans" | "overview" | "feed" | "upgrades" | "history";
   tag?: string;
   section?: ClanSection;
 };
@@ -26,7 +26,7 @@ export function clanRoute(path: string): ClanRoute | undefined {
   if (parts.length === 1) return { tab: "clans" };
   if (
     parts.length === 2 &&
-    ["reminders", "war-feed", "history"].includes(parts[1])
+    ["reminders", "war-feed", "th-upgrades", "history"].includes(parts[1])
   )
     return {
       tab:
@@ -34,7 +34,9 @@ export function clanRoute(path: string): ClanRoute | undefined {
           ? "overview"
           : parts[1] === "war-feed"
             ? "feed"
-            : "history",
+            : parts[1] === "th-upgrades"
+              ? "upgrades"
+              : "history",
     };
   let tag: string;
   try {
@@ -50,6 +52,7 @@ export function clanRoute(path: string): ClanRoute | undefined {
 export function clanPath(route: ClanRoute): string {
   if (route.tab === "overview") return "/clans/reminders";
   if (route.tab === "feed") return "/clans/war-feed";
+  if (route.tab === "upgrades") return "/clans/th-upgrades";
   if (route.tab === "history") return "/clans/history";
   if (!route.tag || !/^#[A-Z0-9]{3,15}$/.test(route.tag)) return "/clans";
   const section = clanSections.indexOf(route.section || "Details");

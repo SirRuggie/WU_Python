@@ -14,6 +14,7 @@ import { api, apiUpload } from "./api";
 import { useClanChoices } from "./useClanChoices";
 import WarFeed from "./WarFeed";
 import FeedOverview from "./clanManagement/FeedOverview";
+import ThUpgradeOverview from "./clanManagement/ThUpgradeOverview";
 import ReminderOverview from "./clanManagement/ReminderOverview";
 import { clanCategory } from "./clanManagement/ClanCategories";
 import ClanDirectory from "./clanManagement/ClanDirectory";
@@ -50,10 +51,12 @@ export default function ClanManagement({
   onWorking?: (busy: boolean) => void;
   onNavigate?: (route: ClanRoute, replace?: boolean) => void;
 }) {
-  const [view, setView] = useState<"overview" | "feed" | "clans" | "history">(
+  const [view, setView] = useState<
+    "overview" | "feed" | "upgrades" | "clans" | "history"
+  >(
     initialRoute?.tab ||
       (parsePageParam("clan-management", "tab", location.search) as
-        "clans" | "overview" | "feed" | "history"),
+        "clans" | "overview" | "feed" | "upgrades" | "history"),
   );
   const feedEditor = useRef<ReminderEditor | null>(null);
   const [feedChanges, setFeedChanges] = useState(0);
@@ -439,12 +442,17 @@ export default function ClanManagement({
   }
   function openReminderClan(
     clan: Clan,
-    target: "War reminders" | "War feed" = "War reminders",
+    target: "War reminders" | "War feed" | "Channels" = "War reminders",
   ) {
     ++editGeneration.current;
     setOverviewReturnTag(clan.tag);
-    setSaved(clan);
-    setDraft({ ...clan });
+    const editable =
+      target === "Channels"
+        ? data?.clans.find((item) => item.tag === clan.tag) || null
+        : clan;
+    if (!editable) initialClanPending.current = clan.tag;
+    setSaved(editable);
+    setDraft(editable ? { ...editable } : null);
     setReminderDirty(false);
     setFeedDirty(false);
     onNavigate?.({ tab: "clans", tag: clan.tag, section: target });
@@ -495,6 +503,7 @@ export default function ClanManagement({
           { id: "clans", label: "Clans" },
           { id: "overview", label: "War reminders" },
           { id: "feed", label: "War feed" },
+          { id: "upgrades", label: "TH upgrades" },
           { id: "history", label: "History" },
         ]}
         value={view}
@@ -534,7 +543,25 @@ export default function ClanManagement({
             }}
           />
         </div>
-        {view === "overview" || view === "feed" ? null : view === "history" ? (
+        <div hidden={view !== "upgrades"}>
+          <ThUpgradeOverview
+            active={view === "upgrades"}
+            channels={channels}
+            channelsReady={channelsReady && !choicesError}
+            choicesError={choicesError}
+            onRetryChoices={() => void loadChoices()}
+            onOpen={(clan) => openReminderClan(clan, "Channels")}
+            returnTag={overviewReturnTag}
+            onAdd={() => {
+              onNavigate?.({ tab: "clans" });
+              setView("clans");
+              setAdding(true);
+            }}
+          />
+        </div>
+        {view === "overview" ||
+        view === "feed" ||
+        view === "upgrades" ? null : view === "history" ? (
           <ClanHistory onRestored={() => void load()} />
         ) : (
           <>
