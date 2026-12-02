@@ -435,6 +435,19 @@ def acknowledgement_id(components, document):
     return None
 
 
+def family_links_post(components):
+    fixed_ids = {"family_links_my_roles:", "family_links_war_clans:",
+                 "family_links_fwa_clans:", "family_links_cwl_clans:"}
+    for component in components:
+        for row in getattr(component, "components", ()):
+            for control in getattr(row, "components", ()):
+                custom_id = getattr(control, "custom_id", "") or ""
+                if (custom_id in fixed_ids
+                        or custom_id.startswith(("family_links_th:", "family_links_server_roles:"))):
+                    return True
+    return False
+
+
 def destination_key(guild_id: int, document_key: str) -> str:
     if document_key not in DOCUMENTS or document_key == "family-rules" or int(guild_id) <= 0:
         raise ValueError("Select a Recruit Gauntlet document in this server.")
@@ -978,8 +991,13 @@ async def open_dashboard(ctx, mongo: MongoClient, *, bot: hikari.GatewayBot | No
                     raise ValueError("Paste a message link from this server.")
                 message = await bot.rest.fetch_message(int(match[2]), int(match[3]))
             except (ValueError, hikari.NotFoundError, hikari.ForbiddenError) as exc:
-                await initial_panel(ctx, mongo, state, str(exc) if isinstance(exc, ValueError) else "The bot cannot read that message."); return
-            document = next((item for item in DOCUMENTS.values() if int(message.author.id) == int(ctx.interaction.application_id) and acknowledgement_id(message.components, item)), None)
+                await initial_panel(ctx, mongo, state, str(exc) if isinstance(exc, ValueError) else "Cannot read that message. Check the link and the channel access."); return
+            document = None
+            if int(message.author.id) == int(ctx.interaction.application_id):
+                document = next((item for item in DOCUMENTS.values()
+                                 if acknowledgement_id(message.components, item)), None)
+                if document is None and family_links_post(message.components):
+                    document = DOCUMENTS["family-links"]
             if document and document.key in {*_BOUND_PANELS, "rite-of-passage"}:
                 source = await published_for(mongo, state["guild_id"], document.key)
                 if source != {"channel_id": int(match[2]), "message_id": int(match[3])}:
