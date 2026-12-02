@@ -147,6 +147,11 @@
   }
 }
 .upgrade-row .upgrade-status {
+  --roster-radius-pill: var(--wu-radius-pill);
+  --roster-border-subtle: var(--wu-border-subtle);
+  --roster-surface-raised: var(--wu-surface-raised);
+  --roster-text-muted: var(--wu-text-muted);
+  --roster-warning: var(--wu-warning);
   grid-column: 2;
   grid-row: 1;
 }
@@ -177,6 +182,11 @@
 }
 .upgrade-recent-content > .refresh-icon-button {
   float: right;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
 }
 .upgrade-recent-content ul {
   padding-left: var(--wu-space-4);
@@ -185,13 +195,22 @@
   margin: var(--wu-space-2) 0;
   overflow-wrap: anywhere;
 }
+.upgrade-recent-content li > a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
 .upgrade-alert .history-time,
 .upgrade-recent .history-time {
   display: inline;
 }
 .upgrade-alert .history-time > summary,
 .upgrade-recent .history-time > summary {
-  display: inline;
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
   cursor: pointer;
 }
 .upgrade-row a:focus-visible,
