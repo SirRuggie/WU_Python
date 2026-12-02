@@ -259,6 +259,8 @@ class RosterImageStore:
             recovery = self._closing_recovery(db, job) if job else None
         if not job or job['state'] == 'superseded':
             return None
+        if job['state'] == 'complete' and not job['announcement_message_id']:
+            return None
         return {key: job[key] for key in ('state', 'target_version', 'step', 'total', 'current_clan', 'error')} | {
             'confirmation_pending': bool(job['confirmation_pending']),
             'closing_recovery_required': recovery is not None,

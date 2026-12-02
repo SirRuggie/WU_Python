@@ -163,7 +163,18 @@ def test_pending_no_announcement_finishes_without_a_delivery(fixture):
     job = queued(store, images, pending=True)
     resolved = images.confirm_image_update(job, {'main': {}})
     assert resolved['state'] == 'complete'
+    assert images.image_update_status(1, 'main') is None
     assert store.one('SELECT COUNT(*) n FROM roster_image_requests')['n'] == 0
+
+
+def test_confirmed_empty_plan_keeps_truthful_completion_status(fixture):
+    store, images = fixture
+    job = queued(store, images)
+    job = images.plan_image_update(job, [])
+    images.finish_image_update(job)
+    status = images.image_update_status(1, 'main')
+    assert status['state'] == 'complete' and status['target_version'] == 1
+    assert status['step'] == status['total'] == 0
 
 
 def test_restart_preserves_unknown_outcome_and_never_replays(fixture):
