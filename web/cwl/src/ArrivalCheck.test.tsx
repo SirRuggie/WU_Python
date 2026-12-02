@@ -631,7 +631,11 @@ it("keeps open extra lists and observations while marking five rows without live
     const checkbox = host.querySelector<HTMLInputElement>(
       `input[aria-label="Filler: Extra ${i}"]`,
     )!;
+    checkbox.focus();
     await act(async () => checkbox.click());
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      `Filler: Extra ${i}`,
+    );
     if (i < 4) {
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(host.querySelector("details.declaration-extras")).toBeNull();
@@ -1675,4 +1679,28 @@ it("uses one count per filler tag and hides zero extras parts", async () => {
   await act(async () => toggle.click());
   expect(host.querySelectorAll(".declaration-member-account")).toHaveLength(1);
   expect(host.querySelector("details.declaration-extras")).toBeNull();
+});
+
+it("opens a direct linked in-clan account inside its collapsed player list", async () => {
+  const previous = location.href;
+  history.replaceState(null, "", "?account=%23P00020");
+  try {
+    await render();
+    const clan = host.querySelector('[data-declaration-clan="#B"]')!;
+    expect(
+      clan
+        .querySelector(".declaration-clan-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      clan
+        .querySelector(".declaration-in-clan > button")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      clan.querySelector(".declaration-player.is-match")?.textContent,
+    ).toContain("Player 20");
+  } finally {
+    history.replaceState(null, "", previous);
+  }
 });
