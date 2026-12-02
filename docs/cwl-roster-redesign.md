@@ -2438,8 +2438,9 @@ Later publishes and withdrawals leave the snapshot in place.
 
 D3. Keep every player returned by the home clan read. Add a player from that
 clan's latest regular war that started preparation before publish only if the
-player is in a family CWL clan when the snapshot runs. Label the sources
-“In clan at publish” and “In last war only”.
+player is in a family CWL clan or a host in the season’s Main or Lazy lineup
+when the snapshot runs. The host can be absent from the family directory.
+Label the sources “In clan at publish” and “In last war only”.
 
 D4. Staff see the “Come home” card above the settings on the existing FWA clan
 Details tab when the current or latest season has a snapshot. Once saved, it
@@ -2449,7 +2450,9 @@ mentions for uniquely linked players to the clipboard.
 
 The dashboard SQLite store owns the snapshot and its player records through
 `utils/home_roster_snapshots.py`. The December 2026 backfill uses the regular
-war preparation cutoff at 2026-12-02 00:00 UTC and keeps only players now in
-family CWL clans. The approved one-time production backfill belongs to the
-separate batch 317 release window after backup and counts. See
+war preparation cutoff at 2026-12-02 00:00 UTC. D6 keeps every member of each
+FWA clan’s retained war roster through the explicit `--all-war-players`
+flag. The normal CWL membership rule still applies to future publish
+snapshots. The one-time production backfill belongs to the separate batch
+317 release window after backup and counts. See
 [Home roster snapshots](home-roster-snapshots.md) for the job and CLI.

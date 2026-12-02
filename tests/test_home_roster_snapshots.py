@@ -422,3 +422,203 @@ async def test_newest_friendly_before_cutoff_selects_older_regular():
     result = await regular_before_prep(SimpleNamespace(find_one=selected), 644963518025826315, '#R2Y', NOW)
     assert result == known
     assert result['preparation_start_time'] < friendly['preparation_start_time'] < NOW
+
+@async_test
+async def test_december_all_war_players_keeps_home_and_no_family_players_only_from_fwa(tmp_path):
+    store = seeded(tmp_path)
+    providers = Providers()
+    original = providers.family_clans
+
+    async def directory():
+        value = await original()
+        value['clans'][2]['name'] = 'Warriors United'
+        value['clans'][2]['type'] = 'Tactical'
+        return value
+
+    providers.family_clans = directory
+    providers.wars['#C2Y'] = dict(type='regular', complete=True, clan_tag='#C2Y',
+        preparation_start_time=NOW - timedelta(days=2), team_size=1, members=[member('#G2Y')])
+    normal = await backfill(store.path, 1, providers)
+    assert normal['all_war_players'] is False
+    assert normal['players'] == 1
+    dry = await backfill(store.path, 1, providers, all_war_players=True)
+    assert dry['all_war_players'] is True and dry['players'] == 3
+    assert dry['clans'] == {'#R2Y': 3}
+    with store.read() as db:
+        assert storage.get(db, 1) is None
+    applied = await backfill(store.path, 1, providers, apply=True, all_war_players=True)
+    assert applied == dict(dry, applied=True)
+    with store.read() as db:
+        saved = storage.players(db, 1)
+        assert {row['player_tag'] for row in saved} == {'#P2Y', '#Q2Y', '#V2Y'}
+        assert {row['clan_tag'] for row in saved} == {'#R2Y'}
+        assert {row['source'] for row in saved} == {'war'}
+        assert storage.get(db, 2) is None
+
+
+@async_test
+async def test_all_war_players_is_december_only_and_cannot_change_future_publish_collection(tmp_path):
+    store = seeded(tmp_path)
+    providers = Providers()
+    providers.home_roster_directory = AsyncMock(side_effect=AssertionError('No upstream reads expected'))
+    with pytest.raises(ValueError, match='December'):
+        await backfill(store.path, 2, providers, all_war_players=True)
+    providers.home_roster_directory.assert_not_called()
+    with pytest.raises(ValueError, match='December backfill'):
+        await collect(providers, NOW, all_war_players=True)
+    providers.home_roster_directory.assert_not_called()
+    default = await collect(Providers(), NOW)
+    assert [(row['player_tag'], row['source']) for row in default] == [('#P2Y', 'clan'), ('#Q2Y', 'war')]
+
+
+@pytest.mark.parametrize('extra, expected', [([], False), (['--all-war-players'], True)])
+def test_all_war_players_cli_argument_is_explicit_and_default_off(extra, expected, capsys):
+    from tools import backfill_home_roster_snapshot as cli
+    providers = Providers()
+    providers.close = AsyncMock()
+    fake_run = AsyncMock(return_value={'fixture': True})
+    with patch('cwl_web.providers.LiveProviders', return_value=providers), patch.object(cli, 'run', fake_run):
+        assert cli.main(['--season', '1', '--db', '/tmp/synthetic-home.sqlite', '--dry-run', *extra]) == 0
+    fake_run.assert_awaited_once_with('/tmp/synthetic-home.sqlite', 1, providers,
+                                    apply=False, durability=None, all_war_players=expected)
+    providers.close.assert_awaited_once()
+    assert 'fixture' in capsys.readouterr().out
+
+@async_test
+async def test_all_war_players_partial_war_failure_writes_nothing(tmp_path):
+    store = seeded(tmp_path)
+    providers = Providers()
+    providers.wars['#R2Y']['complete'] = False
+    with pytest.raises(ValueError, match='Incomplete'):
+        await backfill(store.path, 1, providers, apply=True, all_war_players=True)
+    with store.read() as db:
+        assert storage.get(db, 1) is None
+        assert storage.players(db, 1) == []
+
+@async_test
+async def test_unregistered_host_is_kept_and_named_in_current_view():
+    providers = Providers()
+    providers.rosters['#J2Y'] = []
+    providers.rosters['#L2Y'] = [member('#Q2Y')]
+    original = providers.clan_roster
+
+    async def roster(value):
+        result = await original(value)
+        if value == '#L2Y':
+            result['name'] = 'W. U. Lazy.127'
+        return result
+
+    providers.clan_roster = roster
+    hosts = [dict(tag='#L2Y', name='Stored Lazy host')]
+    default = await collect(providers, NOW)
+    assert [row['player_tag'] for row in default] == ['#P2Y']
+    rows = await collect(providers, NOW, hosting_clans=hosts)
+    assert [(row['player_tag'], row['source']) for row in rows] == [('#P2Y', 'clan'), ('#Q2Y', 'war')]
+    current = await view(providers, '#R2Y', rows, hosting_clans=hosts)
+    assert len(current['players']) == 1
+    assert current['players'][0]['current_clan_tag'] == '#L2Y'
+    assert current['players'][0]['current_clan_name'] == 'W. U. Lazy.127'
+
+
+@async_test
+async def test_unregistered_host_incomplete_read_fails_whole_collection():
+    providers = Providers()
+    hosts = [dict(tag='#L2Y', name='Lazy host')]
+    providers.rosters['#L2Y'] = []
+    with pytest.raises(ValueError, match='name unavailable'):
+        await collect(providers, NOW, hosting_clans=hosts)
+    providers.fail = '#L2Y'
+    with pytest.raises(TimeoutError):
+        await collect(providers, NOW, hosting_clans=hosts)
+
+
+def seed_hosting_lineup(store):
+    with store.tx() as db:
+        db.execute("INSERT INTO clans(tag,name,pool) VALUES ('#L2Y','Stored Lazy host','main'),('#Y2Y','Stored Main host','main'),('#U2Y','Other season host','lazy')")
+        db.execute("INSERT INTO lineup(season_id,tag) VALUES (1,'#L2Y'),(1,'#Y2Y'),(2,'#U2Y')")
+        db.execute("INSERT INTO lineup_rules(season_id,tag,pool,capacity) VALUES (1,'#L2Y','lazy',30)")
+
+
+def hosted_providers():
+    providers = Providers()
+    providers.rosters['#J2Y'] = []
+    providers.rosters['#L2Y'] = [member('#Q2Y')]
+    providers.rosters['#Y2Y'] = [member('#V2Y')]
+    original = providers.clan_roster
+
+    async def roster(value):
+        result = await original(value)
+        result['name'] = {'#L2Y': 'W. U. Lazy.127', '#Y2Y': 'Fixture Main host'}.get(value, 'Family clan')
+        return result
+
+    providers.clan_roster = roster
+    return providers
+
+
+@async_test
+async def test_season_hosting_owner_includes_both_pools_and_worker_keeps_unregistered_players(tmp_path):
+    store = seeded(tmp_path)
+    seed_hosting_lineup(store)
+    with store.tx() as db:
+        hosts = storage.hosting_clans(db, 1)
+        assert hosts == [dict(tag='#L2Y', name='Stored Lazy host', pool='lazy'),
+                         dict(tag='#Y2Y', name='Stored Main host', pool='main')]
+        assert storage.hosting_clans(db, 2) == [dict(tag='#U2Y', name='Other season host', pool='lazy')]
+        protected = {table: [tuple(row) for row in db.execute('SELECT * FROM ' + table)]
+                     for table in ('signups', 'roster_entries', 'lineup', 'lineup_rules', 'roster_publications')}
+        storage.request(db, 1, 1, now=NOW)
+    assert await advance({'store': store, 'providers': hosted_providers()}, now=NOW)
+    with store.read() as db:
+        assert storage.get(db, 1)['status'] == 'saved'
+        assert {row['player_tag'] for row in storage.players(db, 1)} == {'#P2Y', '#Q2Y', '#V2Y'}
+        assert storage.get(db, 2) is None
+        assert {table: [tuple(row) for row in db.execute('SELECT * FROM ' + table)] for table in protected} == protected
+
+
+@async_test
+async def test_hosting_roster_failure_keeps_pending_and_no_partial_rows(tmp_path):
+    store = seeded(tmp_path)
+    seed_hosting_lineup(store)
+    providers = hosted_providers()
+    providers.fail = '#L2Y'
+    with store.tx() as db:
+        storage.request(db, 1, 1, now=NOW)
+    assert await advance({'store': store, 'providers': providers}, now=NOW) is False
+    with store.read() as db:
+        assert storage.get(db, 1)['status'] == 'pending'
+        assert storage.get(db, 1)['attempts'] == 1
+        assert storage.players(db, 1) == []
+
+
+@async_test
+async def test_default_december_backfill_uses_season_hosts_without_all_war_flag(tmp_path):
+    store = seeded(tmp_path)
+    seed_hosting_lineup(store)
+    result = await backfill(store.path, 1, hosted_providers())
+    assert result['all_war_players'] is False
+    assert result['players'] == 2 and result['clans'] == {'#R2Y': 2}
+    with store.read() as db:
+        assert storage.get(db, 1) is None
+
+
+class HostingHomeRosterHTTP(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = fixtures.RosterTests.asyncSetUp
+    asyncTearDown = fixtures.RosterTests.asyncTearDown
+    auth = fixtures.RosterTests.auth
+    call = fixtures.RosterTests.call
+
+    async def test_saved_view_reads_unregistered_host_name_and_retains_staff_auth(self):
+        self.app['providers'] = hosted_providers()
+        with self.app['store'].tx() as db:
+            db.execute("INSERT INTO seasons(id,label) VALUES (2,'January 2027')")
+        seed_hosting_lineup(self.app['store'])
+        with self.app['store'].tx() as db:
+            storage.request(db, self.sid, 1, now=NOW)
+            storage.save(db, self.sid, [dict(clan_tag='#R2Y', player_tag='#Q2Y', name='Moved', town_hall=16, role=None, source='war')], now=NOW)
+        path = f'/seasons/{self.sid}/home-roster?clan=%23R2Y'
+        response = await self.call('GET', path, self.owner)
+        assert response.status == 200
+        body = await response.json()
+        assert body['players'][0]['current_clan_tag'] == '#L2Y'
+        assert body['players'][0]['current_clan_name'] == 'W. U. Lazy.127'
+        assert (await self.call('GET', path, self.member)).status == 403

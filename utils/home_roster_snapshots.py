@@ -48,6 +48,26 @@ def clan_tag(value):
     return result
 
 
+def hosting_clans(db, season_id):
+    """Read this season's durable hosting lineup across both pool overrides."""
+    rows = db.execute(
+        "SELECT c.tag,c.name,COALESCE(r.pool,c.pool) AS pool FROM lineup l "
+        "JOIN clans c ON c.tag=l.tag "
+        "LEFT JOIN lineup_rules r ON r.season_id=l.season_id AND r.tag=l.tag "
+        "WHERE l.season_id=? AND COALESCE(r.pool,c.pool) IN ('main','lazy') "
+        "ORDER BY c.name,c.tag", (season_id,),
+    )
+    result, seen = [], set()
+    for row in rows:
+        value = clan_tag(row['tag'])
+        name = row['name']
+        if value in seen or not isinstance(name, str) or not name.strip():
+            raise ValueError('Invalid season hosting clan')
+        seen.add(value)
+        result.append({'tag': value, 'name': name.strip(), 'pool': row['pool']})
+    return result
+
+
 def get(db, season_id):
     row = db.execute('SELECT * FROM home_roster_snapshots WHERE season_id=?', (season_id,)).fetchone()
     return dict(row) if row else None

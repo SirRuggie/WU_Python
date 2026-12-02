@@ -20,8 +20,10 @@ async def advance(app, *, now=None):
         if claimed is None:
             continue
         try:
+            with store.read() as db:
+                hosts = storage.hosting_clans(db, claimed['season_id'])
             async with asyncio.timeout(90):
-                rows = await service.collect(app['providers'], claimed['requested_at'])
+                rows = await service.collect(app['providers'], claimed['requested_at'], hosting_clans=hosts)
             await store.run_tx(lambda db: storage.save(db, claimed['season_id'], rows,
                                                       attempt=claimed['attempts'], now=now))
         except asyncio.CancelledError:
@@ -68,11 +70,12 @@ async def listing(request):
         _season(db, sid)
         snapshot = storage.get(db, sid)
         rows = storage.players(db, sid, home) if snapshot and snapshot['status'] == 'saved' else []
+        hosts = storage.hosting_clans(db, sid) if snapshot and snapshot['status'] == 'saved' else []
     result = {'snapshot': snapshot, 'clan_tag': home, 'players': []}
     if snapshot and snapshot['status'] == 'saved':
         try:
             async with asyncio.timeout(30):
-                result.update(await service.view(request.app['providers'], home, rows))
+                result.update(await service.view(request.app['providers'], home, rows, hosting_clans=hosts))
         except ValueError:
             _fail(503, 'Home roster sources unavailable. Try again shortly.')
         except Exception:

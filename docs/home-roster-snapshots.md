@@ -30,9 +30,11 @@ For each FWA clan, keep the full official Clash member list, including tag,
 name, Town Hall and role. The worker checks the clan's most recent regular war
 whose preparation began before the publication time. It adds a player who is
 missing from the home list only when the player's current roster places them
-in a family CWL clan. Players present in the home clan at collection time take
-precedence over any war record. If an upstream read fails, the worker does
-not save an incomplete result.
+in a family CWL clan or a Main or Lazy host in the season’s lineup. The
+worker and staff view read those hosts even when the family directory omits
+them. Players present in the home clan at collection time take precedence
+over any war record. If an upstream read fails, the worker does not save
+an incomplete result.
 
 Staff with editor access can read a clan's snapshot at
 `GET /api/cwl/seasons/{season_id}/home-roster?clan=%23TAG`. The dashboard
@@ -49,7 +51,11 @@ Run `python -m tools.backfill_home_roster_snapshot --season <id> --db <path>`
 for a dry run. It reports per-clan counts and a digest of the proposed player
 list. It uses each clan's last regular war with preparation before
 2026-12-02 00:00 UTC and keeps only players who are in family CWL clans when
-the command runs. Every backfilled player has the war source.
+the command runs, including season hosts. Every backfilled player has the
+war source. For the D6 December run, add `--all-war-players` to the dry run
+and the authorized apply. The flag keeps every member of each FWA clan’s
+retained regular war roster, regardless of current clan. It defaults off
+and does not affect automatic publish snapshots.
 
 `--apply` is the one-time December-only write during the approved release,
 after verified backup and protected counts. Confirm the authorized December
