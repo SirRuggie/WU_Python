@@ -169,6 +169,8 @@ def test_pending_no_announcement_finishes_without_a_delivery(fixture):
 def test_restart_preserves_unknown_outcome_and_never_replays(fixture):
     store, images = fixture
     job = planned(images, queued(store, images))
+    images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
     images.recover_image_updates()
     assert images.image_update(1, 'main')['state'] == 'uncertain'
     assert images.pending_image_updates() == []
@@ -310,3 +312,36 @@ def test_auto_claim_requires_owner_step_mentions_and_saved_destination(fixture):
         images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, {'payload': {'allowed_mentions': {'parse': ['everyone']}}}, 'publisher', image_update_job=job)
     receipt, acquired = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job)
     assert acquired and receipt['actor_id'] == 'publisher'
+
+
+def test_owned_superseded_plan_cleanup_targets_exact_version(fixture):
+    store, images = fixture
+    old = queued(store, images)
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'new-publisher', native())
+    assert images.image_update(1, 'main')['target_version'] == 2
+    assert images.image_update(1, 'main', 1)['owner_token'] == old['owner_token']
+    result = images.finish_image_update(old, 'superseded')
+    assert result['state'] == 'superseded'
+    assert images.image_update(1, 'main', 2)['state'] == 'queued'
+    assert images.claim_image_update(1, 'main', 2)
+
+
+def test_new_publish_does_not_hide_or_replay_ambiguous_closing(fixture):
+    store, images = fixture
+    job = queued(store, images, with_sequence=True)
+    with store.tx() as db:
+        db.execute('DELETE FROM roster_image_sequence_closing')
+    job = images.plan_image_update(job, [dict(kind='closing', request_id=REQUEST, name='Closing')])
+    assert images.begin_image_update_step(job, REQUEST, 'Closing')
+    receipt, _ = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    images.finish_image_update_closing(job, receipt, 'uncertain', error='may have posted')
+    images.finish_image_update_step(job, 'uncertain', 'may have posted')
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'new-publisher')
+    assert images.image_update_status(1, 'main')['state'] == 'uncertain'
+    assert images.image_update_status(1, 'main')['target_version'] == 1
+    assert images.pending_image_updates() == []
+    assert images.claim_image_update(1, 'main', 2) is None

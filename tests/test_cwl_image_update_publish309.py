@@ -1,5 +1,6 @@
 """Real publication routes queue image work without any Discord call."""
 from contextlib import asynccontextmanager
+import unittest
 from unittest.mock import AsyncMock, patch
 
 import test_cwl_web_roster as fixtures
@@ -11,7 +12,14 @@ CHANNEL = '123456789012345678'
 MESSAGE = '987654321098765432'
 
 
-class PublicationImageIntentTests(fixtures.RosterTests):
+class PublicationImageIntentTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = fixtures.RosterTests.asyncSetUp
+    asyncTearDown = fixtures.RosterTests.asyncTearDown
+    auth = fixtures.RosterTests.auth
+    call = fixtures.RosterTests.call
+    signup = fixtures.RosterTests.signup
+    revision = fixtures.RosterTests.revision
+    host = fixtures.RosterTests.host
     publish = RosterImageTests.publish
 
     async def prepare_republish(self):
@@ -30,7 +38,8 @@ class PublicationImageIntentTests(fixtures.RosterTests):
             yield object()
         reader = AsyncMock(side_effect=lambda _mongo, _guild, _cycle, pool: bridge if pool == 'main' else None)
         with patch('cwl_web.manage_bridge._mongo', mongo), patch('utils.cwl_web_bridge.get_roster_send_status', reader):
-            preview = await (await self.call('GET', f'/seasons/{self.sid}/publication/preview', self.owner)).json()
+            preview = await (await self.call('GET', f'/seasons/{self.sid}/publication', self.owner)).json()
+            self.assertEqual(preview['announced_pools'], ['main'])
             response = await self.call('POST', f'/seasons/{self.sid}/publication', self.owner, json=self.body)
             self.assertEqual(response.status, 201)
             result = await response.json()

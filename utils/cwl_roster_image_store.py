@@ -238,21 +238,38 @@ class RosterImageStore:
         with self.store.read() as db:
             return self._update_current(db, job)
 
-    def image_update(self, sid, pool):
+    def image_update(self, sid, pool, version=None):
         with self.store.read() as db:
-            row = db.execute('SELECT * FROM roster_image_update_intents WHERE season_id=? AND pool=? ORDER BY target_version DESC LIMIT 1', (sid, pool)).fetchone()
+            if version is None:
+                row = db.execute('SELECT * FROM roster_image_update_intents WHERE season_id=? AND pool=? ORDER BY target_version DESC LIMIT 1', (sid, pool)).fetchone()
+            else:
+                row = self._update_row(db, {'season_id': sid, 'pool': pool, 'target_version': version})
             return dict(row) if row else None
 
     def image_updates(self, sid):
         return {pool: job for pool in ('main', 'lazy') if (job := self.image_update(sid, pool)) is not None}
 
     def image_update_status(self, sid, pool):
-        job = self.image_update(sid, pool)
+        with self.store.read() as db:
+            job = self._uncertain_update(db, sid, pool)
+        job = dict(job) if job else self.image_update(sid, pool)
         if not job or job['state'] == 'superseded':
             return None
         return {key: job[key] for key in ('state', 'target_version', 'step', 'total', 'current_clan', 'error')} | {
             'confirmation_pending': bool(job['confirmation_pending']),
         }
+
+    @staticmethod
+    def _uncertain_update(db, sid, pool):
+        return db.execute("SELECT j.* FROM roster_image_update_intents j WHERE j.season_id=? AND j.pool=? "
+            "AND j.state='uncertain' AND (EXISTS(SELECT 1 FROM roster_image_requests r WHERE r.season_id=j.season_id AND r.pool=j.pool AND r.status IN ('sending','uncertain')) "
+            "OR EXISTS(SELECT 1 FROM roster_image_sequence_closing c WHERE c.sequence_id=j.sequence_id AND c.status IN ('sending','uncertain'))) "
+            'ORDER BY j.target_version DESC LIMIT 1', (sid, pool)).fetchone()
+
+    @staticmethod
+    def _unresolved_delivery(db, sid, pool):
+        return bool(db.execute("SELECT 1 FROM roster_image_requests WHERE season_id=? AND pool=? AND status IN ('sending','uncertain')", (sid, pool)).fetchone()
+            or db.execute("SELECT 1 FROM roster_image_sequence_closing c JOIN roster_image_sequences s USING(sequence_id) WHERE s.season_id=? AND s.pool=? AND c.status IN ('sending','uncertain')", (sid, pool)).fetchone())
 
     def pending_image_updates(self):
         with self.store.read() as db:
@@ -260,7 +277,7 @@ class RosterImageStore:
                 'AND q.target_version=(SELECT MAX(n.target_version) FROM roster_image_update_intents n WHERE n.season_id=q.season_id AND n.pool=q.pool) '
                 "AND NOT EXISTS(SELECT 1 FROM roster_image_update_intents r WHERE r.season_id=q.season_id AND r.pool=q.pool AND r.state='running') "
                 "AND NOT EXISTS(SELECT 1 FROM roster_image_sequences s WHERE s.season_id=q.season_id AND s.pool=q.pool AND s.status IN ('ready','awaiting_announcement')) "
-                'ORDER BY q.created_at,q.season_id,q.pool')]
+                'ORDER BY q.created_at,q.season_id,q.pool') if not self._unresolved_delivery(db, row['season_id'], row['pool'])]
 
     def claim_image_update(self, sid, pool, version):
         job = {'season_id': sid, 'pool': pool, 'target_version': version}
@@ -271,6 +288,8 @@ class RosterImageStore:
             if db.execute("SELECT 1 FROM roster_image_update_intents WHERE season_id=? AND pool=? AND state='running'", (sid, pool)).fetchone():
                 return None
             if db.execute("SELECT 1 FROM roster_image_sequences WHERE season_id=? AND pool=? AND status IN ('ready','awaiting_announcement')", (sid, pool)).fetchone():
+                return None
+            if self._unresolved_delivery(db, sid, pool):
                 return None
             token = secrets.token_hex(12)
             db.execute("UPDATE roster_image_update_intents SET state='running',owner_token=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=? AND state='queued'", (token, sid, pool, version))
@@ -360,7 +379,9 @@ class RosterImageStore:
             jobs = db.execute("SELECT * FROM roster_image_update_intents WHERE state='running'").fetchall()
             for job in jobs:
                 request_id = job['current_request_id']
-                if request_id:
+                receipt = db.execute('SELECT 1 FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone() if request_id else None
+                closing = db.execute('SELECT 1 FROM roster_image_sequence_closing WHERE request_id=?', (request_id,)).fetchone() if request_id else None
+                if request_id and (receipt or closing):
                     error = 'Delivery interrupted; check Discord before retrying'
                     db.execute("UPDATE roster_image_requests SET status='uncertain',error=? WHERE request_id=? AND status='sending'", (error, request_id))
                     db.execute("UPDATE roster_image_posts SET status='uncertain',error=? WHERE request_id=? AND status='sending'", (error, request_id))
@@ -368,7 +389,7 @@ class RosterImageStore:
                     state = 'uncertain'
                 else:
                     error, state = None, 'queued'
-                db.execute('UPDATE roster_image_update_intents SET state=?,owner_token=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?', (state, error, *self._update_key(job)))
+                db.execute('UPDATE roster_image_update_intents SET state=?,owner_token=NULL,current_request_id=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?', (state, error, *self._update_key(job)))
 
     def resume_image_update(self, sid, pool, version, actor):
         """Explicit send-authorized retry; unknown outcomes require existing recovery."""
