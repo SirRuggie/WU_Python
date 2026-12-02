@@ -9,6 +9,7 @@ import DeclarationPlayerCard from "./DeclarationPlayerCard";
 import DeclarationExtras from "./DeclarationExtras";
 import type { DeclarationExtraClan } from "./declarationExtras";
 import type { LocationRecords } from "./comparisonLocation";
+import { comparisonAge } from "./comparisonLocation";
 import type { StaffDetailsRequest } from "./staffDetailsRequest";
 export default function DeclarationClan({
   markControl,
@@ -56,7 +57,8 @@ export default function DeclarationClan({
   }
   return (
     <section
-      className={`declaration-clan ${!group.tag ? "is-unassigned" : locationStatus ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
+      data-declaration-clan={group.key}
+      className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
     >
       <h2>
         <button
@@ -69,28 +71,44 @@ export default function DeclarationClan({
           <span>
             <span aria-hidden="true">{open ? "▾" : "›"}</span> {group.name}
           </span>
-          {!(suppressUnavailableLabel && locationStatus === "unavailable") && (
+          {(group.started ||
+            !(
+              suppressUnavailableLabel && locationStatus === "unavailable"
+            )) && (
             <>
               <span>
-                {!group.tag
-                  ? `${group.accounts.length} unplaced`
-                  : locationStatus
-                    ? locationStatus === "checking"
-                      ? "Checking locations…"
-                      : "Locations unavailable"
-                    : `${ready ? "Ready" : "Not ready"} · ${arrivedCount}/${group.capacity ?? "—"} in clan`}
+                {group.started
+                  ? group.cwlState?.state === "ENDED"
+                    ? "CWL ended"
+                    : "CWL started"
+                  : !group.tag
+                    ? `${group.accounts.length} unplaced`
+                    : locationStatus
+                      ? locationStatus === "checking"
+                        ? "Checking locations…"
+                        : "Locations unavailable"
+                      : `${ready ? "Ready" : "Not ready"} · ${arrivedCount}/${group.capacity ?? "—"} in clan`}
               </span>
             </>
           )}
-          {group.tag && !locationStatus && (
+          {group.started ? (
             <small>
-              {group.capacity === null
-                ? "Clan size not set"
-                : ready || needed === 0
-                  ? `${group.capacity}v${group.capacity}`
-                  : `needs ${needed} for ${group.capacity}v${group.capacity}`}
-              {refreshToConfirm ? " · Refresh to confirm" : ""}
+              {group.cwlState?.observed_at
+                ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
+                : ""}
             </small>
+          ) : (
+            group.tag &&
+            !locationStatus && (
+              <small>
+                {group.capacity === null
+                  ? "Clan size not set"
+                  : ready || needed === 0
+                    ? `${group.capacity}v${group.capacity}`
+                    : `needs ${needed} for ${group.capacity}v${group.capacity}`}
+                {refreshToConfirm ? " · Refresh to confirm" : ""}
+              </small>
+            )
           )}
         </button>
       </h2>

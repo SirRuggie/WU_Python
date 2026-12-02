@@ -312,7 +312,8 @@ export default function ArrivalCheck({
   const poolGroups = groups.filter((g) => g.pool === pool);
   const visible = poolGroups.filter(
     (g) =>
-      (!onlyNotReady || g.checkingCount > 0 || !g.readiness.ready) &&
+      (!onlyNotReady ||
+        (!g.started && (g.checkingCount > 0 || !g.readiness.ready))) &&
       (pool !== "lazy" ||
         !onlyExtras ||
         !!extras.data?.clans.find(
@@ -323,14 +324,14 @@ export default function ArrivalCheck({
         )),
   );
   const needle = search.trim().toLowerCase();
-  function openClan(key: string) {
+  function openClan(key: string, scrollOnMobile = true) {
     setActiveClan(key);
     setExpanded((old) =>
       matchMedia("(max-width: 767px)").matches
         ? [key]
         : [...new Set([...old, key])],
     );
-    if (matchMedia("(max-width: 767px)").matches)
+    if (scrollOnMobile && matchMedia("(max-width: 767px)").matches)
       requestAnimationFrame(() => {
         const index = visible.findIndex((g) => g.key === key);
         root.current
@@ -391,7 +392,8 @@ export default function ArrivalCheck({
         ? ("checking" as const)
         : ("unavailable" as const)
       : undefined;
-  const unknownHosts = hosts.some((g) => !!locationStatus(g));
+  const pendingHosts = hosts.filter((g) => !g.started);
+  const unknownHosts = pendingHosts.some((g) => !!locationStatus(g));
   const extraOnlyHosts =
     extras.data?.clans.filter((c) => !groups.some((g) => g.tag === c.tag)) ||
     [];
@@ -490,42 +492,13 @@ export default function ArrivalCheck({
           <>
             <div className="declaration-overview">
               <p className="declaration-summary" role="status">
-                <strong>
-                  {checking || data.arrival.updating ? (
-                    <>
-                      Checking…{" "}
-                      {
-                        hosts.filter(
-                          (g) => !locationStatus(g) && g.readiness.ready,
-                        ).length
-                      }{" "}
-                      of {hosts.length} clans confirmed ready
-                    </>
-                  ) : unknownHosts ? (
-                    <>
-                      {
-                        hosts.filter(
-                          (g) => !locationStatus(g) && g.readiness.ready,
-                        ).length
-                      }{" "}
-                      of {hosts.length} clans confirmed ready · Locations
-                      unavailable
-                    </>
-                  ) : (
-                    <>
-                      {hosts.filter((g) => g.readiness.ready).length} /{" "}
-                      {hosts.length} clans ready to declare
-                    </>
-                  )}
-                </strong>{" "}
-                {!unknownHosts && (
-                  <>
-                    {" "}
-                    · {hosts.reduce((n, g) => n + g.late.length, 0)} players not
-                    in their clan
-                  </>
-                )}
-                {" · "}
+                {unknownHosts && (checking || data.arrival.updating)
+                  ? "Checking locations… · "
+                  : unknownHosts
+                    ? "Locations unavailable · "
+                    : ""}
+                {!unknownHosts &&
+                  `${pendingHosts.reduce((n, g) => n + g.late.length, 0)} players not in their clan · `}
                 {extras.error
                   ? "Could not check clan members"
                   : extras.loading || !extras.data
@@ -584,26 +557,34 @@ export default function ArrivalCheck({
                               <>
                                 {" · "}Checking…{" "}
                                 {
-                                  hosts.filter(
+                                  pendingHosts.filter(
                                     (g) =>
                                       g.pool === p &&
                                       !locationStatus(g) &&
                                       g.readiness.ready,
                                   ).length
                                 }{" "}
-                                of {hosts.filter((g) => g.pool === p).length}
+                                of{" "}
+                                {
+                                  pendingHosts.filter((g) => g.pool === p)
+                                    .length
+                                }
                               </>
-                            ) : hosts.some(
+                            ) : pendingHosts.some(
                                 (g) => g.pool === p && !!locationStatus(g),
                               ) ? null : (
                               <>
                                 {" · "}
                                 {
-                                  hosts.filter(
+                                  pendingHosts.filter(
                                     (g) => g.pool === p && g.readiness.ready,
                                   ).length
                                 }
-                                /{hosts.filter((g) => g.pool === p).length}{" "}
+                                /
+                                {
+                                  pendingHosts.filter((g) => g.pool === p)
+                                    .length
+                                }{" "}
                                 ready
                               </>
                             )}
@@ -645,6 +626,78 @@ export default function ArrivalCheck({
                   />
                 }
               />
+              <ul
+                className="declaration-spin-status"
+                aria-label={`${pool === "main" ? "Main" : "Lazy"} clan spin status`}
+              >
+                {visible
+                  .filter((group) => group.tag)
+                  .map((group) => {
+                    const status = locationStatus(group);
+                    const label = group.started
+                      ? group.cwlState?.state === "ENDED"
+                        ? "CWL ended"
+                        : "CWL started"
+                      : status
+                        ? status === "checking"
+                          ? "Checking…"
+                          : "Locations unavailable"
+                        : group.readiness.refreshToConfirm
+                          ? "Refresh to confirm"
+                          : group.readiness.ready
+                            ? "Ready to spin"
+                            : group.readiness.needed === null
+                              ? "Clan size not set"
+                              : `Needs ${group.readiness.needed}`;
+                    const age = group.started
+                      ? group.cwlState?.observed_at
+                        ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
+                        : ""
+                      : group.checkedAt !== undefined
+                        ? `checked ${comparisonAge(group.checkedAt, now)}`
+                        : "";
+                    return (
+                      <li key={group.key}>
+                        <button
+                          type="button"
+                          className={`declaration-spin-line ${group.started ? "is-started" : !status && group.readiness.ready ? "is-ready" : ""}`}
+                          onClick={() => {
+                            setOnlyNotReady(false);
+                            setOnlyExtras(false);
+                            openClan(group.key, false);
+                            requestAnimationFrame(() => {
+                              const section = [
+                                ...(root.current?.querySelectorAll<HTMLElement>(
+                                  "[data-declaration-clan]",
+                                ) || []),
+                              ].find(
+                                (node) =>
+                                  node.dataset.declarationClan === group.key,
+                              );
+                              const button =
+                                section?.querySelector<HTMLButtonElement>(
+                                  ".declaration-clan-toggle",
+                                );
+                              button?.focus({ preventScroll: true });
+                              button?.scrollIntoView({
+                                block: "start",
+                                behavior: matchMedia(
+                                  "(prefers-reduced-motion: reduce)",
+                                ).matches
+                                  ? "auto"
+                                  : "smooth",
+                              });
+                            });
+                          }}
+                        >
+                          <span>{group.name}</span>
+                          <strong>{label}</strong>
+                          {age && <small>{age}</small>}
+                        </button>
+                      </li>
+                    );
+                  })}
+              </ul>
               {filtersOpen && (
                 <ActionPanel
                   title="Filter Declaration check"

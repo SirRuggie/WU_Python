@@ -1266,8 +1266,9 @@ async def arrival_snapshot(request, *, source=None, force=None):
     published: object
     published_tags: object
     season: object
+    cwl_clans = []
     def _arrival_snapshot_transaction_1(db):
-        nonlocal account, accounts, current_tags, latest, publication_outdated, published, published_tags, season
+        nonlocal account, accounts, current_tags, latest, publication_outdated, published, published_tags, season, cwl_clans
         season = _season(db, sid)
         latest = _latest_publication(db, sid)
         requested_source = source if source is not None else request.query.get('source', 'draft')
@@ -1288,6 +1289,14 @@ async def arrival_snapshot(request, *, source=None, force=None):
         clan_pools = {row['tag']: row['pool'] for row in _rule_rows(db, sid)}
         for account in accounts:
             account['hosting_pool'] = clan_pools.get(account['assigned_clan_tag']) or account['pool']
+        from .participation_sync import resolved_cwl_months
+        cycle = resolved_cwl_months(db, [sid]).get(sid)
+        if cycle:
+            cwl_clans = [dict(row) for row in db.execute(
+                'SELECT o.clan_tag,o.state,o.observed_at '
+                'FROM participation_group_observations o '
+                'JOIN lineup l ON l.season_id=o.season_id AND l.tag=o.clan_tag '
+                'WHERE o.season_id=? AND o.cycle=? ORDER BY o.clan_tag', (sid, cycle))]
     await _store(request).run_tx(_arrival_snapshot_transaction_1)
     from .roster_locations import enrich, background_enrich
     from utils.cwl_location_rules import outside_family, arrival_status
@@ -1303,6 +1312,7 @@ async def arrival_snapshot(request, *, source=None, force=None):
         account['outside_family'] = outside_family(account, family, hosts)
     return {'season_archived': season['status'] == 'archived', 'source':'published' if published else 'draft',
         'version':latest['version'] if published else None, 'accounts':accounts, 'updating':updating,
+        'cwl_clans': cwl_clans,
         'publication_available': latest is not None, 'publication_outdated': publication_outdated,
         'published_at': latest['published_at'] if latest else None,
         'removed_since_publication': len(published_tags - current_tags),

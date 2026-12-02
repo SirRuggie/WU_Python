@@ -8,8 +8,8 @@ let root: ReturnType<typeof createRoot>,
   host: HTMLDivElement,
   value: ReturnType<typeof useDeclarationData>;
 const now = Date.parse("2026-10-28T12:00:00Z");
-function Probe() {
-  value = useDeclarationData("1");
+function Probe({ season = "1" }: { season?: string }) {
+  value = useDeclarationData(season);
   return null;
 }
 beforeEach(() => {
@@ -28,7 +28,8 @@ beforeEach(() => {
           JSON.stringify(
             url.includes("arrival-check")
               ? {
-                  source: "published",
+                  source: "draft",
+                  version: null,
                   accounts: [
                     {
                       tag: "#P",
@@ -38,7 +39,7 @@ beforeEach(() => {
                     },
                   ],
                 }
-              : { accounts: [], clans: [] },
+              : { accounts: [], clans: [], published: null },
           ),
         ),
     ),
@@ -94,7 +95,8 @@ function pendingLocations() {
     if (!String(url).includes("arrival-check")) return original(url, options);
     return new Response(
       JSON.stringify({
-        source: "published",
+        source: "draft",
+        version: null,
         updating,
         accounts: [
           {
@@ -221,4 +223,203 @@ it("148 failed explicit read stays failed when a later background poll succeeds"
   });
   expect(successId).toBeGreaterThan(failedId);
   expect(value.refreshResult).toEqual({ id: successId, status: "success" });
+});
+
+function publishedLocations() {
+  let version: number | null = 1;
+  let source = "published";
+  let rejectFull = false;
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    const path = String(url);
+    if (path.includes("arrival-check"))
+      return new Response(
+        JSON.stringify({
+          source,
+          version,
+          updating: true,
+          accounts: [],
+          cwl_clans: [
+            {
+              clan_tag: "#A",
+              state: "INWAR",
+              observed_at: new Date(now).toISOString(),
+            },
+          ],
+        }),
+      );
+    if (path.includes("/publication"))
+      return new Response(
+        JSON.stringify({
+          published:
+            source === "draft"
+              ? null
+              : { version: rejectFull ? (version ?? 0) + 1 : version },
+        }),
+      );
+    if (path.includes("export-preview"))
+      return new Response(
+        JSON.stringify({ rows: [], summary: { published_version: version } }),
+      );
+    return new Response(
+      JSON.stringify({ revision: version ?? 1, accounts: [], clans: [] }),
+    );
+  });
+  return {
+    change(nextVersion: number | null, nextSource = "published") {
+      version = nextVersion;
+      source = nextSource;
+    },
+    rejectFull() {
+      rejectFull = true;
+    },
+  };
+}
+function endpointReads(endpoint: string) {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([url]) => String(url).includes(endpoint));
+}
+it("reads published metadata once across the sixty-second locations window", async () => {
+  publishedLocations();
+  await act(async () => root.render(<Probe />));
+  const initial = value.data!;
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(arrivalReads()).toHaveLength(30);
+  expect(endpointReads("/roster")).toHaveLength(1);
+  expect(endpointReads("/publication")).toHaveLength(1);
+  expect(endpointReads("export-preview")).toHaveLength(1);
+  expect(String(endpointReads("/roster")[0][0])).toMatch(
+    /\/roster\?background=1$/,
+  );
+  expect(value.data!.roster).toBe(initial.roster);
+  expect(value.data!.publication).toBe(initial.publication);
+  expect(value.data!.publishedAccounts).toBe(initial.publishedAccounts);
+  expect(value.data!.arrival.cwl_clans?.[0].state).toBe("INWAR");
+  expect(
+    arrivalReads().every(([url]) => !String(url).includes("refresh=1")),
+  ).toBe(true);
+});
+it.each([
+  [2, "published"],
+  [null, "draft"],
+])(
+  "reloads once when locations change publication identity to %s/%s",
+  async (version, source) => {
+    const fixture = publishedLocations();
+    await act(async () => root.render(<Probe />));
+    fixture.change(version, source);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(arrivalReads()).toHaveLength(3);
+    expect(endpointReads("/roster")).toHaveLength(2);
+    expect(endpointReads("/publication")).toHaveLength(2);
+    expect(value.data!.arrival.version).toBe(version);
+    expect(value.data!.arrival.source).toBe(source);
+    expect(value.data!.roster.revision).toBe(version ?? 1);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(endpointReads("/roster")).toHaveLength(2);
+  },
+);
+it("retains the last coherent publication if the replacement full read disagrees", async () => {
+  const fixture = publishedLocations();
+  await act(async () => root.render(<Probe />));
+  const first = value.data;
+  fixture.change(2);
+  fixture.rejectFull();
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(value.data).toBe(first);
+  expect(value.data!.arrival.version).toBe(1);
+  expect(endpointReads("/roster")).toHaveLength(2);
+  expect(endpointReads("export-preview")).toHaveLength(1);
+  expect(value.error).toBe("Could not check locations");
+});
+it("uses full background reads for explicit Refresh and the five-minute interval", async () => {
+  publishedLocations();
+  await act(async () => root.render(<Probe />));
+  let id = 0;
+  await act(async () => {
+    id = value.refresh();
+  });
+  expect(value.refreshResult).toEqual({ id, status: "success" });
+  expect(endpointReads("/roster")).toHaveLength(2);
+  expect(endpointReads("export-preview")).toHaveLength(2);
+  expect(
+    arrivalReads().filter(([url]) => String(url).includes("refresh=1")),
+  ).toHaveLength(1);
+  await act(async () => vi.advanceTimersByTimeAsync(358_000));
+  expect(endpointReads("/roster")).toHaveLength(3);
+  expect(endpointReads("export-preview")).toHaveLength(3);
+  expect(
+    endpointReads("/roster").every(([url]) =>
+      String(url).endsWith("?background=1"),
+    ),
+  ).toBe(true);
+});
+it("ignores a late locations-only response after changing season", async () => {
+  publishedLocations();
+  await act(async () => root.render(<Probe />));
+  const read = vi.mocked(fetch).getMockImplementation()!;
+  let finish!: (response: Response) => void;
+  let oldSignal: AbortSignal | undefined;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (String(url).includes("/seasons/1/arrival-check")) {
+      oldSignal = options?.signal as AbortSignal;
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    }
+    return read(url, options);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  await act(async () => root.render(<Probe season="2" />));
+  expect(oldSignal?.aborted).toBe(true);
+  const second = value.data;
+  await act(async () =>
+    finish(
+      new Response(
+        JSON.stringify({ source: "published", version: 99, accounts: [] }),
+      ),
+    ),
+  );
+  expect(value.data).toBe(second);
+  expect(value.data!.arrival.version).toBe(1);
+  expect(endpointReads("/seasons/2/roster")).toHaveLength(1);
+});
+
+it.each([
+  "published arrival with no publication",
+  "draft arrival with a publication",
+])("rejects a full-read race with %s", async (scenario) => {
+  publishedLocations();
+  await act(async () => root.render(<Probe />));
+  const initial = value.data;
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const path = String(url);
+    if (
+      scenario === "published arrival with no publication" &&
+      path.includes("/publication")
+    )
+      return new Response(JSON.stringify({ published: null }));
+    if (
+      scenario === "draft arrival with a publication" &&
+      path.includes("arrival-check")
+    )
+      return new Response(
+        JSON.stringify({
+          source: "draft",
+          version: null,
+          accounts: [],
+          updating: false,
+        }),
+      );
+    return original(url, options);
+  });
+  let id = 0;
+  await act(async () => {
+    id = value.refresh();
+  });
+  expect(value.data).toBe(initial);
+  expect(value.data!.arrival.source).toBe("published");
+  expect(value.refreshResult).toEqual({ id, status: "failed" });
+  expect(endpointReads("export-preview")).toHaveLength(1);
 });

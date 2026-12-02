@@ -50,6 +50,22 @@ export function declarationGroups(
         accounts: [],
       });
   }
+  // Hosting clans remain actionable even before anyone is assigned. Preserve
+  // published account and current filler metadata for groups already present.
+  for (const clan of snapshot.clans) {
+    if (
+      !clan.archived &&
+      (clan.pool === "main" || clan.pool === "lazy") &&
+      !map.has(clan.tag)
+    )
+      map.set(clan.tag, {
+        tag: clan.tag,
+        name: clan.name,
+        pool: clan.pool,
+        capacity: clan.capacity,
+        accounts: [],
+      });
+  }
   return [...map.values()]
     .map((g) => {
       const extra = extras.find(
@@ -110,8 +126,19 @@ export function declarationGroups(
         ],
         { now, capacity: g.capacity },
       );
+      const cwl = data.arrival.cwl_clans?.find(
+        (row) => row.clan_tag.toUpperCase() === g.tag.toUpperCase(),
+      );
+      const started =
+        !!cwl && ["PREPARATION", "INWAR", "WAR", "ENDED"].includes(cwl.state);
+      const checkedTimes = [...accounts, ...presentFillers]
+        .map((a) => Date.parse(observed(a)?.current_clan_checked_at || ""))
+        .filter(Number.isFinite);
       return {
         ...g,
+        started,
+        cwlState: started ? cwl : undefined,
+        checkedAt: checkedTimes.length ? Math.min(...checkedTimes) : undefined,
         key: g.tag || `unassigned:${g.pool}`,
         accounts,
         late,

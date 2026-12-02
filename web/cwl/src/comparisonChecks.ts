@@ -5,7 +5,11 @@ export const COMPARISON_READ_TIMEOUT = 20_000;
 
 /** Only completed reads advance freshness. Cancellation never consumes a check. */
 export function createComparisonChecks(
-  check: (force: boolean, signal: AbortSignal) => Promise<boolean>,
+  check: (
+    force: boolean,
+    signal: AbortSignal,
+    kind: "full" | "locations",
+  ) => Promise<boolean>,
   busy: (value: boolean) => void,
   initialLast = -Infinity,
   onCompleted: (time: number) => void = () => {},
@@ -60,7 +64,14 @@ export function createComparisonChecks(
       request.signal.addEventListener("abort", rejectAbort, { once: true });
     });
     try {
-      updating = await Promise.race([check(force, request.signal), aborted]);
+      updating = await Promise.race([
+        check(
+          force,
+          request.signal,
+          followups === "declaration" && followup ? "locations" : "full",
+        ),
+        aborted,
+      ]);
       completed = !request.signal.aborted;
     } catch {
       // Visible errors belong to the caller; an empty first load gets bounded retries.
