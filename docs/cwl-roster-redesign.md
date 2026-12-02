@@ -9,6 +9,8 @@ hosting clan first, within clan size. Status: implementation for review, PR
 
 Bug: on desktop the Build clan card row hid its scrollbar and had no arrows, so mouse users could not reach clans past the right edge. Decision (Ruggie): D1 = A, keep one row; on desktop with a mouse show a thin scrollbar and Previous/Next clan buttons only on overflow, like Compare clans (rejected: scrollbar only; wrap onto more lines). Phone unchanged. Frontend only. Later: none.
 
+Fix (2026-12-02): 303 gated the scrollbar and arrows on `(hover: hover) and (pointer: fine)`. Ruggie's Chrome on Linux reports `pointer: none` / `hover: none` with a mouse, so they never showed. The gate is now `(min-width: 651px)` only.
+
 ## Details and view changes, November 30, 2026
 
 Bug: with Details open on desktop, selecting another Build roster tab left the Missing weights list on screen, because WeightQueue and RosterPlayerDialog shared `key={seasonId}`. Decisions (Ruggie): D1 a view change closes Details (rejected: keep open, keep only if listed, keep with label); D2 the Details discard prompt runs first, Cancel changes nothing, focus goes to the selected tab, `?account=` is cleared; D3 the Back label names the opener view. Frontend only.

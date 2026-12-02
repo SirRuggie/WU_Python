@@ -40,8 +40,7 @@ const GROUPS: { pool: Pool | null; label: string }[] = [
   { pool: null, label: "All" },
 ];
 
-const DESKTOP_MOUSE =
-  "(min-width: 651px) and (hover: hover) and (pointer: fine)";
+const DESKTOP_WIDTH = "(min-width: 651px)";
 
 /** Recount roster accounts rather than trusting a possibly stale clan summary. */
 export function buildRosterClanChipSummaries(
@@ -127,10 +126,10 @@ export default function RosterClanChips({
     },
     [fades.ref],
   );
-  const [desktopMouse, setDesktopMouse] = useState(false);
+  const [desktopWidth, setDesktopWidth] = useState(false);
   useEffect(() => {
-    const media = window.matchMedia(DESKTOP_MOUSE);
-    const update = () => setDesktopMouse(media.matches);
+    const media = window.matchMedia(DESKTOP_WIDTH);
+    const update = () => setDesktopWidth(media.matches);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
@@ -142,7 +141,7 @@ export default function RosterClanChips({
     pool,
   );
   const selected = new Set(selectedTags);
-  const navigation = desktopMouse && (fades.left || fades.right);
+  const navigation = desktopWidth && (fades.left || fades.right);
 
   function scrollClan(direction: number, event: MouseEvent<HTMLButtonElement>) {
     const element = scroller.current;
