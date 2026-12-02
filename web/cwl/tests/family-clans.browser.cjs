@@ -111,7 +111,12 @@ fs.mkdirSync(out, { recursive: true });
         .getByRole("tablist", { name: "Clan management views", exact: true })
         .getByRole("tab", { name: "War reminders", exact: true })
         .click();
-      await p.locator(".reminder-overview").waitFor();
+      await p
+        .getByRole("region", {
+          name: "War reminders across your family",
+          exact: true,
+        })
+        .waitFor();
       await snap("reminders");
       await p
         .getByRole("tablist", { name: "Clan management views", exact: true })
