@@ -468,14 +468,16 @@ it.each([
 );
 
 it.each([
-  [false, false, false],
-  [true, false, false],
-  [true, true, false],
-  [false, false, true],
-  [true, false, true],
+  [false, false, false, false],
+  [true, false, false, false],
+  [true, true, false, false],
+  [false, false, true, false],
+  [true, false, true, false],
+  [false, false, false, true],
+  [true, false, false, true],
 ] as const)(
   "successful Publish stays in an authorized step: canAnnounce=%s revokeDuringPublish=%s",
-  async (canAnnounce, revokeDuringPublish, queued) => {
+  async (canAnnounce, revokeDuringPublish, queued, pending) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
@@ -499,7 +501,7 @@ it.each([
       published_at: "2026-11-03T03:00:00Z",
     };
     let draft = {
-      announced_pools: queued ? ["main"] : [],
+      announced_pools: queued || pending ? ["main"] : [],
       next_version: 1,
       draft_revision: 7,
       draft_changed: true,
@@ -533,9 +535,16 @@ it.each([
                 resolve({
                   published,
                   image_update_queued_pools: queued ? ["main"] : [],
+                  image_update_confirmation_pending_pools: pending
+                    ? ["main"]
+                    : [],
                 });
             })
-          : { published, image_update_queued_pools: queued ? ["main"] : [] };
+          : {
+              published,
+              image_update_queued_pools: queued ? ["main"] : [],
+              image_update_confirmation_pending_pools: pending ? ["main"] : [],
+            };
       }
       if (path.includes("export-preview"))
         return { rows: [account], summary: { published_version: 1 } };
@@ -580,13 +589,20 @@ it.each([
         ...host.querySelectorAll<HTMLButtonElement>("button"),
       ].find((button) => button.textContent?.trim() === "Publish roster")!;
       expect(publish.disabled).toBe(false);
+      expect(
+        host.querySelector(".publication-change-list")?.textContent,
+      ).toContain(
+        queued || pending
+          ? "sent announcements update their clan images"
+          : "no Discord message is sent",
+      );
       await act(async () => publish.click());
       const confirm = [
         ...document.querySelectorAll<HTMLButtonElement>("dialog button"),
       ].find((button) => button.textContent?.trim() === "Publish roster")!;
       expect(confirm).toBeDefined();
       expect(document.querySelector("dialog")?.textContent).toContain(
-        queued
+        queued || pending
           ? "Sent announcements update their clan images."
           : "No Discord message is sent.",
       );
@@ -603,7 +619,9 @@ it.each([
       expect(host.textContent).toContain(
         queued
           ? "Published version 1 · Discord images updating"
-          : "Version 1 published. Members can now view these assignments.",
+          : pending
+            ? "Published version 1 · Discord image confirmation pending"
+            : "Version 1 published. Members can now view these assignments.",
       );
       if (mayAnnounce)
         expect(changed).toHaveBeenCalledExactlyOnceWith("announce");

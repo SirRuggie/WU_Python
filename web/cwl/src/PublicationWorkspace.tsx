@@ -258,6 +258,7 @@ export default function PublicationWorkspace({
       const result = await api<{
         published: PublicationMeta;
         image_update_queued_pools?: Pool[];
+        image_update_confirmation_pending_pools?: Pool[];
       }>(`/seasons/${encodeURIComponent(sid)}/publication`, "POST", {
         revision: draft.draft_revision,
         acknowledge_unassigned: acknowledged,
@@ -281,7 +282,9 @@ export default function PublicationWorkspace({
       setSuccess(
         result.image_update_queued_pools?.length
           ? `Published version ${result.published.version} · Discord images updating`
-          : `Version ${result.published.version} published. Members can now view these assignments.`,
+          : result.image_update_confirmation_pending_pools?.length
+            ? `Published version ${result.published.version} · Discord image confirmation pending`
+            : `Version ${result.published.version} published. Members can now view these assignments.`,
       );
       await load();
     } catch (cause) {
