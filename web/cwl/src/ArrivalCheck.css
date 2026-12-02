@@ -336,3 +336,55 @@
     white-space: nowrap;
   }
 }
+
+.declaration-spin-status {
+  display: grid;
+  gap: var(--wu-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.arrival-check .declaration-spin-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wu-space-1) var(--wu-space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--wu-space-2) var(--wu-space-3);
+  text-align: left;
+  border: 1px solid var(--roster-border);
+  border-radius: var(--wu-radius-md);
+  background: var(--roster-surface);
+  color: var(--roster-text);
+}
+.declaration-spin-line > span {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--wu-weight-bold);
+}
+.declaration-spin-line > strong {
+  color: var(--wu-warning);
+  font-size: var(--wu-text-sm);
+}
+.declaration-spin-line.is-ready > strong {
+  color: var(--wu-success);
+}
+.declaration-spin-line > small {
+  width: 100%;
+  color: var(--roster-text-muted);
+  font-size: var(--wu-text-xs);
+}
+.arrival-check .declaration-spin-line.is-started,
+.arrival-check .declaration-clan.is-started,
+.arrival-check .is-started .declaration-clan-toggle {
+  background: var(--roster-surface-raised);
+}
+.declaration-spin-line.is-started > strong {
+  color: var(--roster-text);
+}
+.declaration-spin-line:focus-visible {
+  outline: 2px solid var(--wu-focus);
+  outline-offset: 2px;
+}

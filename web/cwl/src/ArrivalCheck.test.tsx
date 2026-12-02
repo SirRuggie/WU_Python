@@ -224,7 +224,9 @@ it("filters ready clans without changing pool-wide ready counts and exposes a co
 it("starts collapsed, counts overfilled ready clans, opens one phone clan and preserves late players", async () => {
   await render();
   expect(host.querySelectorAll(".declaration-player")).toHaveLength(0);
-  expect(host.textContent).toContain("1 / 2 clans ready to declare");
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "1/2 ready",
+  );
   await act(async () => toggles()[0].click());
   expect(host.querySelectorAll(".declaration-player")).toHaveLength(16);
   expect(host.querySelector(".declaration-player")?.className).toContain(
@@ -296,7 +298,9 @@ it("draft changed remains ready; names open read-only snapshot Details with clan
   expect(request.viewOnly).toBe("declaration");
   expect(request.publishedSnapshot.version).toBe(1);
   expect(request.order).toHaveLength(16);
-  expect(host.textContent).toContain("1 / 2 clans ready");
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "1/2 ready",
+  );
   expect(
     [...host.querySelectorAll("button")].some(
       (b) => b.textContent === "Details",
@@ -350,7 +354,9 @@ it("keeps the draft-changed notice muted without blocking readiness", async () =
   expect(host.querySelector(".declaration-help")?.textContent).toBe(
     "Checking published version 1 · the draft has changes members cannot see yet",
   );
-  expect(host.textContent).toContain("1 / 2 clans ready to declare");
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "1/2 ready",
+  );
 });
 it("excludes awaiting placement from late totals and gives it a neutral section", async () => {
   state.value.data.arrival.accounts[0].assigned_clan_tag = null;
@@ -1264,9 +1270,6 @@ it("labels in-progress ready counts as partial rather than a final fraction", as
   state.value.checking = true;
   await render();
   const summary = host.querySelector(".declaration-summary")!;
-  expect(summary.textContent).toMatch(
-    /Checking…\s*\d+ of 2 clans confirmed ready/,
-  );
   expect(summary.textContent).not.toMatch(/\d+ \/ 2 clans ready to declare/);
   expect(host.querySelector(".declaration-pools")?.textContent).toContain(
     "Checking…",
@@ -1302,8 +1305,8 @@ it("shows three confirmed ready clans out of ten while the remaining seven are c
   );
   state.value.checking = true;
   await render();
-  expect(host.querySelector(".declaration-summary")?.textContent).toMatch(
-    /Checking…\s*3 of 10 clans confirmed ready/,
+  expect(host.querySelector(".declaration-pools")?.textContent).toMatch(
+    /Checking…\s*3 of 10/,
   );
   expect(host.querySelector(".declaration-summary")?.textContent).not.toContain(
     "3 / 10",
@@ -1492,4 +1495,109 @@ it("publishes a read-only current control, clears it on unmount and rejects stal
   expect(publish).toHaveBeenLastCalledWith(null);
   await act(async () => currentControl.onRefresh());
   expect(currentRefresh).toHaveBeenCalledTimes(1);
+});
+
+it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
+  "shows saved %s as complete while retaining player details and ping behavior",
+  async (savedState) => {
+    const data = state.value.data;
+    data.arrival.cwl_clans = [
+      {
+        clan_tag: "#b",
+        state: savedState,
+        observed_at: new Date(now - 120000).toISOString(),
+      },
+    ];
+    data.arrival.accounts[20].current_clan_tag = "#ELSE";
+    state.value.records[data.arrival.accounts[20].tag] =
+      data.arrival.accounts[20];
+    await render();
+    const line = [
+      ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
+    ].find((button) => button.textContent?.includes("Blaze"))!;
+    expect(line.textContent).toContain(
+      savedState === "ENDED" ? "CWL ended" : "CWL started",
+    );
+    expect(line.textContent).toContain("updated 2m ago");
+    expect(line.textContent).not.toMatch(/Needs|Ready to spin/);
+    expect(line.classList.contains("is-started")).toBe(true);
+    expect(host.querySelector(".declaration-summary")?.textContent).toContain(
+      "1 players not in their clan",
+    );
+    expect(
+      host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
+    ).toBe("2");
+    expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+      "1/1 ready",
+    );
+    const filters = [
+      ...host.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "Filters")!;
+    await act(async () => filters.click());
+    const checkbox = [...document.querySelectorAll("dialog label")]
+      .find((label) => label.textContent === "Not ready only")!
+      .querySelector<HTMLInputElement>("input")!;
+    await act(async () => checkbox.click());
+    expect(toggles()).toHaveLength(0);
+    await act(async () => line.click());
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const section = host.querySelector<HTMLElement>(
+      '[data-declaration-clan="#B"]',
+    )!;
+    expect(section.classList.contains("is-started")).toBe(true);
+    expect(section.querySelectorAll(".declaration-player")).toHaveLength(17);
+    expect(section.querySelector(".declaration-copy button")).not.toBeNull();
+    expect(
+      section.querySelector(".declaration-clan-toggle")?.textContent,
+    ).not.toMatch(/Not ready|needs /);
+    expect(document.activeElement).toBe(
+      section.querySelector(".declaration-clan-toggle"),
+    );
+  },
+);
+
+it("keeps no-state readiness and reports missing location status per clan", async () => {
+  state.value.records[
+    state.value.data.arrival.accounts[20].tag
+  ].current_clan_checked_at = null;
+  state.value.checking = true;
+  await render();
+  const lines = [...host.querySelectorAll(".declaration-spin-line")];
+  expect(lines[0].textContent).toContain("Ready to spin");
+  expect(lines[1].textContent).toContain("Checking…");
+  expect(lines[1].textContent).not.toMatch(/Needs|Ready to spin/);
+  state.value.checking = false;
+  await render();
+  expect(
+    host.querySelectorAll(".declaration-spin-line")[1].textContent,
+  ).toContain("Locations unavailable");
+});
+
+it("shows each clan's readiness and age without treating stale checks as ready", async () => {
+  await render();
+  let lines = host.querySelectorAll(".declaration-spin-line");
+  expect(lines).toHaveLength(2);
+  expect(lines[0].textContent).toContain("Ready to spin");
+  expect(lines[0].textContent).toContain("checked just now");
+  expect(lines[1].textContent).toContain("Needs 13");
+  expect(host.textContent).not.toContain("clans ready to declare");
+  for (const record of Object.values(state.value.records) as any[]) {
+    record.current_clan_checked_at = new Date(now - 360000).toISOString();
+  }
+  state.value.records = { ...state.value.records };
+  state.value.data.arrival.cwl_clans = [
+    {
+      clan_tag: "#A",
+      state: "NOTINWAR",
+      observed_at: new Date(now).toISOString(),
+    },
+  ];
+  await render();
+  lines = host.querySelectorAll(".declaration-spin-line");
+  expect(lines[0].textContent).toContain("Refresh to confirm");
+  expect(lines[0].textContent).not.toContain("CWL started");
+  expect(lines[0].textContent).not.toContain("Ready to spin");
+  expect(lines[0].textContent).toContain("checked 6m ago");
 });
