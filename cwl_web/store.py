@@ -316,6 +316,9 @@ class Store:
             from utils.roster_player_marks import SCHEMA as MARK_SCHEMA
 
             db.executescript(MARK_SCHEMA)
+            from utils.declaration_absence_marks import SCHEMA as ABSENCE_SCHEMA
+
+            db.executescript(ABSENCE_SCHEMA)
             from utils.cwl_roster_image_store import migrate as migrate_image_status
 
             migrate_image_status(db)

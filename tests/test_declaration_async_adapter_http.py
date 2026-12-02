@@ -49,7 +49,8 @@ class DeclarationAsyncAdapterHTTP(unittest.IsolatedAsyncioTestCase):
         replacements = {
             'cwl_web.declaration_pings.mongo': mongo,
             'cwl_web.declaration_pings.DeclarationPingStore': Mock(return_value=self.storage),
-            'cwl_web.declaration_pings.fresh_groups': AsyncMock(return_value=([{}], 1, {}, 'lineup')),
+            'cwl_web.declaration_pings.fresh_groups': AsyncMock(return_value=([{}], 'lineup:fixture-marks', {}, 'lineup')),
+            'cwl_web.declaration_pings.current_absence_signature': Mock(return_value='fixture-marks'),
             'cwl_web.declaration_pings.fingerprint': Mock(return_value='fixture-fingerprint'),
             'cwl_web.declaration_pings.messages': Mock(return_value=[{'fixture': True}]),
             'cwl_web.declaration_pings.declaration_lineup.current': Mock(return_value={'changes': [], 'signature': 'lineup'}),
@@ -81,6 +82,13 @@ class DeclarationAsyncAdapterHTTP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replay.status, 200)
         self.storage.claim.assert_awaited_once()
         self.launch.assert_called_once()
+
+    async def test_marks_changed_after_review_stop_before_claim_or_delivery(self):
+        with patch("cwl_web.declaration_pings.current_absence_signature", return_value="new-mark-revision"):
+            response = await self.send()
+        self.assertEqual(response.status, 409, await response.text())
+        self.storage.claim.assert_not_awaited()
+        self.launch.assert_not_called()
 
     async def test_interrupted_finalize_is_awaited_without_launching_delivery(self):
         self.storage.receipt.return_value = dict(self.active)

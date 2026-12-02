@@ -34,7 +34,7 @@ def missing_groups(accounts, pool):
         if (row.get("hosting_pool") or row.get("pool")) != pool:
             continue
         clan, player = row.get("assigned_clan_tag"), row.get("tag")
-        if not clan or row.get("arrival_status") != "missing":
+        if not clan or row.get("arrival_status") != "missing" or row.get("didnt_join"):
             continue  # Unassigned, arrived and unavailable are never proof of absence.
         if (
             not isinstance(clan, str)
