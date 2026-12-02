@@ -44,9 +44,12 @@ Every part uses the shared gold Components V2 container. The final part carries
   allowed. Defenses are not listed individually.
 - Attack rows: our attacks only, sorted by official attack order. Each row has
   the attacker's map position, Town Hall and escaped name; target position and
-  Town Hall; stars; destruction percentage; and a triple marker. `★` means new
-  stars, `◈` means stars already earned against that target, and `☆` means not
-  earned. New stars are calculated against the best earlier hit on that target.
+  Town Hall; stars; destruction percentage; and a triple marker. Both map
+  positions use `#` (for example, `#8 … → #1 …`) so Discord preserves the real
+  positions across repeated attacks and continued parts. Stars appear in this
+  order: `◈` already earned against that target, `★` new, then `☆` not earned.
+  New stars are calculated against the best earlier hit on that target. The
+  legend remains `Stars: ★ new · ◈ already earned · ☆ not earned`.
 - End: the first header becomes Win, Loss, or Tie with final stars and
   destruction, followed by escaped names and unused attack counts. A confirmed
   final board is frozen against later upstream changes.

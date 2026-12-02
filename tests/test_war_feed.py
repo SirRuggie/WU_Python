@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
+import re
 
 import pytest
 
@@ -59,6 +60,54 @@ def test_whole_attacks_page_in_order_and_footer_only_last(count, pages):
     assert all(len([line for text in texts(part) for line in text.splitlines() if ' → ' in line]) <= 25 for part in payload)
 
 
+@pytest.mark.parametrize('count', [1, 25, 26, 100])
+def test_map_positions_cannot_be_markdown_ordered_lists_in_any_part(count):
+    data = war_feed.snapshot(official_war(count=count, size=50), '#P')
+    payload = war_feed.serialize_board(war_feed.render_board(data))
+    for attack in data['attacks']:
+        assert not re.match(r'^\s*\d+[.)]\s', war_feed._attack_line(attack))
+    for part in payload:
+        for content in texts(part):
+            assert all(not re.match(r'^\s*\d+[.)]\s', line) for line in content.splitlines())
+
+
+def test_repeated_attacker_and_continuation_keep_real_map_positions():
+    data = war_feed.snapshot(official_war(count=26, size=50), '#P')
+    data['attacks'][0].update(position=8, defender_position=1)
+    data['attacks'][1].update(position=8, defender_position=1)
+    data['attacks'][25].update(position=23, defender_position=1)
+    payload = war_feed.serialize_board(war_feed.render_board(data))
+    first = [line for content in texts(payload[0]) for line in content.splitlines() if ' → ' in line]
+    continued = [line for content in texts(payload[1]) for line in content.splitlines() if ' → ' in line]
+    assert first[0].startswith('#8 ') and first[1].startswith('#8 ')
+    assert all(' → #1 ' in line for line in first[:2])
+    assert continued[0].startswith('#23 ') and ' → #1 ' in continued[0]
+
+
+@pytest.mark.parametrize(('earned', 'new', 'expected'), [
+    (1, 1, '◈★☆'), (0, 3, '★★★'), (2, 1, '◈◈★'),
+    (1, 0, '◈☆☆'), (0, 0, '☆☆☆'),
+])
+def test_attack_stars_show_already_earned_then_new_then_unearned(earned, new, expected):
+    attack = war_feed.snapshot(official_war(count=1), '#P')['attacks'][0]
+    attack.update(earned_stars=earned, new_stars=new, stars=earned + new)
+    assert f' {expected} · ' in war_feed._attack_line(attack)
+
+
+def test_dashboard_sample_payload_uses_the_same_unambiguous_attack_format():
+    from cwl_web.war_feed import sample_messages
+
+    sample = war_feed.sample_snapshot('Fixture Clan', scenario='part2')
+    messages = sample_messages({'name': 'Fixture Clan'}, 'part2')
+    assert [message['components'] for message in messages] == war_feed.serialize_board(war_feed.render_board(sample))
+    lines = [line for message in messages for content in texts(message['components'])
+             for line in content.splitlines()]
+    attacks = [line for line in lines if ' → ' in line]
+    assert len(attacks) == 26
+    assert all(line.startswith('#') and ' → #' in line for line in attacks)
+    assert '-# Stars: ★ new · ◈ already earned · ☆ not earned' in lines
+
+
 def test_new_stars_follow_best_previous_hit_not_accumulated_attack_stars():
     war = official_war(count=4)
     for index, member in enumerate(war.clan.members[:2]):
@@ -68,7 +117,7 @@ def test_new_stars_follow_best_previous_hit_not_accumulated_attack_stars():
     data = war_feed.snapshot(war, '#P')
     assert [(hit['new_stars'], hit['earned_stars']) for hit in data['attacks']] == [(1, 0), (0, 1), (2, 1), (0, 2)]
     assert data['attacks'][2]['triple'] is True
-    assert '★★◈' in war_feed._attack_line(data['attacks'][2])
+    assert '◈★★' in war_feed._attack_line(data['attacks'][2])
 
 
 def test_snapshot_selects_opponent_side_and_includes_defense_totals():
