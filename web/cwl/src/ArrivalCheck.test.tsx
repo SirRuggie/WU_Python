@@ -1964,7 +1964,7 @@ it("announces an assigned filler moving into collapsed rostered players after un
   await act(async () => input.click());
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
-    `Filler mark updated for ${account.player_name}. Player moved to rostered players.`,
+    `Filler mark updated for ${account.player_name}. The previous row is no longer visible. Focus returned to its clan.`,
   );
   expect(
     host.querySelector(
@@ -1978,6 +1978,167 @@ it("announces an assigned filler moving into collapsed rostered players after un
   await act(async () => undo.click());
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
-    `Filler mark restored for ${account.player_name}. Player moved to rostered players.`,
+    `Filler mark restored for ${account.player_name}. The previous row is no longer visible. Focus returned to its clan.`,
   );
+});
+
+it.each(["main", "lazy"])(
+  "hides zero summary parts in the selected %s pool",
+  async (pool) => {
+    for (const account of state.value.data.arrival.accounts) {
+      account.pool = pool;
+      account.hosting_pool = pool;
+      state.value.records[account.tag] = {
+        ...account,
+        current_clan_tag: account.assigned_clan_tag,
+      };
+    }
+    localStorage.setItem("wu-staff-cwl-pool", pool);
+    extraState.value = {
+      loading: false,
+      error: "",
+      refresh: vi.fn(),
+      data: {
+        source: "published",
+        basis: 1,
+        clans: ["#A", "#B"].map((tag) => ({
+          tag,
+          name: tag,
+          status: "current",
+          checked_at: new Date(now).toISOString(),
+          capacity: 15,
+          count: 0,
+          extras: [],
+        })),
+      },
+    };
+    await render();
+    const summary = host.querySelector(".declaration-summary")!.textContent;
+    expect(summary).toContain("Last checked just now");
+    expect(summary).not.toMatch(
+      /0 players|0 not|0 clans|not in their clan|not on the roster/,
+    );
+  },
+);
+
+it("restores filler and Undo focus within the originating clan when an assigned player also appears elsewhere", async () => {
+  const { DashboardPermissions } = await import("./DashboardPermissions");
+  const { patchDeclarationMark } = await import("./declarationMarks");
+  vi.mocked(window.matchMedia).mockReturnValue({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  } as any);
+  for (const row of state.value.data.arrival.accounts) {
+    row.pool = "lazy";
+    row.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  const account = state.value.data.arrival.accounts[0];
+  state.value.records[account.tag] = {
+    ...account,
+    current_clan_tag: "#B",
+    current_clan_checked_at: new Date(now).toISOString(),
+  };
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      revision: 1,
+      clans: [
+        {
+          tag: "#B",
+          name: "Blaze",
+          capacity: 30,
+          status: "current",
+          checked_at: new Date(now + 1000).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: account.tag,
+              name: account.player_name,
+              town_hall: 18,
+              roster_filler: true,
+              assigned_here: false,
+              assigned_clan_tag: "#A",
+              context: "Assigned to Amber",
+            },
+          ],
+        },
+      ],
+    },
+    applyMarks: (marks: any[]) => {
+      extraState.value.data = marks.reduce(
+        (data, mark) => patchDeclarationMark(data, mark),
+        extraState.value.data,
+      );
+    },
+    applyMark: (mark: any) => {
+      extraState.value.data = patchDeclarationMark(extraState.value.data, mark);
+    },
+  };
+  let finishUndo!: (value: any) => void;
+  vi.spyOn(await import("./api"), "api")
+    .mockResolvedValueOnce({
+      tag: account.tag,
+      revision: 2,
+      mark_revision: 1,
+      roster_filler: false,
+      undo: { id: 77, label: "Change filler mark", revision: 2 },
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishUndo = resolve;
+        }),
+    );
+  const paint = () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <ArrivalCheck seasonId="1" />
+      </DashboardPermissions.Provider>,
+    );
+  await act(async () => paint());
+  for (const toggle of toggles()) await act(async () => toggle.click());
+  const source = host.querySelector('[data-declaration-clan="#B"]')!;
+  const assigned = host.querySelector('[data-declaration-clan="#A"]')!;
+  expect(
+    assigned.querySelector(`[data-declaration-account="${account.tag}"]`),
+  ).not.toBeNull();
+  const input = source.querySelector<HTMLInputElement>(
+    `[data-declaration-account="${account.tag}"] input`,
+  )!;
+  input.focus();
+  await act(async () => input.click());
+  expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
+    source,
+  );
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  const undo = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Undo",
+  )!;
+  undo.focus();
+  await act(async () => undo.click());
+  extraState.value.data = { ...extraState.value.data };
+  await act(async () => paint());
+  await act(async () =>
+    finishUndo({
+      tag: account.tag,
+      revision: 3,
+      mark_revision: 2,
+      roster_filler: true,
+    }),
+  );
+  expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
+    source,
+  );
+  expect(
+    document.activeElement?.closest<HTMLElement>("[data-declaration-account]")
+      ?.dataset.declarationAccount,
+  ).toBe(account.tag);
+  expect(document.activeElement?.tagName).toBe("INPUT");
 });

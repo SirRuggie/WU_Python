@@ -396,3 +396,16 @@
   display: grid;
   gap: var(--wu-space-1);
 }
+
+.arrival-check
+  .declaration-clan:is(
+    .is-ready,
+    .is-not-ready,
+    .is-started,
+    .is-checking,
+    .is-unassigned
+  )
+  .declaration-clan-toggle
+  > small {
+  color: var(--wu-text-muted);
+}

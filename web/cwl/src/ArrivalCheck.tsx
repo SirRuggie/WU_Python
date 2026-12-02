@@ -137,12 +137,14 @@ export default function ArrivalCheck({
         : [],
     [data, context, records, now, extras.data],
   );
-  const markFocus = useRef<{
+  type MarkFocusTarget = {
     tag: string;
     name: string;
     clan: string;
     undo?: boolean;
-  } | null>(null);
+  };
+  const markFocus = useRef<MarkFocusTarget | null>(null);
+  const markOrigins = useRef(new Map<string, MarkFocusTarget>());
   const [markMoveMessage, setMarkMoveMessage] = useState("");
   function rememberMarkFocus() {
     const element = document.activeElement;
@@ -161,37 +163,44 @@ export default function ArrivalCheck({
             clan: clan.dataset.declarationClan,
           }
         : null;
-    if (focused) markFocus.current = focused;
+    if (focused) {
+      markFocus.current = focused;
+      markOrigins.current.set(focused.tag, focused);
+    }
   }
   useLayoutEffect(() => {
     const target = markFocus.current;
     if (!target) return;
     markFocus.current = null;
-    const row = [
+    const clan = [
       ...(root.current?.querySelectorAll<HTMLElement>(
-        "[data-declaration-account]",
+        "[data-declaration-clan]",
       ) || []),
+    ].find((element) => element.dataset.declarationClan === target.clan);
+    const row = [
+      ...(clan?.querySelectorAll<HTMLElement>("[data-declaration-account]") ||
+        []),
     ].find((element) => element.dataset.declarationAccount === target.tag);
     const checkbox = row?.querySelector<HTMLInputElement>(
       'input[type="checkbox"]',
     );
     if (checkbox) checkbox.focus({ preventScroll: true });
     else {
-      const clan = [
-        ...(root.current?.querySelectorAll<HTMLElement>(
-          "[data-declaration-clan]",
-        ) || []),
-      ].find((element) => element.dataset.declarationClan === target.clan);
-      clan
-        ?.querySelector<HTMLButtonElement>(".declaration-clan-toggle")
-        ?.focus({ preventScroll: true });
+      const toggle = clan?.querySelector<HTMLButtonElement>(
+        ".declaration-clan-toggle",
+      );
+      (toggle || root.current)?.focus({ preventScroll: true });
       setMarkMoveMessage(
-        `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. Player moved to rostered players.`,
+        `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. The previous row is no longer visible. Focus returned to ${toggle ? "its clan" : "Declaration check"}.`,
       );
     }
   }, [extras.data, localMarks]);
-  function applySavedMark(saved?: FillerSaveResult) {
-    rememberMarkFocus();
+  function applySavedMark(
+    saved?: FillerSaveResult,
+    focusTarget?: MarkFocusTarget,
+  ) {
+    if (focusTarget) markFocus.current = focusTarget;
+    else rememberMarkFocus();
     if (!saved?.tag || typeof saved.roster_filler !== "boolean") {
       setMarkUndo(null);
       refresh();
@@ -340,17 +349,20 @@ export default function ArrivalCheck({
       : undefined;
   async function undoMark() {
     if (!markUndo?.undo || undoPending.current || fillerQueue.working) return;
-    if (markUndo.tag) {
-      const group = groups.find((candidate) =>
-        candidate.accounts.some((account) => account.tag === markUndo.tag),
-      );
-      markFocus.current = {
-        tag: markUndo.tag,
-        name: fillerQueue.row(markUndo.tag)?.name || "Player",
-        clan: group?.key || "",
-        undo: true,
-      };
-    }
+    const origin = markUndo.tag
+      ? markOrigins.current.get(markUndo.tag)
+      : undefined;
+    const group = groups.find((candidate) =>
+      candidate.accounts.some((account) => account.tag === markUndo.tag),
+    );
+    const focusAfterUndo = markUndo.tag
+      ? {
+          tag: markUndo.tag,
+          name: fillerQueue.row(markUndo.tag)?.name || origin?.name || "Player",
+          clan: origin?.clan || group?.key || "",
+          undo: true,
+        }
+      : undefined;
     undoPending.current = true;
     fillerQueue.setWriteBusy(true);
     fillerQueue.clearUndo();
@@ -363,7 +375,7 @@ export default function ArrivalCheck({
         { revision: fillerQueue.latestRevision, undo_id: markUndo.undo.id },
       );
       setMarkUndo(null);
-      applySavedMark(restored);
+      applySavedMark(restored, focusAfterUndo);
     } catch (cause) {
       setMarkUndo(null);
       setUndoError(
@@ -453,6 +465,9 @@ export default function ArrivalCheck({
     setLocalMarks({});
     setMarkUndo(null);
     setUndoError("");
+    markOrigins.current.clear();
+    markFocus.current = null;
+    setMarkMoveMessage("");
     setExpanded([]);
     setSearch("");
     setActiveClan("");
@@ -537,6 +552,48 @@ export default function ArrivalCheck({
       onRefreshControl(null);
     };
   }, [onRefreshControl, checkedAt, refreshBusy, fillerWorking, error]);
+  const missingTotal = selectedPendingHosts.reduce(
+    (total, group) => total + group.late.length,
+    0,
+  );
+  const extrasTotal =
+    pool === "lazy"
+      ? extras.data?.clans.reduce(
+          (total, clan) => total + (clan.count || 0),
+          0,
+        ) || 0
+      : 0;
+  const unpublishedTotal =
+    pool === "lazy"
+      ? extras.data?.clans.reduce(
+          (total, clan) => total + (clan.unpublished_count || 0),
+          0,
+        ) || 0
+      : 0;
+  const summaryParts = [
+    unknownHosts
+      ? checking || data?.arrival.updating
+        ? "Checking locations…"
+        : "Locations unavailable"
+      : missingTotal
+        ? `${countLabel(missingTotal, "player")} not in their clan`
+        : "",
+    pool === "lazy"
+      ? extras.error
+        ? "Could not check clan members"
+        : extras.loading || !extras.data
+          ? "Checking clan members…"
+          : extrasTotal
+            ? `${countLabel(extrasTotal, "player")} ${failedExtras ? "confirmed " : ""}not on the roster`
+            : ""
+      : "",
+    unpublishedTotal
+      ? `${unpublishedTotal} ${failedExtras ? "confirmed " : ""}not published yet`
+      : "",
+    pool === "lazy" && failedExtras
+      ? `${countLabel(failedExtras, "clan")} could not be checked`
+      : "",
+  ].filter(Boolean);
   return (
     <>
       {!onRefreshControl && (
@@ -552,6 +609,7 @@ export default function ArrivalCheck({
         ref={root}
         className="arrival-check roster-ui"
         aria-label="Declaration readiness"
+        tabIndex={-1}
       >
         {confirmation}
         <span className="sr-only" role="status">
@@ -606,28 +664,7 @@ export default function ArrivalCheck({
           <>
             <div className="declaration-overview">
               <p className="declaration-summary" role="status">
-                {unknownHosts && (checking || data.arrival.updating)
-                  ? "Checking locations… · "
-                  : unknownHosts
-                    ? "Locations unavailable · "
-                    : ""}
-                {!unknownHosts &&
-                  `${countLabel(
-                    selectedPendingHosts.reduce((n, g) => n + g.late.length, 0),
-                    "player",
-                  )} not in their clan · `}
-                {extras.error
-                  ? "Could not check clan members"
-                  : extras.loading || !extras.data
-                    ? "Checking clan members…"
-                    : `${countLabel(pool === "lazy" ? extras.data.clans.reduce((n, c) => n + (c.count || 0), 0) : 0, "player")} ${failedExtras ? "confirmed " : ""}not on the roster`}
-                {!!extras.data?.clans.some(
-                  (c) => (c.unpublished_count || 0) > 0,
-                ) &&
-                  ` · ${extras.data.clans.reduce((n, c) => n + (c.unpublished_count || 0), 0)} ${failedExtras ? "confirmed " : ""}not published yet`}
-                {failedExtras > 0 &&
-                  ` · ${countLabel(failedExtras, "clan")} could not be checked`}
-                {" · "}
+                {summaryParts.length > 0 && `${summaryParts.join(" · ")} · `}
                 <span className="declaration-last-checked">
                   {checkedAt
                     ? `Last checked ${comparisonAge(checkedAt, now)}`
