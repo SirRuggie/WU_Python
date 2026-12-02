@@ -153,6 +153,7 @@ export function declarationGroups(
         checkedAt: checkedTimes.length ? Math.min(...checkedTimes) : undefined,
         key: g.tag || `unassigned:${g.pool}`,
         accounts,
+        arrivedTags: accounts.filter(arrived).map((a) => a.tag),
         fillerCount: declarationFillers(extra).length,
         late,
         missingCount: accounts.filter(

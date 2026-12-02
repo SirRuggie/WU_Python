@@ -68,6 +68,7 @@ it("counts observed marked fillers once, including off-roster, and never pings p
   expect(groups[0].readiness.freshCount).toBe(2);
   expect(groups[0].late).toHaveLength(0);
   expect(groups[0].checkingCount).toBe(0);
+  expect(groups[0].arrivedTags).toEqual(["#A"]);
 });
 it("off-roster fillers create a checked Lazy host group, not a missing ping target", () => {
   const { roster, data, extra } = fixture();
@@ -157,6 +158,7 @@ it("newer individual location evidence wins over an older filler clan observatio
   };
   const group = declarationGroups(data, roster, records, now, [extra])[0];
   expect(group.late.map((a) => a.tag)).toEqual(["#A"]);
+  expect(group.arrivedTags).toEqual([]);
   expect(group.readiness.arrivedCount).toBe(1);
 });
 
