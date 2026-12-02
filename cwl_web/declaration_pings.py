@@ -68,7 +68,12 @@ async def fresh_groups(request, pool):
         and row.get("arrival_status") == "unknown"
     )
     mark_signature = declaration_absence_marks.review_signature(snapshot["accounts"], pool)
-    version = {"lineup": checked["signature"], "absence": mark_signature}
+    version = {
+        "lineup": checked["signature"],
+        "absence": mark_signature,
+        "absence_tags": sorted(row["tag"] for row in snapshot["accounts"]
+                               if (row.get("hosting_pool") or row.get("pool")) == pool),
+    }
     return groups, version, unknown, checked["signature"]
 
 
@@ -262,8 +267,7 @@ async def send(request):
             raise PingConflict(
                 "This pool lineup changed. Review its changed accounts first."
             )
-        expected_version = {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}
-        if version != expected_version:
+        if version["absence"] != current_absence_signature(request, pool):
             raise PingConflict("Didn't join marks changed. Review again.")
         plan = messages(groups, test=test)
         if test:
@@ -276,7 +280,7 @@ async def send(request):
                 runtime=request.app["declaration_runtime"],
             )
             try:
-                if version != {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}:
+                if version["absence"] != current_absence_signature(request, pool):
                     raise PingConflict("Didn't join marks changed. Review again.")
             except Exception:
                 await storage.release_test(pool, token)
@@ -322,7 +326,7 @@ async def send(request):
         if claimed:
             if not test:
                 try:
-                    if version != {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}:
+                    if version["absence"] != current_absence_signature(request, pool):
                         raise PingConflict("Didn't join marks changed. Review again.")
                 except Exception:
                     await storage.finish(

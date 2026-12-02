@@ -201,6 +201,7 @@ def test_fresh_groups_keeps_real_lineup_signature_type_and_binds_absence(marked)
                 declaration_pings.fresh_groups(SimpleNamespace(), "lazy")
             )
     assert reviewed == signature
-    assert version == {"lineup": signature, "absence": marks.review_signature(rows, "lazy")}
+    assert version == {"lineup": signature, "absence": marks.review_signature(rows, "lazy"),
+                       "absence_tags": ["#P2Y"]}
     assert unknown == 0
     assert bool(groups) is not marked
