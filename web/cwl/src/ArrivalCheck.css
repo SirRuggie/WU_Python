@@ -358,7 +358,7 @@
   font-size: var(--wu-text-sm);
 }
 .arrival-check .is-not-ready .declaration-clan-state {
-  color: var(--wu-brand-red);
+  color: var(--roster-danger);
 }
 .arrival-check .is-ready .declaration-clan-state {
   color: var(--wu-success);
@@ -368,7 +368,11 @@
   padding-left: 24px;
   font-variant-numeric: tabular-nums;
 }
-.arrival-check .declaration-player {
+.arrival-check.roster-ui
+  .player-card.declaration-player:is(
+    .compare-account-arrived,
+    .compare-account-missing
+  ) {
   --player-card-fill: var(--wu-surface);
   --player-card-glow: transparent;
   background: var(--wu-surface);
