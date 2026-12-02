@@ -23,7 +23,7 @@ import DeclarationPingPanel, {
   type PingAttention,
 } from "./DeclarationPingPanel";
 import useDeclarationExtras from "./useDeclarationExtras";
-import DeclarationExtras from "./DeclarationExtras";
+import DeclarationExtras, { declarationExtraRows } from "./DeclarationExtras";
 import useStaffDetailsPage from "./useStaffDetailsPage";
 import { useCwlPool } from "./CwlPoolTabs";
 import { hiddenPublicationStatus } from "./publicationStatus";
@@ -434,6 +434,10 @@ export default function ArrivalCheck({
       };
       return position(a.key) - position(b.key) || a.name.localeCompare(b.name);
     });
+  function extraCounts(clan: NonNullable<typeof extras.data>["clans"][number]) {
+    const group = groups.find((candidate) => candidate.tag === clan.tag);
+    return declarationExtraRows(clan, group?.departedExtraTags);
+  }
   const visible = poolGroups.filter(
     (g) =>
       (!onlyNotReady ||
@@ -443,8 +447,9 @@ export default function ArrivalCheck({
         !!extras.data?.clans.find(
           (c) =>
             c.tag === g.tag &&
-            c.status === "current" &&
-            (c.count || 0) + (c.unpublished_count || 0) > 0,
+            extraCounts(c).valid &&
+            extraCounts(c).notOnRosterCount + extraCounts(c).unpublishedCount >
+              0,
         )),
   );
   const needle = search.trim().toLowerCase();
@@ -528,7 +533,8 @@ export default function ArrivalCheck({
     extras.data?.clans.filter((c) => !groups.some((g) => g.tag === c.tag)) ||
     [];
   const failedExtras =
-    (extras.data?.clans.filter((c) => c.status !== "current").length || 0) +
+    (extras.data?.clans.filter((c) => !declarationExtraRows(c).valid).length ||
+      0) +
     groups.filter(
       (g) =>
         g.pool === "lazy" &&
@@ -563,14 +569,14 @@ export default function ArrivalCheck({
   const extrasTotal =
     pool === "lazy"
       ? extras.data?.clans.reduce(
-          (total, clan) => total + (clan.count || 0),
+          (total, clan) => total + extraCounts(clan).notOnRosterCount,
           0,
         ) || 0
       : 0;
   const unpublishedTotal =
     pool === "lazy"
       ? extras.data?.clans.reduce(
-          (total, clan) => total + (clan.unpublished_count || 0),
+          (total, clan) => total + extraCounts(clan).unpublishedCount,
           0,
         ) || 0
       : 0;
@@ -851,7 +857,9 @@ export default function ArrivalCheck({
                 .filter(
                   (c) =>
                     !onlyExtras ||
-                    (c.count || 0) + (c.unpublished_count || 0) > 0,
+                    extraCounts(c).notOnRosterCount +
+                      extraCounts(c).unpublishedCount >
+                      0,
                 )
                 .map((c) => (
                   <section className="declaration-extra-only" key={c.tag}>

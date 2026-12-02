@@ -212,3 +212,19 @@ it("uses one identity and DM across low TH, intruder and unpublished categories"
   expect(host.querySelectorAll(".declaration-member-account")).toHaveLength(3);
   expect(host.textContent).not.toContain("low TH in clan");
 });
+
+it("validates raw member counts before filtering newer departed tags", async () => {
+  await act(async () =>
+    root.render(
+      <DeclarationExtras
+        row={{ ...base, count: 1, extras: [] }}
+        excludeTags={["#DEPARTED"]}
+        loading={false}
+        error=""
+        now={Date.now()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Could not check clan members");
+  expect(host.querySelector(".declaration-member-account")).toBeNull();
+});

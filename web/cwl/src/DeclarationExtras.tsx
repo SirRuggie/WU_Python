@@ -6,7 +6,10 @@ import { declarationFillers } from "./declarationGroups";
 import type { DeclarationExtraClan } from "./declarationExtras";
 import "./DeclarationExtras.css";
 
-export function declarationExtraRows(row?: DeclarationExtraClan) {
+export function declarationExtraRows(
+  row?: DeclarationExtraClan,
+  excludeTags: readonly string[] = [],
+) {
   const unpublished = row?.unpublished || [];
   const valid =
     row?.status === "current" &&
@@ -16,18 +19,31 @@ export function declarationExtraRows(row?: DeclarationExtraClan) {
     row.unpublished_count !== null &&
     (row.unpublished_count ?? unpublished.length) === unpublished.length &&
     unpublished.every((member) => member.not_published_yet === true);
-  const fillers = valid ? declarationFillers(row) : [];
+  const included = (member: { tag: string }) =>
+    !excludeTags.includes(member.tag);
+  const unique = (members: NonNullable<DeclarationExtraClan["extras"]>) => [
+    ...new Map(
+      members.filter(included).map((member) => [member.tag, member]),
+    ).values(),
+  ];
+  const fillers = valid ? unique(declarationFillers(row)) : [];
   const fillerTags = new Set(fillers.map((member) => member.tag));
-  const other = valid
-    ? [
-        ...new Map(
-          [...(row.extras || []), ...unpublished]
-            .filter((member) => !fillerTags.has(member.tag))
-            .map((member) => [member.tag, member]),
-        ).values(),
-      ]
+  const notOnRoster = valid
+    ? unique(row.extras || []).filter((member) => !fillerTags.has(member.tag))
     : [];
-  return { valid, fillers, other };
+  const notPublished = valid ? unique(unpublished) : [];
+  const other = unique(
+    [...notOnRoster, ...notPublished].filter(
+      (member) => !fillerTags.has(member.tag),
+    ),
+  );
+  return {
+    valid,
+    fillers,
+    other,
+    notOnRosterCount: notOnRoster.length,
+    unpublishedCount: notPublished.length,
+  };
 }
 
 export default function DeclarationExtras({
@@ -49,7 +65,7 @@ export default function DeclarationExtras({
   excludeTags?: string[];
   search?: string;
 }) {
-  const members = declarationExtraRows(row);
+  const members = declarationExtraRows(row, excludeTags);
   if (section === "other" && (loading || error || !members.valid)) return null;
   if (loading)
     return <p className="declaration-extras-status">Checking clan members…</p>;

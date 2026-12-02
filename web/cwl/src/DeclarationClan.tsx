@@ -64,10 +64,7 @@ export default function DeclarationClan({
   const present = group.accounts.filter((account) =>
     arrivedTags.has(account.tag),
   );
-  const displayedExtra = extra
-    ? { ...extra, low_th: [], fillers: group.displayFillers }
-    : extra;
-  const extraRows = declarationExtraRows(displayedExtra);
+  const extraRows = declarationExtraRows(extra, group.departedExtraTags);
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
   const missingRows = missing;
   const missingTags = missing.map((account) => account.tag);
@@ -115,8 +112,15 @@ export default function DeclarationClan({
     group.tag && !locationStatus
       ? `${arrivedCount}/${group.capacity ?? "—"} in clan`
       : "",
-    group.fillerCount ? countLabel(group.fillerCount, "filler") : "",
-    extraRows.other.length ? `${extraRows.other.length} not on roster` : "",
+    extraRows.valid && group.fillerCount
+      ? countLabel(group.fillerCount, "filler")
+      : "",
+    extraRows.notOnRosterCount
+      ? `${extraRows.notOnRosterCount} not on roster`
+      : "",
+    extraRows.unpublishedCount
+      ? `${extraRows.unpublishedCount} not published yet`
+      : "",
     group.started
       ? group.cwlState?.observed_at
         ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
@@ -227,24 +231,24 @@ export default function DeclarationClan({
           {group.tag && group.pool === "lazy" && (
             <DeclarationExtras
               markControl={markControl}
-              row={displayedExtra}
+              row={extra}
               loading={extraLoading}
               error={extraError}
               now={now}
               section="fillers"
-              excludeTags={missingTags}
+              excludeTags={[...missingTags, ...group.departedExtraTags]}
               search={search}
             />
           )}
           {group.tag && group.pool === "lazy" && (
             <DeclarationExtras
               markControl={markControl}
-              row={displayedExtra}
+              row={extra}
               loading={extraLoading}
               error={extraError}
               now={now}
               section="other"
-              excludeTags={missingTags}
+              excludeTags={[...missingTags, ...group.departedExtraTags]}
               search={search}
             />
           )}

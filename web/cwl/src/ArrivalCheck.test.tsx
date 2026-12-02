@@ -2154,3 +2154,77 @@ it("restores filler and Undo focus within the originating clan when an assigned 
   ).toBe(account.tag);
   expect(document.activeElement?.tagName).toBe("INPUT");
 });
+
+it("omits newer departed marked unpublished accounts from every extra display and filter count", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  const member = {
+    tag: "#DEPARTED",
+    name: "Departed pending filler",
+    town_hall: 18,
+    roster_filler: true,
+    not_published_yet: true,
+    assigned_clan_tag: "#A",
+    context: "Moved here",
+  };
+  state.value.records[member.tag] = {
+    current_clan_tag: "#ELSE",
+    current_clan_checked_at: new Date(now + 1000).toISOString(),
+  };
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [member],
+          unpublished: [member],
+          unpublished_count: 1,
+        },
+      ],
+    },
+  };
+  await render();
+  const toggle = toggles().find((button) =>
+    button.textContent?.includes("Amber"),
+  )!;
+  expect(toggle.textContent).not.toMatch(
+    /filler|not on roster|not published yet/,
+  );
+  expect(host.querySelector(".declaration-summary")?.textContent).not.toMatch(
+    /not on the roster|not published yet/,
+  );
+  await act(async () => toggle.click());
+  expect(
+    host.querySelector('[data-declaration-account="#DEPARTED"]'),
+  ).toBeNull();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Filters")!
+      .click(),
+  );
+  const label = [...document.querySelectorAll("dialog label")].find(
+    (label) =>
+      label.textContent === "Clans with players who are not on the roster",
+  )!;
+  await act(async () =>
+    label.querySelector<HTMLInputElement>("input")!.click(),
+  );
+  expect(host.querySelector('[data-declaration-clan="#A"]')).toBeNull();
+  expect(host.textContent).toContain(
+    "No checked clans have players who are not on the roster",
+  );
+});
