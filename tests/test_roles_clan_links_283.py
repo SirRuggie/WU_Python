@@ -401,16 +401,87 @@ def test_seed_is_dry_by_default_insert_only_and_preserves_existing_list(monkeypa
     assert collection.insert_one.await_count==1
 
 
-def test_legacy_family_post_shape_can_be_linked_without_adopting_old_text_or_footer():
-    from extensions.commands import content
+def legacy_family_post_components():
     from hikari.impl import ContainerComponentBuilder as Box, TextDisplayComponentBuilder as Text, SectionComponentBuilder as Section, ThumbnailComponentBuilder as Thumbnail, SeparatorComponentBuilder as Separator, MessageActionRowBuilder as Row, TextSelectMenuBuilder as Menu, InteractiveButtonBuilder as Button, MediaGalleryComponentBuilder as Media, MediaGalleryItemBuilder as Item
     menu=lambda name:Row(components=[Menu(custom_id=name+':old',options=[hikari.impl.SelectOptionBuilder(label='Legacy',value='old')])])
     components=[Box(components=[Section(components=[Text(content='Old heading')],accessory=Thumbnail(media='https://example.invalid/icon')),Separator(),Text(content='TH'),Text(content='Old TH copy'),menu('family_links_th'),Separator(),Text(content='Server'),Text(content='Old roles copy'),menu('family_links_server_roles'),Separator(),Text(content='Clans'),Row(components=[Button(style=hikari.ButtonStyle.PRIMARY,custom_id='old:'+kind,label=kind) for kind in ('war','fwa','cwl')]),Media(items=[Item(media='https://example.invalid/old-banner')])])]
+    return components
+
+
+def test_legacy_family_post_shape_can_be_linked_without_adopting_old_text_or_footer():
+    from extensions.commands import content
+    components = legacy_family_post_components()
     doc=content.DOCUMENTS['family-links']
     assert run(content.supported_post_shape(doc,components))
     from utils.family_links_content import DEFAULT_SECTIONS
     assert [node.content for node in content.editable_text_nodes(doc,components)]==list(DEFAULT_SECTIONS)
     assert content.editable_media(doc,content.media_snapshot(components))=={}
+
+
+@pytest.mark.parametrize('layout', ['legacy', 'current'])
+def test_family_link_dashboard_loads_the_existing_application_post(monkeypatch, layout):
+    from extensions.commands import content
+    from utils.family_links_content import DEFAULT_SECTIONS, panel_components
+    components = legacy_family_post_components() if layout == 'legacy' else panel_components(media={'banner': 'https://example.invalid/current-banner'})
+    ctx, mongo, bot, initial = linked_dashboard(monkeypatch, components)
+    run(content.open_dashboard(ctx, mongo, bot=bot, message_link='https://discord.com/channels/123/456/789'))
+    state = initial.await_args.args[2]
+    assert state['view'] == 'document' and state['document'] == 'family-links'
+    assert state['sections'] == list(DEFAULT_SECTIONS)
+    assert state['target']['channel_id'] == 456 and state['target']['message_id'] == 789
+    assert state['target']['editable_original'] == list(DEFAULT_SECTIONS)
+    assert not content.has_unsaved_edits(state)
+    bot.rest.fetch_message.assert_awaited_once_with(456, 789)
+
+
+def linked_dashboard(monkeypatch, components, *, author=999):
+    from extensions.commands import content
+    from utils.family_links_content import DEFAULT_SECTIONS
+    ctx = SimpleNamespace(
+        user=SimpleNamespace(id=4),
+        interaction=SimpleNamespace(guild_id=123, application_id=999),
+        defer=AsyncMock(),
+    )
+    mongo = SimpleNamespace(bot_config=SimpleNamespace(find_one=AsyncMock(return_value=None)))
+    bot = SimpleNamespace(rest=SimpleNamespace(
+        fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=123)),
+        fetch_message=AsyncMock(return_value=SimpleNamespace(
+            author=SimpleNamespace(id=author), components=components)),
+    ))
+    initial = AsyncMock()
+    monkeypatch.setattr(content, 'require_editor', AsyncMock(return_value=True))
+    monkeypatch.setattr(content, 'initial_panel', initial)
+    monkeypatch.setattr(content, 'template_for', AsyncMock(return_value=(list(DEFAULT_SECTIONS), {}, 0)))
+    return ctx, mongo, bot, initial
+
+
+@pytest.mark.parametrize('kind', ['foreign-author', 'unrelated', 'similar-prefix', 'invalid-shape'])
+def test_family_link_dashboard_rejects_foreign_or_unsupported_posts(monkeypatch, kind):
+    from extensions.commands import content
+    components = legacy_family_post_components()
+    if kind in {'unrelated', 'similar-prefix'}:
+        for row in components[0].components:
+            for control in getattr(row, 'components', ()):
+                if getattr(control, 'custom_id', '').startswith('family_links_'):
+                    control.set_custom_id('unrelated:' if kind == 'unrelated' else 'family_links_th_invalid:')
+    if kind == 'invalid-shape':
+        components.append(hikari.impl.TextDisplayComponentBuilder(content='Unexpected section'))
+    ctx, mongo, bot, initial = linked_dashboard(monkeypatch, components, author=888 if kind == 'foreign-author' else 999)
+    run(content.open_dashboard(ctx, mongo, bot=bot, message_link='https://discord.com/channels/123/456/789'))
+    state = initial.await_args.args[2]
+    assert state['view'] == 'root' and 'target' not in state
+    assert initial.await_args.args[3] == (
+        'The content dashboard does not support the layout of that post.'
+        if kind == 'invalid-shape' else 'Select a supported post.')
+    content.template_for.assert_not_awaited()
+
+
+def test_link_dashboard_read_failure_uses_access_guidance(monkeypatch):
+    from extensions.commands import content
+    ctx, mongo, bot, initial = linked_dashboard(monkeypatch, legacy_family_post_components())
+    bot.rest.fetch_message.side_effect = hikari.NotFoundError('https://example.invalid', {}, None)
+    run(content.open_dashboard(ctx, mongo, bot=bot, message_link='https://discord.com/channels/123/456/789'))
+    assert initial.await_args.args[3] == 'Cannot read that message. Check the link and the channel access.'
 
 
 @pytest.mark.parametrize('kind',['th','server'])
