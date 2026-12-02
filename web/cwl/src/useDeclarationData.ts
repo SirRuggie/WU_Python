@@ -43,41 +43,63 @@ export default function useDeclarationData(season: string) {
     setData(null);
     setRecords({});
     let hasResults = false;
+    let loaded: DeclarationData | null = null;
     setError("");
     const path = `/api/cwl/seasons/${encodeURIComponent(season)}`;
+    async function readFull(
+      force: boolean,
+      signal: AbortSignal,
+    ): Promise<DeclarationData> {
+      const [arrival, roster, publication] = await Promise.all([
+        readArrival(season, true, force, signal) as Promise<DeclarationArrival>,
+        read<DeclarationData["roster"]>(`${path}/roster?background=1`, signal),
+        read<DeclarationData["publication"]>(`${path}/publication`, signal),
+      ]);
+      if (signal.aborted) throw signal.reason;
+      if (
+        publication.published &&
+        arrival.source === "published" &&
+        publication.published.version !== arrival.version
+      )
+        throw new Error("Publication changed during read");
+      let publishedAccounts: DeclarationData["publishedAccounts"];
+      if (publication.published && arrival.source === "published") {
+        const exported = await read<{
+          rows: NonNullable<DeclarationData["publishedAccounts"]>;
+          summary: { published_version: number };
+        }>(`${path}/export-preview?kind=accounts&basis=published`, signal);
+        if (signal.aborted) throw signal.reason;
+        if (exported.summary.published_version !== arrival.version)
+          throw new Error("Publication changed during read");
+        publishedAccounts = exported.rows;
+      }
+      return { arrival, roster, publication, publishedAccounts };
+    }
     const checks = createComparisonChecks(
-      async (force, signal) => {
+      async (force, signal, kind) => {
         const refreshId = force ? explicitRead.current : 0;
         try {
-          const [arrival, roster, publication] = await Promise.all([
-            readArrival(
+          let next: DeclarationData;
+          if (kind === "locations" && loaded) {
+            const arrival = (await readArrival(
               season,
               true,
-              force,
+              false,
               signal,
-            ) as Promise<DeclarationArrival>,
-            read<DeclarationData["roster"]>(`${path}/roster`, signal),
-            read<DeclarationData["publication"]>(`${path}/publication`, signal),
-          ]);
-          if (signal.aborted) return false;
-          if (
-            publication.published &&
-            arrival.source === "published" &&
-            publication.published.version !== arrival.version
-          )
-            throw new Error("Publication changed during read");
-          let publishedAccounts: DeclarationData["publishedAccounts"];
-          if (publication.published && arrival.source === "published") {
-            const exported = await read<{
-              rows: NonNullable<DeclarationData["publishedAccounts"]>;
-              summary: { published_version: number };
-            }>(`${path}/export-preview?kind=accounts&basis=published`, signal);
+            )) as DeclarationArrival;
             if (signal.aborted) return false;
-            if (exported.summary.published_version !== arrival.version)
-              throw new Error("Publication changed during read");
-            publishedAccounts = exported.rows;
+            next =
+              arrival.source === loaded.arrival.source &&
+              arrival.version === loaded.arrival.version
+                ? { ...loaded, arrival }
+                : await readFull(false, signal);
+          } else {
+            next = await readFull(force, signal);
           }
-          setData({ arrival, roster, publication, publishedAccounts });
+          if (signal.aborted) return false;
+          loaded = next;
+          const { arrival } = next;
+          setData(next);
           setRecords((previous) =>
             mergeComparisonLocations(previous, arrival.accounts),
           );

@@ -13,6 +13,11 @@ export type DeclarationAccount = ArrivalResponse["accounts"][number] & {
 export type DeclarationArrival = Omit<ArrivalResponse, "accounts"> & {
   accounts: DeclarationAccount[];
   season_archived?: boolean;
+  cwl_clans?: {
+    clan_tag: string;
+    state: string;
+    observed_at: string | null;
+  }[];
   publication_available: boolean;
   publication_outdated: boolean;
   version: number | null;
