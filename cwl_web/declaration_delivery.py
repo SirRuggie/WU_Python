@@ -6,11 +6,13 @@ import logging
 from uuid import uuid4
 
 from extensions.cwl_declaration_transport import DeclarationPingTransport, PingRejected
-from utils.declaration_ping_store import DeclarationPingStore
+from utils import declaration_absence_marks
+from utils.declaration_ping_store import DeclarationPingStore, PingConflict
 from . import declaration_destinations
 from .server_management import GUILD_ID, mongo
 
 log = logging.getLogger(__name__)
+TRANSPORT_TIMEOUT_SECONDS = 16
 
 
 async def lifecycle(app):
@@ -80,6 +82,26 @@ def visible_active(request, row):
     return result
 
 
+def require_current_absence(request, active):
+    """Recheck marks for the immutable reviewed pool accounts, not a newer lineup."""
+    version = active.get("publication_version")
+    if not isinstance(version, dict) or not isinstance(version.get("absence_tags"), list):
+        raise PingConflict("Review the current Didn't join marks before sending.")
+    tags = version["absence_tags"]
+    if not tags or any(not isinstance(tag, str) for tag in tags) or len(tags) != len(set(tags)):
+        raise PingConflict("Review the current Didn't join marks before sending.")
+    with request.app["store"].read() as db:
+        saved = declaration_absence_marks.marks(db, active["season_id"])
+        rows = [
+            {"tag": tag, "pool": active["pool"],
+             "didnt_join": bool(saved.get(tag, {}).get("didnt_join")),
+             "didnt_join_revision": saved.get(tag, {}).get("revision", 0)}
+            for tag in tags
+        ]
+    if declaration_absence_marks.review_signature(rows, active["pool"]) != version.get("absence"):
+        raise PingConflict("Didn't join marks changed. Review the remaining players again.")
+
+
 async def deliver(request, active, plan, *, test=False):
     token, pool = active["token"], active["pool"]
     state, error = "uncertain", None
@@ -95,24 +117,33 @@ async def deliver(request, active, plan, *, test=False):
                 await declaration_destinations.destination(
                     request, active["channel"]["id"]
                 )
-                # Finish the immutable reviewed list; unrelated or concurrent lineup
-                # edits cannot abandon a half-delivered notification. Permissions
-                # and destination ownership are still checked before every POST.
+                # Keep the reviewed chunks immutable. Permissions, destination
+                # ownership and the reviewed mark state are checked before each POST.
                 if test:
                     active["attempting"] = index
                 else:
                     await storage.begin_chunk(pool, token, index)
                 nonce = hashlib.sha256(f"{token}:{index}".encode()).hexdigest()[:24]
+                coordinator = request.app["declaration_absence_coordinator"]
+                transport_started = False
                 try:
-                    message = await transport.send(
-                        active["channel"]["id"], payload, nonce, test=test
-                    )
-                except PingRejected:
-                    # A definite refusal may safely clear the in-flight marker.
-                    if test:
-                        active["attempting"] = None
-                    else:
-                        await storage.rejected(pool, token, index)
+                    async with coordinator.season(active["season_id"]):
+                        # PATCH holds the same lock through its executor commit.
+                        # No SQLite transaction remains open during transport.
+                        require_current_absence(request, active)
+                        transport_started = True
+                        async with asyncio.timeout(TRANSPORT_TIMEOUT_SECONDS):
+                            message = await transport.send(
+                                active["channel"]["id"], payload, nonce, test=test
+                            )
+                except Exception as exc:
+                    if not transport_started or isinstance(exc, PingRejected):
+                        # A local refusal or definite Discord refusal can clear
+                        # only this chunk's marker. Release the mark lock first.
+                        if test:
+                            active["attempting"] = None
+                        else:
+                            await storage.rejected(pool, token, index)
                     raise
                 if test:
                     active["posted"].append({"chunk": index, "message_id": message})

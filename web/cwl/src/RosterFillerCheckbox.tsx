@@ -22,7 +22,9 @@ export default function RosterFillerCheckbox({
   disabled = false,
   onChanged,
   queue,
+  label = "Filler",
 }: {
+  label?: "Filler" | "Didn't join";
   queue?: FillerMarkQueue;
   seasonId: string;
   tag: string;
@@ -86,19 +88,29 @@ export default function RosterFillerCheckbox({
       >
         <input
           type="checkbox"
-          aria-label={`Filler: ${name}`}
+          aria-label={`${label}: ${name}`}
           checked={queued?.value ?? value}
-          disabled={disabled || (queue ? queue.disabled : accessLost || busy)}
+          disabled={
+            disabled ||
+            (queue
+              ? queue.disabled ||
+                (queue.markKind === "declaration-absence" && queued?.pending)
+              : accessLost || busy)
+          }
           onChange={(e) => void change(e.target.checked)}
         />
-        Filler
+        {label}
         {queue?.notSaved.some((row) => row.tag === tag)
           ? " · Not saved"
           : (queue ? queued?.pending : busy)
             ? " · Saving…"
             : ""}
       </label>
-      {error && <p role="alert">{error}</p>}
+      {(error ||
+        (queue?.notSaved.some((row) => row.tag === tag) &&
+          queue.errorMessage)) && (
+        <p role="alert">{error || queue?.errorMessage}</p>
+      )}
     </div>
   );
 }

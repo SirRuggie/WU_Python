@@ -2,6 +2,7 @@
 
 import time
 from aiohttp import web
+from utils import declaration_absence_marks
 from utils.cwl_roster_image_store import RosterImageStore
 from utils.declaration_pings import missing_groups, messages, review_fingerprint
 from utils.declaration_ping_store import DeclarationPingStore, PingConflict
@@ -63,9 +64,34 @@ async def fresh_groups(request, pool):
         1
         for row in snapshot["accounts"]
         if (row.get("hosting_pool") or row.get("pool")) == pool
+        and not row.get("didnt_join")
         and row.get("arrival_status") == "unknown"
     )
-    return groups, checked["signature"], unknown, checked["signature"]
+    mark_signature = declaration_absence_marks.review_signature(snapshot["accounts"], pool)
+    version = {
+        "lineup": checked["signature"],
+        "absence": mark_signature,
+        "absence_tags": sorted(row["tag"] for row in snapshot["accounts"]
+                               if (row.get("hosting_pool") or row.get("pool")) == pool),
+    }
+    return groups, version, unknown, checked["signature"]
+
+
+def current_absence_signature(request, pool):
+    from .app import _latest_publication, _sid
+
+    sid = _sid(request)
+    with request.app["store"].read() as db:
+        latest = _latest_publication(db, sid)
+        if latest is None:
+            raise PingConflict("Publish the roster before reviewing pings")
+        accounts = [dict(row) for row in db.execute(
+            "SELECT a.tag,a.pool,r.pool AS hosting_pool FROM publication_accounts a "
+            "LEFT JOIN lineup_rules r ON r.season_id=? AND r.tag=a.assigned_clan_tag "
+            "WHERE a.publication_id=?", (sid, latest["id"]),
+        )]
+        declaration_absence_marks.overlay(db, sid, accounts)
+        return declaration_absence_marks.review_signature(accounts, pool)
 
 
 def fingerprint(groups, version, channel, revision):
@@ -241,6 +267,8 @@ async def send(request):
             raise PingConflict(
                 "This pool lineup changed. Review its changed accounts first."
             )
+        if version["absence"] != current_absence_signature(request, pool):
+            raise PingConflict("Didn't join marks changed. Review again.")
         plan = messages(groups, test=test)
         if test:
             await storage.consume_test(
@@ -251,6 +279,12 @@ async def send(request):
                 fresh,
                 runtime=request.app["declaration_runtime"],
             )
+            try:
+                if version["absence"] != current_absence_signature(request, pool):
+                    raise PingConflict("Didn't join marks changed. Review again.")
+            except Exception:
+                await storage.release_test(pool, token)
+                raise
             active = dict(
                 token=token,
                 actor_id=actor,
@@ -290,6 +324,16 @@ async def send(request):
                 send_again=body["send_again"],
             )
         if claimed:
+            if not test:
+                try:
+                    if version["absence"] != current_absence_signature(request, pool):
+                        raise PingConflict("Didn't join marks changed. Review again.")
+                except Exception:
+                    await storage.finish(
+                        pool, token, "failed", "The reviewed marks could not be confirmed before sending. Review again.",
+                        unstarted_runtime=request.app["declaration_runtime"],
+                    )
+                    raise
             launch(request, active, plan, test=test)
     return web.json_response(
         {"receipt": public_receipt(active), "test": test},

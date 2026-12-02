@@ -49,7 +49,8 @@ class DeclarationAsyncAdapterHTTP(unittest.IsolatedAsyncioTestCase):
         replacements = {
             'cwl_web.declaration_pings.mongo': mongo,
             'cwl_web.declaration_pings.DeclarationPingStore': Mock(return_value=self.storage),
-            'cwl_web.declaration_pings.fresh_groups': AsyncMock(return_value=([{}], 1, {}, 'lineup')),
+            'cwl_web.declaration_pings.fresh_groups': AsyncMock(return_value=([{}], {'lineup': 'lineup', 'absence': 'fixture-marks'}, {}, 'lineup')),
+            'cwl_web.declaration_pings.current_absence_signature': Mock(return_value='fixture-marks'),
             'cwl_web.declaration_pings.fingerprint': Mock(return_value='fixture-fingerprint'),
             'cwl_web.declaration_pings.messages': Mock(return_value=[{'fixture': True}]),
             'cwl_web.declaration_pings.declaration_lineup.current': Mock(return_value={'changes': [], 'signature': 'lineup'}),
@@ -81,6 +82,63 @@ class DeclarationAsyncAdapterHTTP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replay.status, 200)
         self.storage.claim.assert_awaited_once()
         self.launch.assert_called_once()
+
+    async def test_marks_changed_after_review_stop_before_claim_or_delivery(self):
+        with patch("cwl_web.declaration_pings.current_absence_signature", return_value="new-mark-revision"):
+            response = await self.send()
+        self.assertEqual(response.status, 409, await response.text())
+        self.storage.claim.assert_not_awaited()
+        self.launch.assert_not_called()
+
+    async def test_mark_saved_while_claim_awaits_stops_and_closes_only_unsent_claim(self):
+        await fixtures.RosterTests.signup(self, "lazy", "#P2Y")
+
+        def signature(_request, _pool):
+            from utils.declaration_absence_marks import mark
+            with self.app["store"].read() as db:
+                return "new-marks" if mark(db, self.sid, "#P2Y")["didnt_join"] else "fixture-marks"
+
+        async def claim(*_args, **_kwargs):
+            response = await self.call(
+                "PATCH", f"/seasons/{self.sid}/declaration-absence/%23P2Y", self.owner,
+                json={"didnt_join": True, "mark_revision": 0},
+            )
+            self.assertEqual(response.status, 200, await response.text())
+            return True, dict(self.active)
+
+        self.storage.claim.side_effect = claim
+        with patch("cwl_web.declaration_pings.current_absence_signature", side_effect=signature):
+            response = await self.send()
+        self.assertEqual(response.status, 409, await response.text())
+        self.storage.finish.assert_awaited_once()
+        self.assertEqual(self.storage.finish.await_args.args[:3], ("lazy", self.token, "failed"))
+        self.assertEqual(self.storage.finish.await_args.kwargs["unstarted_runtime"],
+                         self.app["declaration_runtime"])
+        self.launch.assert_not_called()
+        self.storage.receipt.return_value = dict(self.active, state="failed")
+        replay = await self.send()
+        self.assertEqual(replay.status, 200)
+        self.storage.claim.assert_awaited_once()
+        self.launch.assert_not_called()
+
+    async def test_mark_changed_during_test_consume_releases_lock_without_job_or_delivery(self):
+        self.storage.review.return_value["mode"] = "test"
+        self.storage.consume_test = AsyncMock()
+        self.storage.release_test = AsyncMock()
+
+        async def consume(*_args, **_kwargs):
+            await asyncio.sleep(0)
+            signature.return_value = "changed-marks"
+
+        self.storage.consume_test.side_effect = consume
+        with patch("cwl_web.declaration_pings.test_channel", return_value=self.channel):
+            with patch("cwl_web.declaration_pings.current_absence_signature", return_value="fixture-marks") as signature:
+                response = await self.send()
+        self.assertEqual(response.status, 409, await response.text())
+        self.storage.release_test.assert_awaited_once_with("lazy", self.token)
+        self.assertNotIn(self.token, self.app["declaration_test_jobs"])
+        self.storage.finish.assert_not_awaited()
+        self.launch.assert_not_called()
 
     async def test_interrupted_finalize_is_awaited_without_launching_delivery(self):
         self.storage.receipt.return_value = dict(self.active)

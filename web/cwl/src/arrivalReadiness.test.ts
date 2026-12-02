@@ -124,3 +124,21 @@ it("ignores unassigned and unchecked accounts", () => {
     ).ready,
   ).toBe(false);
 });
+it("ignores a marked missing player while retaining capacity and excluding their filler alias", () => {
+  const missing = {
+    ...players(1)[0],
+    tag: "#ABSENT",
+    current_clan_tag: "#ELSE",
+    didnt_join: true,
+  };
+  expect(
+    summarizeArrivalReadiness([...players(15), missing], { now, capacity: 15 }),
+  ).toMatchObject({ ready: true, rosteredMissingCount: 0, arrivedCount: 15 });
+  expect(
+    summarizeArrivalReadiness([...players(14), missing], {
+      now,
+      capacity: 15,
+      fillers: [{ ...missing, current_clan_tag: "#HOST" }],
+    }),
+  ).toMatchObject({ ready: false, needed: 1, arrivedCount: 14 });
+});

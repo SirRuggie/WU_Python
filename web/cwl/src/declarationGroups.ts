@@ -148,6 +148,7 @@ export function declarationGroups(
       );
       const late = accounts.filter(
         (a) =>
+          !a.didnt_join &&
           !!g.tag &&
           comparisonLocation(observed(a), g.tag, now, g.name).state ===
             "missing",
@@ -219,13 +220,16 @@ export function declarationGroups(
         checkedAt: checkedTimes.length ? Math.min(...checkedTimes) : undefined,
         key: g.tag || `unassigned:${g.pool}`,
         accounts,
-        arrivedTags: accounts.filter(arrived).map((a) => a.tag),
+        arrivedTags: accounts
+          .filter((a) => !a.didnt_join && arrived(a))
+          .map((a) => a.tag),
         displayFillers,
         departedExtraTags,
         fillerCount: displayFillers.length,
         late,
         missingCount: accounts.filter(
           (a) =>
+            !a.didnt_join &&
             !!g.tag &&
             comparisonLocation(observed(a), g.tag, now, g.name).state ===
               "missing",
@@ -233,8 +237,9 @@ export function declarationGroups(
         checkingCount: g.tag
           ? accounts.filter(
               (a) =>
+                !a.didnt_join &&
                 comparisonLocation(observed(a), g.tag, now, g.name).state ===
-                "checking",
+                  "checking",
             ).length
           : 0,
         readiness,
@@ -248,7 +253,7 @@ export function declarationMentions(accounts: RosterSnapshot["accounts"]) {
   const ids = [
     ...new Set(
       accounts
-        .filter((a) => discordContact(a.user_id).href)
+        .filter((a) => !a.didnt_join && discordContact(a.user_id).href)
         .map((a) => a.user_id),
     ),
   ];
@@ -256,7 +261,7 @@ export function declarationMentions(accounts: RosterSnapshot["accounts"]) {
     text: ids.map((id) => `<@${id}>`).join(" "),
     count: ids.length,
     unlinked: accounts
-      .filter((a) => !discordContact(a.user_id).href)
+      .filter((a) => !a.didnt_join && !discordContact(a.user_id).href)
       .map((a) => a.player_name),
   };
 }

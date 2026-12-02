@@ -8,6 +8,7 @@ import StaffPlayerButton from "./StaffPlayerButton";
 import DiscordContact from "./DiscordContact";
 import "./PlayerCard.css";
 import AccountCard from "./AccountCard";
+import RosterFillerCheckbox from "./RosterFillerCheckbox";
 export default function DeclarationPlayerCard({
   account,
   clanName,
@@ -76,7 +77,25 @@ export default function DeclarationPlayerCard({
               <LockKeyhole size={13} aria-label="Locked placement" />
             )}
           </span>
-          <PlayerClanStatus status={status} showAssigned={false} />
+          {account.didnt_join ? (
+            <span>Didn't join</span>
+          ) : (
+            <PlayerClanStatus status={status} showAssigned={false} />
+          )}
+          {request.absenceQueue && (account.didnt_join || !status.inClan) && (
+            <RosterFillerCheckbox
+              label="Didn't join"
+              queue={request.absenceQueue}
+              seasonId={request.seasonId}
+              tag={account.tag}
+              name={account.player_name}
+              value={!!account.didnt_join}
+              markRevision={account.didnt_join_revision || 0}
+              revision={request.publishedSnapshot?.roster.revision || 0}
+              disabled={request.fillerQueue?.working}
+              onChanged={() => {}}
+            />
+          )}
           {!!record?.current_clan_tag && record.outside_family && (
             <span className="compare-tag is-danger">Outside family</span>
           )}

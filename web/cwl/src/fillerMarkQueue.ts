@@ -13,7 +13,10 @@ type Save = (
   method: string,
   body: unknown,
   options?: { signal: AbortSignal },
-) => Promise<FillerSaveResult>;
+) => Promise<
+  | FillerSaveResult
+  | { tag?: string; didnt_join: boolean; mark_revision: number }
+>;
 
 /** One page's explicit tap intents. No retry, polling or post-unmount draining. */
 export class FillerMarkQueue {
@@ -35,11 +38,13 @@ export class FillerMarkQueue {
   private externallyDisabled = false;
   notSaved: FillerRow[] = [];
   unknownOutcome = false;
+  errorMessage = "";
 
   constructor(
     readonly seasonId: string,
     revision: number,
     private save: Save = api,
+    readonly markKind: "filler" | "declaration-absence" = "filler",
   ) {
     this.revision = revision;
   }
@@ -102,6 +107,7 @@ export class FillerMarkQueue {
       saved: input.value,
       pending: false,
     };
+    if (this.markKind === "declaration-absence" && row.pending) return;
     row.name = input.name;
     row.value = value;
     this.rows.set(input.tag, row);
@@ -145,6 +151,7 @@ export class FillerMarkQueue {
     this.blocked = false;
     this.notSaved = [];
     this.unknownOutcome = false;
+    this.errorMessage = "";
     this.emit();
   }
   activate() {
@@ -209,15 +216,17 @@ export class FillerMarkQueue {
           let timer: ReturnType<typeof setTimeout> | undefined;
           let saved: FillerSaveResult;
           try {
-            saved = await Promise.race([
+            const result = await Promise.race([
               this.save(
-                `/seasons/${encodeURIComponent(this.seasonId)}/roster-filler/${encodeURIComponent(tag)}`,
+                `/seasons/${encodeURIComponent(this.seasonId)}/${this.markKind === "filler" ? "roster-filler" : "declaration-absence"}/${encodeURIComponent(tag)}`,
                 "PATCH",
-                {
-                  revision: this.revision,
-                  roster_filler: target,
-                  mark_revision: row.markRevision,
-                },
+                this.markKind === "filler"
+                  ? {
+                      revision: this.revision,
+                      roster_filler: target,
+                      mark_revision: row.markRevision,
+                    }
+                  : { didnt_join: target, mark_revision: row.markRevision },
                 { signal: controller.signal },
               ),
               new Promise<never>((_, reject) => {
@@ -227,6 +236,17 @@ export class FillerMarkQueue {
                 }, 45000);
               }),
             ]);
+            if (this.markKind === "declaration-absence") {
+              if (!("didnt_join" in result))
+                throw new Error("Save response could not be confirmed");
+              saved = {
+                ...result,
+                roster_filler: result.didnt_join,
+                revision: sentRevision,
+              };
+            } else {
+              saved = result as FillerSaveResult;
+            }
           } finally {
             clearTimeout(timer);
             this.activeController = null;
@@ -237,6 +257,8 @@ export class FillerMarkQueue {
             saved.revision < sentRevision ||
             !Number.isInteger(saved.mark_revision) ||
             saved.mark_revision! < 0 ||
+            (this.markKind === "declaration-absence" &&
+              saved.mark_revision! <= row.markRevision) ||
             saved.roster_filler !== target ||
             (saved.tag !== undefined && saved.tag !== tag)
           ) {
@@ -256,6 +278,10 @@ export class FillerMarkQueue {
           if (this.disposed) return;
           denied =
             cause instanceof ApiError && [401, 403].includes(cause.status);
+          this.errorMessage =
+            cause instanceof ApiError && cause.status === 409
+              ? "Changed by someone else. Refresh."
+              : "Could not save. Refresh and try again.";
           this.unknownOutcome =
             !(cause instanceof ApiError) ||
             cause.status === 0 ||

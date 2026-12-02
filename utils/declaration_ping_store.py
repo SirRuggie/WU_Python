@@ -356,12 +356,20 @@ class DeclarationPingStore:
             {"$set": {"active.attempting": None}},
         )
 
-    async def finish(self, pool, token, state, error=None, *, now=None):
+    async def finish(self, pool, token, state, error=None, *, now=None, unstarted_runtime=None):
         at = time.time() if now is None else now
         lane = await self.read(pool)
         active = lane["active"]
         if not active or active["token"] != token:
             return await self.receipt(pool, token)
+        if unstarted_runtime is not None and (
+            active.get("runtime") != unstarted_runtime
+            or active.get("state") != "sending"
+            or active.get("next") != 0
+            or active.get("attempting") is not None
+            or active.get("posted") != []
+        ):
+            raise PingConflict("This send is no longer an unstarted claim owned by this worker")
         receipt = {k: v for k, v in active.items() if k not in ("plan", "runtime")}
         receipt.update(
             state=state, error=str(error)[:500] if error else None, finished_at=at
@@ -369,13 +377,20 @@ class DeclarationPingStore:
         changes = {"active": None}
         if active["posted"] or active["attempting"] is not None:
             changes["last_attempt_at"] = at
+        query = {
+            "_id": self.key(pool),
+            "active.token": token,
+            "active.next": active["next"],
+            "active.attempting": active["attempting"],
+        }
+        if unstarted_runtime is not None:
+            query.update({
+                "active.runtime": unstarted_runtime,
+                "active.state": "sending",
+                "active.posted": [],
+            })
         result = await self.collection.update_one(
-            {
-                "_id": self.key(pool),
-                "active.token": token,
-                "active.next": active["next"],
-                "active.attempting": active["attempting"],
-            },
+            query,
             {
                 "$set": changes,
                 "$push": {"history": {"$each": [receipt], "$slice": -20}},

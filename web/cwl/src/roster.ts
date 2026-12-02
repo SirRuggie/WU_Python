@@ -2,6 +2,8 @@ import { retainFwaMembership } from "./clanWeightPolicy";
 import type { Pool } from "./api";
 import { formatNumber } from "./format";
 export type RosterAccount = {
+  didnt_join?: boolean;
+  didnt_join_revision?: number;
   roster_filler?: boolean;
   roster_filler_revision?: number;
   signed_up_at?: string | null;

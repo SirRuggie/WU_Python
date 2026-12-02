@@ -1,4 +1,4 @@
-from utils import roster_player_marks
+from utils import declaration_absence_marks, roster_player_marks
 from utils.clan_weights import source_weights, saved_sources, overlay_accounts
 from utils.cwl_dashboard_state import DashboardDurabilityError
 from .ticket_browser import routes as ticket_browser_routes
@@ -1286,6 +1286,7 @@ async def arrival_snapshot(request, *, source=None, force=None):
             names = {row['tag']:row['name'] for row in db.execute('SELECT tag,name FROM clans')}
             for account in accounts: account['assigned_clan_name'] = names.get(account['assigned_clan_tag'])
         roster_player_marks.overlay(db, accounts)
+        declaration_absence_marks.overlay(db, sid, accounts)
         clan_pools = {row['tag']: row['pool'] for row in _rule_rows(db, sid)}
         for account in accounts:
             account['hosting_pool'] = clan_pools.get(account['assigned_clan_tag']) or account['pool']
@@ -1405,6 +1406,49 @@ async def update_roster_filler(request):
     _outcome = await _store(request).run_tx(_update_roster_filler_transaction_1)
     if _outcome is not None:
         return _outcome[1]
+
+
+async def update_declaration_absence(request):
+    session = _require(request, "editor")
+    body = await _json(request)
+    if set(body) != {"didnt_join", "mark_revision"}:
+        _fail(400, "The request is not complete. Refresh the page and try again.")
+    try:
+        player_tag = tag(request.match_info["tag"])
+    except ValueError:
+        _fail(400, "Invalid player tag")
+    sid = _sid(request)
+
+    def update(db):
+        if _season(db, sid)["status"] != "draft":
+            _fail(423, "Season is archived")
+        rostered = db.execute(
+            "SELECT 1 FROM signups WHERE season_id=? AND tag=?",
+            (sid, player_tag),
+        ).fetchone()
+        latest = _latest_publication(db, sid)
+        published = latest and db.execute(
+            "SELECT 1 FROM publication_accounts WHERE publication_id=? AND tag=?",
+            (latest["id"], player_tag),
+        ).fetchone()
+        if not rostered and not published:
+            _fail(404, "Player is not in this season's roster or publication")
+        try:
+            _, after = declaration_absence_marks.save(
+                db, sid, player_tag, body["didnt_join"], body["mark_revision"],
+                session["user_id"],
+            )
+        except declaration_absence_marks.MarkConflict as error:
+            _fail(409, str(error))
+        except ValueError as error:
+            _fail(400, str(error))
+        return {"tag": player_tag, "didnt_join": bool(after["didnt_join"]),
+                "mark_revision": after["revision"]}
+
+    async with request.app["declaration_absence_coordinator"].season(sid):
+        _require(request, "editor")
+        result = await _store(request).run_tx(update)
+    return web.json_response(result)
 
 
 async def bulk_assign_roster(request):
@@ -2400,6 +2444,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     from .roster_sequence_jobs import lifecycle as roster_sequence_lifecycle
     app.cleanup_ctx.append(roster_sequence_lifecycle)
     app["store"] = Store(db_path, durability=durability)
+    app["declaration_absence_coordinator"] = declaration_absence_marks.Coordinator()
     app["live_access"] = live_access
     if providers is None and not dev_fixture:
         # Production only: fixture and test apps have no Discord access.
@@ -2483,6 +2528,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
         web.post(API + "/seasons/{season_id}/roster/undo", undo_roster),
         web.patch(API + "/seasons/{season_id}/roster/{tag}", update_roster_account),
         web.patch(API + "/seasons/{season_id}/roster-filler/{tag}", update_roster_filler),
+        web.patch(API + "/seasons/{season_id}/declaration-absence/{tag}", update_declaration_absence),
         web.post(API + "/seasons/{season_id}/roster/auto-preview", auto_preview),
         web.post(API + "/seasons/{season_id}/roster/auto-apply", auto_apply),
         web.post(API + "/seasons/{season_id}/roster/refresh-weights", refresh_weights),

@@ -362,3 +362,59 @@ it("148 refreshed cannot clear state while saving, externally writing or dispose
   q.refreshed(123);
   expect(q.latestRevision).toBe(99);
 });
+it("saves a per-season absence once with only the per-row revision and restores a conflict", async () => {
+  let finish!: (value: { didnt_join: boolean; mark_revision: number }) => void;
+  const wire = vi.fn(
+    () =>
+      new Promise<{ didnt_join: boolean; mark_revision: number }>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const queue = new FillerMarkQueue("5", 99, wire, "declaration-absence");
+  const flushed = vi.fn();
+  queue.configure(flushed, vi.fn());
+  queue.enqueue({ ...row("#A"), markRevision: 3 }, true);
+  queue.enqueue({ ...row("#A"), markRevision: 3 }, false);
+  await turn();
+  expect(wire).toHaveBeenCalledTimes(1);
+  expect(wire.mock.calls[0]).toEqual(
+    expect.arrayContaining([
+      "/seasons/5/declaration-absence/%23A",
+      "PATCH",
+      { didnt_join: true, mark_revision: 3 },
+    ]),
+  );
+  finish({ didnt_join: true, mark_revision: 4 });
+  await turn();
+  expect(queue.row("#A")).toMatchObject({
+    value: true,
+    markRevision: 4,
+    pending: false,
+  });
+  expect(flushed).toHaveBeenCalledTimes(1);
+  const reject = vi.fn(async () => {
+    throw new ApiError("changed", 409);
+  });
+  const conflict = new FillerMarkQueue("6", 0, reject, "declaration-absence");
+  conflict.enqueue(row("#A"), true);
+  await turn();
+  expect(conflict.row("#A")?.value).toBe(false);
+  expect(conflict.errorMessage).toBe("Changed by someone else. Refresh.");
+  expect(conflict.blocked).toBe(true);
+  conflict.enqueue(row("#A"), true);
+  expect(reject).toHaveBeenCalledTimes(1);
+});
+it("keeps Filler result revisions even when unrelated absence metadata is present", async () => {
+  const wire = vi.fn(async () => ({
+    revision: 10,
+    roster_filler: true,
+    didnt_join: false,
+    mark_revision: 1,
+  }));
+  const queue = new FillerMarkQueue("1", 9, wire);
+  queue.enqueue(row("#A"), true);
+  await turn();
+  expect(queue.blocked).toBe(false);
+  expect(queue.latestRevision).toBe(10);
+  expect(queue.row("#A")?.value).toBe(true);
+});

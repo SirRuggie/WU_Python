@@ -2,6 +2,8 @@ import type { ArrivalResponse } from "./locationTransport";
 import type { RosterAccount, RosterSnapshot } from "./roster";
 import type { PublicationDraft } from "./publication";
 export type DeclarationAccount = ArrivalResponse["accounts"][number] & {
+  didnt_join?: boolean;
+  didnt_join_revision?: number;
   roster_filler?: boolean;
   roster_filler_revision?: number;
   player_name: string;
@@ -52,6 +54,8 @@ export function declarationSnapshot(data: DeclarationData): RosterSnapshot {
       manual_weight: null,
       effective_weight: null,
       ...data.publishedAccounts?.find((published) => published.tag === a.tag),
+      didnt_join: a.didnt_join ?? false,
+      didnt_join_revision: a.didnt_join_revision ?? 0,
       roster_filler:
         data.roster.accounts.find((current) => current.tag === a.tag)
           ?.roster_filler ?? a.roster_filler,

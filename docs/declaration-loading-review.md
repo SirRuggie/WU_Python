@@ -30,3 +30,5 @@ pool changes, and preserve order during location follow-ups.
 
 Clan cards use neutral surfaces. Status colour appears on the edge and status
 word. Saved CWL started or ended uses the existing muted surface.
+
+Staff can select Didn't join on a missing player row or in its profile popup. The card moves that player to the collapsed Didn't join line.

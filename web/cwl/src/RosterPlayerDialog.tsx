@@ -31,6 +31,7 @@ import "./RosterPlayerDialog.css";
 
 type Props = {
   fillerQueue?: FillerMarkQueue;
+  absenceQueue?: FillerMarkQueue;
   seasonId?: string;
   onFillerChanged?: (saved?: FillerSaveResult) => Promise<void>;
   backLabel?: string;
@@ -83,6 +84,7 @@ export const detailsDate = (value?: string | null) =>
 
 export default function RosterPlayerDialog({
   fillerQueue,
+  absenceQueue,
   seasonId,
   onFillerChanged,
   account,
@@ -107,6 +109,7 @@ export default function RosterPlayerDialog({
   publicationNote,
 }: Props) {
   useFillerQueueVersion(fillerQueue);
+  useFillerQueueVersion(absenceQueue);
   const [now] = useLocationNow();
   const locationCache = useRef<LocationRecords>({});
   locationCache.current = mergeComparisonLocations(locationCache.current, [
@@ -271,6 +274,25 @@ export default function RosterPlayerDialog({
             }}
           />
         )}
+        {seasonId &&
+          roster &&
+          rosterPermission &&
+          !archived &&
+          viewOnly === "declaration" &&
+          absenceQueue && (
+            <RosterFillerCheckbox
+              label="Didn't join"
+              queue={absenceQueue}
+              seasonId={seasonId}
+              tag={account.tag}
+              name={account.player_name}
+              value={!!account.didnt_join}
+              markRevision={account.didnt_join_revision || 0}
+              revision={roster.revision}
+              disabled={busy || dirty || fillerQueue?.working}
+              onChanged={() => {}}
+            />
+          )}
         {reason && (
           <p className="details-view-only">
             {viewOnly === "declaration" && !archived ? (

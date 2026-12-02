@@ -57,12 +57,14 @@ export default function DeclarationClan({
     }
   }
   const [inClanOpen, setInClanOpen] = useState(false);
+  const [absenceOpen, setAbsenceOpen] = useState(false);
+  const absent = group.accounts.filter((account) => account.didnt_join);
   const arrivedTags = new Set(group.arrivedTags);
   const missing = group.accounts.filter(
-    (account) => !arrivedTags.has(account.tag),
+    (account) => !account.didnt_join && !arrivedTags.has(account.tag),
   );
-  const present = group.accounts.filter((account) =>
-    arrivedTags.has(account.tag),
+  const present = group.accounts.filter(
+    (account) => !account.didnt_join && arrivedTags.has(account.tag),
   );
   const extraRows = declarationExtraRows(extra, group.departedExtraTags);
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
@@ -269,6 +271,26 @@ export default function DeclarationClan({
               </button>
               {inClanOpen && (
                 <div id={`${panelId}-arrived`}>{presentRows.map(player)}</div>
+              )}
+            </div>
+          )}
+          {absent.length > 0 && (
+            <div className="declaration-in-clan declaration-didnt-join">
+              <button
+                type="button"
+                aria-expanded={absenceOpen}
+                aria-controls={`${panelId}-absent`}
+                onClick={() => setAbsenceOpen((value) => !value)}
+              >
+                {absenceOpen ? (
+                  <ChevronDown size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={16} aria-hidden="true" />
+                )}
+                Didn't join · {absent.length}
+              </button>
+              {absenceOpen && (
+                <div id={`${panelId}-absent`}>{absent.map(player)}</div>
               )}
             </div>
           )}
