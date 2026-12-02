@@ -282,7 +282,7 @@ async def test_regular_war_read_selects_latest_prep_before_cutoff():
     assert await regular_before_prep(source, 644963518025826315, '#R2Y', NOW) == {'fixture': True}
     args, kwargs = source.find_one.call_args
     assert args[0] == {'guild_id': 644963518025826315, 'clan_tag': '#R2Y',
-                       'war.type': {'$ne': 'cwl'}, 'war.preparation_start_time': {'$lt': NOW}}
+                       'war.type': {'$nin': ['cwl', 'friendly']}, 'war.preparation_start_time': {'$lt': NOW}}
     assert kwargs['sort'] == [('war.preparation_start_time', -1), ('_id', -1)]
 
 
@@ -374,10 +374,10 @@ async def test_newest_unknown_war_blocks_older_regular_and_retries_without_parti
                  for i, war in enumerate((known, unknown, cwl))]
 
     async def selected(query, *, sort):
-        assert query['war.type'] == {'$ne': 'cwl'}
+        assert query['war.type'] == {'$nin': ['cwl', 'friendly']}
         candidates = [row for row in documents
                       if row['guild_id'] == query['guild_id'] and row['clan_tag'] == query['clan_tag']
-                      and row['war']['type'] != query['war.type']['$ne']
+                      and row['war']['type'] not in query['war.type']['$nin']
                       and row['war']['preparation_start_time'] < query['war.preparation_start_time']['$lt']]
         return max(candidates, key=lambda row: (row['war']['preparation_start_time'], row['_id']))
 
@@ -398,3 +398,27 @@ async def test_newest_unknown_war_blocks_older_regular_and_retries_without_parti
         assert storage.get(db, 1)['attempts'] == 1
         assert storage.get(db, 1)['last_error_class'] == 'ValueError'
         assert storage.players(db, 1) == []
+
+
+@async_test
+async def test_newest_friendly_before_cutoff_selects_older_regular():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from utils.strike_tracking import regular_before_prep
+    providers = Providers()
+    known = providers.wars['#R2Y']
+    friendly = dict(deepcopy(known), type='friendly', preparation_start_time=NOW - timedelta(days=1))
+    documents = [dict(_id=str(i), guild_id=644963518025826315, clan_tag='#R2Y', war=war)
+                 for i, war in enumerate((known, friendly))]
+
+    async def selected(query, *, sort):
+        assert query['war.type'] == {'$nin': ['cwl', 'friendly']}
+        candidates = [row for row in documents
+                      if row['guild_id'] == query['guild_id'] and row['clan_tag'] == query['clan_tag']
+                      and row['war']['type'] not in query['war.type']['$nin']
+                      and row['war']['preparation_start_time'] < query['war.preparation_start_time']['$lt']]
+        return max(candidates, key=lambda row: (row['war']['preparation_start_time'], row['_id']))
+
+    result = await regular_before_prep(SimpleNamespace(find_one=selected), 644963518025826315, '#R2Y', NOW)
+    assert result == known
+    assert result['preparation_start_time'] < friendly['preparation_start_time'] < NOW

@@ -35,12 +35,12 @@ def safe_error(error: Exception | str) -> str:
 async def regular_before_prep(collection, guild_id: int, clan_tag: str, before):
     """Select newest possible regular prep; unknown evidence blocks fallback.
 
-    Only an explicitly classified CWL observation is safe to skip. The caller
+    Explicit CWL and friendly observations are safe to skip. The caller
     validates regular classification and completeness after selection.
     """
     row = await collection.find_one(
         {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
-         'war.type': {'$ne': 'cwl'}, 'war.preparation_start_time': {'$lt': utc(before)}},
+         'war.type': {'$nin': ['cwl', 'friendly']}, 'war.preparation_start_time': {'$lt': utc(before)}},
         sort=[('war.preparation_start_time', -1), ('_id', -1)])
     if row is None:
         return None
