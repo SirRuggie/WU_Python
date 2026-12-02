@@ -214,10 +214,10 @@ def _header(war, opponent):
 def _attack_line(attack):
     own_th = town_hall_emoji(attack['th']) or f"TH{attack['th']}"
     target_th = town_hall_emoji(attack['defender_th']) or f"TH{attack['defender_th']}"
-    stars = '★' * attack['new_stars'] + '◈' * attack['earned_stars'] + '☆' * (3 - attack['stars'])
+    stars = '◈' * attack['earned_stars'] + '★' * attack['new_stars'] + '☆' * (3 - attack['stars'])
     triple = ' 💥' if attack['triple'] else ''
-    return (f"{attack['position']}. {own_th} {safe(attack['name'], 40)} → "
-            f"{attack['defender_position']}. {target_th} {stars} · {attack['destruction']:g}%{triple}")
+    return (f"#{attack['position']} {own_th} {safe(attack['name'], 40)} → "
+            f"#{attack['defender_position']} {target_th} {stars} · {attack['destruction']:g}%{triple}")
 
 
 def _part(war, opponent, lines, index, *, footer):
