@@ -102,7 +102,7 @@ it("groups one person across three accounts and saves only the checked account",
     host.querySelectorAll(".shared-account-card.declaration-member-card"),
   ).toHaveLength(3);
   expect(host.querySelector(".account-card-meta")?.textContent).toBe(
-    "TH 9 · #P",
+    "#P",
   );
   expect(host.querySelector(".account-card-status")?.textContent).toBe(
     "Assigned to Fixture",

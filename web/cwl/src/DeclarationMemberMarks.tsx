@@ -78,15 +78,11 @@ export default function DeclarationMemberMarks({
                           userId={group.userId}
                           compact
                           className="declaration-member-dm"
+                          label={<><span aria-hidden="true">DM ↗</span><span className="sr-only">Message {member.name} on Discord</span></>}
                         />
                       )
                     }
-                    meta={[
-                      member.town_hall
-                        ? `TH ${member.town_hall}`
-                        : "TH unavailable",
-                      <code key="tag">{member.tag}</code>,
-                    ]}
+                    meta={[<code key="tag">{member.tag}</code>]}
                     status={{
                       tone: "neutral",
                       content:

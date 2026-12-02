@@ -1,12 +1,14 @@
 import type { DeclarationMarkControl } from "./DeclarationMemberMarks";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { countLabel } from "./countLabel";
 import { Button } from "./rosterUi/primitives";
 import {
   declarationMentions,
   type declarationGroups,
 } from "./declarationGroups";
 import DeclarationPlayerCard from "./DeclarationPlayerCard";
-import DeclarationExtras from "./DeclarationExtras";
+import DeclarationExtras, { declarationExtraRows } from "./DeclarationExtras";
 import type { DeclarationExtraClan } from "./declarationExtras";
 import type { LocationRecords } from "./comparisonLocation";
 import { comparisonAge } from "./comparisonLocation";
@@ -24,7 +26,6 @@ export default function DeclarationClan({
   extraLoading = false,
   extraError = "",
   locationStatus,
-  suppressUnavailableLabel = false,
 }: {
   markControl?: DeclarationMarkControl;
   group: ReturnType<typeof declarationGroups>[number];
@@ -38,7 +39,6 @@ export default function DeclarationClan({
   extraLoading?: boolean;
   extraError?: string;
   locationStatus?: "checking" | "unavailable";
-  suppressUnavailableLabel?: boolean;
 }) {
   const [copied, setCopied] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
@@ -55,72 +55,44 @@ export default function DeclarationClan({
       setFallback(mentions.text);
     }
   }
+  const [inClanOpen, setInClanOpen] = useState(false);
+  const lateTags = new Set(group.late.map((account) => account.tag));
+  const missing = group.accounts.filter((account) => lateTags.has(account.tag) || !records[account.tag]?.current_clan_checked_at);
+  const present = group.accounts.filter((account) => !missing.includes(account));
+  const extraRows = declarationExtraRows(extra);
+  const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
+  const missingRows = missing.filter((account) => !fillerTags.has(account.tag));
+  const presentRows = present.filter((account) => !fillerTags.has(account.tag));
+  useEffect(() => {
+    if (presentRows.some((account) => search && [account.player_name, account.tag].some((value) => value.toLowerCase().includes(search)))) setInClanOpen(true);
+  }, [search, presentRows.map((account) => account.tag).join(",")]);
+  const status = group.started
+    ? group.cwlState?.state === "ENDED" ? "CWL ended" : "CWL started"
+    : !group.tag ? countLabel(group.accounts.length, "unplaced player")
+      : locationStatus ? locationStatus === "checking" ? "Checking…" : "Locations unavailable"
+        : refreshToConfirm ? "Refresh to confirm"
+          : ready ? "Ready" : needed === null ? "Clan size not set" : `Needs ${needed}`;
+  const summary = [
+    group.tag && !locationStatus ? `${arrivedCount}/${group.capacity ?? "—"} in clan` : "",
+    extraRows.fillers.length ? countLabel(extraRows.fillers.length, "filler") : "",
+    extraRows.other.length ? `${extraRows.other.length} not on roster` : "",
+    group.started
+      ? group.cwlState?.observed_at ? `updated ${comparisonAge(group.cwlState.observed_at, now)}` : ""
+      : group.checkedAt !== undefined ? `checked ${comparisonAge(group.checkedAt, now)}` : "",
+  ].filter(Boolean).join(" · ");
+  function player(account: (typeof group.accounts)[number]) {
+    return <DeclarationPlayerCard key={account.tag} account={account} clanName={group.name} record={records[account.tag]} now={now} request={{ ...request, order: group.accounts.map((a) => a.tag) }} highlighted={!!search && [account.player_name, account.tag, group.name].some((value) => value.toLowerCase().includes(search))} />;
+  }
   return (
-    <section
-      data-declaration-clan={group.key}
-      className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
-    >
+    <section data-declaration-clan={group.key} className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus || refreshToConfirm ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}>
       <h2>
-        <button
-          type="button"
-          className="declaration-clan-toggle"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={onToggle}
-        >
-          <span>
-            <span aria-hidden="true">{open ? "▾" : "›"}</span> {group.name}
-          </span>
-          {(group.started ||
-            !(
-              suppressUnavailableLabel && locationStatus === "unavailable"
-            )) && (
-            <>
-              <span>
-                {group.started
-                  ? group.cwlState?.state === "ENDED"
-                    ? "CWL ended"
-                    : "CWL started"
-                  : !group.tag
-                    ? `${group.accounts.length} unplaced`
-                    : locationStatus
-                      ? locationStatus === "checking"
-                        ? "Checking locations…"
-                        : "Locations unavailable"
-                      : `${ready ? "Ready" : "Not ready"} · ${arrivedCount}/${group.capacity ?? "—"} in clan`}
-              </span>
-            </>
-          )}
-          {group.started ? (
-            <small>
-              {group.cwlState?.observed_at
-                ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
-                : ""}
-            </small>
-          ) : (
-            group.tag &&
-            !locationStatus && (
-              <small>
-                {group.capacity === null
-                  ? "Clan size not set"
-                  : ready || needed === 0
-                    ? `${group.capacity}v${group.capacity}`
-                    : `needs ${needed} for ${group.capacity}v${group.capacity}`}
-                {refreshToConfirm ? " · Refresh to confirm" : ""}
-              </small>
-            )
-          )}
+        <button type="button" className="declaration-clan-toggle" aria-expanded={open} aria-controls={panelId} aria-label={`${group.name}, ${status}`} onClick={onToggle}>
+          {open ? <ChevronDown aria-hidden="true" size={16} /> : <ChevronRight aria-hidden="true" size={16} />}
+          <span className="declaration-clan-name">{group.name}</span>
+          <span className="declaration-clan-state">{status}</span>
+          {summary && <small>{summary}</small>}
         </button>
       </h2>
-      {group.tag && group.pool === "lazy" && (
-        <DeclarationExtras
-          markControl={markControl}
-          row={extra}
-          loading={extraLoading}
-          error={extraError}
-          now={now}
-        />
-      )}
       {group.tag && group.capacity === null && (
         <a
           className="declaration-settings"
@@ -162,22 +134,15 @@ export default function DeclarationClan({
               )}
             </div>
           )}
-          {group.accounts.map((account) => (
-            <DeclarationPlayerCard
-              key={account.tag}
-              account={account}
-              clanName={group.name}
-              record={records[account.tag]}
-              now={now}
-              request={{ ...request, order: group.accounts.map((a) => a.tag) }}
-              highlighted={
-                !!search &&
-                [account.player_name, account.tag, group.name].some((s) =>
-                  s.toLowerCase().includes(search),
-                )
-              }
-            />
-          ))}
+          {missingRows.map(player)}
+          {group.tag && group.pool === "lazy" && <DeclarationExtras markControl={markControl} row={extra} loading={extraLoading} error={extraError} now={now} section="fillers" />}
+          {group.tag && group.pool === "lazy" && <DeclarationExtras markControl={markControl} row={extra} loading={extraLoading} error={extraError} now={now} section="other" />}
+          {presentRows.length > 0 && (
+            <div className="declaration-in-clan">
+              <button type="button" aria-expanded={inClanOpen} aria-controls={`${panelId}-arrived`} onClick={() => setInClanOpen((value) => !value)}>{inClanOpen ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />} {presentRows.length} in clan</button>
+              {inClanOpen && <div id={`${panelId}-arrived`}>{presentRows.map(player)}</div>}
+            </div>
+          )}
         </div>
       )}
     </section>
