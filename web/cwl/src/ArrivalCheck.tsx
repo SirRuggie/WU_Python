@@ -140,13 +140,22 @@ export default function ArrivalCheck({
   const markFocus = useRef<string | null>(null);
   function rememberMarkFocus() {
     const element = document.activeElement;
-    markFocus.current = element instanceof HTMLInputElement && element.type === "checkbox" && element.getAttribute("aria-label")?.startsWith("Filler:") ? element.getAttribute("aria-label") : null;
+    markFocus.current =
+      element instanceof HTMLInputElement &&
+      element.type === "checkbox" &&
+      element.getAttribute("aria-label")?.startsWith("Filler:")
+        ? element.getAttribute("aria-label")
+        : null;
   }
   useLayoutEffect(() => {
     if (!markFocus.current) return;
     const label = markFocus.current;
     markFocus.current = null;
-    const checkbox = [...(root.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') || [])].find((input) => input.getAttribute("aria-label") === label);
+    const checkbox = [
+      ...(root.current?.querySelectorAll<HTMLInputElement>(
+        'input[type="checkbox"]',
+      ) || []),
+    ].find((input) => input.getAttribute("aria-label") === label);
     checkbox?.focus({ preventScroll: true });
   }, [extras.data, localMarks]);
   function applySavedMark(saved?: FillerSaveResult) {
@@ -323,23 +332,44 @@ export default function ArrivalCheck({
       setUndoBusy(false);
     }
   }
-  const sortSnapshot = useRef<{ roster: unknown; pool: string; keys: string[] } | null>(null);
-  if (data && (sortSnapshot.current?.roster !== data.roster || sortSnapshot.current?.pool !== pool)) {
-    const sorted = [...groups].filter((group) => group.pool === pool).sort((a, b) =>
-      Number(!a.tag) - Number(!b.tag) ||
-      Number(a.started || a.readiness.ready) - Number(b.started || b.readiness.ready) ||
-      Number(a.started) - Number(b.started) ||
-      b.missingCount - a.missingCount ||
-      (b.readiness.needed || 0) - (a.readiness.needed || 0) ||
-      a.name.localeCompare(b.name),
-    );
-    sortSnapshot.current = { roster: data.roster, pool, keys: sorted.map((group) => group.key) };
+  const sortSnapshot = useRef<{
+    roster: unknown;
+    pool: string;
+    keys: string[];
+  } | null>(null);
+  if (
+    data &&
+    (sortSnapshot.current?.roster !== data.roster ||
+      sortSnapshot.current?.pool !== pool)
+  ) {
+    const sorted = [...groups]
+      .filter((group) => group.pool === pool)
+      .sort(
+        (a, b) =>
+          Number(!a.tag) - Number(!b.tag) ||
+          Number(a.started || a.readiness.ready) -
+            Number(b.started || b.readiness.ready) ||
+          Number(a.started) - Number(b.started) ||
+          b.missingCount - a.missingCount ||
+          (b.readiness.needed || 0) - (a.readiness.needed || 0) ||
+          a.name.localeCompare(b.name),
+      );
+    sortSnapshot.current = {
+      roster: data.roster,
+      pool,
+      keys: sorted.map((group) => group.key),
+    };
   }
   const groupOrder = sortSnapshot.current?.keys || [];
-  const poolGroups = groups.filter((g) => g.pool === pool).sort((a, b) => {
-    const position = (key: string) => { const index = groupOrder.indexOf(key); return index === -1 ? groupOrder.length : index; };
-    return position(a.key) - position(b.key) || a.name.localeCompare(b.name);
-  });
+  const poolGroups = groups
+    .filter((g) => g.pool === pool)
+    .sort((a, b) => {
+      const position = (key: string) => {
+        const index = groupOrder.indexOf(key);
+        return index === -1 ? groupOrder.length : index;
+      };
+      return position(a.key) - position(b.key) || a.name.localeCompare(b.name);
+    });
   const visible = poolGroups.filter(
     (g) =>
       (!onlyNotReady ||
@@ -531,7 +561,10 @@ export default function ArrivalCheck({
                     ? "Locations unavailable · "
                     : ""}
                 {!unknownHosts &&
-                  `${countLabel(selectedPendingHosts.reduce((n, g) => n + g.late.length, 0), "player")} not in their clan · `}
+                  `${countLabel(
+                    selectedPendingHosts.reduce((n, g) => n + g.late.length, 0),
+                    "player",
+                  )} not in their clan · `}
                 {extras.error
                   ? "Could not check clan members"
                   : extras.loading || !extras.data

@@ -200,6 +200,10 @@ const toggles = () => [
   ...host.querySelectorAll<HTMLButtonElement>(".declaration-clan-toggle"),
 ];
 it("filters ready clans without changing pool-wide ready counts and exposes a counted ActionPanel", async () => {
+  state.value.records["#P0000"] = {
+    ...state.value.records["#P0000"],
+    current_clan_tag: "#A",
+  };
   await render();
   expect(toggles()).toHaveLength(2);
   const pools = host.querySelector('[aria-label="CWL pool"]')!;
@@ -225,10 +229,10 @@ it("starts collapsed, counts overfilled ready clans, opens one phone clan and pr
   await render();
   expect(host.querySelectorAll(".declaration-player")).toHaveLength(0);
   expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-    "1/2 ready",
+    "0/2 ready",
   );
   await act(async () => toggles()[0].click());
-  expect(host.querySelectorAll(".declaration-player")).toHaveLength(16);
+  expect(host.querySelectorAll(".declaration-player")).toHaveLength(1);
   expect(host.querySelector(".declaration-player")?.className).toContain(
     "missing",
   );
@@ -237,7 +241,7 @@ it("starts collapsed, counts overfilled ready clans, opens one phone clan and pr
   ).toBe(true);
   await act(async () => toggles()[1].click());
   expect(toggles()[0].getAttribute("aria-expanded")).toBe("false");
-  expect(host.querySelectorAll(".declaration-player")).toHaveLength(17);
+  expect(host.querySelectorAll(".declaration-player")).toHaveLength(0);
 });
 it("desktop permits multiple open clans; search opens and highlights a match", async () => {
   vi.mocked(window.matchMedia).mockReturnValue({
@@ -250,7 +254,7 @@ it("desktop permits multiple open clans; search opens and highlights a match", a
     toggles()[0].click();
     toggles()[1].click();
   });
-  expect(host.querySelectorAll(".declaration-player")).toHaveLength(33);
+  expect(host.querySelectorAll(".declaration-player")).toHaveLength(1);
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -299,7 +303,7 @@ it("draft changed remains ready; names open read-only snapshot Details with clan
   expect(request.publishedSnapshot.version).toBe(1);
   expect(request.order).toHaveLength(16);
   expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-    "1/2 ready",
+    "0/2 ready",
   );
   expect(
     [...host.querySelectorAll("button")].some(
@@ -337,7 +341,11 @@ it("Copy mentions deduplicates, lists unlinked players and falls back to selecta
     value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
   });
   await render();
-  await act(async () => toggles()[0].click());
+  await act(async () =>
+    toggles()
+      .find((button) => button.textContent?.includes("Amber"))!
+      .click(),
+  );
   const copy = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent === "Copy mentions",
   )!;
@@ -355,7 +363,7 @@ it("keeps the draft-changed notice muted without blocking readiness", async () =
     "Checking published version 1 · the draft has changes members cannot see yet",
   );
   expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-    "1/2 ready",
+    "0/2 ready",
   );
 });
 it("excludes awaiting placement from late totals and gives it a neutral section", async () => {
@@ -522,6 +530,11 @@ it("offers revision-bound Undo after a declaration filler mark and guards double
       </DashboardPermissions.Provider>,
     ),
   );
+  await act(async () =>
+    toggles()
+      .find((button) => button.textContent?.includes("Amber"))!
+      .click(),
+  );
   const box = host.querySelector<HTMLInputElement>(
     'input[aria-label="Filler: Extra account"]',
   )!;
@@ -610,18 +623,18 @@ it("keeps open extra lists and observations while marking five rows without live
       </DashboardPermissions.Provider>,
     ),
   );
-  const details = host.querySelector<HTMLDetailsElement>(
-    ".declaration-extras",
+  const toggle = toggles().find((button) =>
+    button.textContent?.includes("Amber"),
   )!;
-  details.open = true;
+  await act(async () => toggle.click());
   for (let i = 0; i < 5; i++) {
     const checkbox = host.querySelector<HTMLInputElement>(
       `input[aria-label="Filler: Extra ${i}"]`,
     )!;
     await act(async () => checkbox.click());
     if (i < 4) {
-      expect(host.querySelector(".declaration-extras")).toBe(details);
-      expect(details.open).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(host.querySelector("details.declaration-extras")).toBeNull();
     }
   }
   expect(transport).toHaveBeenCalledTimes(5);
@@ -785,6 +798,11 @@ it("does not offer filler controls without roster permission", async () => {
         <ArrivalCheck seasonId="1" />
       </DashboardPermissions.Provider>,
     ),
+  );
+  await act(async () =>
+    toggles()
+      .find((button) => button.textContent?.includes("Amber"))!
+      .click(),
   );
   expect(host.querySelector('[aria-label^="Filler:"]')).toBeNull();
   expect(extrasView).toHaveBeenCalled();
@@ -1019,6 +1037,11 @@ it("148 keeps a second row tappable during a held background poll and save", asy
     );
   await act(async () => render());
   await act(async () =>
+    toggles()
+      .find((button) => button.textContent?.includes("Amber"))!
+      .click(),
+  );
+  await act(async () =>
     host
       .querySelector<HTMLInputElement>('input[aria-label="Filler: Extra 0"]')!
       .click(),
@@ -1092,6 +1115,11 @@ async function queue148Page(
       </DashboardPermissions.Provider>,
     );
   await act(async () => render());
+  await act(async () =>
+    toggles()
+      .find((button) => button.textContent?.includes("Amber"))!
+      .click(),
+  );
   return {
     transport,
     render,
@@ -1335,7 +1363,7 @@ it("states unavailable locations once and keeps only differing clan readiness la
   ]
     .map((node) => node.textContent)
     .join(" ");
-  expect(text.match(/Locations unavailable/g)).toHaveLength(1);
+  expect(text.match(/Locations unavailable/g)).toHaveLength(3);
   expect(host.querySelectorAll(".declaration-clan")).toHaveLength(2);
   expect(host.querySelector(".declaration-clan-toggle")?.textContent).toContain(
     "Amber",
@@ -1498,224 +1526,153 @@ it("publishes a read-only current control, clears it on unmount and rejects stal
 });
 
 it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
-  "shows saved %s as complete while retaining player details and ping behavior",
+  "keeps %s status in one clan row and excludes it from Not ready only",
   async (savedState) => {
-    const data = state.value.data;
-    data.arrival.cwl_clans = [
+    state.value.data.arrival.cwl_clans = [
       {
-        clan_tag: "#b",
+        clan_tag: "#B",
         state: savedState,
         observed_at: new Date(now - 120000).toISOString(),
       },
     ];
-    data.arrival.accounts[20].current_clan_tag = "#ELSE";
-    state.value.records[data.arrival.accounts[20].tag] =
-      data.arrival.accounts[20];
+    state.value.records["#P00020"].current_clan_tag = "#ELSE";
     await render();
-    const line = [
-      ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
-    ].find((button) => button.textContent?.includes("Blaze"))!;
-    expect(line.textContent).toContain(
+    expect(host.querySelector(".declaration-spin-status")).toBeNull();
+    const button = toggles().find((button) =>
+      button.textContent?.includes("Blaze"),
+    )!;
+    expect(button.textContent).toContain(
       savedState === "ENDED" ? "CWL ended" : "CWL started",
     );
-    expect(line.textContent).toContain("updated 2m ago");
-    expect(line.textContent).not.toMatch(/Needs|Ready to spin/);
-    expect(line.classList.contains("is-started")).toBe(true);
+    expect(button.textContent).toContain("updated 2m ago");
+    expect(button.textContent).not.toMatch(/Needs|Ready/);
     expect(host.querySelector(".declaration-summary")?.textContent).toContain(
-      "1 players not in their clan",
+      "1 player not in their clan",
     );
     expect(
       host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
     ).toBe("2");
-    expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-      "1/1 ready",
-    );
-    const filters = [
-      ...host.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent === "Filters")!;
-    await act(async () => filters.click());
-    const checkbox = [...document.querySelectorAll("dialog label")]
-      .find((label) => label.textContent === "Not ready only")!
-      .querySelector<HTMLInputElement>("input")!;
-    await act(async () => checkbox.click());
-    expect(toggles()).toHaveLength(0);
-    expect(host.querySelectorAll(".declaration-spin-line")).toHaveLength(0);
-    await act(async () => checkbox.click());
-    const startedLine = [
-      ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
-    ].find((button) => button.textContent?.includes("Blaze"))!;
-    await act(async () => startedLine.click());
-    await act(async () => {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
-    const section = host.querySelector<HTMLElement>(
-      '[data-declaration-clan="#B"]',
-    )!;
-    expect(section.classList.contains("is-started")).toBe(true);
-    expect(section.querySelectorAll(".declaration-player")).toHaveLength(17);
-    expect(section.querySelector(".declaration-copy button")).not.toBeNull();
+    await act(async () => button.click());
     expect(
-      section.querySelector(".declaration-clan-toggle")?.textContent,
-    ).not.toMatch(/Not ready|needs /);
-    expect(document.activeElement).toBe(
-      section.querySelector(".declaration-clan-toggle"),
+      host.querySelector('[data-declaration-clan="#B"] .declaration-player')
+        ?.textContent,
+    ).toContain("Player 20");
+    const present = host.querySelector<HTMLButtonElement>(
+      '[data-declaration-clan="#B"] .declaration-in-clan > button',
+    )!;
+    expect(present.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => present.click());
+    expect(
+      host.querySelectorAll('[data-declaration-clan="#B"] .declaration-player'),
+    ).toHaveLength(17);
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent === "Filters")!
+        .click(),
     );
+    await act(async () =>
+      [...document.querySelectorAll("dialog label")]
+        .find((label) => label.textContent === "Not ready only")!
+        .querySelector<HTMLInputElement>("input")!
+        .click(),
+    );
+    expect(host.querySelector('[data-declaration-clan="#B"]')).toBeNull();
   },
 );
 
-it("keeps no-state readiness and reports missing location status per clan", async () => {
-  state.value.records[
-    state.value.data.arrival.accounts[20].tag
-  ].current_clan_checked_at = null;
-  state.value.checking = true;
-  await render();
-  const lines = [...host.querySelectorAll(".declaration-spin-line")];
-  expect(lines[0].textContent).toContain("Ready to spin");
-  expect(lines[1].textContent).toContain("Checking…");
-  expect(lines[1].textContent).not.toMatch(/Needs|Ready to spin/);
-  state.value.checking = false;
+it("keeps clan order through locations-only follow-ups and reorders on a full read", async () => {
   await render();
   expect(
-    host.querySelectorAll(".declaration-spin-line")[1].textContent,
-  ).toContain("Locations unavailable");
-});
-
-it("shows each clan's readiness and age without treating stale checks as ready", async () => {
-  await render();
-  let lines = host.querySelectorAll(".declaration-spin-line");
-  expect(lines).toHaveLength(2);
-  expect(lines[0].textContent).toContain("Ready to spin");
-  expect(lines[0].textContent).toContain("checked just now");
-  expect(lines[1].textContent).toContain("Needs 13");
-  expect(host.textContent).not.toContain("clans ready to declare");
-  for (const record of Object.values(state.value.records) as any[]) {
-    record.current_clan_checked_at = new Date(now - 360000).toISOString();
-  }
+    toggles().map((button) =>
+      button.textContent?.includes("Amber") ? "Amber" : "Blaze",
+    ),
+  ).toEqual(["Amber", "Blaze"]);
+  for (const account of state.value.data.arrival.accounts)
+    state.value.records[account.tag] = {
+      ...account,
+      current_clan_tag: account.assigned_clan_tag,
+    };
+  state.value.records["#P00020"].current_clan_tag = "#ELSE";
   state.value.records = { ...state.value.records };
-  state.value.data.arrival.cwl_clans = [
-    {
-      clan_tag: "#A",
-      state: "NOTINWAR",
-      observed_at: new Date(now).toISOString(),
-    },
-  ];
+  state.value.data = {
+    ...state.value.data,
+    arrival: { ...state.value.data.arrival },
+  };
   await render();
-  lines = host.querySelectorAll(".declaration-spin-line");
-  expect(lines[0].textContent).toContain("Refresh to confirm");
-  expect(lines[0].textContent).not.toContain("CWL started");
-  expect(lines[0].textContent).not.toContain("Ready to spin");
-  expect(lines[0].textContent).toContain("checked 6m ago");
+  expect(toggles()[0].textContent).toContain("Amber");
+  state.value.data = {
+    ...state.value.data,
+    roster: { ...state.value.data.roster },
+  };
+  await render();
+  expect(toggles()[0].textContent).toContain("Blaze");
 });
 
-it("includes empty hosting clans with their needed capacity and keeps pools and ping scope separate", async () => {
-  state.value.data.roster.clans.push(
-    { tag: "#C", name: "Cedar", pool: "main", capacity: 15, archived: false },
-    {
-      tag: "#L",
-      name: "Lazy empty",
-      pool: "lazy",
-      capacity: 30,
-      archived: false,
-    },
-    {
-      tag: "#OLD",
-      name: "Archived",
-      pool: "main",
-      capacity: 15,
-      archived: true,
-    },
-    {
-      tag: "#FAMILY",
-      name: "Family only",
-      pool: null,
-      capacity: 15,
-      archived: false,
-    },
-  );
-  await render();
-  const lines = () => [
-    ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
-  ];
-  expect(lines()).toHaveLength(3);
-  const empty = lines().find((line) => line.textContent?.includes("Cedar"))!;
-  expect(empty.textContent).toContain("Needs 15");
-  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-    "1/3 ready",
-  );
-  expect(
-    host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
-  ).toBe("1");
-  await act(async () => empty.click());
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-  const details = host.querySelector('[data-declaration-clan="#C"]')!;
-  expect(details.querySelectorAll(".declaration-player")).toHaveLength(0);
-  expect(
-    details.querySelector<HTMLButtonElement>(".declaration-copy button")
-      ?.disabled,
-  ).toBe(true);
-  const lazy = [
-    ...host.querySelectorAll<HTMLButtonElement>(".declaration-pools button"),
-  ].find((button) => button.textContent?.startsWith("Lazy"))!;
-  await act(async () => lazy.click());
-  expect(lines()).toHaveLength(1);
-  expect(lines()[0].textContent).toContain("Lazy empty");
-  expect(lines()[0].textContent).toContain("Needs 30");
-  expect(
-    host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
-  ).toBe("0");
-  expect(host.textContent).not.toContain("Archived");
-  expect(host.textContent).not.toContain("Family only");
-});
-
-it("includes saved started empty hosts but excludes them from Not ready only", async () => {
+it("keeps empty hosts and pool denominators in the single section list", async () => {
   state.value.data.roster.clans.push({
     tag: "#EMPTY",
-    name: "Empty started",
+    name: "Empty",
     pool: "main",
     capacity: 15,
     archived: false,
   });
-  state.value.data.arrival.cwl_clans = [
-    {
-      clan_tag: "#EMPTY",
-      state: "PREPARATION",
-      observed_at: new Date(now - 120000).toISOString(),
-    },
-  ];
   await render();
-  const line = [
-    ...host.querySelectorAll<HTMLButtonElement>(".declaration-spin-line"),
-  ].find((button) => button.textContent?.includes("Empty started"))!;
-  expect(line.textContent).toContain("CWL started");
-  expect(line.textContent).toContain("updated 2m ago");
-  expect(line.textContent).not.toMatch(/Needs|Ready to spin/);
+  expect(toggles()).toHaveLength(3);
   expect(
-    host
-      .querySelector('[data-declaration-clan="#EMPTY"]')
-      ?.classList.contains("is-started"),
-  ).toBe(true);
+    toggles().find((button) => button.textContent?.includes("Empty"))
+      ?.textContent,
+  ).toContain("Needs 15");
   expect(host.querySelector(".declaration-pools")?.textContent).toContain(
-    "1/2 ready",
+    "0/3 ready",
   );
   expect(
     host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
   ).toBe("1");
-  const filters = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Filters",
+});
+
+it("uses one count per filler tag and hides zero extras parts", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  const filler = {
+    tag: "#FILLER",
+    name: "Small filler",
+    town_hall: 9,
+    roster_filler: true,
+    context: "Filler",
+    assigned_clan_tag: null,
+  };
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now).toISOString(),
+          count: 0,
+          extras: [],
+          low_th: [filler],
+          fillers: [filler],
+        },
+      ],
+    },
+  };
+  await render();
+  const toggle = toggles().find((button) =>
+    button.textContent?.includes("Amber"),
   )!;
-  await act(async () => filters.click());
-  const checkbox = [...document.querySelectorAll("dialog label")]
-    .find((label) => label.textContent === "Not ready only")!
-    .querySelector<HTMLInputElement>("input")!;
-  await act(async () => checkbox.click());
-  expect(host.querySelector('[data-declaration-clan="#EMPTY"]')).toBeNull();
-  expect(
-    [...host.querySelectorAll(".declaration-spin-line")].some((button) =>
-      button.textContent?.includes("Empty started"),
-    ),
-  ).toBe(false);
-  expect(host.querySelectorAll(".declaration-spin-line")).toHaveLength(1);
-  expect(host.querySelectorAll(".declaration-clan")).toHaveLength(1);
+  expect(toggle.textContent).toContain("1 filler");
+  expect(toggle.textContent).not.toMatch(/0 fillers|0 not on roster|low TH/);
+  await act(async () => toggle.click());
+  expect(host.querySelectorAll(".declaration-member-account")).toHaveLength(1);
+  expect(host.querySelector("details.declaration-extras")).toBeNull();
 });

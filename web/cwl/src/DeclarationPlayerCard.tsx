@@ -56,13 +56,26 @@ export default function DeclarationPlayerCard({
             userId={account.user_id}
             compact
             className="declaration-dm"
-            label={<><span aria-hidden="true">DM ↗</span><span className="sr-only">Message {account.player_name} on Discord</span></>}
+            label={
+              <>
+                <span aria-hidden="true">DM ↗</span>
+                <span className="sr-only">
+                  Message {account.player_name} on Discord
+                </span>
+              </>
+            }
           />
         ),
       }}
       rows={
         <>
-          <span className="player-card-meta"><span translate="no">{account.tag}</span>{account.roster_filler && <small> · Filler</small>}{account.kept && <LockKeyhole size={13} aria-label="Locked placement" />}</span>
+          <span className="player-card-meta">
+            <span translate="no">{account.tag}</span>
+            {account.roster_filler && <small> · Filler</small>}
+            {account.kept && (
+              <LockKeyhole size={13} aria-label="Locked placement" />
+            )}
+          </span>
           <PlayerClanStatus status={status} showAssigned={false} />
           {!!record?.current_clan_tag && record.outside_family && (
             <span className="compare-tag is-danger">Outside family</span>

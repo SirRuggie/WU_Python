@@ -16,11 +16,24 @@ export function declarationExtraRows(row?: DeclarationExtraClan) {
     (row.unpublished_count ?? unpublished.length) === unpublished.length &&
     unpublished.every((member) => member.not_published_yet === true);
   const fillers = valid
-    ? [...new Map([...(row.low_th || []), ...(row.fillers || [])].map((member) => [member.tag, member])).values()]
+    ? [
+        ...new Map(
+          [...(row.low_th || []), ...(row.fillers || [])].map((member) => [
+            member.tag,
+            member,
+          ]),
+        ).values(),
+      ]
     : [];
   const fillerTags = new Set(fillers.map((member) => member.tag));
   const other = valid
-    ? [...new Map([...(row.extras || []), ...unpublished].filter((member) => !fillerTags.has(member.tag)).map((member) => [member.tag, member])).values()]
+    ? [
+        ...new Map(
+          [...(row.extras || []), ...unpublished]
+            .filter((member) => !fillerTags.has(member.tag))
+            .map((member) => [member.tag, member]),
+        ).values(),
+      ]
     : [];
   return { valid, fillers, other };
 }
@@ -47,10 +60,18 @@ export default function DeclarationExtras({
   if (error || !members.valid)
     return (
       <p className="declaration-extras-status">
-        Could not check clan members{row?.checked_at ? ` · Last checked ${comparisonAge(row.checked_at, now)}` : " · Never checked"}
+        Could not check clan members
+        {row?.checked_at
+          ? ` · Last checked ${comparisonAge(row.checked_at, now)}`
+          : " · Never checked"}
       </p>
     );
-  const rows = section === "fillers" ? members.fillers : section === "other" ? members.other : [...members.fillers, ...members.other];
+  const rows =
+    section === "fillers"
+      ? members.fillers
+      : section === "other"
+        ? members.other
+        : [...members.fillers, ...members.other];
   if (!rows.length) return null;
   return <DeclarationMemberMarks rows={rows} control={markControl} />;
 }

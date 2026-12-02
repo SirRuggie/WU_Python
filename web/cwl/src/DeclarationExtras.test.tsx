@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 vi.mock("./townHallRegistry", async () => {
-  const { townHallRegistryTestFixture } = await import(
-    "./townHallRegistryTestFixture"
-  );
+  const { townHallRegistryTestFixture } =
+    await import("./townHallRegistryTestFixture");
   return townHallRegistryTestFixture();
 });
 import { act } from "react";
@@ -83,7 +82,9 @@ it("lists account identity and context without a send action or external HTML", 
     ),
   );
   expect(host.querySelector("details")).toBeNull();
-  expect(host.querySelector("img.town-hall-icon")?.getAttribute("alt")).toBe("Town Hall 16");
+  expect(host.querySelector("img.town-hall-icon")?.getAttribute("alt")).toBe(
+    "Town Hall 16",
+  );
   expect(host.textContent).toContain("Assigned to Other clan");
   expect(host.querySelector(".player-card-name-text")?.textContent).toBe(
     "<img src=x> @everyone",

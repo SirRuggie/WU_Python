@@ -349,12 +349,46 @@
 .arrival-check .declaration-clan-toggle:active {
   background: var(--wu-surface-soft);
 }
-.declaration-clan-name { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
-.declaration-clan-state { font-size: var(--wu-text-sm); }
-.arrival-check .is-not-ready .declaration-clan-state { color: var(--wu-brand-red); }
-.arrival-check .is-ready .declaration-clan-state { color: var(--wu-success); }
-.arrival-check .declaration-clan-toggle small { color: var(--wu-text-muted); padding-left: 24px; font-variant-numeric: tabular-nums; }
-.arrival-check .declaration-player { --player-card-fill: var(--wu-surface); --player-card-glow: transparent; background: var(--wu-surface); border-color: var(--wu-border-subtle); }
-.arrival-check .declaration-player.compare-account-arrived::before { content: none; }
-.declaration-in-clan > button { display:flex;align-items:center;gap:var(--wu-space-1);min-height:44px;width:100%;text-align:left;background:transparent;border:0;color:var(--wu-text-muted); }
-.declaration-in-clan > div { display:grid;gap:var(--wu-space-1); }
+.declaration-clan-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.declaration-clan-state {
+  font-size: var(--wu-text-sm);
+}
+.arrival-check .is-not-ready .declaration-clan-state {
+  color: var(--wu-brand-red);
+}
+.arrival-check .is-ready .declaration-clan-state {
+  color: var(--wu-success);
+}
+.arrival-check .declaration-clan-toggle small {
+  color: var(--wu-text-muted);
+  padding-left: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.arrival-check .declaration-player {
+  --player-card-fill: var(--wu-surface);
+  --player-card-glow: transparent;
+  background: var(--wu-surface);
+  border-color: var(--wu-border-subtle);
+}
+.arrival-check .declaration-player.compare-account-arrived::before {
+  content: none;
+}
+.declaration-in-clan > button {
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-1);
+  min-height: 44px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--wu-text-muted);
+}
+.declaration-in-clan > div {
+  display: grid;
+  gap: var(--wu-space-1);
+}

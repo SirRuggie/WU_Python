@@ -78,7 +78,14 @@ export default function DeclarationMemberMarks({
                           userId={group.userId}
                           compact
                           className="declaration-member-dm"
-                          label={<><span aria-hidden="true">DM ↗</span><span className="sr-only">Message {member.name} on Discord</span></>}
+                          label={
+                            <>
+                              <span aria-hidden="true">DM ↗</span>
+                              <span className="sr-only">
+                                Message {member.name} on Discord
+                              </span>
+                            </>
+                          }
                         />
                       )
                     }
