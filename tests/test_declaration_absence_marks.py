@@ -179,3 +179,28 @@ class AbsenceHTTP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(marks.marks(db, 999), {})
         snapshot = await (await self.call("GET", f"/seasons/{self.sid}/arrival-check", self.owner)).json()
         self.assertTrue(snapshot["accounts"][0]["didnt_join"])
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_fresh_groups_keeps_real_lineup_signature_type_and_binds_absence(marked):
+    import asyncio
+    from types import SimpleNamespace
+    from cwl_web import declaration_lineup, declaration_pings
+
+    rows = [dict(tag="#P2Y", pool="lazy", hosting_pool="lazy", assigned_clan_tag="#J2Y",
+                 arrival_status="missing", user_id="123456789012345678",
+                 didnt_join=marked, didnt_join_revision=int(marked))]
+    signature = declaration_lineup.signature(rows, "lazy", {"#J2Y": "lazy"})
+    assert isinstance(signature, list)
+    snapshot = {"publication_available": True, "source": "published", "accounts": rows}
+    with patch("cwl_web.app.arrival_snapshot", AsyncMock(return_value=snapshot)):
+        with patch("cwl_web.declaration_lineup.current", return_value={
+            "available": True, "changes": [], "signature": signature, "pools": {"#J2Y": "lazy"},
+        }):
+            groups, version, unknown, reviewed = asyncio.run(
+                declaration_pings.fresh_groups(SimpleNamespace(), "lazy")
+            )
+    assert reviewed == signature
+    assert version == {"lineup": signature, "absence": marks.review_signature(rows, "lazy")}
+    assert unknown == 0
+    assert bool(groups) is not marked

@@ -68,7 +68,7 @@ async def fresh_groups(request, pool):
         and row.get("arrival_status") == "unknown"
     )
     mark_signature = declaration_absence_marks.review_signature(snapshot["accounts"], pool)
-    version = checked["signature"] + ":" + mark_signature
+    version = {"lineup": checked["signature"], "absence": mark_signature}
     return groups, version, unknown, checked["signature"]
 
 
@@ -262,7 +262,7 @@ async def send(request):
             raise PingConflict(
                 "This pool lineup changed. Review its changed accounts first."
             )
-        expected_version = reviewed_lineup + ":" + current_absence_signature(request, pool)
+        expected_version = {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}
         if version != expected_version:
             raise PingConflict("Didn't join marks changed. Review again.")
         plan = messages(groups, test=test)
@@ -275,6 +275,12 @@ async def send(request):
                 fresh,
                 runtime=request.app["declaration_runtime"],
             )
+            try:
+                if version != {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}:
+                    raise PingConflict("Didn't join marks changed. Review again.")
+            except Exception:
+                await storage.release_test(pool, token)
+                raise
             active = dict(
                 token=token,
                 actor_id=actor,
@@ -314,6 +320,16 @@ async def send(request):
                 send_again=body["send_again"],
             )
         if claimed:
+            if not test:
+                try:
+                    if version != {"lineup": reviewed_lineup, "absence": current_absence_signature(request, pool)}:
+                        raise PingConflict("Didn't join marks changed. Review again.")
+                except Exception:
+                    await storage.finish(
+                        pool, token, "failed", "The reviewed marks could not be confirmed before sending. Review again.",
+                        unstarted_runtime=request.app["declaration_runtime"],
+                    )
+                    raise
             launch(request, active, plan, test=test)
     return web.json_response(
         {"receipt": public_receipt(active), "test": test},
