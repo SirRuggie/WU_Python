@@ -137,26 +137,54 @@ export default function ArrivalCheck({
         : [],
     [data, context, records, now, extras.data],
   );
-  const markFocus = useRef<string | null>(null);
+  const markFocus = useRef<{ tag: string; name: string; clan: string } | null>(
+    null,
+  );
+  const [markMoveMessage, setMarkMoveMessage] = useState("");
   function rememberMarkFocus() {
     const element = document.activeElement;
+    const row = element?.closest<HTMLElement>("[data-declaration-account]");
+    const clan = element?.closest<HTMLElement>("[data-declaration-clan]");
     markFocus.current =
       element instanceof HTMLInputElement &&
       element.type === "checkbox" &&
-      element.getAttribute("aria-label")?.startsWith("Filler:")
-        ? element.getAttribute("aria-label")
+      row?.dataset.declarationAccount &&
+      clan?.dataset.declarationClan
+        ? {
+            tag: row.dataset.declarationAccount,
+            name:
+              element.getAttribute("aria-label")?.replace(/^Filler: /, "") ||
+              "Player",
+            clan: clan.dataset.declarationClan,
+          }
         : null;
   }
   useLayoutEffect(() => {
-    if (!markFocus.current) return;
-    const label = markFocus.current;
+    const target = markFocus.current;
+    if (!target) return;
     markFocus.current = null;
-    const checkbox = [
-      ...(root.current?.querySelectorAll<HTMLInputElement>(
-        'input[type="checkbox"]',
+    const row = [
+      ...(root.current?.querySelectorAll<HTMLElement>(
+        "[data-declaration-account]",
       ) || []),
-    ].find((input) => input.getAttribute("aria-label") === label);
-    checkbox?.focus({ preventScroll: true });
+    ].find((element) => element.dataset.declarationAccount === target.tag);
+    const checkbox = row?.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    if (checkbox) checkbox.focus({ preventScroll: true });
+    else {
+      const clan = [
+        ...(root.current?.querySelectorAll<HTMLElement>(
+          "[data-declaration-clan]",
+        ) || []),
+      ].find((element) => element.dataset.declarationClan === target.clan);
+      clan
+        ?.querySelector<HTMLButtonElement>(".declaration-clan-toggle")
+        ?.focus({ preventScroll: true });
+      setMarkMoveMessage(
+        `Filler mark updated for ${target.name}. Player moved to rostered players.`,
+      );
+    }
   }, [extras.data, localMarks]);
   function applySavedMark(saved?: FillerSaveResult) {
     rememberMarkFocus();
@@ -336,11 +364,16 @@ export default function ArrivalCheck({
     roster: unknown;
     pool: string;
     keys: string[];
+    extrasSettled: boolean;
   } | null>(null);
   if (
     data &&
     (sortSnapshot.current?.roster !== data.roster ||
-      sortSnapshot.current?.pool !== pool)
+      sortSnapshot.current?.pool !== pool ||
+      (!sortSnapshot.current.extrasSettled &&
+        !!extras.data &&
+        !extras.loading &&
+        !extras.error))
   ) {
     const sorted = [...groups]
       .filter((group) => group.pool === pool)
@@ -357,6 +390,7 @@ export default function ArrivalCheck({
       roster: data.roster,
       pool,
       keys: sorted.map((group) => group.key),
+      extrasSettled: !!extras.data && !extras.loading && !extras.error,
     };
   }
   const groupOrder = sortSnapshot.current?.keys || [];
@@ -505,6 +539,9 @@ export default function ArrivalCheck({
         aria-label="Declaration readiness"
       >
         {confirmation}
+        <span className="sr-only" role="status">
+          {markMoveMessage}
+        </span>
         {fillerQueue.notSaved.length > 0 && (
           <section aria-label="Filler marks not saved">
             <p role="alert">

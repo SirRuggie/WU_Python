@@ -596,7 +596,7 @@ it("keeps open extra lists and observations while marking five rows without live
           count: 5,
           extras: Array.from({ length: 5 }, (_, i) => ({
             tag: `#EXTRA${i}`,
-            name: `Extra ${i}`,
+            name: i < 2 ? "Duplicate name" : `Extra ${i}`,
             town_hall: 16,
             context: "Not signed up",
             assigned_clan_tag: null,
@@ -629,13 +629,14 @@ it("keeps open extra lists and observations while marking five rows without live
   await act(async () => toggle.click());
   for (let i = 0; i < 5; i++) {
     const checkbox = host.querySelector<HTMLInputElement>(
-      `input[aria-label="Filler: Extra ${i}"]`,
+      `[data-declaration-account="#EXTRA${i}"] input`,
     )!;
     checkbox.focus();
     await act(async () => checkbox.click());
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      `Filler: Extra ${i}`,
-    );
+    expect(
+      document.activeElement?.closest<HTMLElement>("[data-declaration-account]")
+        ?.dataset.declarationAccount,
+    ).toBe(`#EXTRA${i}`);
     if (i < 4) {
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(host.querySelector("details.declaration-extras")).toBeNull();
@@ -1775,4 +1776,185 @@ it("keeps a newer missing rostered filler above extras and in Copy mentions", as
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
     "<@505227988229554179>",
   );
+});
+
+it("settles initial full-read extras before freezing the clan order", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  const account = state.value.data.arrival.accounts[0];
+  await render();
+  expect(toggles()[0].textContent).toContain("Amber");
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now + 1000).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: account.tag,
+              name: account.player_name,
+              town_hall: 18,
+              roster_filler: true,
+              context: "Filler",
+              assigned_clan_tag: "#A",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  await render();
+  expect(toggles()[0].textContent).toContain("Blaze");
+  extraState.value.data = { ...extraState.value.data, clans: [] };
+  await render();
+  expect(toggles()[0].textContent).toContain("Blaze");
+});
+
+it("reveals a deep linked rostered filler in its flat filler row", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  const account = state.value.data.arrival.accounts[1];
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now + 1000).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: account.tag,
+              name: account.player_name,
+              town_hall: 18,
+              roster_filler: true,
+              context: "Filler",
+              assigned_clan_tag: "#A",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const previous = location.href;
+  history.replaceState(null, "", `?account=${encodeURIComponent(account.tag)}`);
+  try {
+    await render();
+    expect(
+      host
+        .querySelector(".declaration-member-account.is-match")
+        ?.getAttribute("data-declaration-account"),
+    ).toBe(account.tag);
+    expect(
+      host
+        .querySelector('[data-declaration-clan="#A"] .declaration-clan-toggle')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+  } finally {
+    history.replaceState(null, "", previous);
+  }
+});
+
+it("announces an assigned filler moving into collapsed rostered players after unmark", async () => {
+  const { DashboardPermissions } = await import("./DashboardPermissions");
+  const { patchDeclarationMark } = await import("./declarationMarks");
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  const account = state.value.data.arrival.accounts[1];
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      revision: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now + 1000).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: account.tag,
+              name: account.player_name,
+              town_hall: 18,
+              roster_filler: true,
+              context: "Filler",
+              assigned_here: true,
+              assigned_clan_tag: "#A",
+            },
+          ],
+        },
+      ],
+    },
+    applyMarks: (saved: any[]) => {
+      extraState.value.data = saved.reduce(
+        (data, mark) => patchDeclarationMark(data, mark),
+        extraState.value.data,
+      );
+    },
+  };
+  vi.spyOn(await import("./api"), "api").mockResolvedValue({
+    tag: account.tag,
+    revision: 2,
+    mark_revision: 1,
+    roster_filler: false,
+  });
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <ArrivalCheck seasonId="1" />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  const toggle = toggles().find((button) =>
+    button.textContent?.includes("Amber"),
+  )!;
+  await act(async () => toggle.click());
+  const input = host.querySelector<HTMLInputElement>(
+    `[data-declaration-account="${account.tag}"] input`,
+  )!;
+  input.focus();
+  await act(async () => input.click());
+  expect(document.activeElement).toBe(toggle);
+  expect(host.textContent).toContain(
+    `Filler mark updated for ${account.player_name}. Player moved to rostered players.`,
+  );
+  expect(
+    host.querySelector(
+      `.declaration-member-account[data-declaration-account="${account.tag}"]`,
+    ),
+  ).toBeNull();
 });

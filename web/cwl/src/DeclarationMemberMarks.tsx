@@ -17,9 +17,11 @@ type Member = NonNullable<DeclarationExtraClan["extras"]>[number];
 export default function DeclarationMemberMarks({
   rows,
   control,
+  search = "",
 }: {
   rows: Member[];
   control?: DeclarationMarkControl;
+  search?: string;
 }) {
   const groups = new Map<string, { userId?: string; accounts: Member[] }>();
   for (const row of rows) {
@@ -54,7 +56,8 @@ export default function DeclarationMemberMarks({
               {group.accounts.map((member, index) => (
                 <li
                   key={member.tag}
-                  className={`declaration-member-account${member.not_published_yet === true ? " is-unpublished" : ""}`}
+                  data-declaration-account={member.tag}
+                  className={`declaration-member-account${search && [member.name, member.tag].some((value) => value.toLowerCase().includes(search)) ? " is-match" : ""}${member.not_published_yet === true ? " is-unpublished" : ""}`}
                 >
                   <AccountCard
                     className="declaration-member-card"

@@ -64,7 +64,10 @@ export default function DeclarationClan({
   const present = group.accounts.filter((account) =>
     arrivedTags.has(account.tag),
   );
-  const extraRows = declarationExtraRows(extra);
+  const displayedExtra = extra
+    ? { ...extra, low_th: [], fillers: group.displayFillers }
+    : extra;
+  const extraRows = declarationExtraRows(displayedExtra);
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
   const missingRows = missing;
   const missingTags = missing.map((account) => account.tag);
@@ -102,7 +105,7 @@ export default function DeclarationClan({
     if (!search || !open) return;
     const frame = requestAnimationFrame(() =>
       section.current
-        ?.querySelector<HTMLElement>(".declaration-player.is-match")
+        ?.querySelector<HTMLElement>("[data-declaration-account].is-match")
         ?.scrollIntoView({ block: "nearest", behavior: "auto" }),
     );
     return () => cancelAnimationFrame(frame);
@@ -112,15 +115,7 @@ export default function DeclarationClan({
     group.tag && !locationStatus
       ? `${arrivedCount}/${group.capacity ?? "—"} in clan`
       : "",
-    extraRows.fillers.filter((member) => !missingTags.includes(member.tag))
-      .length
-      ? countLabel(
-          extraRows.fillers.filter(
-            (member) => !missingTags.includes(member.tag),
-          ).length,
-          "filler",
-        )
-      : "",
+    group.fillerCount ? countLabel(group.fillerCount, "filler") : "",
     extraRows.other.length ? `${extraRows.other.length} not on roster` : "",
     group.started
       ? group.cwlState?.observed_at
@@ -134,20 +129,32 @@ export default function DeclarationClan({
     .join(" · ");
   function player(account: (typeof group.accounts)[number]) {
     return (
-      <DeclarationPlayerCard
+      <div
         key={account.tag}
-        account={account}
-        clanName={group.name}
-        record={records[account.tag]}
-        now={now}
-        request={{ ...request, order: group.accounts.map((a) => a.tag) }}
-        highlighted={
-          !!search &&
+        data-declaration-account={account.tag}
+        className={
+          search &&
           [account.player_name, account.tag, group.name].some((value) =>
             value.toLowerCase().includes(search),
           )
+            ? "is-match"
+            : ""
         }
-      />
+      >
+        <DeclarationPlayerCard
+          account={account}
+          clanName={group.name}
+          record={records[account.tag]}
+          now={now}
+          request={{ ...request, order: group.accounts.map((a) => a.tag) }}
+          highlighted={
+            !!search &&
+            [account.player_name, account.tag, group.name].some((value) =>
+              value.toLowerCase().includes(search),
+            )
+          }
+        />
+      </div>
     );
   }
   return (
@@ -220,23 +227,25 @@ export default function DeclarationClan({
           {group.tag && group.pool === "lazy" && (
             <DeclarationExtras
               markControl={markControl}
-              row={extra}
+              row={displayedExtra}
               loading={extraLoading}
               error={extraError}
               now={now}
               section="fillers"
               excludeTags={missingTags}
+              search={search}
             />
           )}
           {group.tag && group.pool === "lazy" && (
             <DeclarationExtras
               markControl={markControl}
-              row={extra}
+              row={displayedExtra}
               loading={extraLoading}
               error={extraError}
               now={now}
               section="other"
               excludeTags={missingTags}
+              search={search}
             />
           )}
           {presentRows.length > 0 && (
