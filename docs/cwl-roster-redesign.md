@@ -2369,3 +2369,22 @@ D6. Use the title **FWA points** and explain that it watches every family
 FWA clan. The empty Clans tab links staff to Family clans.
 
 Later. Manage header Back/Refresh buttons to shared Button (all Manage pages).
+
+## Declaration check loading and spin status (2026-12-02, batch 314)
+
+D1. Use the lightweight background roster read on page open, season change,
+Refresh and the existing periodic check. During the existing 60-second
+location follow-up window, reload only Arrival Check. Reload the full
+snapshot if the roster source or publication version changes.
+
+D2. Show one spin status and check age per hosting clan at the top of each
+pool. Keep checking, unavailable and Refresh to confirm states. Selecting
+a status opens that clan’s existing player details.
+
+D3. Show CWL started or CWL ended when the saved participation observation
+has a started or ended state. Shade that clan’s status and details, leave
+player rows and ping tools available, and exclude it from readiness and
+away-player tallies. The Arrival Check field comes from the existing saved
+participation sync and adds no live provider call.
+
+Later. Declaration pings for a clan whose CWL has started: decide whether to block or warn.

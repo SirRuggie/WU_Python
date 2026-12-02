@@ -9,3 +9,15 @@ Checks: pending to ready, settled unavailable, cached refresh and confirmed zero
 Ruggie approved release directly in this Codex chat (thread `01a15eb6-0df0-75d0-98d9-a660b07086c2`), not in Claude’s chat: ‘You are authorized for release’. PR136 merged as `83cf5fcbd03284e8c0bd880be67622f77c9376bc`, tagged `declaration-loading-1`. Frontend activation passed. Public entry `assets/index-p3ueJ-cO.js` SHA256 `7ee6f7edb8e6202668aaebef7dd7b43be412c584f9521561fbebd0b739d81db2` and affected ArrivalCheck/RosterWorkspace assets match the immutable release manifest. Fresh SQLite backup/integrity and Mongo isolated restore passed. Exact protected counts: 3,560 active strikes, 301 accounts, 582 strike profiles, 274 eligible accounts and 479 member profiles; protected digests unchanged. Backend PID 1327025 and bot PID 1326839/invocations unchanged; no restart, rollback, database restore or agent production writes. Rollback frontend a700 remains retained. Evidence `.local/declaration-loading-release`. Claude read-only smoke 285 passed: current frontend, unchanged backend/bot and public entry hash matched. At 360 px, samples every 150 ms for 20 seconds showed no Ping label until 4.9 seconds, then 72 missing and later 71; neither provisional `Ping 0` nor `0/30` appeared. Requests stayed below HTTP 400, and 360/1440 px had no overflow. One earlier `Todo clan history unavailable: NetworkTimeout` journal warning at 07:58:37 predates this release; no traceback. `Checking locations…` and `Locations unavailable` were not observed live and remain fixture-only evidence. Nothing was pressed or written.
 
 Review preview: port 44581, `declaration-extras-preview.html?locations=pending` (or `unavailable`; Refresh recovers loaded data), entry `declaration-extras-preview-S1xcfTHB.js`, SHA256 `1d5751d0fdd0a491930f1ffbdef921359ed331b72b1cf5c89066668601c3a8c3`. Evidence `.local/loading-layout`, `.local/full-fe-release.log`, `.local/build-ready.log`, `.local/mutants.json`. Pre-release public page/roster asset hashes matched nickname-review-1. Final public hashes match the activated manifest; smoke limits are recorded above.
+
+## Load path and spin status (2026-12-02)
+
+The roster read uses `background=1`. Follow-ups read only `arrival-check`
+and retain the loaded roster, publication and export preview. A changed
+source or publication version triggers a full read before the page combines
+the results.
+
+Each hosting clan has a spin status and check age at the top of its pool.
+The `cwl_clans` field comes from saved participation sync state. Observations
+can be up to 15 minutes behind the game, and the field is empty when sync
+is off and there are no saved observations for the season and cycle.
