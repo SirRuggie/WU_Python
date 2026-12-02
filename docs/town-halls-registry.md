@@ -17,7 +17,7 @@ after a committed minimum or base edit. A superseded read cannot refill the cach
 it retries once within the same eight-second budget, then becomes unavailable.
 Existing unknown clan values
 can be preserved unchanged; another unknown value cannot be selected and saved.
-Family role IDs remain in their existing table until prompt 246.
+Family role IDs are stored in `town_hall_roles`; batch 283 completed the shared role-mapping move.
 
 Dashboard select-option values are strings for the existing HTML controls; the
 Lowest FWA Town Hall draft is converted to a canonical integer before Save. The
@@ -86,8 +86,8 @@ migration or release is implied by these instructions.
 
 Code rollback reads the untouched legacy weight record and old code emoji maps.
 Registry edits made after release will therefore be absent from old code after a
-rollback. Never restore a database to roll back code. Base sections/storage move
-in prompt 245; the family role mapping moves in prompt 246.
+rollback. Never restore a database to roll back code. Base sections/storage moved in prompt 245; batch 283 completed the family
+role-mapping move to `town_hall_roles`.
 
 Add history is recorded as `create`. Its before-side is not restorable: creation
 does not authorize deletion of a level. The saved after-side and ordinary

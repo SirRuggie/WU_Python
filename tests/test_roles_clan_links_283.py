@@ -920,3 +920,15 @@ def test_result_labels_are_literal_without_changing_option_labels(monkeypatch,ac
     if '🎮' in label:assert '🎮' in result and r'\`ready\`' in result
     menus=[child for item in box.components if hasattr(item,'components') for child in item.components if isinstance(child,hikari.impl.TextSelectMenuBuilder)]
     assert len(menus)==1 and menus[0].options[0].label==label
+
+
+def test_clan_pagination_edits_existing_private_reply(monkeypatch):
+    from extensions.commands import family_links as panel
+    rows = [{'name': f'Clan {index:02}', 'tag': f'#P{index}', 'emoji': ''} for index in range(26)]
+    monkeypatch.setattr(panel, 'load_family_clans', AsyncMock(return_value={'Tactical': rows, 'Flexible Fun': [], 'FWA': [], 'CWL': []}))
+    ctx = SimpleNamespace(respond=AsyncMock())
+    run(panel.clan_page(ctx, 'war:1', mongo=object()))
+    response = ctx.respond.call_args.kwargs
+    assert response['edit'] is True and 'ephemeral' not in response
+    menus = [child for row in response['components'][0].components if hasattr(row, 'components') for child in row.components if isinstance(child, hikari.impl.TextSelectMenuBuilder)]
+    assert [option.value for option in menus[0].options] == ['#P25']

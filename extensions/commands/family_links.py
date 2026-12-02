@@ -344,7 +344,7 @@ def clan_entries(groups, names):
     return [{**row, 'type_emoji': emojis[name]} for name in names for row in groups[name]]
 
 
-async def clan_links(ctx, mongo, kind, page=0):
+async def clan_links(ctx, mongo, kind, page=0, *, edit=False):
     descriptions = {'war': ('War clans', 'Tactical and Flexible Fun clans.'),
                     'fwa': ('FWA clans', 'Farm War Alliance clans.'),
                     'cwl': ('CWL clans', 'Clan War League clans.')}
@@ -370,7 +370,8 @@ async def clan_links(ctx, mongo, kind, page=0):
                 url='https://link.clashofclans.com/en/?action=OpenClanProfile&tag=' + quote(row['tag']),
                 emoji=clan_emoji(row.get('emoji'), row['type_emoji'])) for row in rows[start:start + 5]]))
     components.append(Media(items=[MediaItem(media='assets/Gold_Footer.png')]))
-    await ctx.respond(components=[Container(accent_color=WU_GOLD, components=components)], ephemeral=True, **NO_MENTIONS)
+    await ctx.respond(components=[Container(accent_color=WU_GOLD, components=components)],
+                      **({"edit": True} if edit else {"ephemeral": True}), **NO_MENTIONS)
 
 
 @register_action('family_links_war_clans', no_return=True, preload_state=False)
@@ -401,7 +402,7 @@ async def clan_page(ctx, action_id, mongo: MongoClient = lightbulb.di.INJECTED, 
     except ValueError:
         await private_message(ctx, 'No clans to show right now.')
         return
-    await clan_links(ctx, mongo, kind, int(page))
+    await clan_links(ctx, mongo, kind, int(page), edit=True)
 
 
 @register_action('family_links_clan_select', no_return=True, preload_state=False)

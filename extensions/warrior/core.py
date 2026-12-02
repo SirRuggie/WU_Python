@@ -23,6 +23,10 @@ STANDARD = {
     "visitor": 1003796476750745751,
 }
 CHANNELS = {"help": 1005916813378465832, "lounge": 671836698371424256}
+TOWN_HALL_SETTINGS_UNAVAILABLE = (
+    "Town Hall roles are unavailable. Ask an administrator to review Town Hall roles "
+    "in the dashboard, then refresh this step."
+)
 
 
 class SetupError(ValueError):
@@ -46,11 +50,28 @@ async def settings(mongo, guild_id):
         )
         or {}
     )
+    try:
+        townhalls = await town_hall_roles(mongo, guild_id)
+    except SetupError:
+        townhalls = None
     return {
         "roles": STANDARD | saved.get("roles", {}),
-        "townhalls": await role_map(mongo, guild_id),
+        "townhalls": townhalls,
         "channels": CHANNELS | saved.get("channels", {}),
     }
+
+
+async def town_hall_roles(mongo, guild_id):
+    try:
+        return await role_map(mongo, guild_id)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise SetupError(TOWN_HALL_SETTINGS_UNAVAILABLE) from error
+
+
+def require_town_hall_roles(config):
+    if config["townhalls"] is None:
+        raise SetupError(TOWN_HALL_SETTINGS_UNAVAILABLE)
+    return config["townhalls"]
 
 
 def permissions(member, roles, owner_id):
@@ -246,7 +267,7 @@ async def change_roles(bot, mongo, c, *, add=(), remove=(), town_hall_only=False
                 name = role.name if role else f"Missing role {rid}"
                 self_safe = True
                 if town_hall_only:
-                    available = set((await role_map(mongo, c["guild"].id)).values())
+                    available = set((await town_hall_roles(mongo, c["guild"].id)).values())
                     protected = await dashboard_role_grants(mongo)
                     roles_by_id = {int(item.id): item for item in c["roles"]}
                     adapted = SimpleNamespace(id=c["guild"].id, owner_id=c["guild"].owner_id,

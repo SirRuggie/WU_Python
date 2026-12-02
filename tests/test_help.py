@@ -31,3 +31,10 @@ def test_category_view_falls_back_when_tickets_v2_is_out_of_guild():
 
     other_category = asyncio.run(help_command.create_category_view("tickets_v2", 123))
     assert other_category[0].components[0].content == "# 🧭 Warriors United Command Guide"
+
+
+def test_help_routes_family_self_service_to_current_channel():
+    from extensions.commands.help_catalog import HELP_CATEGORIES
+    start = HELP_CATEGORIES["start"]
+    assert "/family-links" not in [name for name, _ in start["commands"]]
+    assert any("Roles and clan links channel" in note for note in start["notes"])
