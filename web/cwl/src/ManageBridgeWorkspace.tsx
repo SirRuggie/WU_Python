@@ -1,3 +1,5 @@
+import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
+import ImageUpdateRetry from "./ImageUpdateRetry";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import CwlNextLink from "./CwlNextLink";
 import AnnouncementPostUpdate from "./AnnouncementPostUpdate";
@@ -45,6 +47,7 @@ type Props = {
   onFinalize?: () => void;
   seasonLabel?: string;
   onDeclaration?: () => void;
+  onImageRecovery?: (pool: Pool) => void;
   seasonId: string;
   publicationVersion: number | null;
   onDirty?: (dirty: boolean) => void;
@@ -85,6 +88,7 @@ export default function ManageBridgeWorkspace({
   onDirty,
   onBusy,
   onDeclaration,
+  onImageRecovery,
 }: Props) {
   const canManage = useDashboardPermission("cwl_send");
   const canDeclare = useDashboardPermission("cwl_roster");
@@ -238,8 +242,10 @@ export default function ManageBridgeWorkspace({
       !shouldPollBridge(bridge)
     )
       return;
-    const timer = window.setTimeout(() => void load(false), 5000);
-    return () => window.clearTimeout(timer);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(false);
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, [seasonId, bridge, load, busy, sendReview, loading, bridgeError]);
   const setDraft = (pool: Pool, update: Partial<PoolDraft>) =>
     setDrafts((current) => ({
@@ -586,8 +592,7 @@ export default function ManageBridgeWorkspace({
       aria-label="Announcements"
     >
       <p className="announcement-muted">
-        Sending posts to Discord and pings the listed roles. Publishing does not
-        send anything.
+        Publishing updates clan images for sent announcements. It never pings.
       </p>
       <header className="announcement-toolbar">
         <span>
@@ -674,33 +679,37 @@ export default function ManageBridgeWorkspace({
                       pool={pool}
                       sequence={
                         <>
-                          <AnnouncementSequenceStatus
-                            key={`${seasonId}:${pool}`}
-                            seasonId={seasonId}
-                            pool={pool}
-                            sequence={entry.sequence}
-                            resultOpen={!bridgeError && resultPools[0] === pool}
-                            onResultClose={() =>
-                              setResultPools((items) =>
-                                items.filter((item) => item !== pool),
-                              )
-                            }
-                            messageUrl={
-                              entry.sequence?.message_url ||
-                              delivery?.message_url
-                            }
-                            announcementSent={delivery?.status === "sent"}
-                            channelName={
-                              channels.find(
-                                (channel) =>
-                                  channel.id === entry.sequence?.channel_id,
-                              )?.name
-                                ? `#${channels.find((channel) => channel.id === entry.sequence?.channel_id)!.name}`
-                                : "the reviewed channel"
-                            }
-                            canSend={canManage && !busy}
-                            onRefresh={() => load(false)}
-                          />
+                          {!entry.image_update && (
+                            <AnnouncementSequenceStatus
+                              key={`${seasonId}:${pool}`}
+                              seasonId={seasonId}
+                              pool={pool}
+                              sequence={entry.sequence}
+                              resultOpen={
+                                !bridgeError && resultPools[0] === pool
+                              }
+                              onResultClose={() =>
+                                setResultPools((items) =>
+                                  items.filter((item) => item !== pool),
+                                )
+                              }
+                              messageUrl={
+                                entry.sequence?.message_url ||
+                                delivery?.message_url
+                              }
+                              announcementSent={delivery?.status === "sent"}
+                              channelName={
+                                channels.find(
+                                  (channel) =>
+                                    channel.id === entry.sequence?.channel_id,
+                                )?.name
+                                  ? `#${channels.find((channel) => channel.id === entry.sequence?.channel_id)!.name}`
+                                  : "the reviewed channel"
+                              }
+                              canSend={canManage && !busy}
+                              onRefresh={() => load(false)}
+                            />
+                          )}
                           {delivery?.status === "sent" && (
                             <AnnouncementPostUpdate
                               key={`post-update:${seasonId}:${pool}:${bridge.cycle}`}
@@ -728,6 +737,7 @@ export default function ManageBridgeWorkspace({
                           )}
                           {delivery?.status === "sent" && (
                             <AnnouncementDeletedRecovery
+                              compactStatus={!!entry.image_update}
                               key={`recovery:${seasonId}:${pool}`}
                               seasonId={seasonId}
                               pool={pool}
@@ -849,8 +859,56 @@ export default function ManageBridgeWorkspace({
                               : announcementDeliveryStatus(
                                   delivery,
                                   bridge.published_version,
+                                  entry.image_update,
                                 )}
                           </span>
+                          {entry.image_update && (
+                            <ImageUpdateRetry
+                              seasonId={seasonId}
+                              pool={pool}
+                              run={entry.image_update}
+                              allowed={canManage}
+                              disabled={
+                                busy ||
+                                loading ||
+                                !!bridgeError ||
+                                !bridge.worker_ready ||
+                                !bridge.published_version
+                              }
+                              onUpdated={() => load(false)}
+                            />
+                          )}
+                          {entry.image_update?.closing_recovery_required && (
+                            <ImageUpdateClosingRecovery
+                              seasonId={seasonId}
+                              pool={pool}
+                              run={entry.image_update}
+                              channelName={
+                                channels.find(
+                                  (channel) => channel.id === entry.channel_id,
+                                )?.name
+                                  ? `#${channels.find((channel) => channel.id === entry.channel_id)!.name}`
+                                  : "the reviewed channel"
+                              }
+                              allowed={canManage}
+                              disabled={
+                                busy ||
+                                loading ||
+                                !!bridgeError ||
+                                !bridge.worker_ready ||
+                                !bridge.published_version
+                              }
+                              onUpdated={() => load(false)}
+                            />
+                          )}
+                          {canManage &&
+                            entry.image_update?.state === "uncertain" &&
+                            !entry.image_update.closing_recovery_required &&
+                            onImageRecovery && (
+                              <Button onClick={() => onImageRecovery(pool)}>
+                                Check Discord
+                              </Button>
+                            )}
                           {safeMessageUrl(delivery?.message_url) && (
                             <a
                               className="target-44"

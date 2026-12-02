@@ -349,3 +349,74 @@ it("keeps deleted roster-image destinations readable without raw Discord IDs", a
   );
   expect(writes()).toHaveLength(0);
 });
+
+it("does not offer obsolete manual updates when a newer publication exists", async () => {
+  state.data.posts = [
+    {
+      clan_tag: "#C2Y",
+      pool: "main",
+      status: "posted",
+      operation: "post",
+      channel_id: "123",
+      message_id: "456",
+      posted_version: 0,
+    },
+  ];
+  await render();
+  expect(button("Update posted images")).toBeUndefined();
+  expect(writes()).toHaveLength(0);
+});
+it("polls queued/running image status visibly and stops for terminal state without sending", async () => {
+  vi.useFakeTimers();
+  try {
+    state.data.image_updates = {
+      main: {
+        state: "running",
+        target_version: 4,
+        step: 3,
+        total: 7,
+        current_clan: "Main Clan",
+        error: null,
+      },
+    };
+    await render();
+    const reads = () =>
+      vi
+        .mocked(api)
+        .mock.calls.filter(
+          ([path, method]) =>
+            path === "/seasons/1/roster-image-posts" && !method,
+        ).length;
+    expect(host.textContent).toContain(
+      "Updating images for version 4 · 3 of 7",
+    );
+    const first = reads();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(reads()).toBe(first + 1);
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(reads()).toBe(first + 1);
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    state.data.image_updates.main.state = "uncertain";
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(host.textContent).toContain(
+      "Check Discord: Main Clan may have posted",
+    );
+    const final = reads();
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(reads()).toBe(final);
+    expect(writes()).toHaveLength(0);
+  } finally {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    vi.useRealTimers();
+  }
+});

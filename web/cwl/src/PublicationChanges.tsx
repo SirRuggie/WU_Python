@@ -86,7 +86,14 @@ export default function PublicationChanges({
             : `Publishing creates version ${draft.next_version}`}
         </h2>
       )}
-      <p>For Main and Lazy · no Discord message is sent</p>
+      <p>
+        For Main and Lazy ·{" "}
+        {draft.announced_pools?.length
+          ? "sent announcements update their clan images"
+          : draft.image_update_confirmation_pending_pools?.length
+            ? "Discord image confirmation pending; verified announcements may update their clan images"
+            : "no Discord message is sent"}
+      </p>
       {error ? (
         <p role="alert">{error} Use Refresh draft to try again.</p>
       ) : !result ? (

@@ -468,12 +468,16 @@ it.each([
 );
 
 it.each([
-  [false, false],
-  [true, false],
-  [true, true],
+  [false, false, false, false],
+  [true, false, false, false],
+  [true, true, false, false],
+  [false, false, true, false],
+  [true, false, true, false],
+  [false, false, false, true],
+  [true, false, false, true],
 ] as const)(
   "successful Publish stays in an authorized step: canAnnounce=%s revokeDuringPublish=%s",
-  async (canAnnounce, revokeDuringPublish) => {
+  async (canAnnounce, revokeDuringPublish, queued, pending) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
@@ -497,6 +501,8 @@ it.each([
       published_at: "2026-11-03T03:00:00Z",
     };
     let draft = {
+      announced_pools: queued ? ["main"] : [],
+      image_update_confirmation_pending_pools: pending ? ["main"] : [],
       next_version: 1,
       draft_revision: 7,
       draft_changed: true,
@@ -526,9 +532,20 @@ it.each([
         };
         return revokeDuringPublish
           ? new Promise((resolve) => {
-              finishPublish = () => resolve({ published });
+              finishPublish = () =>
+                resolve({
+                  published,
+                  image_update_queued_pools: queued ? ["main"] : [],
+                  image_update_confirmation_pending_pools: pending
+                    ? ["main"]
+                    : [],
+                });
             })
-          : { published };
+          : {
+              published,
+              image_update_queued_pools: queued ? ["main"] : [],
+              image_update_confirmation_pending_pools: pending ? ["main"] : [],
+            };
       }
       if (path.includes("export-preview"))
         return { rows: [account], summary: { published_version: 1 } };
@@ -573,11 +590,27 @@ it.each([
         ...host.querySelectorAll<HTMLButtonElement>("button"),
       ].find((button) => button.textContent?.trim() === "Publish roster")!;
       expect(publish.disabled).toBe(false);
+      expect(
+        host.querySelector(".publication-change-list")?.textContent,
+      ).toContain(
+        queued
+          ? "sent announcements update their clan images"
+          : pending
+            ? "Discord image confirmation pending; verified announcements may update their clan images"
+            : "no Discord message is sent",
+      );
       await act(async () => publish.click());
       const confirm = [
         ...document.querySelectorAll<HTMLButtonElement>("dialog button"),
       ].find((button) => button.textContent?.trim() === "Publish roster")!;
       expect(confirm).toBeDefined();
+      expect(document.querySelector("dialog")?.textContent).toContain(
+        queued
+          ? "Sent announcements update their clan images."
+          : pending
+            ? "Discord image confirmation is pending; verified announcements may update their clan images."
+            : "No Discord message is sent.",
+      );
       await act(async () => confirm.click());
       if (revokeDuringPublish) {
         expect(finishPublish).toBeDefined();
@@ -589,7 +622,11 @@ it.each([
         mayAnnounce ? "Announcements" : "Finalize roster",
       );
       expect(host.textContent).toContain(
-        "Version 1 published. Members can now view these assignments.",
+        queued
+          ? "Published version 1 · Discord images updating"
+          : pending
+            ? "Published version 1 · Discord image confirmation pending"
+            : "Version 1 published. Members can now view these assignments.",
       );
       if (mayAnnounce)
         expect(changed).toHaveBeenCalledExactlyOnceWith("announce");

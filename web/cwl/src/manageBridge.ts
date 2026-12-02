@@ -1,3 +1,4 @@
+import { imageUpdateActive, type ImageUpdate } from "./rosterImagePosting";
 import type { Pool } from "./api";
 export type ManageDelivery = {
   publication_version?: number | null;
@@ -12,11 +13,7 @@ export type ManageDelivery = {
 export type ImageSequence = {
   sequence_id: string | null;
   status:
-    | "not_started"
-    | "awaiting_announcement"
-    | "ready"
-    | "stopped"
-    | "complete";
+    "not_started" | "awaiting_announcement" | "ready" | "stopped" | "complete";
   announcement_confirmed: boolean;
   message_url?: string | null;
   version: number | null;
@@ -38,6 +35,7 @@ export type ManageButton = {
   emoji?: string | null;
 };
 export type ManagePool = {
+  image_update?: ImageUpdate | null;
   sequence?: ImageSequence;
   channel_id: string | null;
   title: string;
@@ -104,6 +102,7 @@ export function shouldPollBridge(bridge: ManageBridge | null): boolean {
     !!bridge &&
     (["main", "lazy"] as Pool[]).some(
       (pool) =>
+        imageUpdateActive(bridge.pools[pool].image_update) ||
         ["pending", "sending"].includes(
           bridge.pools[pool].delivery?.status || "",
         ) ||

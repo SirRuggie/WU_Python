@@ -63,7 +63,7 @@ it("states and Resume/Retry only select eligible clans", () => {
   d.posts = [0, 1, 2, 3, 4, 5].map((i) => row(i));
   expect(imagePoolStatus(d, "lazy").label).toContain("for version 1 · 6 clans");
   d.published!.version = 2;
-  expect(imagePoolStatus(d, "lazy").action).toBe("Update posted images");
+  expect(imagePoolStatus(d, "lazy").action).toBe("");
   expect(imagePoolStatus(d, "lazy").label).toBe(
     "Version 2 published · 6 images show an older version",
   );
@@ -169,5 +169,24 @@ it("failed edits retry the existing message; only a deleted message becomes a ne
   expect(imageJobs(d, "lazy", "new", true)[0]).toMatchObject({
     operation: "post",
     channel: "123",
+  });
+});
+
+it("automatic run status replaces obsolete manual updating and blocks unknown completion claims", () => {
+  const d = data();
+  d.image_updates = {
+    lazy: {
+      state: "running",
+      target_version: 4,
+      step: 3,
+      total: 7,
+      current_clan: "Clan 1",
+      error: null,
+    },
+  };
+  expect(imagePoolStatus(d, "lazy")).toEqual({
+    label: "Updating images for version 4 · 3 of 7",
+    action: "",
+    failedOnly: false,
   });
 });

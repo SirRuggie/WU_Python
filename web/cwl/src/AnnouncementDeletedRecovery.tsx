@@ -20,6 +20,7 @@ type Props = {
   allowed: boolean;
   onQueued: () => void;
   onDeleted?: (deleted: boolean) => void;
+  compactStatus?: boolean;
 };
 export default function AnnouncementDeletedRecovery(props: Props) {
   const moreTarget = useContext(AnnouncementMoreContext);
@@ -157,7 +158,17 @@ export default function AnnouncementDeletedRecovery(props: Props) {
           </Button>
         </>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice &&
+        (props.compactStatus &&
+        moreTarget &&
+        [
+          "The announcement still exists in Discord.",
+          "Checked moments ago",
+        ].includes(notice) ? (
+          createPortal(<p role="status">{notice}</p>, moreTarget)
+        ) : (
+          <p role="status">{notice}</p>
+        ))}
       {review && props.allowed && (
         <AnnouncementSendReview
           cycle={props.cycle}

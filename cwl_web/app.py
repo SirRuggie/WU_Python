@@ -2072,9 +2072,39 @@ def _publication_changed(db, sid, latest):
     return current != published
 
 
+async def _publication_image_announcements(request, sid, *, for_publish=False):
+    """Read native evidence before the SQLite transaction; absence stays explicit."""
+    from .manage_bridge import _mongo, GUILD_ID
+    from utils.cwl_web_bridge import get_roster_send_status
+
+    with _store(request).read() as db:
+        season = _season(db, sid)
+        binding = db.execute('SELECT cycle FROM manage_campaign_bindings WHERE season_id=?', (sid,)).fetchone()
+        last = db.execute('SELECT withdrawn_at FROM roster_publications WHERE season_id=? ORDER BY version DESC LIMIT 1', (sid,)).fetchone()
+    if (season['status'] != 'draft' or not binding or binding['cycle'] < '2026-12'
+            or (last and last['withdrawn_at'] and not for_publish)):
+        return {}, []
+    cycle = binding['cycle']
+    evidence, pending = {}, []
+    try:
+        async with _mongo(request) as mongo:
+            for pool in ('main', 'lazy'):
+                try:
+                    receipt = await get_roster_send_status(mongo, GUILD_ID, cycle, pool)
+                except Exception:
+                    pending.append(pool)
+                else:
+                    evidence[pool] = {**(receipt or {}), 'cycle': cycle, 'pool': pool}
+    except Exception:
+        pending = ['main', 'lazy']
+    return evidence, pending
+
+
 async def publication_preview(request):
+    from utils.cwl_roster_image_store import announced_image_pools
     _require(request, "editor")
     sid = _sid(request)
+    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
     result: object
     def _publication_preview_transaction_1(db):
         nonlocal result
@@ -2091,7 +2121,10 @@ async def publication_preview(request):
             "SELECT COALESCE(MAX(version),0)+1 FROM roster_publications WHERE season_id=?", (sid,),
         ).fetchone()[0]
         revision = _revision(db, sid)
+        announced_pools = sorted(announced_image_pools(db, sid, native_announcements, for_publish=True))
         result = {
+            "announced_pools": announced_pools,
+            "image_update_confirmation_pending_pools": [pool for pool in confirmation_pending if pool not in announced_pools],
             "last_publication": dict(last_publication) if last_publication is not None else None,
             "next_version": next_version,
             "draft_revision": revision,
@@ -2121,15 +2154,18 @@ async def publish_roster(request):
     if not isinstance(instructions, str) or len(instructions) > 2000:
         _fail(400, "Joining instructions must not be more than 2,000 characters.")
     sid = _sid(request)
+    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
     published: object
+    image_update_queued_pools = []
+    image_update_confirmation_pending_pools = []
     def _publish_roster_transaction_1(db):
-        nonlocal published
+        nonlocal published, image_update_queued_pools, image_update_confirmation_pending_pools
         season = _season(db, sid)
         if season["status"] != "draft":
             _fail(423, "Season is archived")
         latest = _latest_publication(db, sid)
         if latest and latest["revision"] == revision and latest["joining_instructions"] == instructions:
-            return (True, web.json_response({"published": _publication_meta(latest)}))
+            return (True, web.json_response({"published": _publication_meta(latest), "image_update_queued_pools": [], "image_update_confirmation_pending_pools": []}))
         _check_revision(db, sid, revision)
         accounts = _roster_rows(db, sid)
         if not accounts:
@@ -2166,13 +2202,20 @@ async def publish_roster(request):
                  account["manual_weight"], account["effective_weight"], int(account["kept"])),
             )
         published = _publication_meta(_latest_publication(db, sid))
+        from utils.cwl_roster_image_store import announced_image_pools, enqueue_image_updates
+        confirmed_pools = announced_image_pools(db, sid, native_announcements)
+        all_queued = enqueue_image_updates(db, sid, version, session['user_id'], native_announcements,
+                                          confirmation_pending=confirmation_pending)
+        image_update_queued_pools = [pool for pool in all_queued if pool in confirmed_pools]
+        image_update_confirmation_pending_pools = [pool for pool in all_queued if pool not in confirmed_pools]
         _audit(db, sid, None, session["user_id"], "roster_publish",
                _publication_meta(latest), published)
         _bump(db, sid)
     _outcome = await _store(request).run_tx(_publish_roster_transaction_1)
     if _outcome is not None:
         return _outcome[1]
-    return web.json_response({"published": published}, status=201)
+    return web.json_response({"published": published, "image_update_queued_pools": image_update_queued_pools,
+                              "image_update_confirmation_pending_pools": image_update_confirmation_pending_pools}, status=201)
 
 
 async def withdraw_publication(request):

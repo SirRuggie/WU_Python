@@ -26,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, ApiError, type Season } from "./api";
+import { api, ApiError, type Season, type Pool } from "./api";
 import ClanRosterImages from "./ClanRosterImages";
 
 import { useDashboardPermission } from "./DashboardPermissions";
@@ -79,6 +79,8 @@ export default function PublicationWorkspace({
   publicationCallback.current = onPublication;
 
   const [imagesOpen, setImagesOpen] = useState(false);
+  const [imageRecoveryPool, setImageRecoveryPool] = useState<Pool | null>(null);
+  const imageDetails = useRef<HTMLDetailsElement>(null);
   const [changesReady, setChangesReady] = useState(false);
   const [comparisonStatus, setComparisonStatus] =
     useState<ComparisonStatus>("loading");
@@ -253,15 +255,15 @@ export default function PublicationWorkspace({
     setError("");
     setSuccess("");
     try {
-      const result = await api<{ published: PublicationMeta }>(
-        `/seasons/${encodeURIComponent(sid)}/publication`,
-        "POST",
-        {
-          revision: draft.draft_revision,
-          acknowledge_unassigned: acknowledged,
-          joining_instructions: instructions,
-        },
-      );
+      const result = await api<{
+        published: PublicationMeta;
+        image_update_queued_pools?: Pool[];
+        image_update_confirmation_pending_pools?: Pool[];
+      }>(`/seasons/${encodeURIComponent(sid)}/publication`, "POST", {
+        revision: draft.draft_revision,
+        acknowledge_unassigned: acknowledged,
+        joining_instructions: instructions,
+      });
       if (currentSeason.current !== sid) return;
       setDraft((current) =>
         current
@@ -278,7 +280,11 @@ export default function PublicationWorkspace({
       instructionsDirtyRef.current = false;
       if (canAnnounceNow.current) onStepChange("announce");
       setSuccess(
-        `Version ${result.published.version} published. Members can now view these assignments.`,
+        result.image_update_queued_pools?.length
+          ? `Published version ${result.published.version} · Discord images updating`
+          : result.image_update_confirmation_pending_pools?.length
+            ? `Published version ${result.published.version} · Discord image confirmation pending`
+            : `Version ${result.published.version} published. Members can now view these assignments.`,
       );
       await load();
     } catch (cause) {
@@ -439,7 +445,7 @@ export default function PublicationWorkspace({
               : `Publish version ${draft.next_version}?`
           }
           confirmLabel="Publish roster"
-          text={`Publish the current draft for Main and Lazy? ${countLabel(draft.preview.accounts.length, "account")}: ${formatNumber(draft.preview.assigned_count)} assigned and ${formatNumber(draft.preview.unassigned_count)} unplaced. Members will see these assignments. No Discord message is sent.`}
+          text={`Publish the current draft for Main and Lazy? ${countLabel(draft.preview.accounts.length, "account")}: ${formatNumber(draft.preview.assigned_count)} assigned and ${formatNumber(draft.preview.unassigned_count)} unplaced. Members will see these assignments. ${draft.announced_pools?.length ? "Sent announcements update their clan images." : draft.image_update_confirmation_pending_pools?.length ? "Discord image confirmation is pending; verified announcements may update their clan images." : "No Discord message is sent."}`}
           onCancel={() => setConfirmRevision(null)}
           onConfirm={() => void publish()}
           disabled={!canPublish}
@@ -737,6 +743,13 @@ export default function PublicationWorkspace({
       {seasonId && step === "announce" && (
         <div>
           <ManageBridgeWorkspace
+            onImageRecovery={(pool) => {
+              setImageRecoveryPool(pool);
+              setImagesOpen(true);
+              requestAnimationFrame(() =>
+                imageDetails.current?.querySelector("summary")?.focus(),
+              );
+            }}
             publication={draft ?? undefined}
             onFinalize={
               canManage
@@ -753,6 +766,8 @@ export default function PublicationWorkspace({
             publicationVersion={draft?.published?.version ?? null}
           />
           <details
+            ref={imageDetails}
+            open={imagesOpen}
             className="card"
             onToggle={(event) => setImagesOpen(event.currentTarget.open)}
           >
@@ -762,6 +777,7 @@ export default function PublicationWorkspace({
                 key={seasonId}
                 seasonId={seasonId}
                 version={draft?.published?.version ?? null}
+                recoveryPool={imageRecoveryPool}
               />
             )}
           </details>

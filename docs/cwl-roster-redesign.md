@@ -628,7 +628,7 @@ Released frontend + approved B1 backend as `announcements-1` at `73fe3fa92d8d0d8
 2. Show Main CWL then Lazy CWL as compact pool cards, with status, destination, roles, roster-link description, Preview and Edit. Edit uses ActionPanel. Preserve template-disabled and delivery-lock rules.
 3. One muted sending explanation, one Refresh status control, shared Cancel-first confirmations, and roster controls/text levels. Clan roster images are restyled only: select → preview → download → test; no production image posting was added.
 4. Use plain queued/sending/sent/failed/stale/uncertain wording. Bot availability is shown only when unavailable. The existing declaration-readiness cue remains after confirmed delivery. The loading message explains that campaign settings can take up to 20 seconds; publication status renders independently.
-5. Show announced versus current publication version, short local dates, and the shared hidden-publication wording. Republishing never resends an announcement.
+5. Show announced versus current publication version, short local dates, and the shared hidden-publication wording. Republishing never resends an announcement; clan images follow automatically.
 6. One Review and send includes all currently ready pools; per-pool results remain separate. A lone eligible pool can show Send or Retry. Only failed/stale deliveries retry. Generation, version, destination, duplicate-submit and once-per-pool/month checks remain; polling is every five seconds only for pending/sending. Publication refreshes retain unsaved drafts.
 7. On an HTTPS origin, opening an editable message with an empty saved link prefills My clan assignments for that season. It is an unsaved edit until Save. Custom saved links are retained; server HTTPS validation is unchanged.
 
@@ -804,10 +804,12 @@ outcomes require explicit check-first recovery; they never trigger automatic ret
 Resume names the next clan and does not repeat the announcement. Tests use separate
 receipts and the shared saved test channel (or local override), omit TEST labels and suppress all mentions.
 
-Republishing does not resend an announcement: existing clan messages update in
-place, added clans append after the closing, and dropped clans are edited as no
-longer hosting. Existing legacy image posts retain their saved channels. New
-sequence images use the announcement channel; no separate image-channel choice.
+Republishing never resends the announcement. Each Publish automatically updates
+clan images for announced pools: existing messages update in place, the old
+closing note becomes the first new clan and a new closing note posts last, and
+dropped clans are edited as no longer hosting. Existing legacy image posts
+retain their saved channels. New sequence images use the announcement channel;
+no separate image-channel choice.
 
 Addendum 1: only Discord 404/code 10008 proves an image or closing message was
 deleted. Such updates repost once without pings, retain the old receipt and show
@@ -829,6 +831,14 @@ announcement message ID remains unknown. The guarded continuation permits only
 images and closing, never queues another announcement, and rejects a second
 confirmation. The assumption receipt is retained on rollback with other additive
 sequence tables.
+
+## Decisions — Images follow Publish (2026-12-01)
+
+1. Publish queues an image update for each pool with a confirmed announcement for the matching season and CWL month. Existing clan messages update in place. New clans receive image messages, and removed clans get “is no longer hosting” with the new roster version. Announcements keep their original messages. Image updates never ping or delete messages. Withdrawn rosters, archived seasons and November 2026 or earlier are excluded.
+2. Editors can queue automatic updates by publishing. The run records the publisher and rechecks their editor access before every Discord call. Manual retry and recovery require `cwl_send`.
+3. The old closing note becomes the first new clan's image. After Discord confirms the edit, the clan receipt and closing archive are saved in one transaction. Any remaining new clans follow, and the new closing note comes last. Discord 404 with code 10008 permits one fallback when the old message is gone. Legacy pools without a closing note use their existing image destination.
+4. Process one Discord request at a time. Respect confirmed rate-limit retry intervals and stop on the first other error. A timeout, 5xx or restart during an unconfirmed request requires staff to check Discord before recovery. A later Publish supersedes older queued work. Any in-flight request finishes before the newest run sends its first update.
+5. Announcements show one image-delivery line per pool with the sent time and confirmed version, progress, a stopped step with authorized Retry, or a check-first message for uncertain delivery. The manual Update posted images action is removed. Publish explains the image update when an announced pool is eligible and reports when an update is queued. Edit post remains available for announcement text changes.
 
 ### Announcement rework47 verification
 

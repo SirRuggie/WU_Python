@@ -16,6 +16,8 @@ export type PublicationPreview = {
   unassigned_count: number;
 };
 export type PublicationDraft = {
+  announced_pools?: Pool[];
+  image_update_confirmation_pending_pools?: Pool[];
   draft_revision: number;
   draft_changed: boolean;
   preview: PublicationPreview;
