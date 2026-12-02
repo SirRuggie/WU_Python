@@ -222,6 +222,29 @@ class AutomaticImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item[0] for item in self.sent], ['PATCH', 'POST', 'POST'])
         self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
 
+    async def test_deleted_closing_replacement_rate_limit_resumes_as_post(self):
+        storage = await self.prepared()
+        from cwl_web.server_management import DiscordItemNotFound
+        failed = False
+        async def limited(request, method, path, **kwargs):
+            nonlocal failed
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                raise DiscordItemNotFound(10008)
+            if method == 'POST' and not failed:
+                failed = True
+                self.sent.append((method, path, kwargs))
+                raise web.HTTPTooManyRequests(text=json.dumps({'retry_after': 0.001}))
+            return await self.fake(request, method, path, **kwargs)
+        await self.run_job(storage, limited)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'queued')
+        plan = json.loads(storage.image_update(self.sid, 'main')['plan_json'])
+        self.assertFalse(plan[0].get('convert_closing'))
+        await self.run_job(storage)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
+        self.assertEqual([item[0] for item in self.sent], ['PATCH', 'POST', 'POST', 'POST'])
+        self.assertEqual(storage.store.one('SELECT COUNT(*) n FROM roster_image_sequence_closing_history')['n'], 1)
+
     async def test_conversion_other404_preserves_closing_and_stops(self):
         storage = await self.prepared()
         from cwl_web.server_management import DiscordItemNotFound
@@ -279,9 +302,119 @@ class AutomaticImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent[0][0:2], ('PATCH', f'/channels/{CHANNEL}/messages/{CLOSING}'))
         self.assertEqual(storage.store.one('SELECT COUNT(*) n FROM roster_image_sequence_closing_history')['n'], 1)
 
+    async def test_uncertain_automatic_closing_requires_explicit_duplicate_consent(self):
+        storage = await self.prepared()
+        async def uncertain(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                return {'id': path.rsplit('/', 1)[-1]}
+            if method == 'POST':
+                self.sent.append((method, path, kwargs))
+                raise TimeoutError('Fixture outcome unknown')
+            return await self.fake(request, method, path, **kwargs)
+        await self.run_job(storage, uncertain)
+        status = storage.image_update_status(self.sid, 'main')
+        self.assertEqual(status['state'], 'uncertain')
+        self.assertTrue(status['closing_recovery_required'])
+        body = {'version': 1, 'recovery_revision': status['recovery_revision'], 'confirm_duplicate': False}
+        path = f'/seasons/{self.sid}/roster-image-update/main/recover-closing'
+        self.assertEqual((await self.call('POST', path, self.owner, json=body)).status, 400)
+        body['confirm_duplicate'] = True
+        response = await self.call('POST', path, self.owner, json=body)
+        self.assertEqual(response.status, 202)
+        self.assertEqual((await self.call('POST', path, self.owner, json=body)).status, 409)
+        self.assertEqual(storage.image_update(self.sid, 'main')['actor_id'], 'publisher')
+        await self.run_job(storage)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
+        self.assertEqual([item[0] for item in self.sent], ['PATCH', 'POST', 'POST'])
+
+    async def test_uncertain_conversion_manual_update_advances_without_repost(self):
+        storage = await self.prepared()
+        async def unknown(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                raise TimeoutError('Fixture conversion outcome unknown')
+            return await self.fake(request, method, path, **kwargs)
+        await self.run_job(storage, unknown)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'uncertain')
+        async def checked(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                return {'id': CLOSING}
+            return await self.fake(request, method, path, **kwargs)
+        with patch('cwl_web.roster_image_posts.discord', checked):
+            response = await self.call('POST', f'/seasons/{self.sid}/roster-image-posts/%23C2Y/update',
+                self.owner, json={'pool': 'main', 'version': 1, 'request_id': 'd'*24})
+        self.assertEqual(response.status, 200, await response.text())
+        storage.reconcile_image_updates(sid=self.sid)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'queued')
+        self.assertIsNone(storage.closing_receipt(SEQUENCE))
+        await self.run_job(storage)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
+        self.assertEqual([item[0] for item in self.sent], ['PATCH', 'PATCH', 'POST'])
+
+    async def test_conversion_manual_recovery_deleted_message_never_posts(self):
+        storage = await self.prepared()
+        async def unknown(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                raise TimeoutError('Fixture conversion outcome unknown')
+            return await self.fake(request, method, path, **kwargs)
+        await self.run_job(storage, unknown)
+        from cwl_web.server_management import DiscordItemNotFound
+        async def deleted(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                raise DiscordItemNotFound(10008)
+            return await self.fake(request, method, path, **kwargs)
+        with patch('cwl_web.roster_image_posts.discord', deleted):
+            response = await self.call('POST', f'/seasons/{self.sid}/roster-image-posts/%23C2Y/update',
+                self.owner, json={'pool': 'main', 'version': 1, 'request_id': 'd'*24})
+        self.assertEqual(response.status, 400)
+        self.assertEqual(storage.current(self.sid, 'main', '#C2Y')['status'], 'failed')
+        self.assertEqual([item[0] for item in self.sent], ['PATCH', 'PATCH'])
+
+    async def test_send_only_staff_retry_preserves_publisher_authorization(self):
+        storage = await self.prepared()
+        async def refused(request, method, path, **kwargs):
+            if method == 'PATCH':
+                raise web.HTTPForbidden(text='Fixture refused')
+            return await self.fake(request, method, path, **kwargs)
+        await self.run_job(storage, refused)
+        headers = self.auth('retry-staff')
+        scopes = lambda request, user: {'cwl_send'}
+        with patch('cwl_web.app.request_scopes', scopes), patch('cwl_web.access_control.request_scopes', scopes):
+            response = await self.call('POST', f'/seasons/{self.sid}/roster-image-update/main/retry',
+                                       headers, json={'version': 1})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(storage.image_update(self.sid, 'main')['actor_id'], 'publisher')
+        result = updates.ImageUpdateWorker(self.app, AsyncMock(
+            side_effect=lambda item: item['actor_id'] == 'publisher'))
+        async def normal(request, method, path, **kwargs):
+            if method == 'PATCH':
+                self.sent.append((method, path, kwargs))
+                return {'id': path.rsplit('/', 1)[-1]}
+            return await self.fake(request, method, path, **kwargs)
+        with patch('cwl_web.roster_image_posts.discord', normal), patch.object(updates, 'discord', normal):
+            await result.advance(storage.image_update(self.sid, 'main'))
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
+
+    async def test_legacy_new_clan_uses_resolved_image_destination(self):
+        storage = await self.prepared(sequence=False)
+        image_channel = '222222222222222222'
+        resolver = AsyncMock(return_value=image_channel)
+        with patch('cwl_web.roster_image_destination.new_post_destination', resolver):
+            await self.run_job(storage)
+        self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
+        self.assertEqual(self.sent[0][0:2], ('POST', f'/channels/{image_channel}/messages'))
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotEqual(image_channel, CHANNEL)
+        self.assertEqual(resolver.await_count, 2)
+
     async def test_legacy_pool_posts_no_closing_and_no_announcement(self):
         storage = await self.prepared(sequence=False)
-        await self.run_job(storage)
+        with patch('cwl_web.roster_image_destination.new_post_destination', AsyncMock(return_value=CHANNEL)):
+            await self.run_job(storage)
         self.assertEqual([item[0] for item in self.sent], ['POST'])
         self.assertEqual(storage.image_update(self.sid, 'main')['state'], 'complete')
 

@@ -48,6 +48,7 @@ async def posts(request):
         _season(db, sid)
     await request.app['store'].run_tx(_posts_transaction_1)
     storage = store(request)
+    await storage.store.run_writer(lambda: storage.reconcile_image_updates(sid=sid))
     result = storage.posts(sid)
     from .roster_image_destination import new_post_destination
     result['image_updates'] = {pool: storage.image_update_status(sid, pool) for pool in ('main', 'lazy')}
@@ -68,8 +69,9 @@ async def posts(request):
 
 
 def routes():
-    from .roster_image_updates import retry
+    from .roster_image_updates import retry, recover_closing
     return [web.post('/api/cwl/seasons/{season_id}/roster-image-update/{pool}/retry', retry),
+            web.post('/api/cwl/seasons/{season_id}/roster-image-update/{pool}/recover-closing', recover_closing),
             web.get('/api/cwl/roster-image-channels', channels),
             web.put('/api/cwl/roster-image-channels', configure),
             web.get('/api/cwl/seasons/{season_id}/roster-image-posts', posts),
@@ -178,13 +180,26 @@ async def execute_delivery(request, *, actor, sid, pool, clan, version, nonce, o
         if (operation == 'drop') == (previous['status'] == 'dropped'):
             return delivery_response(previous)
     frozen = None
+    conversion_recovery = False
     if previous and previous['status'] == 'uncertain':
         uncertain = storage.receipt(previous['request_id'])
         returned_clan = (uncertain and uncertain['operation'] == 'drop' and operation == 'update'
                          and version > uncertain['target_version'] and clan in groups and groups[clan]['pool'] == pool)
         removed_clan = (uncertain and uncertain['operation'] == 'update' and operation == 'drop'
                         and version > uncertain['target_version'] and (clan not in groups or groups[clan]['pool'] != pool))
-        if uncertain and uncertain['operation'] != operation and not (returned_clan or removed_clan):
+        # A failed closing-to-clan PATCH is an edit of a known message. Staff
+        # can explicitly check and update that same message without creating a
+        # second post. Ordinary uncertain POSTs still need duplicate consent.
+        sequence = storage.pool_sequence(sid, pool) if before_call is None and operation == 'update' else None
+        closing = storage.closing_receipt(sequence['sequence_id']) if sequence else None
+        conversion_recovery = (uncertain and uncertain['operation'] == 'post'
+                               and uncertain.get('message_id') and sequence
+                               and sequence.get('announcement_message_id') and closing
+                               and closing['status'] == 'posted'
+                               and uncertain['target_version'] <= version
+                               and previous['message_id'] == uncertain['message_id'] == closing['message_id']
+                               and previous['channel_id'] == uncertain['channel_id'] == closing['channel_id'])
+        if uncertain and uncertain['operation'] != operation and not (returned_clan or removed_clan or conversion_recovery):
             raise web.HTTPConflict(text="Try the post again yourself before you change this message.")
     if previous and previous['status'] in ('uncertain', 'failed') and (operation != 'post' or before_call is not None):
         prior = storage.receipt(previous['request_id'])
@@ -280,7 +295,7 @@ async def execute_delivery(request, *, actor, sid, pool, clan, version, nonce, o
         try:
             result = await send_message()
         except DiscordItemNotFound as exc:
-            if exc.discord_code != 10008 or (operation != 'update' and conversion_job is None):
+            if conversion_recovery or exc.discord_code != 10008 or (operation != 'update' and conversion_job is None):
                 raise
             completed_replacement = []
             def replace_deleted():

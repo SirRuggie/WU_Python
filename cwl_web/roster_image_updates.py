@@ -66,7 +66,7 @@ def plan_steps(storage, job):
     if convert:
         new[0]['convert_closing'] = True
     steps.extend(new)
-    if convert or (new and job.get('sequence_id') and (not closing or closing['status'] == 'failed')):
+    if convert or (job.get('sequence_id') and (not closing or closing['status'] == 'failed')):
         steps.append({'kind': 'closing', 'clan_tag': '', 'name': 'Closing note'})
     for step in steps:
         step['request_id'] = nonce(job, step['kind'], step['clan_tag'])
@@ -196,7 +196,8 @@ class ImageUpdateWorker:
             self.request, actor={'user_id': job['actor_id']}, sid=job['season_id'],
             pool=job['pool'], clan=step['clan_tag'], version=job['target_version'],
             nonce=step['request_id'], operation=step['kind'],
-            before_call=lambda: self.guard(job), destination=job['channel_id'],
+            before_call=lambda: self.guard(job),
+            destination=job['channel_id'] if job.get('sequence_id') else None,
             conversion_job=job if step.get('convert_closing') else None, update_job=job,
         )
         value = json.loads(response.text)
@@ -264,3 +265,28 @@ async def retry(request):
     except ImageConflict as exc:
         raise web.HTTPConflict(text=str(exc)) from None
     return web.json_response({'image_update': storage.image_update_status(_sid(request), pool)})
+
+
+async def recover_closing(request):
+    """Explicit check-first duplicate consent for the current automatic closing."""
+    from .app import _json, _sid
+    actor = staff(request, send=True)
+    body = await _json(request)
+    pool = request.match_info['pool']
+    version = body.get('version')
+    revision = body.get('recovery_revision')
+    if (set(body) != {'version', 'recovery_revision', 'confirm_duplicate'}
+            or pool not in ('main', 'lazy') or type(version) is not int or version < 1
+            or not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{64}', revision)
+            or body.get('confirm_duplicate') is not True):
+        raise web.HTTPBadRequest(text='Check Discord first and confirm Post again anyway')
+    storage = RosterImageStore(request.app['store'])
+    jobs = request.app.get('roster_sequence_jobs')
+    if jobs and f'update:{_sid(request)}:{pool}' in jobs.tasks:
+        raise web.HTTPConflict(text='The current image update is still finishing')
+    try:
+        await storage.store.run_writer(lambda: storage.recover_image_update_closing(
+            _sid(request), pool, version, actor['user_id'], revision, confirm_duplicate=True))
+    except ImageConflict as exc:
+        raise web.HTTPConflict(text=str(exc)) from None
+    return web.json_response({'image_update': storage.image_update_status(_sid(request), pool)}, status=202)

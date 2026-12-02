@@ -179,6 +179,7 @@ async def lifecycle(app):
     async def loop():
         while True:
             try:
+                await jobs.storage.store.run_writer(jobs.storage.reconcile_image_updates)
                 jobs.poll()
             except Exception:
                 LOG.exception('Could not read roster sequence queue; retrying next pass')

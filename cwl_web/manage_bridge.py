@@ -94,6 +94,7 @@ async def status(request):
     from .roster_sequence_review import describe
     from utils.cwl_roster_image_store import RosterImageStore
     image_store = RosterImageStore(_store(request))
+    await image_store.store.run_writer(lambda: image_store.reconcile_image_updates(sid=sid))
     def sequence_status(sid, pool):
         return describe(image_store, sid, pool)
     result = {'cycle': cycle, 'generation': None, 'worker_ready': False, 'pools': {},
