@@ -32,7 +32,10 @@ class DeliveryAbsenceTests(unittest.IsolatedAsyncioTestCase):
         }
         self.saved = deepcopy(self.active)
         self.transport = SimpleNamespace(send=AsyncMock(return_value="345678901234567890"))
-        self.request = SimpleNamespace(app={"store": self.store, "declaration_transport": self.transport})
+        self.request = SimpleNamespace(app={
+            "store": self.store, "declaration_transport": self.transport,
+            "declaration_absence_coordinator": marks.Coordinator(),
+        })
 
         async def begin(_pool, _token, index):
             self.saved["attempting"] = index
@@ -151,3 +154,139 @@ class DeliveryAbsenceTests(unittest.IsolatedAsyncioTestCase):
         await delivery.deliver(self.request, self.active, [{"fixture": 1}])
         self.transport.send.assert_awaited_once()
         self.assertEqual(self.saved["state"], "done")
+
+
+class CoordinatedDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    """Real writer-thread commits exercise the per-season coordination boundary."""
+
+    asyncSetUp = DeliveryAbsenceTests.asyncSetUp
+    mark = DeliveryAbsenceTests.mark
+
+    async def coordinated_save(self, operation=None, season=1):
+        async with self.request.app["declaration_absence_coordinator"].season(season):
+            return await self.store.run_tx(
+                operation or (lambda db: marks.save(db, season, "#P2Y", True, 0, "staff"))
+            )
+
+    async def test_started_writer_commit_finishes_before_delivery_snapshot(self):
+        import asyncio
+        import threading
+
+        started, release = threading.Event(), threading.Event()
+
+        def save(db):
+            started.set()
+            if not release.wait(3):
+                raise RuntimeError("fixture writer release timed out")
+            return marks.save(db, 1, "#P2Y", True, 0, "staff")
+
+        save_task = asyncio.create_task(self.coordinated_save(save))
+        self.addCleanup(release.set)
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        worker = asyncio.create_task(delivery.deliver(self.request, self.active, [{"fixture": 1}]))
+        await asyncio.sleep(0.02)
+        self.transport.send.assert_not_awaited()
+        release.set()
+        await save_task
+        await worker
+        self.transport.send.assert_not_awaited()
+        self.assertEqual(self.saved["state"], "failed")
+
+    async def test_save_waits_for_started_transport_then_finishes(self):
+        import asyncio
+
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def send(*_args, **_kwargs):
+            entered.set()
+            await release.wait()
+            return "345678901234567890"
+
+        self.transport.send.side_effect = send
+        worker = asyncio.create_task(delivery.deliver(self.request, self.active, [{"fixture": 1}]))
+        await entered.wait()
+        save_task = asyncio.create_task(self.coordinated_save())
+        await asyncio.sleep(0.02)
+        with self.store.read() as db:
+            self.assertFalse(marks.mark(db, 1, "#P2Y")["didnt_join"])
+        self.assertFalse(save_task.done())
+        release.set()
+        await worker
+        await save_task
+        with self.store.read() as db:
+            self.assertTrue(marks.mark(db, 1, "#P2Y")["didnt_join"])
+        self.assertEqual(self.saved["state"], "done")
+        self.transport.send.assert_awaited_once()
+
+    async def test_cancelled_writer_caller_holds_lock_until_executor_finishes(self):
+        import asyncio
+        import threading
+
+        started, release = threading.Event(), threading.Event()
+
+        def save(db):
+            started.set()
+            if not release.wait(3):
+                raise RuntimeError("fixture writer release timed out")
+            return marks.save(db, 1, "#P2Y", True, 0, "staff")
+
+        save_task = asyncio.create_task(self.coordinated_save(save))
+        self.addCleanup(release.set)
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        save_task.cancel()
+        worker = asyncio.create_task(delivery.deliver(self.request, self.active, [{"fixture": 1}]))
+        await asyncio.sleep(0.02)
+        self.assertFalse(save_task.done())
+        self.transport.send.assert_not_awaited()
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await save_task
+        await worker
+        self.transport.send.assert_not_awaited()
+        self.assertEqual(self.saved["state"], "failed")
+
+    async def test_cancelled_transport_releases_waiting_mark_and_keeps_uncertainty(self):
+        import asyncio
+
+        entered = asyncio.Event()
+
+        async def send(*_args, **_kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        self.transport.send.side_effect = send
+        worker = asyncio.create_task(delivery.deliver(self.request, self.active, [{"fixture": 1}]))
+        await entered.wait()
+        save_task = asyncio.create_task(self.coordinated_save())
+        await asyncio.sleep(0.01)
+        self.assertFalse(save_task.done())
+        worker.cancel()
+        await worker
+        await asyncio.wait_for(save_task, 1)
+        self.assertEqual((self.saved["state"], self.saved["attempting"]), ("uncertain", 0))
+
+    async def test_bounded_transport_timeout_releases_mark_waiter(self):
+        import asyncio
+
+        entered = asyncio.Event()
+
+        async def send(*_args, **_kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        self.transport.send.side_effect = send
+        with patch.object(delivery, "TRANSPORT_TIMEOUT_SECONDS", 0.03):
+            worker = asyncio.create_task(delivery.deliver(self.request, self.active, [{"fixture": 1}]))
+            await entered.wait()
+            save_task = asyncio.create_task(self.coordinated_save())
+            await asyncio.wait_for(worker, 1)
+            await asyncio.wait_for(save_task, 1)
+        self.assertEqual((self.saved["state"], self.saved["attempting"]), ("uncertain", 0))
+
+    async def test_other_season_lock_does_not_delay_current_pool(self):
+        import asyncio
+
+        lock = self.request.app["declaration_absence_coordinator"].season(2)
+        async with lock:
+            await asyncio.wait_for(delivery.deliver(self.request, self.active, [{"fixture": 1}]), 1)
+        self.transport.send.assert_awaited_once()

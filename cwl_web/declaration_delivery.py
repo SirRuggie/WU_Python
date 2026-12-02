@@ -12,6 +12,7 @@ from . import declaration_destinations
 from .server_management import GUILD_ID, mongo
 
 log = logging.getLogger(__name__)
+TRANSPORT_TIMEOUT_SECONDS = 16
 
 
 async def lifecycle(app):
@@ -123,27 +124,26 @@ async def deliver(request, active, plan, *, test=False):
                 else:
                     await storage.begin_chunk(pool, token, index)
                 nonce = hashlib.sha256(f"{token}:{index}".encode()).hexdigest()[:24]
+                coordinator = request.app["declaration_absence_coordinator"]
+                transport_started = False
                 try:
-                    # The preceding awaits can allow a staff mark to commit. No
-                    # transport has run for this chunk, so a local refusal can
-                    # clear this chunk's attempting marker before finalization.
-                    require_current_absence(request, active)
-                except Exception:
-                    if test:
-                        active["attempting"] = None
-                    else:
-                        await storage.rejected(pool, token, index)
-                    raise
-                try:
-                    message = await transport.send(
-                        active["channel"]["id"], payload, nonce, test=test
-                    )
-                except PingRejected:
-                    # A definite refusal may safely clear the in-flight marker.
-                    if test:
-                        active["attempting"] = None
-                    else:
-                        await storage.rejected(pool, token, index)
+                    async with coordinator.season(active["season_id"]):
+                        # PATCH holds the same lock through its executor commit.
+                        # No SQLite transaction remains open during transport.
+                        require_current_absence(request, active)
+                        transport_started = True
+                        async with asyncio.timeout(TRANSPORT_TIMEOUT_SECONDS):
+                            message = await transport.send(
+                                active["channel"]["id"], payload, nonce, test=test
+                            )
+                except Exception as exc:
+                    if not transport_started or isinstance(exc, PingRejected):
+                        # A local refusal or definite Discord refusal can clear
+                        # only this chunk's marker. Release the mark lock first.
+                        if test:
+                            active["attempting"] = None
+                        else:
+                            await storage.rejected(pool, token, index)
                     raise
                 if test:
                     active["posted"].append({"chunk": index, "message_id": message})

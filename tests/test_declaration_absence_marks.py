@@ -125,6 +125,44 @@ class AbsenceHTTP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(marks.mark(db, self.sid, "#P2Y")["revision"], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM declaration_absence_mark_audit").fetchone()[0], 1)
 
+    async def test_patch_waits_for_the_shared_season_delivery_boundary(self):
+        import asyncio
+
+        await self.signup("main", "#P2Y")
+        lock = self.app["declaration_absence_coordinator"].season(self.sid)
+        async with lock:
+            pending = asyncio.create_task(self.call(
+                "PATCH", self.path(), self.owner,
+                json={"didnt_join": True, "mark_revision": 0},
+            ))
+            await asyncio.sleep(0.02)
+            self.assertFalse(pending.done())
+            with self.app["store"].read() as db:
+                self.assertFalse(marks.mark(db, self.sid, "#P2Y")["didnt_join"])
+        response = await asyncio.wait_for(pending, 1)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertFalse(lock.locked())
+
+    async def test_waiting_patch_rechecks_expired_session_before_writing(self):
+        import asyncio
+
+        await self.signup("main", "#P2Y")
+        lock = self.app["declaration_absence_coordinator"].season(self.sid)
+        async with lock:
+            pending = asyncio.create_task(self.call(
+                "PATCH", self.path(), self.owner,
+                json={"didnt_join": True, "mark_revision": 0},
+            ))
+            await asyncio.sleep(0.02)
+            self.assertFalse(pending.done())
+            with self.app["store"].local.tx() as db:
+                db.execute("UPDATE sessions SET expires_at=0")
+        response = await asyncio.wait_for(pending, 1)
+        self.assertEqual(response.status, 401, await response.text())
+        self.assertFalse(lock.locked())
+        with self.app["store"].read() as db:
+            self.assertEqual(marks.marks(db, self.sid), {})
+
     async def test_bad_body_nonroster_and_archived_are_rejected(self):
         await self.signup("main", "#P2Y")
         for body in ({}, {"didnt_join": True, "mark_revision": 0, "revision": 0},

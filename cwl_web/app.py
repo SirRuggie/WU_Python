@@ -1445,7 +1445,10 @@ async def update_declaration_absence(request):
         return {"tag": player_tag, "didnt_join": bool(after["didnt_join"]),
                 "mark_revision": after["revision"]}
 
-    return web.json_response(await _store(request).run_tx(update))
+    async with request.app["declaration_absence_coordinator"].season(sid):
+        _require(request, "editor")
+        result = await _store(request).run_tx(update)
+    return web.json_response(result)
 
 
 async def bulk_assign_roster(request):
@@ -2441,6 +2444,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     from .roster_sequence_jobs import lifecycle as roster_sequence_lifecycle
     app.cleanup_ctx.append(roster_sequence_lifecycle)
     app["store"] = Store(db_path, durability=durability)
+    app["declaration_absence_coordinator"] = declaration_absence_marks.Coordinator()
     app["live_access"] = live_access
     if providers is None and not dev_fixture:
         # Production only: fixture and test apps have no Discord access.

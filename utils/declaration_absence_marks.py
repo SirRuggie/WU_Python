@@ -1,5 +1,6 @@
 """Per-season staff Declaration marks. Caller transactions own commit and rollback."""
 
+import asyncio
 import hashlib
 import json
 
@@ -17,6 +18,16 @@ CREATE TABLE IF NOT EXISTS declaration_absence_mark_audit (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
+
+
+class Coordinator:
+    """Serialize a season's explicit mark commit with each delivery decision."""
+
+    def __init__(self):
+        self._locks = {}
+
+    def season(self, season_id):
+        return self._locks.setdefault(season_id, asyncio.Lock())
 
 
 class MarkConflict(ValueError):
