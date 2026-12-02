@@ -1967,7 +1967,7 @@ it("announces an assigned filler moving into collapsed rostered players after un
   await act(async () => input.click());
   await act(
     async () =>
-      new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
@@ -1985,7 +1985,7 @@ it("announces an assigned filler moving into collapsed rostered players after un
   await act(async () => undo.click());
   await act(
     async () =>
-      new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement).toBe(toggle);
   expect(host.textContent).toContain(
@@ -2127,7 +2127,7 @@ it("restores filler and Undo focus within the originating clan when an assigned 
   await act(async () => input.click());
   await act(
     async () =>
-      new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,
@@ -2150,7 +2150,7 @@ it("restores filler and Undo focus within the originating clan when an assigned 
   );
   await act(
     async () =>
-      new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(document.activeElement?.closest("[data-declaration-clan]")).toBe(
     source,
