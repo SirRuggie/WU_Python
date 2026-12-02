@@ -183,7 +183,7 @@ export default function ArrivalCheck({
         ?.querySelector<HTMLButtonElement>(".declaration-clan-toggle")
         ?.focus({ preventScroll: true });
       setMarkMoveMessage(
-        `Filler mark updated for ${target.name}. Player moved to rostered players.`,
+        `Filler mark ${target.undo ? "restored" : "updated"} for ${target.name}. Player moved to rostered players.`,
       );
     }
   }, [extras.data, localMarks]);
@@ -345,6 +345,7 @@ export default function ArrivalCheck({
         tag: markUndo.tag,
         name: fillerQueue.row(markUndo.tag)?.name || "Player",
         clan: group?.key || "",
+        undo: true,
       };
     }
     undoPending.current = true;

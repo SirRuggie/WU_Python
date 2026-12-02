@@ -1976,9 +1976,8 @@ it("announces an assigned filler moving into collapsed rostered players after un
   )!;
   undo.focus();
   await act(async () => undo.click());
-  expect(
-    document.activeElement?.closest<HTMLElement>("[data-declaration-account]")
-      ?.dataset.declarationAccount,
-  ).toBe(account.tag);
-  expect(document.activeElement?.tagName).toBe("INPUT");
+  expect(document.activeElement).toBe(toggle);
+  expect(host.textContent).toContain(
+    `Filler mark restored for ${account.player_name}. Player moved to rostered players.`,
+  );
 });
