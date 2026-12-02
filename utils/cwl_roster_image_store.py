@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import hashlib
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS announcement_test_settings (
@@ -143,14 +144,14 @@ def has_active_image_message(row):
     return bool(row and row['message_id'] and row['status'] != 'dropped')
 
 
-def announced_image_pools(db, sid, native_announcements=None):
+def announced_image_pools(db, sid, native_announcements=None, *, for_publish=False):
     """Return confirmed destinations for this season's bound modern CWL month."""
     season = db.execute('SELECT status FROM seasons WHERE id=?', (sid,)).fetchone()
     binding = db.execute('SELECT cycle FROM manage_campaign_bindings WHERE season_id=?', (sid,)).fetchone()
     if not season or season['status'] != 'draft' or not binding or binding['cycle'] < '2026-12':
         return {}
     latest = db.execute('SELECT withdrawn_at FROM roster_publications WHERE season_id=? ORDER BY version DESC LIMIT 1', (sid,)).fetchone()
-    if latest and latest['withdrawn_at']:
+    if latest and latest['withdrawn_at'] and not for_publish:
         return {}
     cycle = binding['cycle']
     confirmed = {}
@@ -252,11 +253,16 @@ class RosterImageStore:
     def image_update_status(self, sid, pool):
         with self.store.read() as db:
             job = self._uncertain_update(db, sid, pool)
-        job = dict(job) if job else self.image_update(sid, pool)
+            if job is None:
+                job = db.execute('SELECT * FROM roster_image_update_intents WHERE season_id=? AND pool=? ORDER BY target_version DESC LIMIT 1', (sid, pool)).fetchone()
+            job = dict(job) if job else None
+            recovery = self._closing_recovery(db, job) if job else None
         if not job or job['state'] == 'superseded':
             return None
         return {key: job[key] for key in ('state', 'target_version', 'step', 'total', 'current_clan', 'error')} | {
             'confirmation_pending': bool(job['confirmation_pending']),
+            'closing_recovery_required': recovery is not None,
+            'recovery_revision': recovery['revision'] if recovery else None,
         }
 
     @staticmethod
@@ -298,6 +304,140 @@ class RosterImageStore:
                 db.execute("UPDATE roster_image_update_intents SET state='superseded',owner_token=NULL,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?", (sid, pool, version))
                 return None
             return dict(self._update_row(db, job))
+
+    @staticmethod
+    def _closing_recovery(db, job):
+        if not job or job['state'] != 'uncertain' or not job['sequence_id'] or not job['plan_json']:
+            return None
+        plan = json.loads(job['plan_json'])
+        if job['step'] >= len(plan) or plan[job['step']]['kind'] != 'closing':
+            return None
+        receipt = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (job['sequence_id'],)).fetchone()
+        if (not receipt or receipt['status'] != 'uncertain' or receipt['message_id']
+                or receipt['request_id'] != plan[job['step']]['request_id']
+                or receipt['channel_id'] != job['channel_id']):
+            return None
+        season = db.execute('SELECT status FROM seasons WHERE id=?', (job['season_id'],)).fetchone()
+        publication = db.execute('SELECT version,withdrawn_at FROM roster_publications WHERE season_id=? ORDER BY version DESC LIMIT 1', (job['season_id'],)).fetchone()
+        binding = db.execute('SELECT cycle FROM manage_campaign_bindings WHERE season_id=?', (job['season_id'],)).fetchone()
+        if (not season or season['status'] != 'draft' or not publication or publication['withdrawn_at']
+                or not binding or binding['cycle'] != job['cycle']):
+            return None
+        revision = hashlib.sha256(json.dumps({'job': dict(job), 'receipt': dict(receipt),
+            'publication': dict(publication), 'cycle': binding['cycle']}, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return {'revision': revision, 'receipt': dict(receipt), 'publication_version': publication['version']}
+
+    def recover_image_update_closing(self, sid, pool, version, actor, revision, confirm_duplicate=True):
+        """Explicit check-first consent releases one unknown closing for replacement."""
+        if confirm_duplicate is not True or not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{64}', revision):
+            raise ImageConflict('Check Discord and confirm the closing note before posting again')
+        job = {'season_id': sid, 'pool': pool, 'target_version': version}
+        with self.store.tx() as db:
+            row = self._update_row(db, job)
+            recovery = self._closing_recovery(db, row)
+            if not recovery or not secrets.compare_digest(recovery['revision'], revision):
+                raise ImageConflict('The closing note or publication changed; review again')
+            receipt = recovery['receipt']
+            archived = {**receipt, 'status': 'uncertain_checked_for_replacement', 'checked_by': str(actor)}
+            db.execute('INSERT INTO roster_image_sequence_closing_history(request_id,sequence_id,receipt_json) VALUES(?,?,?)',
+                       (receipt['request_id'], row['sequence_id'], json.dumps(archived, sort_keys=True)))
+            db.execute('DELETE FROM roster_image_sequence_closing WHERE sequence_id=? AND request_id=?', (row['sequence_id'], receipt['request_id']))
+            plan = json.loads(row['plan_json'])
+            plan[row['step']]['previous_request_id'] = plan[row['step']]['request_id']
+            plan[row['step']]['request_id'] = secrets.token_hex(12)
+            newest = db.execute('SELECT MAX(target_version) FROM roster_image_update_intents WHERE season_id=? AND pool=?', (sid, pool)).fetchone()[0]
+            state = 'queued' if newest == version == recovery['publication_version'] else 'superseded'
+            db.execute('UPDATE roster_image_update_intents SET state=?,plan_json=?,owner_token=NULL,current_request_id=NULL,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?',
+                       (state, json.dumps(plan, sort_keys=True), sid, pool, version))
+            db.execute('INSERT INTO roster_audit(season_id,actor_id,action,after_json) VALUES(?,?,?,?)',
+                       (sid, str(actor), 'roster_image_update_closing_recovery', json.dumps({'pool': pool, 'version': version,
+                        'request_id': receipt['request_id'], 'publisher': row['actor_id'], 'newest_version': recovery['publication_version']})))
+            return dict(self._update_row(db, job))
+
+    def reconcile_image_updates(self, sid=None, pool=None):
+        """Advance unknown steps only from a confirmed current manual receipt."""
+        query = "SELECT * FROM roster_image_update_intents WHERE state='uncertain'"
+        parameters = []
+        if sid is not None:
+            query += ' AND season_id=?'
+            parameters.append(sid)
+        if pool is not None:
+            query += ' AND pool=?'
+            parameters.append(pool)
+        changed = 0
+        with self.store.tx() as db:
+            for job in db.execute(query, parameters).fetchall():
+                if not job['plan_json']:
+                    continue
+                plan = json.loads(job['plan_json'])
+                if job['step'] >= len(plan):
+                    continue
+                step = plan[job['step']]
+                confirmed = self._recovered_update_receipt(db, job, step)
+                if not confirmed:
+                    continue
+                status, receipt, post = confirmed
+                successful = status in ('posted', 'dropped', 'dismissed')
+                if successful and step.get('convert_closing'):
+                    original = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (step['request_id'],)).fetchone()
+                    closing = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (job['sequence_id'],)).fetchone()
+                    if (original and closing and closing['status'] == 'posted'
+                            and closing['message_id'] == original['message_id']
+                            and closing['channel_id'] == original['channel_id']):
+                        replacement_message = post['message_id'] if post and post['message_id'] != closing['message_id'] else None
+                        self._archive_update_closing(db, job, original, replacement_message=replacement_message)
+                next_step = job['step'] + int(successful)
+                latest = db.execute('SELECT version,withdrawn_at FROM roster_publications WHERE season_id=? ORDER BY version DESC LIMIT 1', (job['season_id'],)).fetchone()
+                season = db.execute('SELECT status FROM seasons WHERE id=?', (job['season_id'],)).fetchone()
+                binding = db.execute('SELECT cycle FROM manage_campaign_bindings WHERE season_id=?', (job['season_id'],)).fetchone()
+                newest = db.execute('SELECT MAX(target_version) FROM roster_image_update_intents WHERE season_id=? AND pool=?', (job['season_id'], job['pool'])).fetchone()[0]
+                visible_latest = bool(latest and latest['version'] == job['target_version'] == newest
+                    and not latest['withdrawn_at'] and season and season['status'] == 'draft'
+                    and binding and binding['cycle'] == job['cycle'])
+                if not visible_latest:
+                    state = 'superseded'
+                elif successful:
+                    state = 'complete' if next_step == job['total'] else 'queued'
+                else:
+                    state = 'stopped'
+                error = None if successful else 'The checked delivery failed; select Retry when ready'
+                db.execute('UPDATE roster_image_update_intents SET state=?,step=?,owner_token=NULL,current_request_id=NULL,error=?,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=? AND state=\'uncertain\'',
+                           (state, next_step, error, *self._update_key(job)))
+                db.execute('INSERT INTO roster_audit(season_id,tag,actor_id,action,after_json) VALUES(?,?,?,?,?)',
+                           (job['season_id'], step.get('clan_tag') or None, job['actor_id'], 'roster_image_update_reconciled',
+                            json.dumps({'pool': job['pool'], 'version': job['target_version'], 'status': status,
+                                        'request_id': receipt['request_id'], 'manual_actor': receipt.get('actor_id')})))
+                changed += 1
+        return changed
+
+    @staticmethod
+    def _recovered_update_receipt(db, job, step):
+        if step['kind'] == 'closing':
+            closing = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=? AND request_id=?', (job['sequence_id'], step['request_id'])).fetchone()
+            if closing and closing['status'] in ('posted', 'failed'):
+                if closing['status'] == 'posted' and not closing['message_id']:
+                    return None
+                return closing['status'], dict(closing), None
+            return None
+        post = db.execute('SELECT * FROM roster_image_posts WHERE season_id=? AND pool=? AND clan_tag=?', (job['season_id'], job['pool'], step['clan_tag'])).fetchone()
+        if not post or post['status'] not in ('posted', 'dropped', 'dismissed', 'failed'):
+            return None
+        receipt = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (post['request_id'],)).fetchone()
+        if (not receipt or receipt['season_id'] != job['season_id'] or receipt['pool'] != job['pool']
+                or receipt['clan_tag'] != step['clan_tag'] or receipt['target_version'] < job['target_version']):
+            return None
+        if post['status'] == 'dismissed':
+            if receipt['operation'] != 'post' or post['message_id']:
+                return None
+        elif (receipt['status'] != post['status'] or
+              post['status'] in ('posted', 'dropped') and
+              (type(post['posted_version']) is not int or post['posted_version'] < job['target_version'])):
+            return None
+        if post['status'] == 'posted' and not post['message_id']:
+            return None
+        if post['status'] == 'dropped' and step['kind'] != 'drop':
+            return None
+        return post['status'], dict(receipt), dict(post)
 
     def confirm_image_update(self, job, native_announcements):
         """Resolve an unavailable publication-time read before any external effect."""
@@ -435,8 +575,11 @@ class RosterImageStore:
                         db.execute('INSERT INTO roster_image_sequence_closing_history(request_id,sequence_id,receipt_json) VALUES(?,?,?)',
                                    (closing['request_id'], row['sequence_id'], json.dumps(dict(closing), sort_keys=True)))
                         db.execute('DELETE FROM roster_image_sequence_closing WHERE sequence_id=? AND request_id=?', (row['sequence_id'], closing['request_id']))
-            db.execute("UPDATE roster_image_update_intents SET state='queued',owner_token=NULL,actor_id=?,plan_json=?,current_request_id=NULL,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?",
-                       (str(actor), json.dumps(plan, sort_keys=True) if plan is not None else None, sid, pool, version))
+            db.execute("UPDATE roster_image_update_intents SET state='queued',owner_token=NULL,plan_json=?,current_request_id=NULL,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE season_id=? AND pool=? AND target_version=?",
+                       (json.dumps(plan, sort_keys=True) if plan is not None else None, sid, pool, version))
+            db.execute('INSERT INTO roster_audit(season_id,actor_id,action,after_json) VALUES(?,?,?,?)',
+                       (sid, str(actor), 'roster_image_update_retry', json.dumps({'pool': pool, 'version': version,
+                                                                             'publisher': row['actor_id']})))
             return dict(self._update_row(db, job))
 
     def claim_closing_conversion(self, job, clan, request_id, frozen):
@@ -476,12 +619,15 @@ class RosterImageStore:
             return dict(db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone()), True
 
     @staticmethod
-    def _archive_update_closing(db, job, receipt, *, deleted=False):
+    def _archive_update_closing(db, job, receipt, *, deleted=False, replacement_message=None):
         closing = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (job['sequence_id'],)).fetchone()
         if not closing or closing['message_id'] != receipt['message_id'] or closing['channel_id'] != receipt['channel_id']:
             raise ImageConflict('The closing receipt changed during conversion')
         archived = dict(closing)
         archived['status'] = 'deleted_confirmed' if deleted else 'converted_to_clan'
+        if replacement_message:
+            archived['status'] = 'uncertain_conversion_replaced'
+            archived['replacement_message_id'] = replacement_message
         archived['clan_tag'] = receipt['clan_tag']
         archived['target_version'] = receipt['target_version']
         db.execute('INSERT INTO roster_image_sequence_closing_history(request_id,sequence_id,receipt_json) VALUES(?,?,?)',
@@ -513,13 +659,20 @@ class RosterImageStore:
             if status == 'posted' or deleted:
                 self._archive_update_closing(db, current, row, deleted=deleted)
             if deleted:
-                import hashlib
                 replacement = hashlib.sha256((receipt['request_id'] + ':closing-deleted').encode()).hexdigest()[:24]
                 db.execute("UPDATE roster_image_requests SET status='failed',error='Closing message was deleted',replacement_request_id=? WHERE request_id=?", (replacement, receipt['request_id']))
                 db.execute("INSERT INTO roster_image_requests(request_id,operation,season_id,pool,clan_tag,target_version,channel_id,payload_json,status,actor_id) VALUES(?,'post',?,?,?,?,?,?,'sending',?)",
                            (replacement, row['season_id'], row['pool'], row['clan_tag'], row['target_version'], row['channel_id'], row['payload_json'], row['actor_id']))
                 db.execute("UPDATE roster_image_posts SET request_id=?,message_id=NULL,status='sending',error=NULL WHERE request_id=?", (replacement, receipt['request_id']))
-                db.execute('UPDATE roster_image_update_intents SET current_request_id=? WHERE season_id=? AND pool=? AND target_version=?', (replacement, *self._update_key(job)))
+                plan = json.loads(current['plan_json'])
+                step = plan[current['step']]
+                if step['request_id'] != receipt['request_id']:
+                    raise ImageConflict('The closing conversion plan changed')
+                step['convert_closing'] = False
+                step['previous_request_id'] = step['request_id']
+                step['request_id'] = replacement
+                db.execute('UPDATE roster_image_update_intents SET current_request_id=?,plan_json=? WHERE season_id=? AND pool=? AND target_version=?',
+                           (replacement, json.dumps(plan, sort_keys=True), *self._update_key(job)))
                 return dict(db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (replacement,)).fetchone())
             db.execute('UPDATE roster_image_requests SET status=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE request_id=?', (status, error, receipt['request_id']))
             db.execute('UPDATE roster_image_posts SET status=?,posted_version=CASE WHEN ? THEN ? ELSE posted_version END,error=?,posted_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE posted_at END,updated_at=CURRENT_TIMESTAMP WHERE request_id=?',
@@ -1162,6 +1315,18 @@ class RosterImageStore:
                 raise ImageConflict('This clan already has a message · use Update')
             if operation == 'post' and old and old['status'] == 'uncertain' and not confirm_duplicate:
                 raise ImageConflict('This clan may already have posted · confirm Post again anyway')
+            if operation == 'update' and old and old['status'] == 'uncertain':
+                uncertain = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (old['request_id'],)).fetchone()
+                if uncertain and uncertain['operation'] == 'post':
+                    sequence = db.execute('SELECT * FROM roster_image_sequences WHERE season_id=? AND pool=?', (sid, pool)).fetchone()
+                    closing = db.execute('SELECT * FROM roster_image_sequence_closing WHERE sequence_id=?', (sequence['sequence_id'],)).fetchone() if sequence else None
+                    if (not sequence or not sequence['announcement_message_id'] or not closing
+                            or closing['status'] != 'posted' or not closing['message_id']
+                            or old['message_id'] != message or uncertain['message_id'] != message
+                            or closing['message_id'] != message
+                            or closing['channel_id'] != channel or old['channel_id'] != channel
+                            or uncertain['channel_id'] != channel or uncertain['target_version'] > version):
+                        raise ImageConflict('Check the unknown post before changing its operation')
             if old and old['status'] in ('posted', 'dropped') and old['posted_version'] == version:
                 if (operation == 'drop') == (old['status'] == 'dropped'):
                     return dict(old), False
@@ -1178,7 +1343,7 @@ class RosterImageStore:
                 closing = db.execute('SELECT status FROM roster_image_sequence_closing WHERE sequence_id=?', (job['sequence_id'],)).fetchone() if job['sequence_id'] else None
                 if closing and closing['status'] in ('sending', 'uncertain'):
                     raise ImageConflict('Check the closing note before updating images')
-                if operation == 'post' and channel != job['channel_id']:
+                if operation == 'post' and (channel != job['channel_id'] if job['sequence_id'] else announcement_channel != channel):
                     raise ImageConflict('The announcement destination changed')
                 if operation != 'post' and (not old or old['message_id'] != message or old['channel_id'] != channel):
                     raise ImageConflict('The posted message changed. Refresh before editing.')

@@ -170,7 +170,7 @@ def test_restart_preserves_unknown_outcome_and_never_replays(fixture):
     store, images = fixture
     job = planned(images, queued(store, images))
     images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
-                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job, announcement_channel=CHANNEL)
     images.recover_image_updates()
     assert images.image_update(1, 'main')['state'] == 'uncertain'
     assert images.pending_image_updates() == []
@@ -193,7 +193,8 @@ def test_manual_failed_retry_rotates_only_failed_step(fixture):
     job = planned(images, queued(store, images))
     assert images.finish_image_update_step(job, 'failed', 'forbidden')['state'] == 'stopped'
     resumed = images.resume_image_update(1, 'main', 1, 'sender')
-    assert resumed['actor_id'] == 'sender'
+    assert resumed['actor_id'] == 'publisher'
+    assert store.one("SELECT actor_id FROM roster_audit WHERE action='roster_image_update_retry'")['actor_id'] == 'sender'
     assert json.loads(resumed['plan_json'])[0]['request_id'] != REQUEST
     assert resumed['step'] == 0
 
@@ -310,7 +311,7 @@ def test_auto_claim_requires_owner_step_mentions_and_saved_destination(fixture):
         images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', '222222222222222222', None, frozen, 'publisher', image_update_job=job)
     with pytest.raises(ImageConflict):
         images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, {'payload': {'allowed_mentions': {'parse': ['everyone']}}}, 'publisher', image_update_job=job)
-    receipt, acquired = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job)
+    receipt, acquired = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job, announcement_channel=CHANNEL)
     assert acquired and receipt['actor_id'] == 'publisher'
 
 
@@ -362,7 +363,7 @@ def test_durable_receipt_cannot_be_abandoned_as_unsent(fixture):
     store, images = fixture
     job = planned(images, queued(store, images))
     images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
-                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job, announcement_channel=CHANNEL)
     assert not images.abandon_image_update_step(job, REQUEST)
     assert images.image_update(1, 'main', 1)['state'] == 'running'
 
@@ -371,7 +372,7 @@ def test_restart_after_confirmed_receipt_advances_without_resend(fixture):
     store, images = fixture
     job = planned(images, queued(store, images))
     receipt, _ = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None,
-                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job)
+                 {'payload': {'allowed_mentions': {'parse': []}}}, 'publisher', image_update_job=job, announcement_channel=CHANNEL)
     images.finish(receipt, 'posted', ANNOUNCEMENT)
     images.recover_image_updates()
     recovered = images.image_update(1, 'main', 1)
@@ -448,3 +449,188 @@ def test_conversion_clears_only_proven_failed_prior_clan_mapping(fixture):
     assert images.receipt(REQUEST)['status'] == 'failed' and images.receipt(REQUEST)['message_id'] == CLOSING
     assert images.current(1, 'main', '#Q0Y')['message_id'] == CLOSING
     assert store.one("SELECT COUNT(*) n FROM roster_audit WHERE action='roster_image_failed_conversion_released'")['n'] == 1
+
+
+def uncertain_image(store, images, *, conversion=False, extra_closing=False):
+    job = queued(store, images, with_sequence=conversion)
+    plan = [dict(kind='post', clan_tag='#P0Y', name='New clan', request_id=REQUEST)]
+    if conversion:
+        plan[0]['convert_closing'] = True
+    if extra_closing:
+        plan.append(dict(kind='closing', request_id='e' * 24, name='Closing'))
+    job = images.plan_image_update(job, plan)
+    assert images.begin_image_update_step(job, REQUEST, 'New clan')
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}, 'name': 'New clan'}
+    if conversion:
+        receipt, _ = images.claim_closing_conversion(job, '#P0Y', REQUEST, frozen)
+        images.finish_closing_conversion(job, receipt, 'uncertain', error='Check Discord')
+    else:
+        receipt, _ = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', CHANNEL, None, frozen, 'publisher', image_update_job=job, announcement_channel=CHANNEL)
+        images.finish(receipt, 'uncertain', error='Check Discord')
+    images.finish_image_update_step(job, 'uncertain', 'Check Discord')
+    return job, receipt
+
+
+def uncertain_closing(store, images):
+    job = queued(store, images, with_sequence=True)
+    with store.tx() as db:
+        db.execute('DELETE FROM roster_image_sequence_closing')
+    job = images.plan_image_update(job, [dict(kind='closing', request_id=REQUEST, name='Closing')])
+    assert images.begin_image_update_step(job, REQUEST, 'Closing')
+    receipt, _ = images.claim_image_update_closing(job, REQUEST, {'allowed_mentions': {'parse': []}})
+    images.finish_image_update_closing(job, receipt, 'uncertain', error='Check Discord')
+    images.finish_image_update_step(job, 'uncertain', 'Check Discord')
+    return job
+
+
+def test_manual_confirmed_replacement_advances_exact_unknown_step_without_replay(fixture):
+    store, images = fixture
+    uncertain_image(store, images)
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}, 'name': 'New clan'}
+    receipt, acquired = images.claim(1, 'main', '#P0Y', 1, 'd' * 24, 'post', CHANNEL, None, frozen, 'manual-sender', confirm_duplicate=True, announcement_channel=CHANNEL)
+    assert acquired
+    images.finish(receipt, 'posted', ANNOUNCEMENT)
+    assert images.reconcile_image_updates(1, 'main') == 1
+    assert images.image_update(1, 'main', 1)['state'] == 'complete'
+    assert images.image_update(1, 'main', 1)['step'] == 1
+    assert images.image_update(1, 'main', 1)['actor_id'] == 'publisher'
+    assert images.reconcile_image_updates() == 0
+    assert images.pending_image_updates() == []
+
+
+def test_manual_failed_replacement_stops_and_requires_explicit_retry(fixture):
+    store, images = fixture
+    uncertain_image(store, images)
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}, 'name': 'New clan'}
+    receipt, _ = images.claim(1, 'main', '#P0Y', 1, 'd' * 24, 'post', CHANNEL, None, frozen, 'manual-sender', confirm_duplicate=True, announcement_channel=CHANNEL)
+    images.finish(receipt, 'failed', error='Known rejected send')
+    assert images.reconcile_image_updates() == 1
+    assert images.image_update(1, 'main')['state'] == 'stopped'
+    assert images.pending_image_updates() == []
+
+
+def test_reconciliation_keeps_genuine_unknown_blocked(fixture):
+    store, images = fixture
+    uncertain_image(store, images)
+    assert images.reconcile_image_updates() == 0
+    assert images.image_update_status(1, 'main')['state'] == 'uncertain'
+    assert images.pending_image_updates() == []
+
+
+def test_manual_same_message_conversion_archives_closing_and_continues(fixture):
+    store, images = fixture
+    uncertain_image(store, images, conversion=True, extra_closing=True)
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}, 'name': 'New clan'}
+    receipt, _ = images.claim(1, 'main', '#P0Y', 1, 'd' * 24, 'update', CHANNEL, CLOSING, frozen, 'manual-sender')
+    images.finish(receipt, 'posted', CLOSING)
+    assert images.reconcile_image_updates() == 1
+    assert images.closing_receipt(SEQUENCE) is None
+    job = images.image_update(1, 'main', 1)
+    assert job['state'] == 'queued' and job['step'] == 1
+    archived = json.loads(store.one('SELECT receipt_json FROM roster_image_sequence_closing_history')['receipt_json'])
+    assert archived['status'] == 'converted_to_clan' and archived['message_id'] == CLOSING
+
+
+def test_newer_manual_conversion_confirmation_never_replays_old_version(fixture):
+    store, images = fixture
+    uncertain_image(store, images, conversion=True, extra_closing=True)
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'new-publisher')
+    receipt, _ = images.claim(1, 'main', '#P0Y', 2, 'd' * 24, 'update', CHANNEL, CLOSING,
+        {'payload': {'allowed_mentions': {'parse': []}}}, 'manual-sender')
+    images.finish(receipt, 'posted', CLOSING)
+    assert images.reconcile_image_updates() == 1
+    assert images.image_update(1, 'main', 1)['state'] == 'superseded'
+    assert images.closing_receipt(SEQUENCE) is None
+    assert images.claim_image_update(1, 'main', 2)
+
+
+def test_manual_dismissal_of_removed_unknown_post_releases_old_intent(fixture):
+    store, images = fixture
+    uncertain_image(store, images)
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'new-publisher', native())
+    images.dismiss(1, 'main', '#P0Y', 2, 'manual-sender')
+    assert images.reconcile_image_updates() == 1
+    assert images.image_update(1, 'main', 1)['state'] == 'superseded'
+    assert images.claim_image_update(1, 'main', 2)
+
+
+def test_unknown_closing_requires_exact_opaque_explicit_recovery(fixture):
+    store, images = fixture
+    uncertain_closing(store, images)
+    status = images.image_update_status(1, 'main')
+    assert status['closing_recovery_required'] and len(status['recovery_revision']) == 64
+    assert REQUEST not in json.dumps(status) and CHANNEL not in json.dumps(status)
+    with pytest.raises(ImageConflict):
+        images.recover_image_update_closing(1, 'main', 1, 'manual-sender', status['recovery_revision'], False)
+    with pytest.raises(ImageConflict):
+        images.recover_image_update_closing(1, 'main', 1, 'manual-sender', '0' * 64)
+    recovered = images.recover_image_update_closing(1, 'main', 1, 'manual-sender', status['recovery_revision'])
+    assert recovered['state'] == 'queued' and recovered['actor_id'] == 'publisher'
+    assert json.loads(recovered['plan_json'])[0]['request_id'] != REQUEST
+    assert images.closing_receipt(SEQUENCE) is None
+    archive = json.loads(store.one('SELECT receipt_json FROM roster_image_sequence_closing_history')['receipt_json'])
+    assert archive['status'] == 'uncertain_checked_for_replacement'
+    assert archive['checked_by'] == 'manual-sender'
+    with pytest.raises(ImageConflict):
+        images.recover_image_update_closing(1, 'main', 1, 'manual-sender', status['recovery_revision'])
+
+
+def test_unknown_old_closing_recovery_unblocks_only_newest_intent(fixture):
+    store, images = fixture
+    uncertain_closing(store, images)
+    old_revision = images.image_update_status(1, 'main')['recovery_revision']
+    with store.tx() as db:
+        publication(db, 2)
+        enqueue_image_updates(db, 1, 2, 'new-publisher')
+    with pytest.raises(ImageConflict):
+        images.recover_image_update_closing(1, 'main', 1, 'manual-sender', old_revision)
+    latest_review = images.image_update_status(1, 'main')['recovery_revision']
+    recovered = images.recover_image_update_closing(1, 'main', 1, 'manual-sender', latest_review)
+    assert recovered['state'] == 'superseded'
+    assert images.claim_image_update(1, 'main', 2)
+
+
+@pytest.mark.parametrize('change', ['hidden', 'archived'])
+def test_closing_recovery_rejects_hidden_or_archived_publication(fixture, change):
+    store, images = fixture
+    uncertain_closing(store, images)
+    revision = images.image_update_status(1, 'main')['recovery_revision']
+    with store.tx() as db:
+        if change == 'hidden':
+            db.execute("UPDATE roster_publications SET withdrawn_at='now'")
+        else:
+            db.execute("UPDATE seasons SET status='archived' WHERE id=1")
+    assert not images.image_update_status(1, 'main')['closing_recovery_required']
+    with pytest.raises(ImageConflict):
+        images.recover_image_update_closing(1, 'main', 1, 'manual-sender', revision)
+
+
+def test_deleted_conversion_persists_plain_replacement_for_failed_retry(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images, with_sequence=True))
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}}
+    receipt, _ = images.claim_closing_conversion(job, '#P0Y', REQUEST, frozen)
+    replacement = images.finish_closing_conversion(job, receipt, 'failed', deleted=True)
+    step = json.loads(images.image_update(1, 'main')['plan_json'])[0]
+    assert step['convert_closing'] is False and step['request_id'] == replacement['request_id']
+    images.finish(replacement, 'failed', error='Discord rate limit', retry_after=1)
+    images.finish_image_update_step(job, 'failed', 'Discord rate limit')
+    resumed = images.resume_image_update(1, 'main', 1, 'manual-sender')
+    step = json.loads(resumed['plan_json'])[0]
+    assert step['convert_closing'] is False and step['previous_request_id'] == replacement['request_id']
+    assert images.closing_receipt(SEQUENCE) is None
+
+
+def test_legacy_auto_post_uses_shared_resolved_destination(fixture):
+    store, images = fixture
+    job = planned(images, queued(store, images))
+    alternate = '222222222222222222'
+    frozen = {'payload': {'allowed_mentions': {'parse': []}}}
+    with pytest.raises(ImageConflict):
+        images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', alternate, None, frozen, 'publisher', image_update_job=job)
+    _, acquired = images.claim(1, 'main', '#P0Y', 1, REQUEST, 'post', alternate, None, frozen, 'publisher', image_update_job=job, announcement_channel=alternate)
+    assert acquired

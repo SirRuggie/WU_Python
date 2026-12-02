@@ -68,3 +68,23 @@ class PublicationImageIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['image_update_confirmation_pending_pools'], ['lazy', 'main'])
         self.assertEqual(self.app['store'].one('SELECT COUNT(*) n FROM roster_image_update_intents WHERE confirmation_pending=1')['n'], 2)
         self.assertEqual(self.app['store'].one('SELECT COUNT(*) n FROM roster_image_requests')['n'], 0)
+
+    async def test_republish_after_withdrawal_still_checks_native_only_announcement(self):
+        await self.prepare_republish()
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE roster_publications SET withdrawn_at='2026-12-01T01:00:00Z' WHERE season_id=?", (self.sid,))
+        bridge = dict(status='sent', receipt=dict(status='sent', occurrence_id='2026-12|roster|main', channel_id=CHANNEL, message_id=MESSAGE))
+        @asynccontextmanager
+        async def mongo(_request):
+            yield object()
+        reader = AsyncMock(side_effect=lambda _mongo, _guild, _cycle, pool: bridge if pool == 'main' else None)
+        with patch('cwl_web.manage_bridge._mongo', mongo), patch('utils.cwl_web_bridge.get_roster_send_status', reader):
+            preview = await (await self.call('GET', f'/seasons/{self.sid}/publication', self.owner)).json()
+            self.assertEqual(preview['announced_pools'], ['main'])
+            response = await self.call('POST', f'/seasons/{self.sid}/publication', self.owner, json=self.body)
+        self.assertEqual(response.status, 201)
+        result = await response.json()
+        self.assertEqual(result['image_update_queued_pools'], ['main'])
+        self.assertEqual(result['image_update_confirmation_pending_pools'], [])
+        self.assertEqual(self.app['store'].one('SELECT target_version FROM roster_image_update_intents')['target_version'], 2)
+        self.assertEqual(self.app['store'].one('SELECT COUNT(*) n FROM roster_image_requests')['n'], 0)

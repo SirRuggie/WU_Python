@@ -2072,7 +2072,7 @@ def _publication_changed(db, sid, latest):
     return current != published
 
 
-async def _publication_image_announcements(request, sid):
+async def _publication_image_announcements(request, sid, *, for_publish=False):
     """Read native evidence before the SQLite transaction; absence stays explicit."""
     from .manage_bridge import _mongo, GUILD_ID
     from utils.cwl_web_bridge import get_roster_send_status
@@ -2082,7 +2082,7 @@ async def _publication_image_announcements(request, sid):
         binding = db.execute('SELECT cycle FROM manage_campaign_bindings WHERE season_id=?', (sid,)).fetchone()
         last = db.execute('SELECT withdrawn_at FROM roster_publications WHERE season_id=? ORDER BY version DESC LIMIT 1', (sid,)).fetchone()
     if (season['status'] != 'draft' or not binding or binding['cycle'] < '2026-12'
-            or (last and last['withdrawn_at'])):
+            or (last and last['withdrawn_at'] and not for_publish)):
         return {}, []
     cycle = binding['cycle']
     evidence, pending = {}, []
@@ -2104,7 +2104,7 @@ async def publication_preview(request):
     from utils.cwl_roster_image_store import announced_image_pools
     _require(request, "editor")
     sid = _sid(request)
-    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid)
+    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
     result: object
     def _publication_preview_transaction_1(db):
         nonlocal result
@@ -2121,7 +2121,7 @@ async def publication_preview(request):
             "SELECT COALESCE(MAX(version),0)+1 FROM roster_publications WHERE season_id=?", (sid,),
         ).fetchone()[0]
         revision = _revision(db, sid)
-        announced_pools = sorted(announced_image_pools(db, sid, native_announcements))
+        announced_pools = sorted(announced_image_pools(db, sid, native_announcements, for_publish=True))
         result = {
             "announced_pools": announced_pools,
             "image_update_confirmation_pending_pools": [pool for pool in confirmation_pending if pool not in announced_pools],
@@ -2154,7 +2154,7 @@ async def publish_roster(request):
     if not isinstance(instructions, str) or len(instructions) > 2000:
         _fail(400, "Joining instructions must not be more than 2,000 characters.")
     sid = _sid(request)
-    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid)
+    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
     published: object
     image_update_queued_pools = []
     image_update_confirmation_pending_pools = []
