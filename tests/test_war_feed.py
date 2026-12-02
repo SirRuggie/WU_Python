@@ -120,13 +120,22 @@ def test_new_stars_follow_best_previous_hit_not_accumulated_attack_stars():
     assert '◈★★' in war_feed._attack_line(data['attacks'][2])
 
 
-def test_snapshot_selects_opponent_side_and_includes_defense_totals():
+def test_snapshot_selects_opponent_side_and_keeps_score_totals():
     war = official_war(count=2)
     data = war_feed.snapshot(war, '#Q')
     assert data['tag'] == '#Q' and data['opponent_tag'] == '#P'
     assert data['attacks'] == [] and data['opponent_attacks_used'] == 2
-    assert data['defense_triples'] == 2
-    assert '6 stars given up · 2 triples allowed' in '\n'.join(texts(war_feed.serialize_board(war_feed.render_board(data))[0]))
+    assert data['opponent_stars'] == 6 and data['opponent_destruction'] == 40
+
+
+@pytest.mark.parametrize('scenario', ['prep', 'part2', 'end'])
+def test_rendered_parts_omit_redundant_defense_line(scenario):
+    data = war_feed.sample_snapshot('Fixture Clan', scenario=scenario)
+    parts = war_feed.serialize_board(war_feed.render_board(data))
+    for part in parts:
+        content = '\n'.join(texts(part))
+        assert 'given up' not in content
+        assert 'triples allowed' not in content
 
 
 @pytest.mark.parametrize('fault', ['partial', 'count', 'duplicate-position', 'foreign-attacker', 'foreign-defender', 'duplicate-order', 'bad-time', 'nan'])
