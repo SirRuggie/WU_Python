@@ -287,7 +287,17 @@ async def safe_discord_roles(mongo, guild_id):
     try:
         async with app.acquire(token, token_type=hikari.TokenType.BOT) as rest:
             me = await rest.fetch_my_user()
-            guild, roles, member = await asyncio.gather(rest.fetch_guild(guild_id), rest.fetch_roles(guild_id), rest.fetch_member(guild_id, me.id))
+            reads = [asyncio.create_task(read) for read in (
+                rest.fetch_guild(guild_id), rest.fetch_roles(guild_id),
+                rest.fetch_member(guild_id, me.id),
+            )]
+            try:
+                guild, roles, member = await asyncio.gather(*reads)
+            finally:
+                for read in reads:
+                    if not read.done():
+                        read.cancel()
+                await asyncio.gather(*reads, return_exceptions=True)
     finally:
         await app.close()
     by_id = {int(role.id): role for role in roles}
