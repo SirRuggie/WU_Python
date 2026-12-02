@@ -228,3 +228,17 @@ it("validates raw member counts before filtering newer departed tags", async () 
   expect(host.textContent).toContain("Could not check clan members");
   expect(host.querySelector(".declaration-member-account")).toBeNull();
 });
+
+it("retains the unavailable state for malformed unpublished rows", async () => {
+  await act(async () =>
+    root.render(
+      <DeclarationExtras
+        row={{ ...base, unpublished: {} as any }}
+        loading={false}
+        error=""
+        now={Date.now()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Could not check clan members");
+});

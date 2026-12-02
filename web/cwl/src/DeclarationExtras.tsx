@@ -16,6 +16,7 @@ export function declarationExtraRows(
     typeof row.count === "number" &&
     Array.isArray(row.extras) &&
     row.count === row.extras.length &&
+    Array.isArray(unpublished) &&
     row.unpublished_count !== null &&
     (row.unpublished_count ?? unpublished.length) === unpublished.length &&
     unpublished.every((member) => member.not_published_yet === true);
