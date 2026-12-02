@@ -56,9 +56,9 @@ export default function DeclarationClan({
     }
   }
   const [inClanOpen, setInClanOpen] = useState(false);
-  const lateTags = new Set(group.late.map((account) => account.tag));
-  const missing = group.accounts.filter((account) => lateTags.has(account.tag) || !records[account.tag]?.current_clan_checked_at);
-  const present = group.accounts.filter((account) => !missing.includes(account));
+  const arrivedTags = new Set(group.arrivedTags);
+  const missing = group.accounts.filter((account) => !arrivedTags.has(account.tag));
+  const present = group.accounts.filter((account) => arrivedTags.has(account.tag));
   const extraRows = declarationExtraRows(extra);
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
   const missingRows = missing.filter((account) => !fillerTags.has(account.tag));
