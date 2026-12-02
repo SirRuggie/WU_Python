@@ -51,7 +51,9 @@ async def posts(request):
     await storage.store.run_writer(lambda: storage.reconcile_image_updates(sid=sid))
     result = storage.posts(sid)
     from .roster_image_destination import new_post_destination
-    result['image_updates'] = {pool: storage.image_update_status(sid, pool) for pool in ('main', 'lazy')}
+    image_updates = {pool: storage.image_update_status(sid, pool) for pool in ('main', 'lazy')}
+    if any(status is not None for status in image_updates.values()):
+        result['image_updates'] = image_updates
     result['destinations'] = {}
     result['closings'] = {}
     for pool in ('main', 'lazy'):

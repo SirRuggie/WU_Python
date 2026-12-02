@@ -196,6 +196,24 @@ class AutomaticImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
             await result.advance(storage.image_update(self.sid, 'main'))
         return result
 
+    async def test_posts_include_nonempty_per_pool_image_update_status(self):
+        storage = await self.prepared()
+        response = await self.call('GET', f'/seasons/{self.sid}/roster-image-posts', self.owner)
+        self.assertEqual(response.status, 200)
+        payload = await response.json()
+        self.assertEqual(payload['image_updates'], {
+            'main': storage.image_update_status(self.sid, 'main'), 'lazy': None})
+        self.assertEqual(payload['image_updates']['main']['state'], 'queued')
+
+    async def test_posts_omit_suppressed_unannounced_completion(self):
+        storage = await self.prepared(sequence=False)
+        with storage.store.tx() as db:
+            db.execute("UPDATE roster_image_update_intents SET state='complete',announcement_message_id=NULL WHERE season_id=?", (self.sid,))
+        self.assertIsNone(storage.image_update_status(self.sid, 'main'))
+        response = await self.call('GET', f'/seasons/{self.sid}/roster-image-posts', self.owner)
+        self.assertEqual(response.status, 200)
+        self.assertNotIn('image_updates', await response.json())
+
     async def test_conversion_keeps_announcement_then_new_clan_then_closing(self):
         storage = await self.prepared()
         await self.run_job(storage)
