@@ -152,3 +152,8 @@ References checked against current MongoDB documentation:
 - [Unique indexes versus uniqueness within arrays](https://www.mongodb.com/docs/manual/tutorial/unique-indexes-schema-validation/)
 - [TTL behavior and limitations](https://www.mongodb.com/docs/manual/core/index-ttl/)
 - [Write concern](https://www.mongodb.com/docs/manual/reference/write-concern/)
+
+After a first-publish home snapshot is saved, the dashboard background job creates
+missing FWA return lists or adds missing snapshot players to active FWA lists.
+It preserves reminder schedules. Staff can see “Return lists filled” with its
+date in the existing snapshot status line.

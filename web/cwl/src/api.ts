@@ -22,6 +22,7 @@ export type Session = {
 export type HomeSnapshot = {
   status: "pending" | "saved" | "failed";
   saved_at: string | null;
+  return_lists_filled_at?: string | null;
 };
 export type Season = {
   home_snapshot?: HomeSnapshot | null;

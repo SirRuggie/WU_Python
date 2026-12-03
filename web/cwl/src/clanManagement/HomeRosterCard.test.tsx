@@ -271,3 +271,19 @@ it("hides a previous season's copy payload before passive effects run", async ()
   expect(button("Copy ping list")).toBeUndefined();
   expect(host.textContent).not.toContain("Player <img src=x>");
 });
+
+it("shows the completed return-list fill time in the existing snapshot status", async () => {
+  await act(async () =>
+    root.render(
+      <HomeSnapshotStatus
+        snapshot={{
+          status: "saved",
+          saved_at: "2026-12-02T12:00:00Z",
+          return_lists_filled_at: "2026-12-02T12:01:00Z",
+        }}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Home snapshot saved");
+  expect(host.textContent).toContain("Return lists filled");
+});

@@ -2456,3 +2456,13 @@ flag. The normal CWL membership rule still applies to future publish
 snapshots. The one-time production backfill belongs to the separate batch
 317 release window after backup and counts. See
 [Home roster snapshots](home-roster-snapshots.md) for the job and CLI.
+
+### D8 — Publish fills FWA return lists (2026-12-03)
+
+Ruggie approved filling Return reminders saved lists after the first-publish
+home snapshot is saved. The background fill creates disabled missing lists or
+adds missing home players to active FWA lists, preserving schedules and Main
+lists. Durable per-clan receipts and six-hour retry backoff resume after restart.
+Release remains with Shaka after review.
+
+Later. Staff Save/Replace union with home snapshot (needs a cross-process fence)

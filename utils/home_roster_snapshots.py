@@ -15,7 +15,11 @@ CREATE TABLE IF NOT EXISTS home_roster_snapshots (
  status TEXT NOT NULL CHECK(status IN ('pending','saved','failed')),
  publication_version INTEGER NOT NULL, requested_at TEXT NOT NULL,
  saved_at TEXT, attempts INTEGER NOT NULL DEFAULT 0,
- next_attempt_at TEXT, last_error_class TEXT
+ next_attempt_at TEXT, last_error_class TEXT,
+ return_lists_state TEXT, return_lists_filled_at TEXT,
+ return_lists_progress TEXT NOT NULL DEFAULT '{}',
+ return_lists_attempts INTEGER NOT NULL DEFAULT 0,
+ return_lists_next_at TEXT, return_lists_error TEXT
 );
 CREATE TABLE IF NOT EXISTS home_roster_snapshot_players (
  season_id INTEGER NOT NULL REFERENCES home_roster_snapshots(season_id),
@@ -71,6 +75,80 @@ def hosting_clans(db, season_id):
 def get(db, season_id):
     row = db.execute('SELECT * FROM home_roster_snapshots WHERE season_id=?', (season_id,)).fetchone()
     return dict(row) if row else None
+
+
+def migrate(db):
+    """Add fill receipts without queuing historical snapshots."""
+    fields = {row[1] for row in db.execute('PRAGMA table_info(home_roster_snapshots)')}
+    for name, kind in (
+        ('return_lists_state', 'TEXT'), ('return_lists_filled_at', 'TEXT'),
+        ('return_lists_progress', "TEXT NOT NULL DEFAULT '{}'"),
+        ('return_lists_attempts', 'INTEGER NOT NULL DEFAULT 0'),
+        ('return_lists_next_at', 'TEXT'), ('return_lists_error', 'TEXT'),
+    ):
+        if name not in fields:
+            db.execute(f'ALTER TABLE home_roster_snapshots ADD COLUMN {name} {kind}')
+
+
+def fill_due(db, *, now=None):
+    return [dict(row) for row in db.execute(
+        "SELECT s.* FROM home_roster_snapshots s JOIN member_season m ON m.id=1 AND m.season_id=s.season_id "
+        "WHERE s.status='saved' AND s.return_lists_state='pending' "
+        "AND s.return_lists_next_at<=? ORDER BY s.saved_at,s.season_id", (utc(now).isoformat(),))]
+
+
+def fill_current(db, season_id, attempt=None, member_revision=None):
+    pointer = db.execute('SELECT season_id,revision FROM member_season WHERE id=1').fetchone()
+    row = get(db, season_id)
+    return bool(pointer and pointer[0] == season_id and row and row['status'] == 'saved'
+                and row.get('return_lists_state') == 'pending'
+                and (attempt is None or row['return_lists_attempts'] == attempt)
+                and (member_revision is None or pointer[1] == member_revision))
+
+
+def claim_fill(db, season_id, *, now=None):
+    stamp = utc(now)
+    if not fill_current(db, season_id):
+        return None
+    row = get(db, season_id)
+    if not row or row.get('return_lists_state') != 'pending' or utc(row['return_lists_next_at']) > stamp:
+        return None
+    deadline = utc(row['saved_at']) + RETRY_WINDOW
+    if stamp >= deadline:
+        db.execute("UPDATE home_roster_snapshots SET return_lists_state='failed',return_lists_next_at=NULL,"
+                   "return_lists_error='RetryDeadlineExceeded' WHERE season_id=?", (season_id,))
+        return None
+    db.execute("UPDATE home_roster_snapshots SET return_lists_attempts=return_lists_attempts+1,"
+               "return_lists_next_at=? WHERE season_id=?", (min(stamp + LEASE, deadline).isoformat(), season_id))
+    claimed = get(db, season_id)
+    claimed['_member_revision'] = db.execute('SELECT revision FROM member_season WHERE id=1').fetchone()[0]
+    return claimed
+
+
+def fill_progress(db, season_id, attempt, home, result):
+    row = get(db, season_id)
+    if not fill_current(db, season_id, attempt):
+        raise ValueError('Home return fill claim changed')
+    progress = json.loads(row['return_lists_progress'])
+    progress[clan_tag(home)] = result
+    db.execute('UPDATE home_roster_snapshots SET return_lists_progress=? WHERE season_id=?',
+               (json.dumps(progress, sort_keys=True), season_id))
+
+
+def finish_fill(db, season_id, attempt, *, error=None, now=None):
+    row = get(db, season_id)
+    if not fill_current(db, season_id, attempt):
+        return
+    stamp = utc(now)
+    if error is None:
+        db.execute("UPDATE home_roster_snapshots SET return_lists_state='filled',return_lists_filled_at=?,"
+                   "return_lists_next_at=NULL,return_lists_error=NULL WHERE season_id=?", (stamp.isoformat(), season_id))
+        return
+    deadline = utc(row['saved_at']) + RETRY_WINDOW
+    failed = stamp >= deadline
+    next_at = min(deadline, stamp + timedelta(minutes=2 ** min(max(attempt - 1, 0), 9)))
+    db.execute('UPDATE home_roster_snapshots SET return_lists_state=?,return_lists_next_at=?,return_lists_error=? WHERE season_id=?',
+               ('failed' if failed else 'pending', None if failed else next_at.isoformat(), type(error).__name__, season_id))
 
 
 def request(db, season_id, publication_version, *, now=None):
@@ -155,7 +233,9 @@ def save(db, season_id, rows, *, attempt=None, now=None):
     for row in rows:
         db.execute('INSERT INTO home_roster_snapshot_players(season_id,clan_tag,player_tag,name,town_hall,role,source) VALUES (?,?,?,?,?,?,?)',
                    (season_id, row['clan_tag'], row['player_tag'], row['name'], row['town_hall'], row['role'], row['source']))
-    db.execute("UPDATE home_roster_snapshots SET status='saved',saved_at=?,next_attempt_at=NULL,last_error_class=NULL WHERE season_id=?", (stamp.isoformat(), season_id))
+    db.execute("UPDATE home_roster_snapshots SET status='saved',saved_at=?,next_attempt_at=NULL,last_error_class=NULL,"
+               "return_lists_state='pending',return_lists_next_at=? WHERE season_id=?",
+               (stamp.isoformat(), stamp.isoformat(), season_id))
     return True
 
 

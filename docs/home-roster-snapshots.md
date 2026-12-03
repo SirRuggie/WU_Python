@@ -63,3 +63,43 @@ season ID and compare the dry run with the expected roster evidence. The CLI
 refuses to replace an existing snapshot and verifies the saved player digest.
 Use the documented dashboard writer lock and recovery checkpoint procedure.
 Record the applied counts and digest in the release evidence.
+
+After a new snapshot is saved, the same background job fills its FWA return
+lists through `utils/lazy_cwl_store.py`. Missing lists start with reminders
+disabled. Existing lists receive only missing snapshot players and retain their
+schedule. The snapshot row records each completed clan's created/added counts
+and `return_lists_filled_at`. Failed fills use the snapshot backoff for up to six
+hours after save, and restart resumes unfinished clans. Completed clans are
+skipped. Disputed or unavailable account ownership is stored as no Discord ID.
+No reminder is started or posted by this fill.
+
+The additive schema migration introduces return-fill state, attempts, retry time,
+error, per-clan progress JSON and completion time on `home_roster_snapshots`.
+Previously saved snapshots receive no automatic fill job. Manual Save/Replace
+continues to capture current clan members. Snapshot unions for those explicit
+actions are deferred until they can use a cross-process fence.
+
+Fill claims are limited to the authoritative member season. The worker rechecks
+that season and its pointer revision after external lookups and immediately
+before every saved-list mutation. A changed pointer suspends the old job.
+`utils/lazy_cwl_store.py` records `home_snapshot_fills.<season-id>` on the saved
+list itself. Creating a list stores its result in the insert; adding a player
+increments the receipt in the same conditional update. A completed Mongo
+receipt is recovered if the process stopped before its SQL mirror committed.
+It prevents refilling a successor list staff subsequently created. An unfinished
+fill stays pinned to its original list and fails safely if staff close or replace
+that list. The existing list validator accepts these additive receipt fields;
+no validator replacement or new Mongo collection is required.
+The dashboard storage owner serializes member-season changes with each fill
+mutation. It holds a process-local guard across the current-season check and the
+Mongo command, so the pointer cannot change while that command is in flight.
+Provider and account-link lookups run outside the guard. This uses the existing
+single dashboard writer; it does not hold a SQLite transaction across Mongo I/O.
+Before background list writes, the list owner reads the deployed compound unique
+index and requires its exact section/clan keys, uniqueness and active-only filter.
+A missing or changed guard leaves the job retryable; the worker does not repair
+indexes or run a legacy migration.
+A started owner command is shielded and drained before releasing the pointer
+guard, including repeated cancellation. SQL progress commits and provider
+lookups remain outside that guard, so a queued pointer writer cannot deadlock
+the fill's SQL writer executor.
