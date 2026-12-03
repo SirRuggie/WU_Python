@@ -221,10 +221,8 @@ def test_real_hikari_models_adopt_existing_post_and_keep_template_revision(monke
             fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=20)),
             fetch_message=AsyncMock(return_value=message),
         )
-        command = content.ContentDashboard()
-        command.message_link = "https://discord.com/channels/20/30/40"
         ctx = _Context()
-        await command.invoke(ctx, mongo=SimpleNamespace(bot_config=config), bot=SimpleNamespace(rest=rest))
+        await content.open_dashboard(ctx, SimpleNamespace(bot_config=config), bot=SimpleNamespace(rest=rest), message_link="https://discord.com/channels/20/30/40")
 
         assert captured[-1]["document"] == "about-us"
         assert captured[-1]["sections"] == sections
@@ -264,12 +262,10 @@ def test_adoption_rejects_real_model_with_noncanonical_type_tree(monkeypatch):
             return dict(state, _id="draft")
 
         monkeypatch.setattr(content, "new_draft", capture_draft)
-        command = content.ContentDashboard()
-        command.message_link = "https://discord.com/channels/20/30/40"
         ctx = _Context()
-        await command.invoke(
-            ctx,
-            mongo=SimpleNamespace(bot_config=_ConfigCollection()),
+        await content.open_dashboard(
+            ctx, SimpleNamespace(bot_config=_ConfigCollection()),
+            message_link="https://discord.com/channels/20/30/40",
             bot=SimpleNamespace(rest=SimpleNamespace(
                 fetch_channel=AsyncMock(return_value=SimpleNamespace(guild_id=20)),
                 fetch_message=AsyncMock(return_value=SimpleNamespace(
@@ -853,9 +849,7 @@ def test_link_error_replaces_the_initial_ephemeral_response(monkeypatch):
         ctx = _Context()
         ctx.interaction.edit_initial_response = edit_initial_response
         monkeypatch.setattr(content, "new_draft", draft_for)
-        command = content.ContentDashboard()
-        command.message_link = "https://discord.com/channels/21/30/40"
-        await command.invoke(ctx, mongo=SimpleNamespace(), bot=SimpleNamespace(rest=SimpleNamespace()))
+        await content.open_dashboard(ctx, SimpleNamespace(), bot=SimpleNamespace(rest=SimpleNamespace()), message_link="https://discord.com/channels/21/30/40")
 
         assert ctx.events == [("defer", {"ephemeral": True})]
         assert any("Paste a message link from this server." in text for text in _panel_texts(captured[0]["components"]))

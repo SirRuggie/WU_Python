@@ -303,6 +303,7 @@ async def _open(ctx: Any, mongo: MongoClient, destination: str, token: str, *,
 
 class Manage(lightbulb.SlashCommand, name="manage", description="Open Warriors United management tools"):
     section = lightbulb.string("section", "Optional management workspace", default=None, choices=SECTION_CHOICES)
+    message_link = lightbulb.string("message-link", "Existing post link", default=None)
     @lightbulb.invoke
     @lightbulb.di.with_di
     async def invoke(self, ctx: Any, mongo: MongoClient = lightbulb.di.INJECTED) -> None:
@@ -310,7 +311,7 @@ class Manage(lightbulb.SlashCommand, name="manage", description="Open Warriors U
             await ctx.respond("Choose one of the available management sections.", ephemeral=True)
             return
         await ctx.defer(ephemeral=True)
-        destination = SECTION_DESTINATION.get(self.section)
+        destination = "recruit" if self.message_link is not None else SECTION_DESTINATION.get(self.section)
         if destination and not await _can_access(ctx, mongo, destination):
             await ctx.interaction.edit_initial_response(content="You do not have access to that workspace.")
             return
@@ -321,7 +322,13 @@ class Manage(lightbulb.SlashCommand, name="manage", description="Open Warriors U
             await ctx.interaction.edit_initial_response(content=str(exc))
             return
         token = state["_id"]
-        if destination is None:
+        if self.message_link is not None:
+            from extensions.commands import content
+            await content.open_dashboard(
+                ctx, mongo, bot=getattr(ctx.interaction, "app", None),
+                message_link=self.message_link, manage_token=token, deferred=True,
+            )
+        elif destination is None:
             components = await manage_home_components(ctx, mongo, token=token)
             await ctx.interaction.edit_initial_response(components=components, **NO_MENTIONS)
         else:
