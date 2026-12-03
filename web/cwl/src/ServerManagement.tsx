@@ -1,3 +1,4 @@
+import ReturnClanPanel from "./returns/ReturnClanPanel";
 import { Info, TriangleAlert } from "lucide-react";
 import TownHallRecords from "./TownHallRecords";
 import FwaPointsPage from "./fwaPoints/FwaPointsPage";
@@ -683,7 +684,19 @@ export default function ServerManagement({
         setDocuments={setDocuments}
       />
     ) : null;
+  const returnClan = !!(
+    selected &&
+    document?.return_status &&
+    /^\/manage\/return-reminders\/(FWA|MAIN)\/[^/]+$/.test(endpoint(selected))
+  );
   const areaInfo = area ? managementAreas[area] : null;
+  const pageTitle =
+    (fwaPoints && "FWA points") ||
+    (document?.id === "town_halls" && document.label) ||
+    (selected?.id === directSection?.id && areaInfo?.title) ||
+    selected?.label ||
+    areaInfo?.title ||
+    "Manage your server";
   return (
     <section
       className={`server-management ${area === "applications-settings" ? "applications-workspace" : ""} ${operationsWorkspace ? "server-operations-workspace" : ""}`}
@@ -705,12 +718,7 @@ export default function ServerManagement({
                   }
                 />
               )}
-            {(fwaPoints && "FWA points") ||
-              (document?.id === "town_halls" && document.label) ||
-              (selected?.id === directSection?.id && areaInfo?.title) ||
-              selected?.label ||
-              areaInfo?.title ||
-              "Manage your server"}
+            {returnClan ? <bdi>{pageTitle}</bdi> : pageTitle}
           </h1>
         }
         description={
@@ -775,7 +783,9 @@ export default function ServerManagement({
           <span>{notice}</span>
         </p>
       )}
-      {actionResult && <ManagementActionResult actionResult={actionResult} />}
+      {actionResult && !returnClan && (
+        <ManagementActionResult actionResult={actionResult} />
+      )}
       {statusUrl && (
         <ManagementStatusCheck
           selected={actionSection}
@@ -858,7 +868,7 @@ export default function ServerManagement({
       )}
       {selected && document && (
         <>
-          {document.return_status && (
+          {document.return_status && !returnClan && (
             <ReturnStatusSummary status={document.return_status} />
           )}
           {document.hint && (
@@ -867,7 +877,7 @@ export default function ServerManagement({
               <span>{document.hint}</span>
             </p>
           )}
-          {document.warning && (
+          {document.warning && !returnClan && (
             <p className="manage-notice">
               <TriangleAlert size={16} aria-hidden="true" />
               <span>
@@ -904,7 +914,32 @@ export default function ServerManagement({
               revealSelection
             />
           )}
-          {fwaPoints ? (
+          {returnClan ? (
+            <ReturnClanPanel
+              selected={selected}
+              document={document}
+              draft={draft}
+              busy={busy}
+              dirty={dirty}
+              statusUrl={statusUrl}
+              ask={ask}
+              writing={writing}
+              sequence={sequence}
+              requestIds={requestIds}
+              pendingKeys={pendingKeys}
+              checkAction={checkAction}
+              setBusy={setBusy}
+              setError={setError}
+              setNotice={setNotice}
+              setActionResult={setActionResult}
+              setDraft={setDraft}
+              setPreview={setPreview}
+              setSelected={setSelected}
+              setDocument={setDocument}
+              setDocuments={setDocuments}
+              actionResult={actionResult}
+            />
+          ) : fwaPoints ? (
             <FwaPointsPage
               document={document}
               currentEndpoint={endpoint(selected)}
@@ -1001,7 +1036,7 @@ export default function ServerManagement({
               }}
             />
           )}
-          {!fwaPoints && managementActions}{" "}
+          {!fwaPoints && !returnClan && managementActions}{" "}
           {supportsHistory(endpoint(selected)) && !document.action_only && (
             <ChangeHistory
               onBusy={(value) => {

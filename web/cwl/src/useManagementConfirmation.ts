@@ -13,7 +13,11 @@ export default function useManagementConfirmation() {
   const [decision, setDecision] = useState(0);
   const pending = useRef(false);
   const { confirm, dialog } = useConfirmDialog(String(decision));
-  async function ask(text: string, label = "Discard changes") {
+  async function ask(
+    text: string,
+    label = "Discard changes",
+    options: { danger?: boolean; preserveLines?: boolean } = {},
+  ) {
     if (pending.current) return false;
     pending.current = true;
     const marker = `management-confirm-${++managementConfirmationSerial}`;
@@ -34,7 +38,7 @@ export default function useManagementConfirmation() {
       },
     });
     try {
-      return await confirm(text, label);
+      return await confirm(text, label, options);
     } finally {
       uninstall();
       unregister();

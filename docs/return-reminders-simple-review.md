@@ -45,3 +45,39 @@ The older 33857 preview and its files remain untouched for comparison. Prompt 13
 ## Adversarial review and limits
 
 Existing server authorization, list revision snapshots, destination ownership, durable receipts and uncertain-delivery handling are unchanged. Fresh options can remove a clan from the applicable scope rather than submitting stale authority. Malformed timing and frequency remain server validated. User/upstream text renders as React text. No new automatic retries or sends are introduced. A stale retained row can still receive an honest conflict, shown in its outcome. No live role changes, reminders, Discord rendering or production scheduler timing was tested. Clear/Replace remain explicit reviewed operations; history and unrelated lists are not rewritten by this frontend.
+
+## Per-clan panel (2026-12-03)
+
+The clan editor uses a dedicated panel with its current reminder status, resolved
+channel name and saved players. Existing action endpoints, full draft payload,
+revision checks, durable request identity and status polling use the shared
+management action runner. Other settings editors use the same extracted runner.
+The header retains Back and Refresh and wraps long names. Clan and player names
+use bidirectional isolation, and player counts use the shared plural helper.
+
+Players have inline Add by tag and per-row Remove. Lists over ten players show
+Search and lists over twenty offer Show all. Row checkboxes and the indeterminate
+select-all checkbox retain selected players behind search and collapsed rows.
+Select all applies to matching players during search and otherwise to the whole
+list. The bulk bar offers Remove and Clear selection. Removal confirmation names
+every selected player and tag, including hidden selections. More than fifty
+players cannot be removed together. Remove, Replace and Close use red confirms.
+
+FWA controls follow the current state, with Start for idle lists, Start now and
+Pause before a scheduled start, Pause and Save frequency while running, and
+Resume while paused. Main offers Send reminder now. Every send confirmation
+names the configured channel. More contains Replace and Close. Check who is away
+shows the existing read-only result below the player heading. Read-only access
+shows disabled write controls with a reason. Pending actions block edits and
+duplicate submissions. Add returns focus to its input and removal moves focus
+to the next player's Remove button, with the list heading as fallback.
+
+Expired-window lists that remain storage-active support Replace with current
+members and Close. Fixture verification called the actual manage page and store
+replacement for FWA and Main. Once the expiry worker has marked the stored list
+expired, the endpoint instead returns No saved list with Save current members.
+Expired rows remain read only. The panel retains the seven-day/cutoff rule for
+FWA and manual-send explanation for Main.
+
+Later: show per-player away/home marks after Check who is away. This requires a
+backend response change and stays outside the panel redesign.

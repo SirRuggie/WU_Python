@@ -1,3 +1,4 @@
+import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import { formatDateTime, formatTime } from "./format";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
@@ -40,7 +41,7 @@ export function ReturnStatusSummary({ status }: { status: ReturnStatus }) {
     <div className="return-status-grid">
       <article>
         <strong>{status.label}</strong>
-        <span>{status.players} saved players</span>
+        <span>{countLabel(status.players, "saved player")}</span>
         {status.every_minutes && (
           <span>{returnFrequency(status.every_minutes)}</span>
         )}
@@ -574,7 +575,7 @@ export default function ReturnReminderOverview({
                     <strong>{row.clan_name || row.label}</strong>
                     <small>
                       {row.clan_tag || row.id.replace(/^(MAIN|FWA)/, "")} ·{" "}
-                      {row.return_status!.players} saved players
+                      {countLabel(row.return_status!.players, "saved player")}
                     </small>
                   </span>
                 </label>
