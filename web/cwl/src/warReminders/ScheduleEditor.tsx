@@ -11,6 +11,7 @@ type Props = {
   disabled: boolean;
   /** The saved settings have a channel; only then can the switch turn reminders on. */
   hasChannel?: boolean;
+  hideAudience?: boolean;
   switchBusy?: boolean;
   switchError?: string;
   onToggle?: (next: boolean) => void;
@@ -22,6 +23,7 @@ export default function ScheduleEditor({
   channels,
   disabled,
   hasChannel = !!settings.channel_id,
+  hideAudience = false,
   switchBusy = false,
   switchError = "",
   onToggle,
@@ -66,20 +68,22 @@ export default function ScheduleEditor({
           disabled={disabled}
           onChange={(value) => onChange({ channel_id: value })}
         />
-        <label>
-          Who to remind
-          <select
-            value={settings.audience}
-            onChange={(e) =>
-              onChange({
-                audience: e.target.value as ReminderSettings["audience"],
-              })
-            }
-          >
-            <option value="remaining">Players with attacks left</option>
-            <option value="zero">Players with no attacks used</option>
-          </select>
-        </label>
+        {!hideAudience && (
+          <label>
+            Who to remind
+            <select
+              value={settings.audience}
+              onChange={(e) =>
+                onChange({
+                  audience: e.target.value as ReminderSettings["audience"],
+                })
+              }
+            >
+              <option value="remaining">Players with attacks left</option>
+              <option value="zero">Players with no attacks used</option>
+            </select>
+          </label>
+        )}
         <div className="war-schedule">
           <h4>Reminder timeline</h4>
           <label className="war-toggle">

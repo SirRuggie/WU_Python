@@ -17,6 +17,7 @@ const DiscordText = lazy(() =>
 
 type Props = {
   active?: boolean;
+  clanTag?: string;
   channelName: string;
   base: string;
   settings: ReminderSettings;
@@ -33,6 +34,7 @@ export default function TestPanel({
   onDelivered,
   onBusy,
   active = true,
+  clanTag,
 }: Props) {
   const [event, setEvent] = useState("60");
   const [mentionMe, setMentionMe] = useState(true);
@@ -55,12 +57,27 @@ export default function TestPanel({
   const sending = useRef(false);
   const mounted = useRef(true);
   const submission = useRef<{ fingerprint: string; id: string } | null>(null);
-  const payload = JSON.stringify({
-    settings: { ...settings, enabled: false },
-    event,
-    mention_me: mentionMe,
-    use_my_accounts: useMyAccounts,
-  });
+  const payload = JSON.stringify(
+    clanTag !== undefined
+      ? {
+          settings: {
+            enabled: false,
+            channel_id: settings.channel_id,
+            minutes: settings.minutes,
+            war_started: settings.war_started,
+          },
+          clan_tag: clanTag,
+          event,
+          mine: useMyAccounts,
+          mention_me: mentionMe,
+        }
+      : {
+          settings: { ...settings, enabled: false },
+          event,
+          mention_me: mentionMe,
+          use_my_accounts: useMyAccounts,
+        },
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -70,7 +87,7 @@ export default function TestPanel({
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || clanTag === "") return;
     let current = true;
     setPreviewLoading(true);
     setPreviewError("");
@@ -119,16 +136,30 @@ export default function TestPanel({
       submission.current = { fingerprint: payload, id: crypto.randomUUID() };
     }
     try {
-      const result = await api<{ url: string; urls?: string[] }>(
-        base + "/test",
-        "POST",
-        {
-          ...JSON.parse(payload),
-          request_id: submission.current.id,
-        },
-      );
-      submission.current = null;
-      if (mounted.current) setUrls(result.urls || [result.url]);
+      const result = await api<{
+        url?: string;
+        urls?: string[];
+        status?: string;
+        detail?: string;
+      }>(base + "/test", "POST", {
+        ...JSON.parse(payload),
+        ...(clanTag !== undefined
+          ? { submission_id: submission.current.id }
+          : { request_id: submission.current.id }),
+      });
+      if (clanTag !== undefined && result.status && result.status !== "sent") {
+        if (mounted.current) {
+          setUrls(result.urls || []);
+          setError(
+            result.detail ||
+              "Delivery is unconfirmed. Check the channel before sending another test.",
+          );
+        }
+      } else {
+        submission.current = null;
+        if (mounted.current)
+          setUrls(result.urls || (result.url ? [result.url] : []));
+      }
       // A history refresh failure must not turn a successful send into a retry prompt.
       await onDelivered().catch(() => {});
     } catch (e) {
@@ -232,7 +263,7 @@ export default function TestPanel({
       {error && <p role="alert">{error}</p>}
       {urls.length > 0 && (
         <p role="status">
-          Test reminder sent.{" "}
+          {error ? "Recorded delivery parts." : "Test reminder sent."}{" "}
           {urls.map((url, index) => (
             <a key={url} href={url} target="_blank" rel="noreferrer">
               Open{index ? ` part ${index + 1}` : ""} in Discord ↗{" "}
@@ -243,6 +274,7 @@ export default function TestPanel({
       <button
         disabled={
           locked ||
+          clanTag === "" ||
           !settings.channel_id ||
           !channelName ||
           previewLoading ||

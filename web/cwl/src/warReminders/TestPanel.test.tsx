@@ -156,3 +156,27 @@ it.each([1, 3])(
     expect(vi.mocked(api).mock.calls[0][0]).toMatch(/\/preview$/);
   },
 );
+it("binds Lazy sends and retries to the selected sample clan and submission", async () => {
+  vi.mocked(api).mockResolvedValue({
+    status: "uncertain",
+    detail: "Check the channel.",
+    urls: ["https://discord.com/channels/1/2/3"],
+  });
+  render({ base: "/manage/lazy-cwl-reminders", clanTag: "#LAZY" });
+  await click("Send test to selected channel");
+  await click("Post test");
+  const first = vi.mocked(api).mock.calls[0][2] as { submission_id: string };
+  expect(first).toMatchObject({
+    clan_tag: "#LAZY",
+    mine: false,
+    submission_id: expect.any(String),
+  });
+  expect(first).not.toHaveProperty("request_id");
+  expect(host.textContent).toContain("Recorded delivery parts.");
+  expect(host.textContent).not.toContain("Test reminder sent.");
+  await click("Send test to selected channel");
+  await click("Post test");
+  expect(vi.mocked(api).mock.calls[1][2]).toMatchObject({
+    submission_id: first.submission_id,
+  });
+});

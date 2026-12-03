@@ -121,6 +121,7 @@ const DashboardIssues = lazy(() => import("./DashboardIssues"));
 const MembersPage = lazy(() => import("./members/MembersPage"));
 const ServerManagement = lazy(() => import("./ServerManagement"));
 const ReminderWorkspace = lazy(() => import("./ReminderWorkspace"));
+const LazyWarReminders = lazy(() => import("./LazyWarReminders"));
 const TodoWorkspace = lazy(() => import("./TodoWorkspace"));
 const DashboardHome = lazy(() => import("./DashboardHome"));
 const ExportWorkspace = lazy(() => import("./ExportWorkspace"));
@@ -2263,31 +2264,61 @@ function App() {
               {view === "text-commands" && (
                 <TextCommands onDirty={setManageDirty} />
               )}
-              {isManagementArea(view) && view !== "members-settings" && (
-                <ServerManagement
-                  key={view}
-                  area={view}
-                  townHallPath={
-                    view === "fwa-settings" ? townHallPath : undefined
-                  }
-                  onTownHallNavigate={(path) => {
-                    const nextPath = path.startsWith("/manage/town-halls")
-                      ? path
-                      : undefined;
-                    setTownHallPath(nextPath);
-                    navigation.current?.write(
-                      {
-                        view: "fwa-settings",
-                        season: "",
-                        townHallPath: nextPath,
-                      },
-                      true,
-                    );
-                  }}
+              {view === "lazy-war-reminders" && (
+                <LazyWarReminders
+                  disabled={!session.can_edit}
                   onDirty={setManageDirty}
-                  onNavigate={(destination) => changeView(destination as View)}
+                  onOpenClan={(tag) => {
+                    const proceed = () => {
+                      const route = {
+                        tab: "clans" as const,
+                        tag,
+                        section: "War reminders" as const,
+                      };
+                      setFamilyRoute(route);
+                      navigation.current?.write(
+                        {
+                          view: "clan-management",
+                          season: "",
+                          familyClan: route,
+                        },
+                        true,
+                      );
+                      acceptRoute("clan-management");
+                    };
+                    if (canLeave(proceed)) proceed();
+                  }}
                 />
               )}
+              {isManagementArea(view) &&
+                view !== "members-settings" &&
+                view !== "lazy-war-reminders" && (
+                  <ServerManagement
+                    key={view}
+                    area={view}
+                    townHallPath={
+                      view === "fwa-settings" ? townHallPath : undefined
+                    }
+                    onTownHallNavigate={(path) => {
+                      const nextPath = path.startsWith("/manage/town-halls")
+                        ? path
+                        : undefined;
+                      setTownHallPath(nextPath);
+                      navigation.current?.write(
+                        {
+                          view: "fwa-settings",
+                          season: "",
+                          townHallPath: nextPath,
+                        },
+                        true,
+                      );
+                    }}
+                    onDirty={setManageDirty}
+                    onNavigate={(destination) =>
+                      changeView(destination as View)
+                    }
+                  />
+                )}
               {(view === "members-settings" || view === "member-timezones") && (
                 <MembersPage
                   onDirty={setManageDirty}

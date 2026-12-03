@@ -94,6 +94,7 @@ it("orders all owner destinations in top-level direct links and flat groups", ()
     "Announcements",
     "Declaration check",
     "Return reminders",
+    "Lazy war reminders",
     "Results & bonuses",
     "Exports & history",
   ]);
@@ -132,7 +133,7 @@ it("orders all owner destinations in top-level direct links and flat groups", ()
       (item) => `${item.view}:${item.step || item.signupPanel || ""}`,
     ),
   );
-  expect(destinations).toHaveLength(33);
+  expect(destinations).toHaveLength(34);
   expect(new Set(destinations).size).toBe(destinations.length);
   const html = markup("home", [], true);
   expect(html.indexOf("Staff overview")).toBeLessThan(
@@ -232,6 +233,7 @@ it("gives every view the top-bar title it had before the label map", () => {
     "fwa-settings": "FWA tools",
     "connections-settings": "Band monitor",
     "cwl-returns": "Return reminders",
+    "lazy-war-reminders": "Lazy war reminders",
     "text-commands": "Command triggers",
     manage: "Server management",
     reminders: "Signup reminders",
@@ -254,7 +256,7 @@ it("gives every view the top-bar title it had before the label map", () => {
   expect(navigationLabel("publication", "announce")).toBe("Announcements");
 });
 
-it("renders a unique semantic icon beside every member and staff label", () => {
+it("renders semantic icons with a shared bell for reminder pages", () => {
   const sections = visibleNavigationSections(true, true);
   const icons = sections.flatMap((section) => [
     ...(!section.direct ? [section.icon] : []),
@@ -263,8 +265,9 @@ it("renders a unique semantic icon beside every member and staff label", () => {
   const rendered = icons.map((name) =>
     renderToStaticMarkup(createElement(DashboardIcon, { name })),
   );
-  expect(new Set(icons).size).toBe(icons.length);
-  expect(new Set(rendered).size).toBe(rendered.length);
+  expect(icons.filter((name) => name === "bell")).toHaveLength(2);
+  expect(new Set(icons).size).toBe(icons.length - 1);
+  expect(new Set(rendered).size).toBe(rendered.length - 1);
   expect(icons).toContain("war");
   expect(icons).toContain("fwa");
   expect(icons).not.toContain("tools");
@@ -274,4 +277,14 @@ it("uses the staff label for the overview and the group for moderation", () => {
   expect(navigationSection("staff-overview")).toBe("Staff tools");
   expect(navigationSection("moderation")).toBe("Members & moderation");
   expect(navigationSection("member-activity")).toBe("Members & moderation");
+});
+it("places Lazy reminders after return reminders under the reminder grant", () => {
+  const rows = itemsFor(["cwl_reminders"]);
+  const ids = rows.map((row) => row.view);
+  expect(ids.indexOf("lazy-war-reminders")).toBe(
+    ids.indexOf("cwl-returns") + 1,
+  );
+  expect(
+    itemsFor(["cwl_roster"]).some((row) => row.view === "lazy-war-reminders"),
+  ).toBe(false);
 });

@@ -572,3 +572,11 @@ it("round trips a validated Tickets reader URL without leaking it to other pages
     dashboardTarget("?ticket=ticket_123", "/roster").ticket,
   ).toBeUndefined();
 });
+it("round trips the Lazy war reminders page without a season query", () => {
+  expect(dashboardTarget("", "/cwl/reminders/lazy-war").view).toBe(
+    "lazy-war-reminders",
+  );
+  expect(dashboardPath({ view: "lazy-war-reminders", season: "" })).toBe(
+    "/cwl/reminders/lazy-war",
+  );
+});
