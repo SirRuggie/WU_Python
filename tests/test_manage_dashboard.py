@@ -57,7 +57,7 @@ def test_single_manage_command_has_optional_section_and_is_loaded():
     }
     assert command_names == {"manage"}
     assert manage.Manage._command_data.name == "manage"
-    assert set(manage.Manage._command_data.options) == {"section"}
+    assert set(manage.Manage._command_data.options) == {"section", "message-link"}
     choices = manage.Manage._command_data.options['section'].choices
     assert [(choice.name, choice.value) for choice in choices] == [
         ("Server", "server"), ("Roles", "roles"), ("Recruit Gauntlet", "recruit-gauntlet"),
@@ -123,6 +123,7 @@ def test_command_defers_before_storage_and_opens_requested_section(monkeypatch):
     monkeypatch.setattr(manage, "_new_state", create)
     monkeypatch.setattr(manage, "_open", open_target)
     command = manage.Manage()
+    command.message_link = None
     command.section = "cwl"
     run(command.invoke(ctx, mongo=object()))
     assert order == ["defer", "state", ("open", "cwl", "token", True)]
@@ -200,6 +201,7 @@ def test_bare_manage_defers_once_and_edits_home(monkeypatch):
     monkeypatch.setattr(manage, "_new_state", create)
     monkeypatch.setattr(manage, "manage_home_components", home_panel)
     command = manage.Manage()
+    command.message_link = None
     command.section = None
     run(command.invoke(ctx, mongo=object()))
     assert order == ["defer", "state", ("home", "home-token")]
@@ -297,7 +299,7 @@ def test_old_dashboard_slash_entries_are_absent_but_manage_and_actions_remain():
         if hasattr(loadable, "_command")
     }
     assert command_names == set()
-    assert not content.content.subcommands
+    assert not hasattr(content, "content")
     assert not cwl_dashboard.cwl.subcommands
     assert not clan.clan.subcommands
     assert manage.Manage._command_data.name == "manage"
