@@ -58,7 +58,7 @@ is retried by the startup reconciler; the database never claims that a newly
 enabled reminder is running when its job could not be registered.
 
 Manual reminders in both sections and scheduled FWA reminders recompute the
-current away players from the Clash API. Main also refreshes Discord links before sending, so older Main captures can mention linked players.
+current away players from the Clash API. Both sections refresh Discord links before every send. Links come from ClashKing and ClashPerk; a player with two different owners is not mentioned. If either link source is unavailable, nothing is sent.
 If nobody is away, no Discord message is sent.
 
 ## Safe dashboard actions

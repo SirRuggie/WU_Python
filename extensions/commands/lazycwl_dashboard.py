@@ -397,7 +397,7 @@ async def _review(mongo, token: str, tag: str, kind: str, *, minutes: int | None
     if kind == "send":
         recipients = []
         for d in docs:
-            try: recipients.append((d, await (service.reminder_recipients(d) if _section(token) == "MAIN" else service.away_players(d))))
+            try: recipients.append((d, await service.reminder_recipients(d)))
             except Exception: recipients.append((d, None))
         if any(away is None for _, away in recipients):
             return _notice("Could not check recipients", "Nothing was sent. Refresh and try again when player status is available.", token, tag, accent=WU_RED)

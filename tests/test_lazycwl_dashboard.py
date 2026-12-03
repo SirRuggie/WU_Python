@@ -3,6 +3,7 @@ import asyncio
 from types import SimpleNamespace
 
 import hikari
+import pytest
 
 from hikari.impl import ContainerComponentBuilder as Container
 from extensions.commands import lazycwl_dashboard as dashboard
@@ -238,15 +239,18 @@ def test_main_rendering_is_scoped_and_has_manual_reminders_only():
     assert "Start Return Pings" not in labels and "Pause Return Pings" not in labels
 
 
-def test_main_send_review_and_confirmation_are_section_scoped(monkeypatch):
+@pytest.mark.parametrize("section", ["MAIN", "FWA"])
+def test_send_review_and_confirmation_refresh_links_in_each_section(monkeypatch, section):
     token = dashboard._session(44, 55)
-    dashboard._sessions[token]["section"] = "MAIN"
+    dashboard._sessions[token]["section"] = section
     doc = _doc()
-    doc["section"] = "MAIN"
+    doc["section"] = section
+    doc["players"][0]["discord_id"] = None
     async def active(mongo, *, section):
-        assert section == "MAIN"
+        assert section == doc["section"]
         return [doc]
     async def recipients(saved):
+        assert saved["players"] == [{"tag": "#P1", "name": "Player", "discord_id": None}]
         return [{"tag": "#P1", "discord_id": 123}]
     calls = []
     async def remind(tag, *, expected_list_id, section, expected_channel=None):
@@ -261,13 +265,36 @@ def test_main_send_review_and_confirmation_are_section_scoped(monkeypatch):
     monkeypatch.setattr(dashboard, "build_home", home)
 
     review = asyncio.run(dashboard._review(object(), token, "#A1", "send"))
-    assert f"Destination: <#{dashboard.service.MAIN_CWL_CHANNEL}>" in _text(review)
+    assert f"Destination: <#{dashboard.service.reminder_channel(section)}>" in _text(review)
     assert "1 linked Discord accounts" in _text(review)
     assert "The recipients are checked again when you confirm." in _text(review)
     nonce = next(iter(dashboard._sessions[token]["pending"]))
     result = asyncio.run(dashboard._apply_bound(object(), token, nonce, "send", _Ctx(token)))
-    assert calls == [("#A1", doc["_id"], "MAIN")]
+    assert calls == [("#A1", doc["_id"], section)]
     assert "Ping sent for 1 clans" in result[0]
+
+
+@pytest.mark.parametrize("section", ["MAIN", "FWA"])
+def test_send_review_stops_when_refreshed_links_are_unavailable(monkeypatch, section):
+    token = dashboard._session(44, 55)
+    dashboard._sessions[token]["section"] = section
+    doc = _doc()
+    doc["section"] = section
+    doc["players"][0]["discord_id"] = 999
+
+    async def active(mongo, *, section):
+        assert section == doc["section"]
+        return [doc]
+
+    async def recipients(saved):
+        raise RuntimeError("Could not reach the link service. Nothing was sent.")
+
+    monkeypatch.setattr(dashboard.store, "list_active", active)
+    monkeypatch.setattr(dashboard.service, "reminder_recipients", recipients)
+    review = asyncio.run(dashboard._review(object(), token, "#A1", "send"))
+    assert "Could not check recipients" in _text(review)
+    assert "Nothing was sent." in _text(review)
+    assert dashboard._sessions[token]["pending"] == {}
 
 
 def test_switching_section_rotates_token_and_invalidates_old_confirmation(monkeypatch):
