@@ -9,6 +9,7 @@ export default function ConfirmDialog({
   confirmLabel = "Confirm",
   disabled = false,
   danger = false,
+  preserveLines = false,
   cancelLabel = "Cancel",
   hideCancel = false,
   cancelOnBackdrop = false,
@@ -20,6 +21,7 @@ export default function ConfirmDialog({
   confirmLabel?: string;
   disabled?: boolean;
   danger?: boolean;
+  preserveLines?: boolean;
   cancelLabel?: string;
   hideCancel?: boolean;
   cancelOnBackdrop?: boolean;
@@ -83,7 +85,12 @@ export default function ConfirmDialog({
       }}
     >
       <h2 id={title}>{heading}</h2>
-      <p id={description}>{text}</p>
+      <p
+        id={description}
+        style={preserveLines ? { whiteSpace: "pre-line" } : undefined}
+      >
+        {text}
+      </p>
       {children}
       <div className="confirm-dialog-actions">
         {!hideCancel && (

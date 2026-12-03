@@ -5,6 +5,7 @@ type Request = {
   text: string;
   label: string;
   danger: boolean;
+  preserveLines: boolean;
   resolve: (confirmed: boolean) => void;
 };
 
@@ -27,11 +28,17 @@ export default function useConfirmDialog(scope?: string) {
     (
       text: string,
       label: string,
-      options: { danger?: boolean } = {},
+      options: { danger?: boolean; preserveLines?: boolean } = {},
     ): Promise<boolean> => {
       if (!mounted.current || pending.current) return Promise.resolve(false);
       return new Promise((resolve) => {
-        const next = { text, label, danger: !!options.danger, resolve };
+        const next = {
+          text,
+          label,
+          danger: !!options.danger,
+          preserveLines: !!options.preserveLines,
+          resolve,
+        };
         pending.current = next;
         setRequest(next);
       });
@@ -52,6 +59,7 @@ export default function useConfirmDialog(scope?: string) {
         text={request.text}
         confirmLabel={request.label}
         danger={request.danger}
+        preserveLines={request.preserveLines}
         onCancel={() => settle(false)}
         onConfirm={() => settle(true)}
       />
