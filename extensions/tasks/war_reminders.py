@@ -29,16 +29,21 @@ def _link_row(spec):
     return row
 
 
-async def send_occurrence(store, bot, config, war, event, owners, *, maintenance_since=None, prior_war_start=None):
+async def send_occurrence(store, bot, config, war, event, owners, *, maintenance_since=None, prior_war_start=None,
+                          key_function=occurrence_key, settings_check=None, clan_name=None):
     # Fetches happen in scan_clan; only claim and complete delivery are serialized.
     lock = _channel_locks.setdefault(int(config['channel_id']), asyncio.Lock())
     async with lock:
         clan_tag = config['_id']
-        key = occurrence_key(clan_tag, war['start'], event)
-        fresh = await store.get_settings(clan_tag)
-        if (not fresh or fresh.get('version') != config.get('version')
-                or not fresh['enabled'] or not await store.clan_exists(clan_tag)):
-            return
+        key = key_function(clan_tag, war['start'], event)
+        if settings_check is not None:
+            if not await settings_check():
+                return
+        else:
+            fresh = await store.get_settings(clan_tag)
+            if (not fresh or fresh.get('version') != config.get('version')
+                    or not fresh['enabled'] or not await store.clan_exists(clan_tag)):
+                return
         now = datetime.now(timezone.utc)
         delayed = maintenance_since is not None
         if delayed:
@@ -61,6 +66,7 @@ async def send_occurrence(store, bot, config, war, event, owners, *, maintenance
             channel_id=config['channel_id'], test=False,
             status='sending' if payloads else 'skipped',
             detail='' if payloads else 'No players need a reminder.',
+            **({'clan_name': clan_name} if clan_name is not None else {}),
         )
         if not claimed:
             return
