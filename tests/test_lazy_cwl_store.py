@@ -13,15 +13,15 @@ from utils import lazy_cwl_store
 NOW = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
 
 
-def _get_path(document, path):
+def _get_path(document, path, default=None):
     current = document
     for part in path.split("."):
         if isinstance(current, list):
             current = [item.get(part) for item in current if isinstance(item, dict)]
             continue
         if not isinstance(current, dict):
-            return None
-        current = current.get(part)
+            return default
+        current = current.get(part, default)
     return current
 
 
@@ -40,6 +40,10 @@ def _matches(document, query):
             forbidden = expected["$ne"]
             is_forbidden = forbidden in actual if isinstance(actual, list) else actual == forbidden
             if is_forbidden:
+                return False
+        if "$exists" in expected:
+            missing = object()
+            if (_get_path(document, key, missing) is not missing) != expected["$exists"]:
                 return False
     return True
 

@@ -2,8 +2,9 @@
 
 import sqlite3
 import asyncio
+import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 
 
@@ -298,6 +299,7 @@ class LogoutPushCleanupError(RuntimeError):
 class Store:
     def __init__(self, path: str, durability=None):
         self.durability = None
+        self._member_season_lock = threading.Lock()
         self.role_dirty = False
         self._subscription_generations = {}
         self.role_backup_error = None
@@ -322,6 +324,8 @@ class Store:
             from utils.home_roster_snapshots import SCHEMA as HOME_ROSTER_SCHEMA
 
             db.executescript(HOME_ROSTER_SCHEMA)
+            from utils.home_roster_snapshots import migrate as migrate_home_roster
+            migrate_home_roster(db)
             from utils.cwl_roster_image_store import migrate as migrate_image_status
 
             migrate_image_status(db)
@@ -612,6 +616,27 @@ class Store:
                 future.exception()
             raise
 
+    @asynccontextmanager
+    async def member_season_guard(self):
+        """Keep the current pointer fixed during one external list mutation."""
+        pending = asyncio.create_task(asyncio.to_thread(self._member_season_lock.acquire))
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # A cancelled thread wait can still acquire later. Release its
+            # eventual acquisition before propagating cancellation.
+            while not pending.done():
+                try:
+                    await asyncio.shield(pending)
+                except asyncio.CancelledError:
+                    continue
+            self._member_season_lock.release()
+            raise
+        try:
+            yield
+        finally:
+            self._member_season_lock.release()
+
     async def run_tx(self, operation):
         """Execute body, durable publish and commit together off the event loop."""
         def write():
@@ -894,7 +919,7 @@ class Store:
         return self.one("SELECT season_id,revision FROM member_season WHERE id=1")
 
     def set_member_season(self, season_id, revision, actor):
-        with self.tx() as db:
+        with self._member_season_lock, self.tx() as db:
             current = dict(
                 db.execute(
                     "SELECT season_id,revision FROM member_season WHERE id=1"

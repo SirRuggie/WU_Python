@@ -206,6 +206,68 @@ def _active_query(clan_tag: str, expected_list_id=None, *, section: str = DEFAUL
     return query
 
 
+def _home_fill_key(season_id):
+    if type(season_id) is not int or season_id < 1:
+        raise ValueError("A home snapshot season is required")
+    return str(season_id)
+
+
+def _check_home_fill(before_write):
+    if before_write is not None and not before_write():
+        raise StaleListError()
+
+
+async def require_home_fill_index(mongo):
+    """Read the deployed unique guard without creating or repairing indexes."""
+    indexes = await _coll(mongo).index_information()
+    guard = indexes.get(ONE_ACTIVE_PER_CLAN_INDEX) or {}
+    if (list(guard.get("key", ())) != [("section", 1), ("clan_tag", 1)]
+            or guard.get("unique") is not True
+            or guard.get("partialFilterExpression") != {"status": "active"}
+            or guard.get("sparse") is True):
+        raise RuntimeError("The return-list uniqueness guard is unavailable")
+
+
+async def home_fill(mongo, clan_tag, season_id):
+    """Recover this snapshot's receipt even after its list is closed."""
+    key = _home_fill_key(season_id)
+    return await _coll(mongo).find_one({
+        "clan_tag": _normalize_tag(clan_tag), "section": "FWA",
+        f"home_snapshot_fills.{key}": {"$exists": True},
+    })
+
+
+async def begin_home_fill(mongo, clan_tag, season_id, expected_list_id, *, before_write=None):
+    """Pin one list and initialize its durable counter before any additions."""
+    key = _home_fill_key(season_id)
+    query = _active_query(clan_tag, expected_list_id, section="FWA")
+    query[f"home_snapshot_fills.{key}"] = {"$exists": False}
+    _check_home_fill(before_write)
+    await _coll(mongo).find_one_and_update(
+        query, {"$set": {f"home_snapshot_fills.{key}": {"created": 0, "added": 0, "complete": False}}},
+        return_document=ReturnDocument.AFTER,
+    )
+    current = await get_by_id(mongo, expected_list_id)
+    if not current or current.get("status") != "active" or key not in current.get("home_snapshot_fills", {}):
+        raise StaleListError()
+    return current
+
+
+async def finish_home_fill(mongo, clan_tag, season_id, expected_list_id, *, before_write=None):
+    """Complete the Mongo receipt before mirroring its counts into SQLite."""
+    key = _home_fill_key(season_id)
+    query = _active_query(clan_tag, expected_list_id, section="FWA")
+    query[f"home_snapshot_fills.{key}"] = {"$exists": True}
+    _check_home_fill(before_write)
+    current = await _coll(mongo).find_one_and_update(
+        query, {"$set": {f"home_snapshot_fills.{key}.complete": True}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if current is None:
+        raise StaleListError()
+    return current["home_snapshot_fills"][key]
+
+
 async def save_list(
     mongo: MongoClient,
     *,
@@ -216,6 +278,8 @@ async def save_list(
     section: str = DEFAULT_SECTION,
     cwl_season: str | None = None,
     now: datetime | None = None,
+    home_snapshot_id: int | None = None,
+    before_write=None,
 ) -> dict:
     """Insert a new active saved list for a clan.
 
@@ -255,7 +319,14 @@ async def save_list(
             "sent_count": 0,
         },
     }
+    if home_snapshot_id is not None:
+        if section != "FWA":
+            raise ValueError("Home snapshot fills apply to FWA lists")
+        document["home_snapshot_fills"] = {
+            _home_fill_key(home_snapshot_id): {"created": 1, "added": len(document["players"]), "complete": True}
+        }
 
+    _check_home_fill(before_write)
     try:
         result = await _coll(mongo).insert_one(document)
     except DuplicateKeyError:
@@ -352,6 +423,8 @@ async def add_player(
     expected_list_id=None,
     section: str = DEFAULT_SECTION,
     now: datetime | None = None,
+    home_snapshot_id: int | None = None,
+    before_write=None,
 ) -> dict:
     """Append one player to a clan's active list.
 
@@ -380,10 +453,18 @@ async def add_player(
     # make the check atomic. Keep the tag absence in the write filter so two
     # simultaneous modal submissions cannot append the same player twice.
     query["players.tag"] = {"$ne": tag}
+    update = {"$push": {"players": entry}}
+    if home_snapshot_id is not None:
+        if section != "FWA":
+            raise ValueError("Home snapshot fills apply to FWA lists")
+        key = _home_fill_key(home_snapshot_id)
+        query[f"home_snapshot_fills.{key}.complete"] = False
+        update["$inc"] = {f"home_snapshot_fills.{key}.added": 1}
 
+    _check_home_fill(before_write)
     updated = await _coll(mongo).find_one_and_update(
         query,
-        {"$push": {"players": entry}},
+        update,
         return_document=ReturnDocument.AFTER,
     )
     if updated is None:

@@ -10,6 +10,12 @@ export default function HomeSnapshotStatus({
     return (
       <p className="muted">
         Home snapshot saved {formatDate(snapshot.saved_at)}
+        {snapshot.return_lists_filled_at && (
+          <>
+            {" "}
+            · Return lists filled {formatDate(snapshot.return_lists_filled_at)}
+          </>
+        )}
       </p>
     );
   if (snapshot?.status === "failed")
