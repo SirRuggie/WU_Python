@@ -37,7 +37,6 @@ from utils.manage_ui import breadcrumb, button_emoji
 
 
 loader = lightbulb.Loader()
-content = lightbulb.Group("content", "Manage published server content")
 NO_MENTIONS = {"user_mentions": False, "role_mentions": False, "mentions_everyone": False}
 MESSAGE_LINK = re.compile(r"<?https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)/?>?")
 
@@ -965,14 +964,6 @@ async def load(ctx, mongo, sid):
     return state, problem
 
 
-class ContentDashboard(lightbulb.SlashCommand, name="dashboard", description="Edit published server content"):
-    message_link = lightbulb.string("message-link", "Optional existing content message link", default=None)
-    @lightbulb.invoke
-    @lightbulb.di.with_di
-    async def invoke(self, ctx, mongo: MongoClient = lightbulb.di.INJECTED, bot: hikari.GatewayBot = lightbulb.di.INJECTED):
-        await open_dashboard(ctx, mongo, bot=bot, message_link=self.message_link)
-
-
 async def open_dashboard(ctx, mongo: MongoClient, *, bot: hikari.GatewayBot | None = None,
                          message_link: str | None = None, manage_token: str | None = None, deferred: bool = False):
         if not await require_editor(ctx): return
@@ -1845,6 +1836,13 @@ async def publish_state(ctx, state, mongo, bot, *, saved_template=False, return_
             target["channel_id"], target["message_id"], components=rendered,
             attachments=attachments, **NO_MENTIONS,
         )
+        try:
+            await remember_published(mongo, state["guild_id"], document.key,
+                                     target["channel_id"], target["message_id"], int(ctx.user.id))
+            remembered = True
+        except Exception:
+            # Discord accepted the edit. Never repeat it to repair the pointer.
+            remembered = False
     except (ValueError, hikari.HTTPError, OSError) as error:
         uncertain = attempted_edit and not isinstance(error, ValueError)
         if uncertain:
@@ -1857,6 +1855,8 @@ async def publish_state(ctx, state, mongo, bot, *, saved_template=False, return_
         await mongo.bot_config.delete_one({"_id": lease_key, "token": token})
     link = f"https://discord.com/channels/{state['guild_id']}/{target['channel_id']}/{target['message_id']}"
     notice = f"{document.label}: " + ("Template saved and published post updated." if saved_template else "Published post updated.") + f" [View posted message]({link})."
+    if not remembered:
+        notice += " The updated post could not be linked for future edits. Reopen its message link; do not retry this update."
     if return_outcome:
         return answer(notice, ok=True)
     public_components = getattr(updated_message, "components", ()) or rendered
@@ -1864,6 +1864,7 @@ async def publish_state(ctx, state, mongo, bot, *, saved_template=False, return_
         target, original=[node.content for node in text_nodes(public_components)],
         editable_original=[node.content for node in editable_text_nodes(document, public_components)],
         original_media=media_snapshot(public_components),
+        tracked=remembered or target.get("tracked", False),
     )))
     return answer(notice, ok=True, updated_state=updated_state)
 
