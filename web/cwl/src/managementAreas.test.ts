@@ -72,3 +72,8 @@ it("maps war tools and connection controls separately", () => {
   expect(sectionArea(item("band_monitor"))).toBe("connections-settings");
   expect(sectionArea(item("roles"))).toBe("members-settings");
 });
+it("names the Lazy reminders destination", () => {
+  expect(managementAreas["lazy-war-reminders"].title).toBe(
+    "Lazy war reminders",
+  );
+});

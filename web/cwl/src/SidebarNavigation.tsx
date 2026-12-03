@@ -25,6 +25,7 @@ export const dashboardViews = [
   "fwa-settings",
   "connections-settings",
   "cwl-returns",
+  "lazy-war-reminders",
   "text-commands",
   "manage",
   "reminders",
@@ -184,6 +185,12 @@ const sections: Section[] = [
         permissions: ["cwl_reminders"],
         label: "Return reminders",
         icon: "return",
+      },
+      {
+        view: "lazy-war-reminders",
+        permissions: ["cwl_reminders"],
+        label: "Lazy war reminders",
+        icon: "bell",
       },
       {
         view: "participation",

@@ -1,5 +1,9 @@
 import type { ManagementSection } from "./serverManagement";
 export const managementAreas = {
+  "lazy-war-reminders": {
+    title: "Lazy war reminders",
+    description: "One schedule for every Lazy CWL clan this season.",
+  },
   "members-settings": {
     title: "Members",
     description: "Find people, manage roles, time zones and nicknames.",

@@ -73,6 +73,7 @@ export default function DeliveryHistory({ data }: { data: ReminderData }) {
             <article key={`${receipt.at}-${index}`}>
               <div>
                 <strong>
+                  {receipt.clan_name ? `${receipt.clan_name} · ` : ""}
                   {receipt.test ? "Test · " : ""}
                   {receipt.event === "start"
                     ? "War started"

@@ -1,0 +1,42 @@
+.lazy-war-reminders > section {
+  margin-top: var(--wu-space-5);
+}
+.lazy-war-reminders h2 {
+  margin-bottom: var(--wu-space-3);
+}
+.lazy-reminder-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.lazy-reminder-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}
+.lazy-reminder-links a,
+.lazy-reminder-row .history-time > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.lazy-reminder-row .history-time {
+  display: inline;
+}
+.lazy-sample-clan {
+  display: grid;
+  gap: var(--wu-space-2);
+  margin-top: var(--wu-space-4);
+}
+@media (max-width: 650px) {
+  .lazy-war-reminders > .cwl-page-header {
+    flex-wrap: wrap;
+  }
+  .lazy-war-reminders > .cwl-page-header > .refresh-control {
+    justify-content: flex-start;
+    max-width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  .lazy-reminder-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

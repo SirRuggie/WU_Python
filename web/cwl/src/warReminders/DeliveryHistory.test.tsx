@@ -151,3 +151,16 @@ it.each(["uncertain", "sending"])(
     expect(html).not.toContain("reminder-maintenance");
   },
 );
+it("prefixes the optional Lazy clan name without changing per-clan history", () => {
+  const plain = renderToStaticMarkup(<DeliveryHistory data={data} />);
+  const named = renderToStaticMarkup(
+    <DeliveryHistory
+      data={{
+        ...data,
+        history: [{ ...data.history[0], clan_name: "WU Lazy 84" }],
+      }}
+    />,
+  );
+  expect(named).toContain("WU Lazy 84 · 1h reminder");
+  expect(plain).not.toContain("WU Lazy 84");
+});

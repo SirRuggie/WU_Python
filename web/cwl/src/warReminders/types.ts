@@ -9,6 +9,7 @@ export type ReminderSettings = {
 };
 
 export type DeliveryReceipt = {
+  clan_name?: string;
   at: string;
   event: string;
   status: string;
