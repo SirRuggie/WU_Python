@@ -41,7 +41,8 @@ from utils import return_reminder_settings
 from utils.mongo import MongoClient
 from utils.startup_reconciler import StartupReconciler
 from utils.constants import WU_GOLD
-from utils.clash_links import resolve_discord_ids
+from utils.account_links import linked_owners
+from utils.clash_tags import normalize
 
 _log = logging.getLogger(__name__)
 
@@ -78,30 +79,25 @@ async def effective_reminder_channel(section: str = store.DEFAULT_SECTION, *, mo
 
 
 async def get_discord_ids(player_tags: list[str]) -> Optional[dict[str, Optional[str]]]:
-    """
-    Call ClashKing API to get Discord IDs for player tags.
+    """Resolve unambiguous owners from both sources, preserving caller tag keys.
 
-    Args:
-        player_tags: List of player tags WITH # prefix
-
-    Returns:
-        Dict mapping player tags (with #) to Discord IDs or None,
-        or **None if the lookup itself failed**.
-
-    A FAILED LOOKUP AND AN EMPTY RESULT ARE DIFFERENT THINGS AND CALLERS MUST
-    TELL THEM APART. This previously returned {} for both, and the caller could
-    not distinguish "ClashKing is down" from "nobody in this clan has linked".
-    The snapshot was written either way, with discord_id None on every player,
-    and every downstream auto-ping then silently pinged nobody. Nothing raised
-    and nothing warned; the bad snapshot persisted until deleted by hand.
-
-        None  -> the call failed. The answer is unknown. Do not persist.
-        {}    -> the call succeeded and nobody is linked. A real answer.
+    None means the lookup failed. An empty dict is a successful lookup with
+    no unambiguous linked accounts, so callers must keep them distinct.
     """
     if not player_tags:
         return {}
 
-    return await resolve_discord_ids(player_tags)
+    normalized_tags = [normalize(tag) for tag in player_tags]
+    try:
+        owners = await linked_owners(normalized_tags)
+    except Exception:
+        _log.warning("lazycwl_service.get_discord_ids: link lookup failed")
+        return None
+    return {
+        original: owners[normalized]
+        for original, normalized in zip(player_tags, normalized_tags)
+        if normalized in owners
+    }
 
 
 def _reminder_job_id(list_id) -> str:

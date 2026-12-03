@@ -15,6 +15,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from extensions.commands.fwa import lazy_cwl_service as service
+from utils import account_links
 from utils import lazy_cwl_store as store
 from tests.test_lazy_cwl_store import _Collection, _Mongo, _list_doc as _historical_list_doc, NOW
 
@@ -144,7 +145,7 @@ def test_get_discord_ids_uses_shared_authenticated_resolver(monkeypatch):
         calls.append(tags)
         return {"#ABC": "123456789012345678"}
 
-    monkeypatch.setattr(service, "resolve_discord_ids", resolved)
+    monkeypatch.setattr(service, "linked_owners", resolved)
     result = asyncio.run(service.get_discord_ids(["#ABC", "#MISSING"]))
 
     assert calls == [["#ABC", "#MISSING"]]
@@ -153,24 +154,141 @@ def test_get_discord_ids_uses_shared_authenticated_resolver(monkeypatch):
 
 def test_get_discord_ids_empty_list_returns_empty_dict_without_calling_resolver(monkeypatch):
     async def resolved(tags):
-        raise AssertionError("resolve_discord_ids should not be called for an empty list")
+        raise AssertionError("linked_owners should not be called for an empty list")
 
-    monkeypatch.setattr(service, "resolve_discord_ids", resolved)
+    monkeypatch.setattr(service, "linked_owners", resolved)
 
     assert asyncio.run(service.get_discord_ids([])) == {}
 
 
-def test_get_discord_ids_propagates_none_on_failed_lookup(monkeypatch):
+@pytest.mark.parametrize("error", [account_links.LinksUnavailable("unavailable"), RuntimeError("failed")])
+def test_get_discord_ids_propagates_none_on_failed_lookup(monkeypatch, error):
     """A failed lookup must surface as None, not {} - conflating the two
     means every player in the list gets written with discord_id=None and
     nothing downstream can tell a real empty answer from a down link
     service (docstring at lazy_cwl_service.py:70-79)."""
     async def resolved(tags):
-        return None
+        raise error
 
-    monkeypatch.setattr(service, "resolve_discord_ids", resolved)
+    monkeypatch.setattr(service, "linked_owners", resolved)
 
     assert asyncio.run(service.get_discord_ids(["#ABC"])) is None
+
+
+def test_get_discord_ids_normalizes_lookup_and_preserves_original_keys(monkeypatch):
+    calls = []
+
+    async def resolved(tags):
+        calls.append(tags)
+        return {"#P0Y": "123"}
+
+    monkeypatch.setattr(service, "linked_owners", resolved)
+    assert asyncio.run(service.get_discord_ids(["#poy", "P0Y"])) == {
+        "#poy": "123", "P0Y": "123",
+    }
+    assert calls == [["#P0Y", "#P0Y"]]
+
+
+def _mock_link_sources(monkeypatch, king, perk):
+    king_lookup = AsyncMock(return_value=king)
+    perk_lookup = AsyncMock(return_value=perk)
+    monkeypatch.setattr(account_links, "_lookup_shared_links", king_lookup)
+    monkeypatch.setattr(account_links, "_lookup_clashperk_links", perk_lookup)
+    return king_lookup, perk_lookup
+
+
+@pytest.mark.parametrize("section", ["FWA", "MAIN"])
+@pytest.mark.parametrize("king,perk,owner", [
+    ([], [{"tag": "#PQ8GR", "userId": "444", "verified": False}], 444),
+    ([{"player_tag": "#PQ8GR", "user_id": "444", "is_verified": False}], [], 444),
+    ([{"player_tag": "#PQ8GR", "user_id": "444"}],
+     [{"tag": "#PQ8GR", "userId": "444"}], 444),
+    ([{"player_tag": "#PQ8GR", "user_id": "444"}],
+     [{"tag": "#PQ8GR", "userId": "555"}], None),
+])
+def test_send_refreshes_both_link_sources_and_omits_disputed_owners(monkeypatch, section, king, perk, owner):
+    doc = _list_doc("linked-list", clan_tag="ABC", clan_name="Alpha")
+    doc["section"] = section
+    doc["players"] = [{"tag": "#PQ8GR", "name": "Away", "discord_id": 999}]
+    mongo = _fake_mongo([doc])
+    bot = FakeBot()
+    real_lookup = service.get_discord_ids
+    _wire(monkeypatch, mongo=mongo, coc_client=FakeCoc(clan=FakeClan("#ABC", "Alpha", [])),
+          bot=bot, links={})
+    monkeypatch.setattr(service, "get_discord_ids", real_lookup)
+    king_lookup, perk_lookup = _mock_link_sources(monkeypatch, king, perk)
+
+    recipients = asyncio.run(service.reminder_recipients(doc))
+    assert recipients == [{**doc["players"][0], "discord_id": owner}]
+    result = asyncio.run(service.remind_now("#ABC", section=section))
+
+    assert result["ok"] and result["sent"]
+    assert len(bot.rest.sent) == 1
+    sent = bot.rest.sent[0]
+    assert sent["user_mentions"] == ([owner] if owner else [])
+    text_index = 8 if section == "FWA" else 5
+    row = sent["components"][0].components[text_index].content
+    assert row.endswith(f" · <@{owner}>" if owner else " · no Discord link")
+    assert "<@999>" not in row
+    assert doc["players"][0]["discord_id"] == 999
+    assert king_lookup.await_count == perk_lookup.await_count == 2
+    assert all(call.kwargs == {"player_tags": ["#PQ8GR"]} for call in king_lookup.await_args_list)
+    assert all(call.kwargs == {"player_tags": ["#PQ8GR"]} for call in perk_lookup.await_args_list)
+
+
+@pytest.mark.parametrize("section", ["FWA", "MAIN"])
+@pytest.mark.parametrize("unavailable", ["king", "perk"])
+def test_send_stops_when_either_link_source_is_unavailable(monkeypatch, section, unavailable):
+    doc = _list_doc("linked-list", clan_tag="ABC", clan_name="Alpha")
+    doc["section"] = section
+    doc["players"] = [{"tag": "#PQ8GR", "name": "Away", "discord_id": 999}]
+    mongo = _fake_mongo([doc])
+    bot = FakeBot()
+    real_lookup = service.get_discord_ids
+    _wire(monkeypatch, mongo=mongo, coc_client=FakeCoc(clan=FakeClan("#ABC", "Alpha", [])),
+          bot=bot, links={})
+    monkeypatch.setattr(service, "get_discord_ids", real_lookup)
+    _mock_link_sources(monkeypatch,
+                       None if unavailable == "king" else [{"player_tag": "#PQ8GR", "user_id": "444"}],
+                       None if unavailable == "perk" else [{"tag": "#PQ8GR", "userId": "444"}])
+
+    with pytest.raises(RuntimeError, match=r"^Could not reach the link service\. Nothing was sent\.$"):
+        asyncio.run(service.remind_now("#ABC", section=section))
+    assert bot.rest.sent == []
+    saved = asyncio.run(store.get_by_id(mongo, "linked-list"))
+    assert saved["players"] == doc["players"]
+    assert saved["reminders"]["sent_count"] == 0
+
+
+@pytest.mark.parametrize("unavailable", ["king", "perk"])
+def test_fwa_capture_does_not_save_when_either_link_source_is_unavailable(monkeypatch, unavailable):
+    clan = FakeClan("#ABC", "Alpha", [FakeMember("#PQ8GR", "One", 15)])
+    mongo = _fake_mongo()
+    real_lookup = service.get_discord_ids
+    _wire(monkeypatch, mongo=mongo, coc_client=FakeCoc(clan=clan), links={})
+    monkeypatch.setattr(service, "get_discord_ids", real_lookup)
+    _mock_link_sources(monkeypatch, None if unavailable == "king" else [],
+                       None if unavailable == "perk" else [])
+
+    result = asyncio.run(service.save_list("#ABC", saved_by=42))
+    assert not result["ok"] and "link service" in result["error"]
+    assert asyncio.run(store.list_active(mongo)) == []
+
+
+def test_fwa_add_player_uses_clashperk_link(monkeypatch):
+    doc = _list_doc("linked-list", clan_tag="ABC", clan_name="Alpha")
+    mongo = _fake_mongo([doc])
+    real_lookup = service.get_discord_ids
+    _wire(monkeypatch, mongo=mongo,
+          coc_client=FakeCoc(clan=FakeClan("#ABC", "Alpha", []),
+                             player=FakeMember("#PQ8GR", "One", 15)), links={})
+    monkeypatch.setattr(service, "get_discord_ids", real_lookup)
+    _mock_link_sources(monkeypatch, [], [{"tag": "#PQ8GR", "userId": "444", "verified": False}])
+
+    result = asyncio.run(service.add_player_by_tag("#ABC", "#PQ8GR"))
+    assert result["ok"]
+    saved = asyncio.run(store.get_by_id(mongo, "linked-list"))
+    assert saved["players"][0]["discord_id"] == 444
 
 
 # ------------------------------------------------------------ save_list ----
