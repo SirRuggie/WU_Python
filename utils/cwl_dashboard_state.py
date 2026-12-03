@@ -719,3 +719,54 @@ async def read_member_signup_state(mongo):
         finally:
             db.close()
     return await asyncio.to_thread(read)
+
+
+def lazy_hosting_clans(db):
+    """Read the current member season's active Lazy hosts from a decoded image."""
+    try:
+        season = member_signup_state(db)
+        label = db.execute('SELECT label FROM seasons WHERE id=?', (season['season_id'],)).fetchone()[0]
+        rows = db.execute(
+            "SELECT c.tag,c.name FROM lineup_rules r JOIN clans c ON c.tag=r.tag "
+            "WHERE r.season_id=? AND r.pool='lazy' AND c.archived=0 ORDER BY c.name,c.tag",
+            (season['season_id'],),
+        ).fetchall()
+        if not isinstance(label, str) or any(
+                not isinstance(tag, str) or not tag.startswith('#') or not isinstance(name, str)
+                for tag, name in rows):
+            raise DashboardDurabilityError('Lazy CWL season unavailable.')
+        return {'season_id': season['season_id'], 'label': label, 'cycle': season['cycle'],
+                'clans': [{'tag': tag, 'name': name} for tag, name in rows]}
+    except (sqlite3.Error, TypeError, IndexError, ValueError) as exc:
+        raise DashboardDurabilityError('Lazy CWL season unavailable.') from exc
+
+
+async def read_lazy_hosting_clans(mongo):
+    """Majority snapshot reader without SQLite file access or a writer lease."""
+    import asyncio
+
+    collection = mongo.cwl_dashboard_state.with_options(
+        read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
+    try:
+        document = await collection.find_one({'_id': 'warriors-united-dashboard'})
+        if (not document or type(document.get('revision')) is not int
+                or document['revision'] < 0 or not document.get('owner')
+                or not isinstance(document.get('lease_until'), datetime)
+                or (document['lease_until'].replace(tzinfo=timezone.utc)
+                    if document['lease_until'].tzinfo is None
+                    else document['lease_until'].astimezone(timezone.utc)) <= utcnow()
+                or not isinstance(document.get('payload'), bytes)
+                or len(document['payload']) > MAX_COMPRESSED):
+            raise DashboardDurabilityError('Lazy CWL season state unavailable.')
+
+        def read():
+            db = decode(document)
+            try:
+                return lazy_hosting_clans(db)
+            finally:
+                db.close()
+        return await asyncio.to_thread(read)
+    except DashboardDurabilityError:
+        raise
+    except Exception as exc:
+        raise DashboardDurabilityError('Lazy CWL season state unavailable.') from exc

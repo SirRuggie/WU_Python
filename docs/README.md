@@ -43,6 +43,8 @@ before changing durable documentation.
 
 ## Features
 
+- [lazy-cwl-reminders.md](lazy-cwl-reminders.md) — shared Lazy CWL schedule, delivery checks and receipts.
+
 - [war-feed.md](war-feed.md) — live war boards, measured Components V2 paging,
   CWL destinations, durable delivery claims, health, and the scoped rollout.
 

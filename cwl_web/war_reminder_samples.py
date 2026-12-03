@@ -40,12 +40,14 @@ class SampleAccounts:
             return profiles
 
 
-async def test_messages(request, clan, config, event, body, actor):
+async def test_messages(request, clan, config, event, body, actor, *, attack_limit=None):
     """Resolve only the authenticated actor, never a user ID supplied by a form."""
     for key in ('use_my_accounts', 'mention_me'):
         if type(body.get(key, False)) is not bool:
             raise web.HTTPBadRequest(text='Check the test options.')
     sample = reminders.sample(clan, event)
+    if attack_limit is not None:
+        sample['limit'] = attack_limit
     own_accounts = body.get('use_my_accounts', False)
     if own_accounts:
         cache = request.app.setdefault('war_reminder_test_accounts', SampleAccounts())
