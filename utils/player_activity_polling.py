@@ -189,6 +189,10 @@ def _upgrade_observer(clan, clan_tag, player, on_upgrade):
     except (TypeError, ValueError, AttributeError):
         return None
 
+    channel_id = clan.get('chat_channel_id')
+    channel_id = (int(channel_id) if isinstance(channel_id, int)
+                  and not isinstance(channel_id, bool) and channel_id > 0 else None)
+
     def observed(previous, payload, now):
         if town_hall_upgraded(previous, payload, now):
             on_upgrade(TownHallUpgrade(
@@ -196,7 +200,7 @@ def _upgrade_observer(clan, clan_tag, player, on_upgrade):
                 player_name=payload.get('name', ''),
                 clan_tag=clan_tag,
                 clan_name=clan.get('name', ''),
-                channel_id=clan.get('chat_channel_id'),
+                channel_id=channel_id,
                 town_hall=payload['townHallLevel'],
                 player=player,
             ))

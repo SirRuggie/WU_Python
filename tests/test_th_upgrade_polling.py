@@ -4,11 +4,13 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from bson.int64 import Int64
 import pytest
 
 from tests.test_player_activity import NOW
 from tests.test_player_activity_store import ActivityCollection, CLAN, PLAYER
 from tests.test_strike_streaks import Cursor
+from tests.test_th_upgrade_alert_transport import setup as setup_worker
 from utils.player_activity_polling import (
     ActivityPlayer, PacedOfficialClient, family_members, player_payload, poll_hour,
     town_hall_upgraded,
@@ -159,6 +161,50 @@ def test_poll_event_uses_same_player_payload_and_only_current_active_fwa_clan(
                     event.channel_id, event.town_hall) == (
                         PLAYER, 'Fixture', CLAN, 'Fixture clan', 123, 16)
             assert 'pets' not in collection.rows[PLAYER]['baseline']
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('channel_id,expected', [
+    (Int64(889892199188291664), 889892199188291664),
+    (None, None), ('123', None), (True, None), (0, None), (-1, None),
+])
+def test_poll_normalizes_mongo_channel_for_upgrade_worker(monkeypatch, channel_id, expected):
+    async def scenario():
+        collection = ActivityCollection()
+        store = PlayerActivityStore(SimpleNamespace(player_activity=collection))
+        await store.record({'tag': PLAYER, 'townHallLevel': 17}, CLAN,
+                           now=datetime.now(timezone.utc) - timedelta(hours=1))
+        payload = {'tag': PLAYER, 'name': 'Fixture', 'townHallLevel': 18,
+                   'clan': {'tag': CLAN}}
+
+        async def fetch(player_tag):
+            return payload
+
+        worker, rest, _, _ = setup_worker(monkeypatch)
+        events = []
+
+        def on_upgrade(event):
+            events.append(event)
+            worker.enqueue(event)
+
+        result = await poll_hour(
+            store, {PLAYER: CLAN}, fetch, sleep=no_sleep,
+            clans={CLAN: {'type': 'FWA', 'name': 'Fixture clan',
+                          'chat_channel_id': channel_id}},
+            on_upgrade=on_upgrade,
+        )
+        assert result == {'success': 1, 'failure': 0}
+        assert len(events) == 1
+        assert events[0].channel_id == expected
+        assert events[0].town_hall == 18
+        assert events[0].player is payload
+        assert collection.rows[PLAYER]['baseline']['townHallLevel'] == 18
+        assert len(worker.queue) == int(expected is not None)
+        if expected is not None:
+            assert type(events[0].channel_id) is int
+            assert type(worker.queue[0][2].channel_id) is int
+        rest.create_message.assert_not_awaited()
 
     asyncio.run(scenario())
 

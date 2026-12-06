@@ -1,13 +1,16 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from bson.int64 import Int64
 import hikari
 import pytest
 
 from extensions.tasks.th_upgrade_alerts import UpgradeAlertWorker
 from utils import constants
 from utils.account_links import LinksUnavailable
+from utils.player_activity_polling import TownHallUpgrade
 
 
 class Store:
@@ -40,7 +43,7 @@ class Store:
 
 def setup(monkeypatch, *, owners=None, channel_id=123):
     monkeypatch.setattr(constants, 'FWA_REP_ROLE_ID', 456, raising=False)
-    event = SimpleNamespace(player_tag='#PYL', player_name='Player', clan_tag='#QQQ',
+    event = TownHallUpgrade(player_tag='#PYL', player_name='Player', clan_tag='#QQQ',
         clan_name='Clan', channel_id=channel_id, town_hall=16, player={})
     domain = SimpleNamespace(ThUpgradeAlertStore=Store,
         remaining_upgrades=lambda *args: 19.83, upgrade_base=lambda level: None,
@@ -69,6 +72,33 @@ def test_linked_user_and_duplicate(monkeypatch):
         assert kwargs['role_mentions'] is False
         assert kwargs['mentions_everyone'] is False
         assert kwargs['nonce'] == 'stable-fixture-nonce'
+        assert worker.store.sent == [999]
+    asyncio.run(check())
+
+
+def test_bson_channel_is_normalized_for_claim_fetch_and_send(monkeypatch):
+    async def check():
+        channel_id = Int64(889892199188291664)
+        worker, rest, event, _ = setup(monkeypatch, channel_id=channel_id)
+        rest.fetch_channel.return_value.id = int(channel_id)
+        claim = AsyncMock(wraps=worker.store.claim)
+        worker.store.claim = claim
+
+        worker.enqueue(event)
+        assert len(worker.queue) == 1
+        queued = worker.queue[0][2]
+        assert queued.channel_id == channel_id
+        assert type(queued.channel_id) is int
+        assert event.channel_id is channel_id
+        await worker.tick()
+
+        rest.fetch_channel.assert_awaited_once_with(int(channel_id))
+        assert type(rest.fetch_channel.await_args.args[0]) is int
+        claim.assert_awaited_once_with(queued, int(channel_id), 'user')
+        assert type(claim.await_args.args[1]) is int
+        assert rest.create_message.await_count == 1
+        assert rest.create_message.await_args.kwargs['channel'] == int(channel_id)
+        assert type(rest.create_message.await_args.kwargs['channel']) is int
         assert worker.store.sent == [999]
     asyncio.run(check())
 
@@ -105,7 +135,7 @@ def test_lookup_retry_then_role_with_other_events_unblocked(monkeypatch, failure
         await worker.tick()
         rest.create_message.assert_not_awaited()
         assert worker.queue[0][0] == 300
-        other = SimpleNamespace(**{**vars(event), 'player_tag': '#PYP'})
+        other = replace(event, player_tag='#PYP')
         worker.enqueue(other)
         assert len(worker.queue) == 2
         now[0] = 299
