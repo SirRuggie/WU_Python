@@ -4,6 +4,7 @@ import heapq
 import itertools
 import logging
 import time
+from dataclasses import replace
 
 import hikari
 
@@ -42,9 +43,11 @@ class UpgradeAlertWorker:
         key = self.store.key(event)
         if key in self.pending:
             return
-        if type(event.channel_id) is not int or event.channel_id <= 0:
+        if (not isinstance(event.channel_id, int) or isinstance(event.channel_id, bool)
+                or event.channel_id <= 0):
             self.warn_channel(event)
             return
+        event = replace(event, channel_id=int(event.channel_id))
         self.pending.add(key)
         heapq.heappush(self.queue, (self.clock(), next(self.sequence), event, 0))
 

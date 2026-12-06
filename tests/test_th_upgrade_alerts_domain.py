@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+from bson.int64 import Int64
 import coc
 import hikari
 import pytest
@@ -45,6 +46,18 @@ def snapshot(monkeypatch):
     monkeypatch.setattr(town_halls, '_snapshot', doc)
     monkeypatch.setattr(town_halls, '_snapshot_guild', str(GUILD_ID))
     return doc
+
+
+def test_claim_accepts_bson_channel_and_persists_plain_int():
+    async def scenario():
+        collection = NS(insert_one=AsyncMock())
+        store = ThUpgradeAlertStore(NS(th_upgrade_alerts=collection))
+        assert await store.claim(event(), Int64(889892199188291664), 'user')
+        row = collection.insert_one.await_args.args[0]
+        assert row['channel_id'] == 889892199188291664
+        assert type(row['channel_id']) is int
+
+    run(scenario())
 
 
 def test_base_rule_uses_single_below_16_and_only_nonmerged_above(snapshot):

@@ -9,7 +9,9 @@ backfill.
 
 ## Destination and mention
 
-The alert uses the clan's configured chat channel. Missing or invalid channels
+The alert uses the clan's configured chat channel.
+Channel IDs read from Mongo can be 64-bit BSON integers; the alert accepts any integer type.
+Missing or invalid channels
 skip delivery and produce one warning per clan per process. The sender mentions
 one linked owner who belongs to that Discord server. When links are missing or
 conflicting, or Discord confirms the linked owner has left, it mentions the

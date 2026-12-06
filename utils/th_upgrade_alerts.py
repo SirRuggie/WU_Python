@@ -189,12 +189,13 @@ class ThUpgradeAlertStore:
         return 't' + hashlib.sha256(ThUpgradeAlertStore.key(event).encode()).hexdigest()[:23]
 
     async def claim(self, event, channel_id, ping_kind):
-        if type(channel_id) is not int or channel_id <= 0 or ping_kind not in ('user', 'rep_role'):
+        if (not isinstance(channel_id, int) or isinstance(channel_id, bool)
+                or channel_id <= 0 or ping_kind not in ('user', 'rep_role')):
             raise ValueError('Invalid alert destination')
         now = datetime.now(timezone.utc)
         row = {'_id': self.key(event), 'state': 'claimed',
                'player_tag': tag(event.player_tag), 'town_hall': event.town_hall,
-               'clan_tag': tag(event.clan_tag), 'channel_id': channel_id,
+               'clan_tag': tag(event.clan_tag), 'channel_id': int(channel_id),
                'message_id': None, 'ping_kind': ping_kind,
                'claimed_at': now, 'updated_at': now}
         try:
