@@ -16,6 +16,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from utils.mongo_routes import collection_from
+from utils.ints import strict_int
 
 
 BASE_CONFLICT_MESSAGE = "This base changed. Refresh and review your edit."
@@ -122,10 +123,11 @@ async def load_roles(mongo, guild_id):
     row = await _roles_collection(mongo).find_one({"_id": _guild_key(guild_id)})
     if row is None:
         return {"schema_version": 1, "revision": 0, "roles": {}, "exists": False}
-    if type(row.get("schema_version")) is not int or row["schema_version"] != 1:
+    if not strict_int(row.get("schema_version")) or row["schema_version"] != 1:
         raise ValueError("Use Town Hall roles schema version 1.")
     _integer(row.get("revision"), 0, 2**63 - 1, "Use a valid roles revision.")
-    return {**deepcopy(row), "roles": validate_roles(row.get("roles")), "exists": True}
+    return {**deepcopy(row), "schema_version": int(row["schema_version"]),
+            "revision": int(row["revision"]), "roles": validate_roles(row.get("roles")), "exists": True}
 
 
 async def role_choices(mongo, guild_id):
@@ -190,9 +192,9 @@ async def save_roles(mongo, guild_id, changes, user_id, expected_revision):
 
 
 def _integer(value, low, high, message):
-    if type(value) is not int or not low <= value <= high:
+    if not strict_int(value) or not low <= value <= high:
         raise ValueError(message)
-    return value
+    return int(value)
 
 
 def _level_number(value):
@@ -210,7 +212,7 @@ def validate(doc):
     """Validate all registry entries together without changing the input."""
     # Version1 remains readable while the separately authorized bases migration
     # upgrades the existing244 registry; new base content requires version2.
-    if not isinstance(doc, dict) or type(doc.get("schema_version")) is not int or doc["schema_version"] not in (1, 2):
+    if not isinstance(doc, dict) or not strict_int(doc.get("schema_version")) or doc["schema_version"] not in (1, 2):
         raise ValueError("Use Town Halls registry schema version 1 or 2.")
     if not set(doc) <= {"_id", "schema_version", "revision", "lowest_fwa_town_hall", "levels", "updated_by", "updated_at", "nonbase_revision"}:
         raise ValueError("Unknown Town Halls registry field.")
@@ -361,7 +363,14 @@ async def load(mongo, guild_id):
     if doc is None:
         return None
     validate(doc)
-    return deepcopy(doc)
+    result = deepcopy(doc)
+    for field in ('schema_version', 'revision', 'lowest_fwa_town_hall', 'nonbase_revision'):
+        if field in result:
+            result[field] = int(result[field])
+    for entry in result['levels'].values():
+        if 'weight' in entry:
+            entry['weight'] = {key: int(value) for key, value in entry['weight'].items()}
+    return result
 
 
 async def migration_count(mongo):

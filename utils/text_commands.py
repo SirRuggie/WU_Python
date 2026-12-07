@@ -1,6 +1,7 @@
 """Shared, non-executable Discord text commands stored beside bot configuration."""
 
 from utils.mongo_routes import collection_from
+from utils.ints import strict_int
 import re
 import ipaddress
 import logging
@@ -101,8 +102,8 @@ def validate(values, *, nested=False):
             child=validate(dict(command=result['command'],color=block.get('color','#e2b332'),blocks=block.get('blocks')),nested=True)
             cleaned.append({'type':'container','color':child['color'],'spoiler':block.get('spoiler',False),'blocks':child['blocks']})
         elif kind=='file':
-            if set(block)-{'type','file_id','filename','size','spoiler'} or not isinstance(block.get('file_id'),str) or not re.fullmatch(r'[a-f0-9]{64}',block['file_id']) or not isinstance(block.get('filename'),str) or not re.fullmatch(r'[A-Za-z0-9_. -]{1,100}',block['filename']) or type(block.get('size')) is not int or not 1<=block['size']<=8*1024*1024 or type(block.get('spoiler',False)) is not bool:raise ValueError('Upload a file up to 8 MB.')
-            cleaned.append({'type':'file','file_id':block['file_id'],'filename':block['filename'],'size':block['size'],'spoiler':block.get('spoiler',False)})
+            if set(block)-{'type','file_id','filename','size','spoiler'} or not isinstance(block.get('file_id'),str) or not re.fullmatch(r'[a-f0-9]{64}',block['file_id']) or not isinstance(block.get('filename'),str) or not re.fullmatch(r'[A-Za-z0-9_. -]{1,100}',block['filename']) or not strict_int(block.get('size')) or not 1<=block['size']<=8*1024*1024 or type(block.get('spoiler',False)) is not bool:raise ValueError('Upload a file up to 8 MB.')
+            cleaned.append({'type':'file','file_id':block['file_id'],'filename':block['filename'],'size':int(block['size']),'spoiler':block.get('spoiler',False)})
         elif kind=='actions':
             buttons=block.get('buttons')
             if set(block)-{'type','buttons'} or not isinstance(buttons,list) or not 1<=len(buttons)<=5:raise ValueError('Use 1–5 action buttons per row.')
@@ -136,8 +137,8 @@ def validate(values, *, nested=False):
             total+=sum(len(t) for t in texts);count+=len(texts)+1
             cleaned.append({'type':kind,'texts':[t.strip() for t in texts],'accessory':side})
         elif kind=='separator':
-            if set(block)-{'type','divider','spacing'} or type(block.get('divider',True)) is not bool or type(block.get('spacing',1)) is not int or block.get('spacing',1) not in (1,2):raise ValueError('Choose a valid separator.')
-            cleaned.append({'type':kind,'divider':block.get('divider',True),'spacing':block.get('spacing',1)})
+            if set(block)-{'type','divider','spacing'} or type(block.get('divider',True)) is not bool or not strict_int(block.get('spacing',1)) or block.get('spacing',1) not in (1,2):raise ValueError('Choose a valid separator.')
+            cleaned.append({'type':kind,'divider':block.get('divider',True),'spacing':int(block.get('spacing',1))})
         elif kind=='buttons':
             buttons=block.get('buttons')
             if set(block)-{'type','buttons'} or not isinstance(buttons,list) or not 1<=len(buttons)<=5:raise ValueError('Each button row needs 1–5 links.')
@@ -162,14 +163,14 @@ def validate(values, *, nested=False):
 
 
 def validate_action_item(item):
-    if not isinstance(item,dict) or set(item)-{'label','style','action'} or not isinstance(item.get('label'),str) or not 1<=len(item['label'].strip())<=80 or type(item.get('style',1)) is not int or item.get('style',1) not in (1,2,3,4):raise ValueError('Each action needs a label and button color.')
+    if not isinstance(item,dict) or set(item)-{'label','style','action'} or not isinstance(item.get('label'),str) or not 1<=len(item['label'].strip())<=80 or not strict_int(item.get('style',1)) or item.get('style',1) not in (1,2,3,4):raise ValueError('Each action needs a label and button color.')
     action=item.get('action')
     if not isinstance(action,dict):raise ValueError('Choose what the action does.')
     kind=action.get('kind')
     if kind=='reply' and set(action)=={'kind','command'}:action={'kind':kind,'command':command_name(action['command'])}
     elif kind in ('add_role','remove_role') and set(action)=={'kind','role_id'} and isinstance(action['role_id'],str) and re.fullmatch(r'[0-9]{15,22}',action['role_id']):action=dict(action)
     else:raise ValueError('Choose a saved reply or a role action.')
-    return {'label':item['label'].strip(),'style':item.get('style',1),'action':action}
+    return {'label':item['label'].strip(),'style':int(item.get('style',1)),'action':action}
 
 
 def walk_blocks(blocks,prefix=''):

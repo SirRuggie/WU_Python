@@ -8,6 +8,7 @@ import hashlib
 import json
 
 from utils.ticket_access import account_role_value
+from utils.ints import strict_int
 
 
 _RUNTIME_REVISION_KEYS = frozenset({
@@ -57,13 +58,13 @@ def validated_settings(values):
                 raise ValueError("Select valid viewer roles.")
             clean[key] = list(map(int, value))
         elif key == 'ticket_inactivity_minutes':
-            if type(value) is not int or not 1440 <= value <= 525600:
+            if not strict_int(value) or not 1440 <= value <= 525600:
                 raise ValueError('Open-ticket wait must be 1 to 365 days in minutes.')
-            clean[key] = value
+            clean[key] = int(value)
         elif key == 'ticket_archive_quiet_days':
-            if type(value) is not int or not 0 <= value <= 365:
+            if not strict_int(value) or not 0 <= value <= 365:
                 raise ValueError('Archive wait must be 0 to 365 days.')
-            clean[key] = value
+            clean[key] = int(value)
         else:
             if (not isinstance(value, str) or not value.isdigit()
                     or not 15 <= len(value) <= 22):

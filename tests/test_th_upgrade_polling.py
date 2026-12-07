@@ -59,6 +59,31 @@ class ReadCountingCollection(ActivityCollection):
         return await super().find_one(*args, **kwargs)
 
 
+def test_poll_recognizes_upgrade_from_bson_int64_stored_baseline():
+    async def scenario():
+        collection = ActivityCollection()
+        store = PlayerActivityStore(SimpleNamespace(player_activity=collection))
+        await store.record({'tag': PLAYER, 'townHallLevel': 17}, CLAN,
+                           now=datetime.now(timezone.utc) - timedelta(hours=1))
+        collection.rows[PLAYER]['baseline']['townHallLevel'] = Int64(17)
+        events = []
+
+        async def fetch(player_tag):
+            return {'tag': PLAYER, 'name': 'Fixture', 'townHallLevel': 18,
+                    'clan': {'tag': CLAN}}
+
+        result = await poll_hour(
+            store, {PLAYER: CLAN}, fetch, sleep=no_sleep,
+            clans={CLAN: {'type': 'FWA', 'name': 'Fixture clan', 'chat_channel_id': 123}},
+            on_upgrade=events.append,
+        )
+        assert result == {'success': 1, 'failure': 0}
+        assert len(events) == 1
+        assert events[0].town_hall == 18
+
+    asyncio.run(scenario())
+
+
 def test_record_exposes_only_the_successful_cas_previous_state_without_extra_read():
     async def scenario():
         class RacingCollection(ReadCountingCollection):

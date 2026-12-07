@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 import pymongo
 from pymongo.errors import DuplicateKeyError
 
+from utils.ints import strict_int
+
 KIND = "cwl_roster_post_update"
 ACTIVE = ("pending_preview", "previewing", "pending_update", "updating")
 PENDING_INDEX = "cwl_post_update_pending"
@@ -52,7 +54,7 @@ class PostUpdateStore:
             or {}
         )
         if (
-            type(row.get("post_update_protocol")) is not int
+            not strict_int(row.get("post_update_protocol"))
             or row["post_update_protocol"] != 1
             or row.get("post_update_ready") is not True
         ):

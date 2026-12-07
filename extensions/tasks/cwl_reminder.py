@@ -24,6 +24,7 @@ from hikari.impl import (
 
 from utils.mongo import MongoClient
 from utils import cwl_campaign, cwl_web_bridge
+from utils.ints import strict_int
 from utils import cwl_campaign_catchup as catchup_policy
 from utils.startup_reconciler import StartupReconciler
 from utils.background import run_periodic, log_failure, cancel_and_wait
@@ -507,13 +508,13 @@ async def _finish_catchup_decision(row, due, status, reason):
             f"[CWL Reminder] ALERT campaign_catchup cycle={row['cycle']} "
             f"message={row['message_id']} variant={variant} status={status} reason={reason}"
         )
-    retired_retry = type(row.get("failure_count")) is int and row["failure_count"] > 0
+    retired_retry = strict_int(row.get("failure_count")) and row["failure_count"] > 0
     await cwl_campaign.delete_catchup_job(mongo_client, row, retired_retry=retired_retry)
     _remove_catchup_scheduler_job(row)
 
 
 def _campaign_retry_snapshot(row):
-    return type(row.get("failure_count")) is int and row["failure_count"] > 0
+    return strict_int(row.get("failure_count")) and row["failure_count"] > 0
 
 
 async def _restore_scheduled_catchups(
@@ -532,7 +533,7 @@ async def _restore_scheduled_catchups(
                 and row.get("message_id") != "roster"
                 and row.get("status", "scheduled") == "scheduled"
                 and row.get("generation") != stale_generation
-                and type(row.get("failure_count")) is int
+                and strict_int(row.get("failure_count"))
                 and row["failure_count"] > 0
             )
             if not stale_retry and not catchup_policy.scheduled_candidate(row):

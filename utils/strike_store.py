@@ -17,6 +17,7 @@ from utils.constants import FWA_REP_ROLE_ID
 from utils import recruit_links
 from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
+from utils.ints import strict_int
 
 DEFAULT_EXEMPT_ROLE = FWA_REP_ROLE_ID
 STRIKE_LIMIT = 4
@@ -1102,8 +1103,10 @@ class StrikeService:
             if priority not in ('replace_first', 'high', 'normal'):
                 priority = 'replace_first' if legacy_filler else 'normal'
             weight = (weights or {}).get(profile['player_tag'], profile.get('weight'))
-            if not isinstance(weight, int) or isinstance(weight, bool) or weight <= 0:
+            if not strict_int(weight) or weight <= 0:
                 weight = None
+            else:
+                weight = int(weight)
             count = counts.get(profile['player_tag'], 0)
             if not matching and not browse_all and not (marked or legacy_filler or count):
                 continue

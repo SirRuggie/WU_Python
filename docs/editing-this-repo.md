@@ -11,6 +11,10 @@ enforce the two lanes; both allow only an exact file and exact text exception
 with a documented code-only reason. Discord extension copy is outside this
 guard's scope.
 
+Values read from Mongo can be `bson.int64.Int64`. Use
+`isinstance(x, int) and not isinstance(x, bool)` (or the shared helper), never
+`type(x) is int`.
+
 **Never use `sed -i`, `awk`, or `perl -pi` to edit files in this repo. Use the
 editing tools.**
 

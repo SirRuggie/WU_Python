@@ -1,6 +1,7 @@
 """Owner-granted text command editor with optimistic updates."""
 
 from utils.mongo_routes import collection_from
+from utils.ints import strict_int
 import re
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -29,7 +30,7 @@ def public(row):
         'recipient_ping': row.get('recipient_ping', False),
         'delete_trigger': row.get('delete_trigger', True),
         'last_delete_error': error,
-        'use_count': max(0, row.get('use_count', 0)) if type(row.get('use_count', 0)) is int else 0,
+        'use_count': max(0, int(row.get('use_count', 0))) if strict_int(row.get('use_count', 0)) else 0,
         'last_used_at': row.get('last_used_at'),
         'last_outcome': row.get('last_outcome'),
         'allowed_channel_ids': row.get('allowed_channel_ids', []),

@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import uuid
 import zlib
+from utils.ints import strict_int
 
 from pymongo import MongoClient, ReturnDocument, ReadPreference
 from pymongo.read_concern import ReadConcern
@@ -704,7 +705,7 @@ async def read_member_signup_state(mongo):
         read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
     )
     document = await collection.find_one({"_id": "warriors-united-dashboard"})
-    if (not document or type(document.get("revision")) is not int
+    if (not document or not strict_int(document.get("revision"))
             or document["revision"] < 0 or not document.get("owner")
             or not isinstance(document.get("lease_until"), datetime)
             or (document["lease_until"].replace(tzinfo=timezone.utc) if document["lease_until"].tzinfo is None else document["lease_until"].astimezone(timezone.utc)) <= utcnow()
@@ -715,7 +716,7 @@ async def read_member_signup_state(mongo):
     def read():
         db = decode(document)
         try:
-            return {**member_signup_state(db), "snapshot_revision": document["revision"]}
+            return {**member_signup_state(db), "snapshot_revision": int(document["revision"])}
         finally:
             db.close()
     return await asyncio.to_thread(read)
@@ -749,7 +750,7 @@ async def read_lazy_hosting_clans(mongo):
         read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
     try:
         document = await collection.find_one({'_id': 'warriors-united-dashboard'})
-        if (not document or type(document.get('revision')) is not int
+        if (not document or not strict_int(document.get('revision'))
                 or document['revision'] < 0 or not document.get('owner')
                 or not isinstance(document.get('lease_until'), datetime)
                 or (document['lease_until'].replace(tzinfo=timezone.utc)

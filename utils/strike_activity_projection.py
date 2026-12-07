@@ -1,6 +1,7 @@
 """Lossless transient representation for fresh optional ledger observations."""
 
 from utils.player_activity_projection import short_keys
+from utils.ints import strict_int
 
 FIELDS = ('player_tag', 'war_key', 'kind', 'source', 'capture_source', 'war_type',
           'occurred_at', 'missed_attacks', 'revoked_at', 'import_id', 'exemption')
@@ -37,9 +38,9 @@ def decode_observations(snapshot):
         for key, value in source.items():
             if key in dictionaries:
                 table = dictionaries[key]
-                if type(value) is not int or not 0 <= value < len(table):
+                if not strict_int(value) or not 0 <= value < len(table):
                     raise ValueError('Invalid transient strike key reference')
-                value = table[value]
+                value = table[int(value)]
             row[FIELDS[int(key)]] = value
         result.append(row)
     return result

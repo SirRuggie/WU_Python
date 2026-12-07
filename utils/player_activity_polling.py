@@ -11,6 +11,7 @@ from utils.player_activity_store import PlayerActivityStore
 from utils.player_activity_raids import capture_raids
 from utils.player_activity_seed import seed_from_clashking
 from utils.strike_store import tag, utc
+from utils.ints import strict_int
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def town_hall_upgraded(previous, player, now):
         return False
     old_level = previous_baseline.get('townHallLevel')
     new_level = player.get('townHallLevel')
-    if type(old_level) is not int or type(new_level) is not int or not 0 < old_level < new_level:
+    if not strict_int(old_level) or type(new_level) is not int or not 0 < old_level < new_level:
         return False
     try:
         updated = utc(previous['updated_at'])

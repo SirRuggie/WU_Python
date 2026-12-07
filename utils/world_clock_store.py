@@ -15,6 +15,7 @@ bot_config's database, like war reminders:
 from __future__ import annotations
 
 from utils.mongo_routes import collection_from
+from utils.ints import strict_int
 
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -54,9 +55,10 @@ def clean_settings(row: dict | None) -> dict:
         values.update({key: row[key] for key in values if key in row})
     if values["time_format"] not in rules.TIME_FORMATS:
         values["time_format"] = "12h"
-    # type() check: 6.0 == 6 would pass "in" and later break datetime.replace().
-    if type(values["interval_minutes"]) is not int or values["interval_minutes"] not in rules.INTERVALS:
+    # Floats such as 6.0 pass membership but break datetime.replace().
+    if not strict_int(values["interval_minutes"]) or values["interval_minutes"] not in rules.INTERVALS:
         values["interval_minutes"] = rules.DEFAULT_INTERVAL
+    values["interval_minutes"] = int(values["interval_minutes"])
     return values
 
 

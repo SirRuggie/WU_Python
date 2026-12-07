@@ -14,6 +14,7 @@ from .mongo_client import get_client
 from pymongo.errors import PyMongoError
 from utils import cwl_campaign
 from utils.mongo_routes import collection_for, load_routes
+from utils.ints import strict_int
 
 GUILD_ID = 644963518025826315
 API = '/api/cwl'
@@ -65,7 +66,7 @@ def _delivery(value):
     receipt = value.get('receipt') or {}
     return {
         'status': value.get('status', 'pending'),
-        'publication_version': value.get('publication_version') if type(value.get('publication_version')) is int else None,
+        'publication_version': int(value['publication_version']) if strict_int(value.get('publication_version')) else None,
         'message_url': value.get('message_url') or receipt.get('message_url'),
         'error': value.get('error') or value.get('failure'),
         'requested_at': value.get('created_at'),

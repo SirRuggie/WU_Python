@@ -12,6 +12,7 @@ import uuid
 import pymongo
 from pymongo.errors import DuplicateKeyError
 from utils.member_profiles import member_id
+from utils.ints import strict_int
 
 KIND = "member_profile_standardize"
 TERMINAL = frozenset(("done", "failed", "uncertain", "stopped"))
@@ -59,14 +60,14 @@ def selected_manifest(preview, selected):
         ):
             raise ValueError("Invalid reviewed nickname.")
         revision = item.get("revision")
-        if type(revision) is not int or revision < 1:
+        if not strict_int(revision) or revision < 1:
             raise ValueError("Save the member profile before standardizing.")
         result.append(
             dict(
                 discord_id=uid,
                 old_nickname=old,
                 new_nickname=new,
-                revision=revision,
+                revision=int(revision),
                 **({"name": str(item["name"])[:100]} if item.get("name") else {}),
             )
         )

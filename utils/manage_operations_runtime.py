@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import time
+from utils.ints import strict_int
 
 
 def revision(row):
@@ -118,7 +119,7 @@ async def apply_town_halls_refresh(mongo, row, actor):
             or row.get("section") != "town_halls"
             or row.get("action") != "refresh"
             or row.get("values") != {}
-            or type(row.get("revision")) is not int
+            or not strict_int(row.get("revision"))
             or row["revision"] < 0):
         raise ValueError("Invalid Town Halls refresh request.")
     if not actor or not (await dashboard_allowed(actor, "fwa_weight", mongo, write=True)
@@ -129,6 +130,6 @@ async def apply_town_halls_refresh(mongo, row, actor):
         raise town_halls.TownHallsMissing(town_halls.MISSING_MESSAGE)
     if doc["revision"] != row["revision"]:
         raise town_halls.TownHallsConflict(town_halls.CONFLICT_MESSAGE)
-    if not await refresh_town_halls_cache(mongo, force=True, expected_revision=row["revision"]):
+    if not await refresh_town_halls_cache(mongo, force=True, expected_revision=int(row["revision"])):
         raise ValueError("Town Halls could not refresh. The last saved snapshot is retained.")
     return {"message": "Town Halls refreshed.", "revision": doc["revision"]}

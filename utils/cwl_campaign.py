@@ -36,6 +36,7 @@ from hikari.impl import (
 )
 
 from utils.constants import WU_GOLD, WARRIORS_UNITED_GUILD_ID
+from utils.ints import strict_int
 
 
 SCHEMA_VERSION = 1
@@ -67,7 +68,7 @@ def _utcnow() -> str:
 
 def _uses_new_default_copy(value: dict | None) -> bool:
     version = value.get(DEFAULT_COPY_FIELD) if isinstance(value, dict) else None
-    return type(version) is int and version in (127, DEFAULT_COPY_VERSION)
+    return strict_int(version) and version in (127, DEFAULT_COPY_VERSION)
 
 
 def cycle_key(now=None, timezone_name: str = DEFAULT_TIMEZONE) -> str:
@@ -133,7 +134,7 @@ LEGACY_ROSTER_URLS = (
 
 def _current_wording(campaign: dict) -> bool:
     version = campaign.get(DEFAULT_COPY_FIELD)
-    return type(version) is int and version == DEFAULT_COPY_VERSION
+    return strict_int(version) and version == DEFAULT_COPY_VERSION
 
 
 def _signup_help_line(campaign: dict, pool: str) -> str:
@@ -218,8 +219,9 @@ def _legacy_dashboard_signup_body(pool: str) -> str:
 def default_campaign(*, new_copy: bool = True, copy_version: int | None = None) -> dict:
     """Provision current copy, or the exact compatibility fallback for saved data."""
     version = DEFAULT_COPY_VERSION if copy_version is None else copy_version
-    if type(version) is not int or version not in (127, DEFAULT_COPY_VERSION):
+    if not strict_int(version) or version not in (127, DEFAULT_COPY_VERSION):
         raise ValueError("Unknown default copy version")
+    version = int(version)
     current_wording = new_copy and version == DEFAULT_COPY_VERSION
     role = 1080521665584308286
     main_channel = 1072714594625257502
@@ -758,7 +760,7 @@ def _roster_copy_edit_stamps(row: dict | None) -> dict[str, str]:
     """
     row = row or {}
     marker = row.get("roster_copy_edit_revision")
-    if type(marker) is not int or marker != row.get("revision"):
+    if not strict_int(marker) or marker != row.get("revision"):
         return {}
     stamps = row.get("roster_copy_edit_updated_at") or {}
     if not isinstance(stamps, dict) or any(
@@ -2039,7 +2041,7 @@ async def delete_catchup_job(mongo, row: dict, *, retired_retry=False) -> None:
         _catchup_row_scope({**row, "status": "scheduled"})
     elif retired_retry:
         if (row.get("job_kind", "scheduled") not in {"scheduled", "retry"}
-                or type(row.get("failure_count")) is not int
+                or not strict_int(row.get("failure_count"))
                 or row["failure_count"] <= 0):
             raise ValueError("Invalid retired retry snapshot")
         _catchup_row_scope({**row, "job_kind": "scheduled", "failure_count": 0})

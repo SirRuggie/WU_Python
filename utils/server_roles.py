@@ -9,6 +9,7 @@ import re
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from utils.ints import strict_int
 
 
 CONFLICT_MESSAGE = 'These roles changed. Refresh and review your edit.'
@@ -71,9 +72,14 @@ async def load(mongo, guild_id):
     row = await mongo.bot_config.find_one({'_id': key(guild_id)})
     if row is None:
         return {'revision': 0, 'roles': [], 'exists': False}
-    if type(row.get('revision')) is not int or row['revision'] < 0:
+    if not strict_int(row.get('revision')) or row['revision'] < 0:
         raise ValueError('The server roles revision is invalid.')
-    return {'revision': row['revision'], 'roles': validate(row.get('roles')), 'exists': True}
+    roles = deepcopy(row.get('roles'))
+    if isinstance(roles, list):
+        for item in roles:
+            if isinstance(item, dict) and strict_int(item.get('order')):
+                item['order'] = int(item['order'])
+    return {'revision': int(row['revision']), 'roles': validate(roles), 'exists': True}
 
 
 async def save(mongo, guild_id, entries, user_id, expected_revision):

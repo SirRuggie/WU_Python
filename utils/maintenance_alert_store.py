@@ -8,6 +8,7 @@ from pymongo.write_concern import WriteConcern
 from utils.mongo_routes import collection_from
 from utils.constants import LOG_CHANNEL_ID
 from utils.war_reminder_health import timestamp
+from utils.ints import strict_int
 
 
 class MaintenanceAlertStore:
@@ -153,7 +154,7 @@ class MaintenanceAlertStore:
     def post_intent(row):
         return (row.get('_id') == 'clash' and row.get('state') == 'uncertain'
                 and row.get('message_id') is None
-                and type(row.get('revision')) is int and row['revision'] > 0
+                and strict_int(row.get('revision')) and row['revision'] > 0
                 and str(row.get('channel_id')) == str(LOG_CHANNEL_ID)
                 and timestamp(row.get('started_at')) is not None)
 
