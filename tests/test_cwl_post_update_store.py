@@ -6,6 +6,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from bson.int64 import Int64
 from pymongo.errors import DuplicateKeyError
 from test_cwl_dashboard_integration import MemoryCollection
 from utils.cwl_post_update_store import (
@@ -92,6 +93,25 @@ class Collection(MemoryCollection):
 
 def fixture():
     return PostUpdateStore(SimpleNamespace(bot_config=Collection()))
+
+
+@pytest.mark.parametrize("protocol,ready", [(Int64(1), True), (True, False), ("1", False)])
+def test_worker_readiness_accepts_bson_protocol_and_rejects_invalid_values(protocol, ready):
+    from utils.cwl_web_bridge import worker_id
+
+    async def run():
+        store = fixture()
+        stamp = now().isoformat()
+        store.collection.documents[worker_id(100)] = {
+            "_id": worker_id(100),
+            "post_update_protocol": protocol,
+            "post_update_ready": True,
+            "updated_at": stamp,
+            "post_update_ready_at": stamp,
+        }
+        assert await store.worker_ready(100) is ready
+
+    asyncio.run(run())
 
 
 async def create(store, nonce="a" * 32, **changes):

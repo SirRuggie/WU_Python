@@ -14,6 +14,7 @@ from utils.manage_poll_cache import state_for
 from utils.member_profiles import ProfileOutcomeUncertain
 from utils.ticket_errors import ThreadConfigurationError
 from utils.user_copy import NOT_CONFIRMED, STOPPED_UNCONFIRMED
+from utils.ints import strict_int
 
 WORKER_ID = "manage-web-worker:644963518025826315"
 GUILD_ID = 644963518025826315
@@ -214,7 +215,7 @@ async def dispatch(bot, mongo, row, ctx):
         if "allow_admins" in values and type(values["allow_admins"]) is not bool:
             raise ValueError("Choose whether administrators are allowed.")
     if section == "cwl_rosters" and action in {"start", "resume", "schedule"}:
-        if type(values.get("every_minutes", 60)) is not int or values.get(
+        if not strict_int(values.get("every_minutes", 60)) or values.get(
             "every_minutes", 60
         ) not in (30, 60, 120):
             raise ValueError("Choose every 30 minutes, 1 hour, or 2 hours.")

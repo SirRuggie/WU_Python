@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from aiohttp import web
 
 from utils.th_upgrade_alerts import ThUpgradeAlertStore
+from utils.ints import strict_int
 from .manage_clans import tag
 from .server_management import API, GUILD_ID, require_manage, mongo
 
@@ -36,7 +37,7 @@ def alert_public(row):
     level = row.get('town_hall')
     return {
         'player_tag': player_tag, 'player_name': name if isinstance(name, str) and name.strip() else player_tag,
-        'town_hall': level if type(level) is int and level > 0 else None,
+        'town_hall': int(level) if strict_int(level) and level > 0 else None,
         'state': state, 'ping_kind': row.get('ping_kind') if row.get('ping_kind') in ('user', 'rep_role') else None,
         'claimed_at': timestamp(row.get('claimed_at')), 'sent_at': timestamp(row.get('sent_at')),
         'failed_at': timestamp(row.get('failed_at')), 'message_url': url,

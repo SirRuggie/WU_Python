@@ -9,6 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from utils import fwa_blacklist
 from utils.fwa_points_parser import sanitize_tag
 from utils.user_copy import needs_permissions
+from utils.ints import strict_int
 from . import server_management as shared
 from utils.manage_operations_runtime import revision, runtime_snapshot, refresh_base_image_cache, public_band_error
 
@@ -54,7 +55,7 @@ async def load_document(db, section, item=None, *, source_snapshot=None, auto_po
         checked_at = row.get('checked_at')
         checked_at_label = 'Not checked'
         fresh = False
-        if type(checked_at) in (int, float):
+        if strict_int(checked_at) or type(checked_at) is float:
             try:
                 checked_at_label = datetime.fromtimestamp(checked_at, timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
                 fresh = 0 <= time.time() - checked_at < 120

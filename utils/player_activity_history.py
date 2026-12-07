@@ -11,6 +11,7 @@ from utils.fwa_war_plan_store import WarPlanStore
 from utils.player_activity_store import PlayerActivityStore
 from utils.strike_store import StrikeService, tag, stamp, validate_war, war_key
 from utils.strike_wars import fetch_history_report
+from utils.ints import strict_int
 
 log = logging.getLogger(__name__)
 HISTORY_VERSION = 3
@@ -30,10 +31,10 @@ def recent_wars(existing, incoming):
             value["unusable"] = True
         else:
             used, available = row.get("attacks_used"), row.get("attacks_available")
-            if type(used) is not int or available != 2 or not 0 <= used <= 2:
+            if not strict_int(used) or available != 2 or not 0 <= used <= 2:
                 raise ValueError("Incomplete player war observation")
             value.update(
-                attacks_used=used,
+                attacks_used=int(used),
                 attacks_available=2,
                 neutral=bool(row.get("neutral") or indexed.get(key, {}).get("neutral")),
             )

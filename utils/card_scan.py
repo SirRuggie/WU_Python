@@ -51,6 +51,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from utils import card_scan_reference as reference
 from utils.cards import CARDS, CATEGORY_BY_ID
+from utils.ints import strict_int
 
 
 # The recognition stack is the qualified frozen package, but a scan result is
@@ -1551,12 +1552,12 @@ def _empty_draft_card(card, catalog_index: int) -> DraftCardScan:
 def _checkpoint_card_state(value: object) -> CardState | None:
     if value in (MISSING, OWNED, DUPLICATE, UNKNOWN):
         return value  # type: ignore[return-value]
-    if type(value) is int:
+    if strict_int(value):
         return {
             0: MISSING,
             1: OWNED,
             2: DUPLICATE,
-        }.get(value)
+        }.get(int(value))
     return None
 
 

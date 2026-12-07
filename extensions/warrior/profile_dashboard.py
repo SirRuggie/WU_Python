@@ -16,6 +16,7 @@ from utils.member_profiles import (
 from utils.member_timezones import nickname, profile_fields
 from utils.member_timezone_import import import_nicknames
 from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD_ID
+from utils.ints import strict_int
 
 
 async def directory(bot):
@@ -201,8 +202,9 @@ async def apply(bot, mongo, row, *, request_context=None):
         raise ValueError("Choose valid profile fields.")
     uid = member_id(values.get("discord_id"))
     revision = row["revision"]
-    if type(revision) is not int or revision < 0:
+    if not strict_int(revision) or revision < 0:
         raise ValueError("Invalid profile revision. Refresh before saving.")
+    revision = int(revision)
     if row["action"] == "standardize_one":
         parent = await mongo.bot_config.find_one(
             {

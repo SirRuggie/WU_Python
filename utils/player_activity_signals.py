@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from utils.strike_store import stamp
 from utils.player_activity_raids import latest_raid_end
+from utils.ints import strict_int
 
 
 def skipped_weekends(weekends, now):
@@ -44,12 +45,12 @@ def activity_signals(
         if (
             row.get("war_key")
             and row.get("occurred_at")
-            and type(used) is int
-            and type(available) is int
+            and strict_int(used)
+            and strict_int(available)
             and available == 2
             and 0 <= used <= available
         ):
-            regular[row["war_key"]] = {**row, "missed_attacks": available - used}
+            regular[row["war_key"]] = {**row, "missed_attacks": int(available - used)}
     neutral_wars = set()
     for row in records:
         if row.get("source") == "war" and (
@@ -83,7 +84,7 @@ def activity_signals(
         and (
             row.get("unusable")
             or (
-                type(row.get("missed_attacks")) is int
+                strict_int(row.get("missed_attacks"))
                 and 0 <= row["missed_attacks"] <= 2
             )
         )

@@ -1,5 +1,7 @@
 """Read-only page projection. Mongo retains missing/null/zero exactly."""
 
+from utils.ints import strict_int
+
 WAR_FIELDS = ('war_key', 'occurred_at', 'unusable', 'attacks_used',
               'attacks_available', 'neutral', 'kind', 'exemption', 'missed_attacks')
 
@@ -71,9 +73,9 @@ def decode_dictionary(snapshot):
                 item = {}
                 for key, value in entry.items():
                     if key == '0':
-                        if type(value) is not int or not 0 <= value < len(table):
+                        if not strict_int(value) or not 0 <= value < len(table):
                             raise ValueError('Invalid transient activity key reference')
-                        value = table[value]
+                        value = table[int(value)]
                     item[names[int(key)]] = value
                 decoded.append(item)
             player[field] = decoded
