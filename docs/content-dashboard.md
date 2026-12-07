@@ -339,6 +339,11 @@ uncertain create. Each chat has separate guild-and-channel state in
 `settings.bot_config`. Gauntlet keeps its existing document, deletion receipts,
 30-minute human-quiet behavior and Recruitment Team role without a migration.
 
+The let-me-in channel (`1087536314582323221`) also has a silent gold **🚪 Need
+back in?** sticky asking members to ping FWA Clan Rep (`769130325460254740`)
+with their clan name and avoid clan-role pings because they reach every clan
+member. It uses the same 30-minute human-quiet rule and 60-second check.
+
 ### Apply and Rite of Passage
 
 Recruit Gauntlet also includes **Apply / Clan Entry** and **Rite of Passage**.
