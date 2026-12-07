@@ -25,6 +25,7 @@ The alert shares the upgrade-notes block with `/fwa new-th-upgrade`. It uses the
 Non-merged base for TH16 and above and the single base below TH16. The alert
 shows “No FWA base is set for THN yet.” when the required variant has no link
 or the level is below the configured FWA minimum.
+The clan name and the gold footer close the last container.
 
 The percentage follows the level-count approach in the [ClashPerk Town Hall
 upgrade log](https://docs.clashperk.com/features/logs#town-hall-upgrade-log).

@@ -101,6 +101,36 @@ def test_alert_text_escapes_external_names_and_preserves_phrase(snapshot, level,
     assert 'Requested by' not in text
 
 
+@pytest.mark.parametrize('level,container_count', [(16, 3), (11, 2)])
+def test_alert_footer_closes_last_container(snapshot, level, container_count):
+    payload = built(build_alert(event(town_hall=level), ping='<@111>',
+                                remaining_percent=None, base=upgrade_base(level)))
+    containers = [part for part in payload if part['type'] == 17]
+    assert len(containers) == container_count
+    assert payload[0] == {'type': 10, 'content': '<@111>'}
+    assert containers[0]['components'][0]['content'].startswith('## Name ')
+    expected_body = ('### TH16 Upgrade Notes' if level == 16
+                     else 'No FWA base is set for TH11 yet.')
+    assert containers[-1]['components'][0]['content'] == expected_body
+    assert containers[-1]['components'][-2:] == [
+        {'type': 10, 'content': '-# Clan ＠everyone'},
+        {'type': 12, 'items': [
+            {'media': {'url': 'attachment://Gold_Footer.png'}, 'spoiler': False},
+        ]},
+    ]
+
+
+def test_alert_build_preserves_command_components_and_base(snapshot):
+    base = base_choice('th16_new')
+    original_base = deepcopy(base)
+    command_before = built(upgrade_components(base, user_mention='<@111>', requester_mention='<@222>'))
+    first = built(build_alert(event(), ping='<@111>', remaining_percent=None, base=base))
+    second = built(build_alert(event(), ping='<@111>', remaining_percent=None, base=base))
+    assert first == second
+    assert base == original_base
+    assert built(upgrade_components(base, user_mention='<@111>', requester_mention='<@222>')) == command_before
+
+
 class Claims:
     def __init__(self):
         self.rows = {}

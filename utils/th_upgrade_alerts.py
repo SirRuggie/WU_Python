@@ -118,10 +118,8 @@ def build_alert(event, *, ping, remaining_percent, base):
     else:
         blocks = upgrade_components(base, user_mention=ping)
         blocks.insert(1, header)
-    blocks.append(Container(accent_color=WU_GOLD, components=[
-        Text(content=f'-# {safe(event.clan_name)}'),
-        Media(items=[MediaItem(media='assets/Gold_Footer.png')]),
-    ]))
+    blocks[-1].add_component(Text(content=f'-# {safe(event.clan_name)}'))
+    blocks[-1].add_component(Media(items=[MediaItem(media='assets/Gold_Footer.png')]))
     return blocks
 
 
