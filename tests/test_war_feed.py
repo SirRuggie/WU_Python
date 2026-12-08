@@ -84,6 +84,47 @@ def test_repeated_attacker_and_continuation_keep_real_map_positions():
     assert continued[0].startswith('#23 ') and ' → #1 ' in continued[0]
 
 
+@pytest.mark.parametrize('positions', [[1, 2, 4, 5, 7], [3, 9, 12, 20, 31]])
+def test_sparse_official_positions_render_as_map_ranks(positions):
+    war = official_war(count=10)
+    for side in (war.clan, war.opponent):
+        for member, raw_position in zip(side.members, positions):
+            member.map_position = raw_position
+        side.members.reverse()
+    data = war_feed.snapshot(war, '#P')
+    assert [member['position'] for member in data['members']] == list(range(1, 6))
+    assert [member['tag'] for member in data['members']] == [f'#P{i}' for i in range(1, 6)]
+    assert 'raw_position' not in data['members'][0]
+    payload = war_feed.serialize_board(war_feed.render_board(data))
+    lines = [line for content in texts(payload[0]) for line in content.splitlines() if ' → ' in line]
+    assert {int(re.match(r'#(\d+)', line)[1]) for line in lines} == set(range(1, 6))
+    for attack, line in zip(data['attacks'], lines):
+        assert line.startswith(f"#{attack['position']} ")
+        assert f" → #{attack['defender_position']} " in line
+
+
+@pytest.mark.parametrize('position', [None, True, False, 0, -1, '3', 1.5, []])
+@pytest.mark.parametrize('side_name', ['clan', 'opponent'])
+def test_invalid_map_positions_still_fail(position, side_name):
+    war = official_war()
+    getattr(war, side_name).members[2].map_position = position
+    with pytest.raises(war_feed.MapPositionError) as caught:
+        war_feed.snapshot(war, '#P')
+    assert caught.value.side == side_name
+
+
+def test_bson_map_positions_use_rank_and_reject_duplicates():
+    from bson.int64 import Int64
+    war = official_war()
+    for side in (war.clan, war.opponent):
+        for member in side.members:
+            member.map_position = Int64(member.map_position * 3)
+    assert [member['position'] for member in war_feed.snapshot(war, '#P')['members']] == list(range(1, 6))
+    war.clan.members[2].map_position = Int64(3)
+    with pytest.raises(ValueError):
+        war_feed.snapshot(war, '#P')
+
+
 @pytest.mark.parametrize(('earned', 'new', 'expected'), [
     (1, 1, '◈★☆'), (0, 3, '★★★'), (2, 1, '◈◈★'),
     (1, 0, '◈☆☆'), (0, 0, '☆☆☆'),

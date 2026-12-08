@@ -1,5 +1,6 @@
 """War-feed delivery regressions; all persistence and transport are fixture doubles."""
 import asyncio
+from collections import OrderedDict
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -11,8 +12,10 @@ import pytest
 from pymongo.errors import DuplicateKeyError
 
 from utils import war_feed_store as storage
+from utils import war_feed as official_feed
 from utils.war_feed_store import WarFeedStore, SettingsConflict, board_key, health, validate
 from extensions.tasks import war_feed as worker
+from test_war_feed import official_war
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 CHANNEL = '123456789012345678'
@@ -91,6 +94,7 @@ def env(monkeypatch):
     import utils
     monkeypatch.setattr(utils, 'war_feed', feed, raising=False)
     monkeypatch.setattr(worker, '_channel_locks', {})
+    monkeypatch.setattr(worker, '_map_position_warnings', OrderedDict())
     return store, db, bot
 
 
@@ -893,6 +897,144 @@ def test_preparation_lookup_failure_does_not_block_valid_current_cwl(env, monkey
         assert recovered['error'] is None and recovered['preparation_error'] is None
         assert bot.rest.create_message.await_count == 1
     run(check())
+
+
+def install_official_feed(monkeypatch):
+    import utils
+    monkeypatch.setitem(sys.modules, 'utils.war_feed', official_feed)
+    monkeypatch.setattr(utils, 'war_feed', official_feed)
+
+
+def cwl_war(war_tag, state='inWar'):
+    war = official_war(cwl=True)
+    war.clan.tag, war.opponent.tag = '#P0Y', '#Y0P'
+    war.war_tag, war.state = war_tag, state
+    war.league_group = NS(rounds=[['#FIRST'], ['#NEXT']])
+    return war
+
+
+@pytest.mark.parametrize('fault', ['position', 'stars'])
+def test_preparation_snapshot_failure_keeps_current_board(env, monkeypatch, fault):
+    store, db, bot = env
+    install_official_feed(monkeypatch)
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    current, preparation = cwl_war('#FIRST'), cwl_war('#NEXT', 'preparation')
+    if fault == 'position':
+        preparation.clan.members[0].map_position = None
+    else:
+        preparation.clan.stars = '3'
+    client = NS(get_current_war=AsyncMock(side_effect=[current, preparation]),
+                get_clan=AsyncMock(return_value=None))
+    async def check():
+        assert await worker.scan_clan(db, client, bot, config) is False
+        bot.rest.create_message.assert_awaited_once()
+        assert len(store.boards.rows) == 1
+        assert next(iter(store.boards.rows.values()))['war_tag'] == '#FIRST'
+        status = await store.get_status('#P0Y')
+        assert status['error'] == 'PreparationUnavailable'
+        assert status['preparation_error'] == 'ValueError'
+        assert status['detail'] == 'Current war checked; CWL preparation could not be checked.'
+    run(check())
+
+
+@pytest.mark.parametrize('destination', [CHANNEL, ''])
+def test_current_snapshot_failure_still_checks_preparation(env, monkeypatch, destination):
+    store, db, bot = env
+    install_official_feed(monkeypatch)
+    config = {**CONFIG, 'cwl_channel_id': destination}
+    store.settings.rows['#P0Y'] = config
+    current, preparation = cwl_war('#FIRST'), cwl_war('#NEXT', 'preparation')
+    current.clan.members[0].map_position = None
+    client = NS(get_current_war=AsyncMock(side_effect=[current, preparation]),
+                get_clan=AsyncMock(return_value=None))
+    async def check():
+        assert await worker.scan_clan(db, client, bot, config) is False
+        assert client.get_current_war.await_count == 2
+        status = await store.get_status('#P0Y')
+        assert status['error'] == 'ValueError' and status['preparation_error'] is None
+        assert status['detail'] == 'Could not check or update the war board.'
+        if destination:
+            bot.rest.create_message.assert_awaited_once()
+            assert next(iter(store.boards.rows.values()))['war_tag'] == '#NEXT'
+        else:
+            bot.rest.create_message.assert_not_awaited()
+    run(check())
+
+
+@pytest.mark.parametrize('bad_position', [None, '3', 'Private Player #SECRET'])
+def test_map_position_warning_is_private_and_suppresses_repeated_scans(
+        env, monkeypatch, caplog, bad_position):
+    store, db, bot = env
+    install_official_feed(monkeypatch)
+    config = {**CONFIG, 'cwl_channel_id': CHANNEL}
+    store.settings.rows['#P0Y'] = config
+    current, preparation = cwl_war('#FIRST'), cwl_war('#NEXT', 'preparation')
+    preparation.opponent.members[0].map_position = bad_position
+    client = NS(get_current_war=AsyncMock(side_effect=[current, preparation] * 2),
+                get_clan=AsyncMock(return_value=None))
+    with caplog.at_level('WARNING', logger=worker.__name__):
+        run(worker.scan_clan(db, client, bot, config))
+        run(worker.scan_clan(db, client, bot, config))
+    warnings = [record.getMessage() for record in caplog.records
+                if record.getMessage().startswith('War map positions rejected')]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    for expected in ('clan=#P0Y', 'read=preparation', 'state=preparation', 'is_cwl=True',
+                     'team_size=5', 'clan_members=5', 'opponent_members=5', 'side=opponent'):
+        assert expected in warning
+    assert ('None' if bad_position is None else "'3'" if bad_position == '3'
+            else '<redacted str>') in warning
+    for private in ('Player 1', '#P1', '#Q1', 'Private Player', '#SECRET'):
+        assert private not in warning
+    assert bot.rest.create_message.await_count == 1
+
+
+def test_distinct_redacted_positions_each_warn_once(env, monkeypatch, caplog):
+    _, db, bot = env
+    install_official_feed(monkeypatch)
+    current = cwl_war('#FIRST')
+    client = NS(get_current_war=AsyncMock(side_effect=[current, None] * 3))
+    with caplog.at_level('WARNING', logger=worker.__name__):
+        for value in ('Private Name #FIRST', 'Private Name #SECOND', 'Private Name #FIRST'):
+            current.clan.members[0].map_position = value
+            run(worker.scan_clan(db, client, bot, CONFIG))
+    warnings = [record.getMessage() for record in caplog.records
+                if record.getMessage().startswith('War map positions rejected')]
+    assert len(warnings) == 2
+    assert all('<redacted str>' in warning and 'Private Name' not in warning for warning in warnings)
+
+
+def test_identical_position_values_across_both_reads_warn_once(env, monkeypatch, caplog):
+    store, db, bot = env
+    install_official_feed(monkeypatch)
+    current, preparation = cwl_war('#FIRST'), cwl_war('#NEXT', 'preparation')
+    current.clan.members[0].map_position = None
+    preparation.opponent.members[0].map_position = None
+    client = NS(get_current_war=AsyncMock(side_effect=[current, preparation]))
+    with caplog.at_level('WARNING', logger=worker.__name__):
+        run(worker.scan_clan(db, client, bot, CONFIG))
+    warnings = [record.getMessage() for record in caplog.records
+                if record.getMessage().startswith('War map positions rejected')]
+    assert len(warnings) == 1 and 'read=current' in warnings[0]
+    status = run(store.get_status('#P0Y'))
+    assert status['error'] == 'ValueError' and status['preparation_error'] == 'ValueError'
+    bot.rest.create_message.assert_not_awaited()
+
+
+def test_warning_counts_follow_selected_opponent_side(env, monkeypatch, caplog):
+    _, db, bot = env
+    install_official_feed(monkeypatch)
+    current = cwl_war('#FIRST')
+    current.clan.tag, current.opponent.tag = '#Y0P', '#P0Y'
+    current.clan.members = None
+    current.opponent.members[0].map_position = None
+    client = NS(get_current_war=AsyncMock(side_effect=[current, None]))
+    with caplog.at_level('WARNING', logger=worker.__name__):
+        run(worker.scan_clan(db, client, bot, CONFIG))
+    warning = next(record.getMessage() for record in caplog.records
+                   if record.getMessage().startswith('War map positions rejected'))
+    assert 'clan_members=5 opponent_members=None side=clan' in warning
 
 
 def test_preparation_maintenance_stops_valid_current_cwl_before_delivery(env, monkeypatch):

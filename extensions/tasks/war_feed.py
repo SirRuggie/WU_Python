@@ -1,5 +1,6 @@
 """Bot lifecycle and Discord transport for opt-in family war boards."""
 import asyncio
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -23,8 +24,33 @@ loader = lightbulb.Loader()
 _log = logging.getLogger(__name__)
 _task = None
 _channel_locks = {}
+_map_position_warnings = OrderedDict()
 SCAN_INTERVAL_SECONDS = 60
 FETCH_CONCURRENCY = 4
+
+
+def _log_map_positions(feed, error, tag, read_kind, war):
+    if not isinstance(error, getattr(feed, 'MapPositionError', ())):
+        return
+    key = (tag, error.signature)
+    if key in _map_position_warnings:
+        return
+    _map_position_warnings[key] = None
+    while len(_map_position_warnings) > 256:
+        _map_position_warnings.popitem(last=False)
+    selected = war.clan if war.clan.tag == tag else war.opponent
+    opponent = war.opponent if selected is war.clan else war.clan
+    _log.warning(
+        'War map positions rejected clan=%s read=%s state=%s is_cwl=%s '
+        'team_size=%s clan_members=%s opponent_members=%s side=%s raw_positions=[%s]',
+        tag, read_kind, getattr(war.state, 'value', war.state), bool(getattr(war, 'is_cwl', False)),
+        war.team_size, _member_count(selected), _member_count(opponent),
+        error.side, ', '.join(error.positions))
+
+
+def _member_count(side):
+    members = getattr(side, 'members', None)
+    return len(members) if isinstance(members, (list, tuple)) else None
 
 
 @asynccontextmanager
@@ -253,7 +279,7 @@ async def scan_clan(db, client, bot, config):
             await status("Maintenance", "War feed continues when maintenance ends.")
             return False
         current = await client.get_current_war(tag)
-        wars = [current]
+        wars = [('current', current)]
         preparation_error = None
         if current is None or getattr(current, "state", None) == "notInWar" or getattr(current, "is_cwl", False):
             try:
@@ -264,7 +290,7 @@ async def scan_clan(db, client, bot, config):
                 log_failure(_log, "war-feed.preparation", error)
                 preparation_error = type(error).__name__
             else:
-                wars.append(preparation)
+                wars.append(('preparation', preparation))
         coc_maintenance.note_success()
         if coc_maintenance.in_maintenance():
             await status("Maintenance", "War feed continues when maintenance ends.")
@@ -274,13 +300,25 @@ async def scan_clan(db, client, bot, config):
         final_only = True
         needs_attention = False
         last_start = None
-        for war in wars:
-            snapshot = feed.snapshot(war, tag)
+        current_error = None
+        cwl_not_posted = False
+        for read_kind, war in wars:
+            try:
+                snapshot = feed.snapshot(war, tag)
+            except ValueError as error:
+                _log_map_positions(feed, error, tag, read_kind, war)
+                if read_kind == 'preparation':
+                    log_failure(_log, 'war-feed.preparation', error)
+                    preparation_error = 'ValueError'
+                else:
+                    log_failure(_log, 'war-feed.clan', error)
+                    current_error = 'ValueError'
+                continue
             if snapshot is None:
                 continue
             if snapshot["is_cwl"] and not config.get("cwl_channel_id"):
-                await status(detail="CWL not posted.")
-                return
+                cwl_not_posted = True
+                continue
             key = board_key(snapshot)
             if key in seen:
                 continue
@@ -295,7 +333,11 @@ async def scan_clan(db, client, bot, config):
                 snapshot["round_number"] = await _round_number(client, tag, war, board)
             await publish_board(store, bot, config, snapshot, client=client, sequence=sequence)
             needs_attention = needs_attention or board_needs_attention(await store.get_board(key))
-        if needs_attention:
+        if current_error:
+            await status(current_error, 'Could not check or update the war board.',
+                         preparation_error=preparation_error, war_start=last_start)
+            return False
+        elif needs_attention:
             await status("BoardUnconfirmed", "A war board update was not confirmed. Check the channel.",
                          preparation_error=preparation_error, war_start=last_start)
             return False
@@ -303,6 +345,8 @@ async def scan_clan(db, client, bot, config):
             await status("PreparationUnavailable", "Current war checked; CWL preparation could not be checked.",
                          preparation_error=preparation_error, war_start=last_start)
             return False
+        elif cwl_not_posted:
+            await status(detail="CWL not posted.")
         elif not tracked:
             await status(detail="Waiting for an active war.")
         else:

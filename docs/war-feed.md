@@ -90,6 +90,11 @@ are validated before rendering. Missing or inconsistent required data causes a
 visible check failure rather than an invented empty war. No ClashKing or
 ClashPerk data or owner-link lookups are used.
 
+Map positions are shown as their order on the war map (1 to war size), sorted by
+the official `mapPosition`. A missing, duplicate or non-positive position still
+fails the check. A preparation snapshot failure is recorded as a preparation
+error and never blocks the current war board.
+
 A CWL round is verified by matching the current war tag in public
 `get_league_group(...).rounds` and then stored on the board. The round is never
 inferred from wall-clock time. Optional opponent details use public `get_clan`
