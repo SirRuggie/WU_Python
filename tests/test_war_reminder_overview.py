@@ -37,6 +37,14 @@ def test_health_never_confuses_enabled_with_verified(config,state,delivery,categ
     assert health(config,state,delivery,NOW)[:2] == (category,label)
 
 
+@pytest.mark.parametrize('config,expected', [
+    (None, ('not_configured', 'Not configured', 'Select a channel.')),
+    ({**CONFIG, 'channel_id': ''}, ('attention', 'Channel needed', 'Select a reminder channel.')),
+])
+def test_unset_reminder_health_uses_select_wording(config, expected):
+    assert health(config, STATE, None, NOW) == expected
+
+
 def cursor(rows):
     value = NS(to_list=AsyncMock(return_value=rows))
     value.sort = Mock(return_value=value)

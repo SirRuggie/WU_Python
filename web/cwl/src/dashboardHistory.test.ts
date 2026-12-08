@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DashboardHistory,
   dashboardTarget,
@@ -393,8 +393,6 @@ it("round-trips replacement clan and player targets without losing the flow orig
 
 it("round-trips family clan routes without stealing Strikes or Replacements", () => {
   for (const path of [
-    "/clans/reminders",
-    "/clans/logs",
     "/clans/%23P0LYQ/logs",
     "/clans/history",
     "/clans/%23P0LYQ",
@@ -581,4 +579,55 @@ it("round trips the Lazy war reminders page without a season query", () => {
   expect(dashboardPath({ view: "lazy-war-reminders", season: "" })).toBe(
     "/cwl/reminders/lazy-war",
   );
+});
+
+it("canonicalizes old log URLs with their filters using replacement", () => {
+  for (const [path, type] of [
+    ["/clans/reminders", "war-reminders"],
+    ["/clans/war-feed", "war-feed"],
+    ["/clans/th-upgrades", "th-upgrades"],
+  ]) {
+    const route = dashboardTarget(
+      "?reminder-status=enabled&q=Golden&category=FWA",
+      path,
+    );
+    expect(route.familyClan).toMatchObject({
+      tab: "logs",
+      list: { type, status: "enabled", query: "Golden", category: "FWA" },
+    });
+    expect(dashboardPath(route)).toBe(
+      "/clans/logs?type=" + type + "&status=enabled&q=Golden&category=FWA",
+    );
+    const port = {
+      state: { wuDashboardIndex: 2 },
+      replaceState: vi.fn(),
+      pushState: vi.fn(),
+      go: vi.fn(),
+    };
+    const history = new DashboardHistory(port);
+    history.write(route, false);
+    expect(port.pushState).not.toHaveBeenCalled();
+    expect(port.replaceState).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "",
+      dashboardPath(route),
+    );
+  }
+});
+it("preserves a safe editor origin and drops an external origin", () => {
+  const from = "/clans/logs?type=war-feed&status=enabled&q=Golden&scroll=432";
+  const route = dashboardTarget(
+    "?from=" + encodeURIComponent(from),
+    "/clans/%23P0LYQ/war-feed",
+  );
+  expect(route.familyClan?.from).toBe(from);
+  expect(dashboardPath(route)).toBe(
+    "/clans/%23P0LYQ/war-feed?from=" + encodeURIComponent(from),
+  );
+  const external = dashboardTarget(
+    "?from=" + encodeURIComponent("https://evil.example/clans/logs"),
+    "/clans/%23P0LYQ/war-feed",
+  );
+  expect(external.familyClan?.from).toBeUndefined();
+  expect(dashboardPath(external)).toBe("/clans/%23P0LYQ/war-feed");
 });

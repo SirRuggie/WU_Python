@@ -1185,19 +1185,26 @@ Build roster uses the header's HelpButton sheet, ‘How Auto-place works’, for
 
 ## Clan logs and staff health (329)
 
-The per-clan **Logs** tab and family **Clan logs** page read one typed log registry.
-Groups, eligibility, cadence, overview loaders and editor destinations belong to
-that registry. Rows keep the channel name visible, including the saved channel
-when switched off. Missing destinations link to the existing editor. Health uses
-a shared cause chip and one fix line, with text supporting warning colours. The
-War feed overview supplies board creation time but does not supply a confirmed
-post timestamp for board deliveries, so its rows omit last posted.
+The per-clan **Logs** tab and family **Clan logs** page use the typed log registry
+for loaders, cadence, eligibility, status and editor destinations. Clan logs uses
+the War reminders list design for War reminders, War feed, FWA war plans and TH
+upgrades. The type switch, status chips and search preserve their selections in
+the list URL. The three former overview URLs redirect to their corresponding log
+types and preserve supported filters.
 
-Log switches use the shared 44px control with a gold selected state. Moderation
-category headings use Lucide icons. Group headings show the enabled count as
-“N of M on”. Below 480px, destinations sit below the row text and channel names
-stay on one line with ellipsis. Clean Logs views have no save actions; an existing
-unsaved draft keeps a visible route back to its editor, without saving from Logs.
+Clan cards show the clan name and type, followed by the destination, cadence and
+last post when available. War feed has a board creation time and needs a
+confirmed delivery timestamp to show last posted. Supported switches use the
+shared 44px control with a gold selected state. FWA plan rows show state and link
+to their settings. Each unset card shows “Not set up · Select a channel” with one
+editor link. One disclosure groups unset clans unless Not set up is selected.
+
+An editor opened from Clan logs links back to the named log list and restores its
+filters and scroll after data loads. Previous and Next use the ordered clans from
+that filtered list, with controls disabled at the ends. The same unsaved-changes
+confirmation covers the return link, Previous, Next and browser Back. A direct
+editor entry with an invalid origin falls back to All clans. Existing editor
+permissions and revision checks apply to every write.
 
 Staff overview shows Needs attention above Visitors only when there are problems,
 grouped by log type and cause, with counts and links into the existing editors.

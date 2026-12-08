@@ -8,15 +8,20 @@ import "./ChoiceGroupLayout.css";
 import {
   clanSections as sections,
   type ClanRoute,
+  type ClanSection,
+  type ClanLogsListState,
+  clanPath,
+  clanLogsPath,
+  clanLogsOriginLabel,
+  clanLogsOriginScroll,
+  parseClanLogsState,
+  validClanLogsOrigin,
 } from "./clanManagement/routes";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { api, apiUpload, type Season } from "./api";
 import HomeRosterCard from "./clanManagement/HomeRosterCard";
 import { useClanChoices } from "./useClanChoices";
 import WarFeed from "./WarFeed";
-import FeedOverview from "./clanManagement/FeedOverview";
-import ThUpgradeOverview from "./clanManagement/ThUpgradeOverview";
-import ReminderOverview from "./clanManagement/ReminderOverview";
 import { clanCategory } from "./clanManagement/ClanCategories";
 import ClanDirectory from "./clanManagement/ClanDirectory";
 import ClanSettingsNavigation from "./clanManagement/ClanSettingsNavigation";
@@ -29,6 +34,7 @@ import UsageLinks from "./clanManagement/UsageLinks";
 import WarReminders, { type ReminderEditor } from "./WarReminders";
 import ConfirmDialog from "./ConfirmDialog";
 import ClanLogs from "./clanLogs/ClanLogs";
+import ClanLogsOverview from "./clanLogs/ClanLogsOverview";
 type Directory = { clans: Clan[]; types: string[]; town_halls: string[] };
 type Choice = { id: string; name: string; avatar_url?: string };
 const path = (tag: string) => "/manage/clans/" + encodeURIComponent(tag);
@@ -47,7 +53,7 @@ export default function ClanManagement({
   onDirty,
   initialRoute,
   onWorking,
-  onNavigate,
+  onNavigate: navigate,
   seasons = [],
   currentSeasonId = null,
   canViewWarPlans = false,
@@ -63,10 +69,53 @@ export default function ClanManagement({
   const [view, setView] = useState<
     "overview" | "feed" | "upgrades" | "clans" | "history" | "logs"
   >(
-    initialRoute?.tab ||
+    (initialRoute && ["overview", "feed", "upgrades"].includes(initialRoute.tab)
+      ? "logs"
+      : initialRoute?.tab) ||
       (parsePageParam("clan-management", "tab", location.search) as
         "clans" | "overview" | "feed" | "upgrades" | "history" | "logs"),
   );
+  const [listState, setListState] = useState<ClanLogsListState>(
+    () =>
+      initialRoute?.list ||
+      parseClanLogsState(location.search, initialRoute?.tab),
+  );
+  const [logOrigin, setLogOrigin] = useState(() =>
+    validClanLogsOrigin(
+      initialRoute?.from || new URLSearchParams(location.search).get("from"),
+    ),
+  );
+  const [originClans, setOriginClans] = useState<Clan[]>([]);
+  const [listVisit, setListVisit] = useState(0);
+  const originListState = logOrigin
+    ? parseClanLogsState(new URL(logOrigin, "https://dashboard.invalid").search)
+    : undefined;
+  const listScroll = useRef<number | null>(
+    initialRoute?.tab === "logs" &&
+      window.history.state?.wuClanLogs?.url ===
+        clanLogsPath(initialRoute.list || parseClanLogsState(location.search))
+      ? window.history.state.wuClanLogs.scroll
+      : null,
+  );
+  function onNavigate(route: ClanRoute, replace?: boolean) {
+    const next = route.tag && logOrigin ? { ...route, from: logOrigin } : route;
+    if (replace === undefined) navigate?.(next);
+    else navigate?.(next, replace);
+  }
+  const restoreListScroll = useCallback(() => {
+    if (view !== "logs" || listScroll.current === null) return;
+    const top = listScroll.current;
+    listScroll.current = null;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        window.scrollTo({ top, behavior: "instant" }),
+      ),
+    );
+  }, [view]);
+  function changeListState(next: ClanLogsListState) {
+    setListState(next);
+    onNavigate({ tab: "logs", list: next }, true);
+  }
   const feedEditor = useRef<ReminderEditor | null>(null);
   const [feedChanges, setFeedChanges] = useState(0);
   const [feedSummary, setFeedSummary] = useState("Loading…");
@@ -285,7 +334,9 @@ export default function ClanManagement({
     setSectionCollapsed(false);
     setSetupTag(null);
     setSection("Details");
-    onNavigate?.({ tab: "clans", tag: row?.tag, section: "Details" });
+    setLogOrigin(undefined);
+    setOriginClans([]);
+    navigate?.({ tab: "clans", tag: row?.tag, section: "Details" });
     setSaved(row);
     setDraft(row ? { ...row } : null);
     setNotice("");
@@ -438,20 +489,27 @@ export default function ClanManagement({
 
   async function changeView(next: typeof view) {
     if (disabled || next === view) return;
+    if (next === "logs" && logOrigin) {
+      await returnToLogs();
+      return;
+    }
     if (dirty && !(await confirmAction("Discard unsaved clan changes?")))
       return;
     if (dirty) setDraft(saved);
+    setLogOrigin(undefined);
+    setOriginClans([]);
     ++editGeneration.current;
     setReminderDirty(false);
     setFeedDirty(false);
-    if (onNavigate) onNavigate({ tab: next }, true);
+    if (navigate) onNavigate({ tab: next }, true);
     else replacePageParam("clan-management", "tab", next);
     setView(next);
     setAdding(false);
   }
   function openReminderClan(
     clan: Clan,
-    target: "War reminders" | "War feed" | "Channels" = "War reminders",
+    target: ClanSection = "War reminders",
+    origin?: string,
   ) {
     ++editGeneration.current;
     setOverviewReturnTag(clan.tag);
@@ -464,7 +522,15 @@ export default function ClanManagement({
     setDraft(editable ? { ...editable } : null);
     setReminderDirty(false);
     setFeedDirty(false);
-    onNavigate?.({ tab: "clans", tag: clan.tag, section: target });
+    const from = origin || logOrigin;
+    const route: ClanRoute = {
+      tab: "clans",
+      tag: clan.tag,
+      section: target,
+      ...(from ? { from } : {}),
+    };
+    navigate?.(route);
+    if (origin) setLogOrigin(origin);
     setSection(target);
     setSectionCollapsed(false);
     setView("clans");
@@ -475,6 +541,67 @@ export default function ClanManagement({
     requestAnimationFrame(() => headingRef.current?.focus());
     void load();
   }
+  function originForList() {
+    const origin = new URL(
+      clanLogsPath(listState),
+      "https://dashboard.invalid",
+    );
+    origin.searchParams.set(
+      "scroll",
+      String(Math.max(0, Math.round(window.scrollY))),
+    );
+    return origin.pathname + origin.search;
+  }
+  function logEditorHref(clan: Clan, target: ClanSection) {
+    return clanPath({
+      tab: "clans",
+      tag: clan.tag,
+      section: target,
+      from: originForList(),
+    });
+  }
+  function openLog(clan: Clan, target: ClanSection, visibleTags: string[]) {
+    const url = clanLogsPath(listState);
+    const scroll = Math.max(0, Math.round(window.scrollY));
+    window.history.replaceState(
+      {
+        ...window.history.state,
+        wuClanLogs: { url, scroll, tags: visibleTags },
+      },
+      "",
+      location.href,
+    );
+    openReminderClan(clan, target, originForList());
+  }
+  async function returnToLogs() {
+    if (!logOrigin || disabled) return;
+    if (dirty && !(await confirmAction("Discard unsaved clan changes?")))
+      return;
+    ++editGeneration.current;
+    setSaved(null);
+    setDraft(null);
+    setReminderDirty(false);
+    setFeedDirty(false);
+    setShowDirectory(false);
+    setAdding(false);
+    setView("logs");
+    setListState(originListState!);
+    listScroll.current = clanLogsOriginScroll(logOrigin);
+    setListVisit((value) => value + 1);
+    navigate?.({ tab: "logs", list: originListState }, false);
+    setLogOrigin(undefined);
+    void load();
+  }
+  async function stepLog(offset: number) {
+    if (!saved || !logOrigin || disabled) return;
+    const index = originClans.findIndex((clan) => clan.tag === saved.tag);
+    const next = index < 0 ? undefined : originClans[index + offset];
+    if (!next) return;
+    if (dirty && !(await confirmAction("Discard unsaved clan changes?")))
+      return;
+    openReminderClan(next, section);
+  }
+  const originIndex = originClans.findIndex((clan) => clan.tag === saved?.tag);
   return (
     <section className="clan-management">
       <CwlPageHeader
@@ -490,6 +617,8 @@ export default function ClanManagement({
               !(await confirmAction("Discard unsaved clan changes?"))
             )
               return;
+            setLogOrigin(undefined);
+            setOriginClans([]);
             ++editGeneration.current;
             setSaved(null);
             setDraft(null);
@@ -511,9 +640,6 @@ export default function ClanManagement({
         items={[
           { id: "clans", label: "Clans" },
           { id: "logs", label: "Clan logs" },
-          { id: "overview", label: "War reminders" },
-          { id: "feed", label: "War feed" },
-          { id: "upgrades", label: "TH upgrades" },
           { id: "history", label: "History" },
         ]}
         value={view}
@@ -521,73 +647,32 @@ export default function ClanManagement({
         onChange={(key) => void changeView(key)}
       />
       <SectionTabPanel id="family-clan-views" value={view}>
-        {view === "logs" && (
-          <ClanLogs
-            active
-            clans={data.clans}
-            channels={channels}
-            channelsReady={channelsReady && !choicesError}
-            canViewWarPlans={canViewWarPlans}
-            onNavigate={(route) => {
-              if (route.tag) {
-                const clan = data.clans.find((item) => item.tag === route.tag);
-                if (clan)
-                  openReminderClan(
-                    clan,
-                    route.section as "War reminders" | "War feed" | "Channels",
-                  );
-              }
-            }}
-          />
+        {(view === "logs" || !!logOrigin) && (
+          <div hidden={view !== "logs"}>
+            <ClanLogsOverview
+              key={listVisit + ":" + (logOrigin || "list")}
+              active
+              clans={data.clans}
+              channels={channels}
+              channelsReady={channelsReady && !choicesError}
+              choicesError={choicesError}
+              onRetryChoices={() => void loadChoices()}
+              canViewWarPlans={canViewWarPlans}
+              returnTag={overviewReturnTag}
+              onAdd={() => {
+                setView("clans");
+                setAdding(true);
+                onNavigate({ tab: "clans" });
+              }}
+              listState={logOrigin ? originListState : listState}
+              onListStateChange={changeListState}
+              onOpenLog={openLog}
+              editorHref={logEditorHref}
+              onVisibleClans={setOriginClans}
+              onLoaded={restoreListScroll}
+            />
+          </div>
         )}
-        <div hidden={view !== "overview"}>
-          <ReminderOverview
-            active={view === "overview"}
-            channels={channels}
-            channelsReady={channelsReady && !choicesError}
-            choicesError={choicesError}
-            onRetryChoices={() => void loadChoices()}
-            onOpen={(clan) => openReminderClan(clan)}
-            returnTag={overviewReturnTag}
-            onAdd={() => {
-              onNavigate?.({ tab: "clans" });
-              setView("clans");
-              setAdding(true);
-            }}
-          />
-        </div>
-        <div hidden={view !== "feed"}>
-          <FeedOverview
-            active={view === "feed"}
-            channels={channels}
-            channelsReady={channelsReady && !choicesError}
-            choicesError={choicesError}
-            onRetryChoices={() => void loadChoices()}
-            onOpen={(clan) => openReminderClan(clan, "War feed")}
-            returnTag={overviewReturnTag}
-            onAdd={() => {
-              onNavigate?.({ tab: "clans" });
-              setView("clans");
-              setAdding(true);
-            }}
-          />
-        </div>
-        <div hidden={view !== "upgrades"}>
-          <ThUpgradeOverview
-            active={view === "upgrades"}
-            channels={channels}
-            channelsReady={channelsReady && !choicesError}
-            choicesError={choicesError}
-            onRetryChoices={() => void loadChoices()}
-            onOpen={(clan) => openReminderClan(clan, "Channels")}
-            returnTag={overviewReturnTag}
-            onAdd={() => {
-              onNavigate?.({ tab: "clans" });
-              setView("clans");
-              setAdding(true);
-            }}
-          />
-        </div>
         {view === "overview" ||
         view === "feed" ||
         view === "upgrades" ||
@@ -667,13 +752,40 @@ export default function ClanManagement({
               />
               {draft ? (
                 <section className="card clan-editor">
-                  <button
-                    className="clan-all-link"
-                    disabled={disabled}
-                    onClick={() => void select(null)}
-                  >
-                    ‹ All clans
-                  </button>
+                  {logOrigin ? (
+                    <nav aria-label="Clan log navigation" className="clan-tabs">
+                      <button
+                        disabled={disabled}
+                        onClick={() => void returnToLogs()}
+                      >
+                        ‹ {clanLogsOriginLabel(logOrigin)}
+                      </button>
+                      <button
+                        disabled={disabled || originIndex <= 0}
+                        onClick={() => void stepLog(-1)}
+                      >
+                        ‹ Previous
+                      </button>
+                      <button
+                        disabled={
+                          disabled ||
+                          originIndex < 0 ||
+                          originIndex >= originClans.length - 1
+                        }
+                        onClick={() => void stepLog(1)}
+                      >
+                        Next ›
+                      </button>
+                    </nav>
+                  ) : (
+                    <button
+                      className="clan-all-link"
+                      disabled={disabled}
+                      onClick={() => void select(null)}
+                    >
+                      ‹ All clans
+                    </button>
+                  )}
                   <UsageLinks
                     tag={draft.tag}
                     revision={saved?.revision || ""}

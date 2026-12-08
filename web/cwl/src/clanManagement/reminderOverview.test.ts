@@ -201,7 +201,8 @@ describe("Product wording", () => {
   it("never says the bot in the war reminder interface files", () => {
     for (const file of [
       "clanManagement/reminderOverview.ts",
-      "clanManagement/ReminderOverview.tsx",
+      "clanManagement/ClanFeatureOverview.tsx",
+      "clanLogs/ClanLogsOverview.tsx",
       "clanManagement/ReminderOverviewFilters.tsx",
       "warReminders/DeliveryHistory.tsx",
       "warReminders/ScheduleEditor.tsx",

@@ -26,11 +26,11 @@ def checked_settings(config, status):
 
 def health(config, status, delivery, now):
     if not config:
-        return 'not_configured', 'Not configured', 'Choose a channel and reminder times to get started.'
+        return 'not_configured', 'Not configured', 'Select a channel.'
     if not config.get('enabled'):
         return 'off', 'Off', 'Automatic reminders are disabled.'
     if not config.get('channel_id'):
-        return 'attention', 'Channel needed', 'Choose a reminder channel.'
+        return 'attention', 'Channel needed', 'Select a reminder channel.'
     if delivery and delivery.get('status') in ('uncertain', 'sending', 'failed'):
         return 'attention', 'Check delivery', 'The last scheduled delivery was not confirmed. Check the channel before taking action.'
     status = status or {}

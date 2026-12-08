@@ -9,7 +9,11 @@ import {
 } from "../clanManagement/reminderOverview";
 import { clanPath } from "../clanManagement/routes";
 import type { Clan } from "../clanManagement/types";
-import type { UpgradeClan } from "../clanManagement/ThUpgradeOverview";
+import {
+  renderUpgradeHistory,
+  type UpgradeClan,
+} from "../clanManagement/ThUpgradeHistory";
+import type { OverviewFeature } from "../clanManagement/ClanFeatureOverview";
 import type { ReminderSettings } from "../warReminders/types";
 
 export type LogProblem = { label: string; fix: string; cause: string };
@@ -41,6 +45,13 @@ export type LogType = {
   group: string;
   endpoint: string;
   permitted?: (context: LogContext) => boolean;
+  overview?: {
+    label: string;
+    noun: string;
+    readOnly: boolean;
+    section: "War reminders" | "War feed" | "Channels";
+    renderDetails?: OverviewFeature<OverviewSettings>["renderDetails"];
+  };
   applies: (clan: Clan) => boolean;
   load: (response: unknown, context: LogContext) => LogRow[];
 };
@@ -97,6 +108,12 @@ function overviewRows(
 export const logTypes: readonly LogType[] = [
   {
     id: "war-reminders",
+    overview: {
+      label: "War reminders",
+      noun: "reminders",
+      readOnly: false,
+      section: "War reminders",
+    },
     name: "War reminders",
     group: "War",
     applies: everyClan,
@@ -108,6 +125,12 @@ export const logTypes: readonly LogType[] = [
   },
   {
     id: "war-feed",
+    overview: {
+      label: "War feed",
+      noun: "war feed",
+      readOnly: false,
+      section: "War feed",
+    },
     name: "War feed",
     group: "War",
     applies: everyClan,
@@ -122,6 +145,12 @@ export const logTypes: readonly LogType[] = [
   },
   {
     id: "fwa-war-plans",
+    overview: {
+      label: "FWA war plans",
+      noun: "war plans",
+      readOnly: true,
+      section: "Channels",
+    },
     name: "FWA war plans",
     group: "War",
     applies: fwaClan,
@@ -211,6 +240,13 @@ export const logTypes: readonly LogType[] = [
   },
   {
     id: "th-upgrades",
+    overview: {
+      label: "TH upgrades",
+      noun: "TH upgrades",
+      readOnly: true,
+      section: "Channels",
+      renderDetails: renderUpgradeHistory,
+    },
     name: "TH upgrade alerts",
     group: "Members",
     applies: fwaClan,
@@ -296,4 +332,96 @@ export function logGroups(rows: LogRow[]) {
     name,
     rows: rows.filter((row) => row.group === name),
   }));
+}
+
+/** The family screen adapts every registry source into the existing shared list. */
+export function logOverviewFeature(
+  type: LogType,
+  context: LogContext,
+): OverviewFeature<OverviewSettings> {
+  const meta = type.overview;
+  return {
+    slug: type.id,
+    endpoint: type.endpoint,
+    name: meta?.label || type.name,
+    noun: meta?.noun || type.name,
+    empty: "No clans are available for this log type.",
+    note: "",
+    noDelivery: "",
+    readOnly: meta?.readOnly !== false,
+    statusChips: true,
+    renderDetails: meta?.renderDetails,
+    summary: () => "",
+    normalize: (value) => {
+      const response = value as Partial<OverviewData<OverviewSettings>>;
+      const source = Array.isArray(response.clans) ? response.clans : [];
+      const alerts = new Map(
+        (source as unknown as UpgradeClan[])
+          .filter((item) => item.tag)
+          .map((item) => [item.tag, item.last_alert]),
+      );
+      const raw = new Map(
+        source.filter((row) => row.clan?.tag).map((row) => [row.clan.tag, row]),
+      );
+      return {
+        generated_at: response.generated_at || new Date().toISOString(),
+        counts: response.counts,
+        days: response.days,
+        unavailable: response.unavailable,
+        clans: type
+          .load(value, context)
+          .filter((row) => type.applies(row.clan))
+          .map((row) => {
+            const original = raw.get(row.clan.tag);
+            const problem = logProblem(row, [], false);
+            return {
+              ...original,
+              clan: row.clan,
+              details: alerts.get(row.clan.tag) || null,
+              settings: original?.settings || {
+                enabled: row.enabled,
+                channel_id: row.channelId || "",
+              },
+              revision: original?.revision || "",
+              checked_at: original?.checked_at || null,
+              health: problem
+                ? {
+                    category: "attention" as const,
+                    label: problem.label,
+                    detail: problem.fix,
+                  }
+                : row.health || {
+                    category:
+                      row.enabledKnown === false
+                        ? ("pending" as const)
+                        : row.enabled
+                          ? ("tracking" as const)
+                          : ("off" as const),
+                    label:
+                      row.enabledKnown === false
+                        ? "State unavailable"
+                        : row.enabled
+                          ? "On"
+                          : "Off",
+                    detail: "",
+                  },
+              counts: deliveryCounts(row.counts),
+              next_run_at: row.next_run_at,
+              next_event: row.next_event,
+              last_delivery: row.postedAt
+                ? { at: row.postedAt, status: "sent", event: "" }
+                : null,
+              display: {
+                cadence: row.cadence,
+                postedAt: row.postedAt,
+                estimated: row.postedAtEstimated,
+                enabledKnown: row.enabledKnown,
+                stateLabel: row.stateLabel,
+                editor: row.editor,
+              },
+            };
+          }),
+      };
+    },
+  };
 }

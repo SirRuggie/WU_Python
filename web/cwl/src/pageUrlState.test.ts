@@ -92,7 +92,7 @@ it("retains reminder status through canonical family routes and discards invalid
     );
     expect(route.pageState).toBe(`reminder-status=${status}`);
     expect(dashboardPath(route)).toBe(
-      `/clans/reminders?reminder-status=${status}`,
+      `/clans/logs?type=war-reminders&status=${status}`,
     );
   }
   for (const status of ["all", "unknown"]) {
@@ -100,9 +100,9 @@ it("retains reminder status through canonical family routes and discards invalid
       dashboardPath(
         dashboardTarget(`?reminder-status=${status}`, "/clans/reminders"),
       ),
-    ).toBe("/clans/reminders");
+    ).toBe("/clans/logs?type=war-reminders");
   }
   expect(
     dashboardPath(dashboardTarget("?reminder-status=off", "/clans/war-feed")),
-  ).toBe("/clans/war-feed");
+  ).toBe("/clans/logs?type=war-feed&status=off");
 });

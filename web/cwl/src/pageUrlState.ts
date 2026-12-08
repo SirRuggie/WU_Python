@@ -18,6 +18,14 @@ export const pageParamSpecs: Partial<
   },
   participation: { pool: { values: ["main", "lazy"], fallback: "main" } },
   "clan-management": {
+    type: {
+      values: ["war-reminders", "war-feed", "fwa-war-plans", "th-upgrades"],
+      fallback: "war-reminders",
+    },
+    status: {
+      values: ["all", "enabled", "off", "not_set_up", "attention"],
+      fallback: "all",
+    },
     "reminder-status": {
       values: ["all", "enabled", "off", "not_set_up", "attention"],
       fallback: "all",
@@ -73,6 +81,13 @@ export function pageParamQuery(view: DashboardView, search: string): string {
   for (const [key, spec] of Object.entries(pageParamSpecs[view] || {})) {
     const value = parsePageParam(view, key, search);
     if (value && value !== spec.fallback) params.set(key, value);
+  }
+  if (view === "clan-management") {
+    const input = new URLSearchParams(search);
+    for (const key of ["q", "category"]) {
+      const value = input.get(key);
+      if (value) params.set(key, value.slice(0, key === "q" ? 200 : 80));
+    }
   }
   return params.toString();
 }
