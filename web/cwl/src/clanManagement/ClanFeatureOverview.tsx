@@ -1,3 +1,5 @@
+import FilterChips from "../FilterChips";
+import { relativeTime } from "../commandTime";
 import { searchInputProps } from "../inputProps";
 import { formatDateTime, formatTime } from "../format";
 import LoadError from "../LoadError";
@@ -18,6 +20,9 @@ import {
   destinationIssue,
   deliveryLabel,
   notSetUp,
+  reminderStatus,
+  setReminderStatus,
+  lastSent,
   visibleRows,
   type OverviewData,
   type OverviewRow,
@@ -49,6 +54,7 @@ export type OverviewFeature<S extends OverviewSettings> = {
   note: string;
   summary: (settings: S, names: Map<string, string>, ready: boolean) => string;
   noDelivery: string;
+  statusChips?: boolean;
   deliveryName?: (status: string) => string;
   /** Read-only overviews expose destinations and history without settings controls. */
   readOnly?: boolean;
@@ -81,7 +87,10 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     [loading, setLoading] = useState(false),
     [error, setError] = useState("");
   const [query, setQuery] = useState(""),
-    [filters, setFilters] = useState<OverviewFilters>(noOverviewFilters),
+    [filters, setFilters] = useState<OverviewFilters>(() => ({
+      ...noOverviewFilters,
+      filter: feature.statusChips ? reminderStatus(location.search) : "all",
+    })),
     [panelTrigger, setPanelTrigger] = useState<HTMLElement | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({}),
     [busyTags, setBusyTags] = useState<string[]>([]);
@@ -148,6 +157,22 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       pending.current = false;
     };
   }, [active, load, returnTag]);
+
+  function applyFilters(next: OverviewFilters) {
+    setFilters(next);
+    if (feature.statusChips) setReminderStatus(next.filter);
+  }
+  useEffect(() => {
+    if (!feature.statusChips || !active) return;
+    const restore = () =>
+      setFilters((old) => ({
+        ...old,
+        filter: reminderStatus(location.search),
+      }));
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [feature.statusChips, active]);
 
   function patchRow(tag: string, patch: Partial<OverviewRow<S>>) {
     setData((old) =>
@@ -220,7 +245,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     ...(filters.category
       ? [{ label: filters.category, clear: { category: "" } }]
       : []),
-    ...(filters.filter !== "all"
+    ...(!feature.statusChips && filters.filter !== "all"
       ? [
           {
             label: statusLabels[filters.filter],
@@ -233,6 +258,131 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     if (el) buttons.current.set(tag, el);
     else buttons.current.delete(tag);
   };
+  const renderRow = (row: OverviewRow<S>) => {
+    if (feature.readOnly && feature.renderRow) {
+      const tag = row.clan.tag;
+      return feature.renderRow(row, {
+        names,
+        channelsReady,
+        active,
+        remember: (element) => {
+          if (element) buttons.current.set(tag, element);
+          else buttons.current.delete(tag);
+        },
+        onOpen: () => onOpen(row.clan),
+        onDenied: () => {
+          ++generation.current;
+          pending.current = false;
+          setLoading(false);
+          setData(null);
+          setError(
+            "Your session or permission changed. Select Try again to reload.",
+          );
+        },
+      });
+    }
+    const state = rowHealth(row, ids, channelsReady),
+      config = row.settings,
+      tag = row.clan.tag,
+      setUp = !notSetUp(row),
+      missing = setUp && channelsReady && !names.has(config.channel_id),
+      issue =
+        destinationIssue(row, ids, channelsReady, feature.noun) || missing,
+      type = clanCategory(row.clan.type) || "Type not set";
+    const line = !setUp
+      ? "No channel selected"
+      : [
+          names.has(config.channel_id)
+            ? `#${names.get(config.channel_id)}`
+            : missing
+              ? "Channel missing · select a new one"
+              : "Channel name unavailable",
+          feature.summary(config, names, channelsReady) +
+            (config.enabled ? "" : " · saved"),
+        ].join(" · ");
+    const delivery = row.last_delivery;
+    const deliveryText = delivery
+      ? feature.deliveryName
+        ? feature.deliveryName(delivery.status)
+        : deliveryLabel(delivery.status)
+      : feature.noDelivery;
+    return (
+      <li
+        key={tag}
+        className={`overview-row${setUp && !config.enabled ? " is-off" : ""}${state.category === "attention" ? " is-problem" : ""}`}
+      >
+        <div className="overview-row-text">
+          <p className="overview-row-name">
+            <strong title={row.clan.name}>{row.clan.name}</strong>
+            <span>{type}</span>
+          </p>
+          <p className="overview-row-line">
+            {line}
+            {setUp && (
+              <>
+                {" "}
+                · {deliveryText}
+                {delivery && (
+                  <>
+                    {" "}
+                    <time
+                      dateTime={delivery.at}
+                      title={formatDateTime(new Date(delivery.at))}
+                    >
+                      {feature.statusChips
+                        ? relativeTime(delivery.at)
+                        : formatDateTime(new Date(delivery.at))}
+                    </time>
+                  </>
+                )}
+              </>
+            )}
+          </p>
+          {state.category === "maintenance" && (
+            <p className="notice reminder-maintenance" role="status">
+              <strong>{state.label}</strong>
+              <span>{state.detail}</span>
+            </p>
+          )}
+          {state.category === "attention" && (
+            <p className="overview-row-issue" role="status">
+              {state.label} · {state.detail}
+            </p>
+          )}
+          {rowErrors[tag] && (
+            <p className="overview-row-error" role="alert">
+              {rowErrors[tag]}
+            </p>
+          )}
+        </div>
+        {!feature.readOnly && setUp && (
+          <Switch
+            className="log-switch"
+            checked={config.enabled}
+            disabled={busyTags.includes(tag)}
+            problem={state.category === "attention"}
+            aria-label={`${feature.name} for ${row.clan.name}`}
+            onChange={(next) => void toggle(row, next)}
+          />
+        )}
+        <button
+          ref={remember(tag)}
+          aria-label={`${!setUp ? "Set up" : issue ? "Review" : "Edit"} ${feature.noun} for ${row.clan.name}`}
+          onClick={() => onOpen(row.clan)}
+        >
+          {!setUp ? "Set up" : issue ? "Review" : "Edit"}
+        </button>
+      </li>
+    );
+  };
+  const foldedRows =
+    feature.statusChips && filters.filter !== "not_set_up"
+      ? visible.filter(notSetUp)
+      : [];
+  const displayedRows = foldedRows.length
+    ? visible.filter((row) => !notSetUp(row))
+    : visible;
+  const latest = feature.statusChips ? lastSent(rows) : undefined;
   return (
     <section
       className="reminder-overview"
@@ -283,6 +433,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
             <ReminderOverviewFilters
               rows={rows}
               readOnly={feature.readOnly}
+              showStatus={!feature.statusChips}
               statusLabel={
                 feature.slug === "war-reminders"
                   ? "Reminder status"
@@ -295,10 +446,47 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               trigger={panelTrigger}
               onClose={() => setPanelTrigger(null)}
               onApply={(next) => {
-                setFilters(next);
+                applyFilters(next);
                 setPanelTrigger(null);
               }}
             />
+          )}
+          {feature.statusChips && (
+            <>
+              <FilterChips
+                className="filter-chips--flow overview-status-chips"
+                label="Reminder status"
+                value={filters.filter}
+                options={(
+                  ["all", "enabled", "off", "not_set_up", "attention"] as const
+                ).map((filter) => ({
+                  value: filter,
+                  label: statusLabels[filter],
+                  count: visibleRows(
+                    rows,
+                    query,
+                    filter,
+                    names,
+                    channelsReady,
+                    filters.category,
+                  ).length,
+                }))}
+                onChange={(filter) => applyFilters({ ...filters, filter })}
+                variant="pill"
+                role="group"
+              />
+              {latest?.last_delivery && (
+                <p className="overview-last-sent">
+                  Last sent: {latest.clan.name}{" "}
+                  <time
+                    dateTime={latest.last_delivery.at}
+                    title={formatDateTime(new Date(latest.last_delivery.at))}
+                  >
+                    {relativeTime(latest.last_delivery.at)}
+                  </time>
+                </p>
+              )}
+            </>
           )}
           {activeChips.length > 0 && (
             <div className="overview-applied">
@@ -306,12 +494,12 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                 <button
                   key={chip.label}
                   aria-label={`Remove filter ${chip.label}`}
-                  onClick={() => setFilters({ ...filters, ...chip.clear })}
+                  onClick={() => applyFilters({ ...filters, ...chip.clear })}
                 >
                   {chip.label} <span aria-hidden="true">✕</span>
                 </button>
               ))}
-              <button onClick={() => setFilters(noOverviewFilters)}>
+              <button onClick={() => applyFilters(noOverviewFilters)}>
                 Clear all
               </button>
             </div>
@@ -349,7 +537,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               <button
                 onClick={() => {
                   setQuery("");
-                  setFilters(noOverviewFilters);
+                  applyFilters(noOverviewFilters);
                 }}
               >
                 Show all clans
@@ -360,103 +548,21 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               className="overview-list"
               aria-label={`${feature.name} by clan`}
             >
-              {visible.map((row) => {
-                if (feature.readOnly && feature.renderRow) {
-                  const tag = row.clan.tag;
-                  return feature.renderRow(row, {
-                    names,
-                    channelsReady,
-                    active,
-                    remember: (element) => {
-                      if (element) buttons.current.set(tag, element);
-                      else buttons.current.delete(tag);
-                    },
-                    onOpen: () => onOpen(row.clan),
-                    onDenied: () => {
-                      ++generation.current;
-                      pending.current = false;
-                      setLoading(false);
-                      setData(null);
-                      setError(
-                        "Your session or permission changed. Select Try again to reload.",
-                      );
-                    },
-                  });
-                }
-                const state = rowHealth(row, ids, channelsReady),
-                  config = row.settings,
-                  tag = row.clan.tag,
-                  setUp = !notSetUp(row),
-                  missing =
-                    setUp && channelsReady && !names.has(config.channel_id),
-                  issue =
-                    destinationIssue(row, ids, channelsReady, feature.noun) ||
-                    missing,
-                  type = clanCategory(row.clan.type) || "Type not set";
-                const line = !setUp
-                  ? "No channel selected"
-                  : [
-                      names.has(config.channel_id)
-                        ? `#${names.get(config.channel_id)}`
-                        : missing
-                          ? "Channel missing · select a new one"
-                          : "Channel name unavailable",
-                      feature.summary(config, names, channelsReady) +
-                        (config.enabled ? "" : " · saved"),
-                      row.last_delivery
-                        ? `${feature.deliveryName ? feature.deliveryName(row.last_delivery.status) : deliveryLabel(row.last_delivery.status)} ${formatDateTime(new Date(row.last_delivery.at))}`
-                        : feature.noDelivery,
-                    ].join(" · ");
-                return (
-                  <li
-                    key={tag}
-                    className={`overview-row${setUp && !config.enabled ? " is-off" : ""}${state.category === "attention" ? " is-problem" : ""}`}
-                  >
-                    <div className="overview-row-text">
-                      <p className="overview-row-name">
-                        <strong title={row.clan.name}>{row.clan.name}</strong>
-                        <span>{type}</span>
-                      </p>
-                      <p className="overview-row-line">{line}</p>
-                      {state.category === "maintenance" && (
-                        <p
-                          className="notice reminder-maintenance"
-                          role="status"
-                        >
-                          <strong>{state.label}</strong>
-                          <span>{state.detail}</span>
-                        </p>
-                      )}
-                      {state.category === "attention" && (
-                        <p className="overview-row-issue" role="status">
-                          {state.label} · {state.detail}
-                        </p>
-                      )}
-                      {rowErrors[tag] && (
-                        <p className="overview-row-error" role="alert">
-                          {rowErrors[tag]}
-                        </p>
-                      )}
-                    </div>
-                    {!feature.readOnly && setUp && (
-                      <Switch
-                        checked={config.enabled}
-                        disabled={busyTags.includes(tag)}
-                        problem={state.category === "attention"}
-                        aria-label={`${feature.name} for ${row.clan.name}`}
-                        onChange={(next) => void toggle(row, next)}
-                      />
-                    )}
-                    <button
-                      ref={remember(tag)}
-                      aria-label={`${!setUp ? "Set up" : issue ? "Review" : "Edit"} ${feature.noun} for ${row.clan.name}`}
-                      onClick={() => onOpen(row.clan)}
-                    >
-                      {!setUp ? "Set up" : issue ? "Review" : "Edit"}
-                    </button>
-                  </li>
-                );
-              })}
+              {displayedRows.map(renderRow)}
+              {foldedRows.length > 0 && (
+                <li className="overview-not-set-up">
+                  <details>
+                    <summary>
+                      {foldedRows.length}{" "}
+                      {foldedRows.length === 1 ? "clan" : "clans"} not set up ·
+                      Show
+                    </summary>
+                    <ul className="overview-list">
+                      {foldedRows.map(renderRow)}
+                    </ul>
+                  </details>
+                </li>
+              )}
             </ul>
           )}
           {feature.note && <p className="overview-note">{feature.note}</p>}

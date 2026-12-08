@@ -5,7 +5,7 @@ type Props = {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
-  /** A problem never shows a green switch. */
+  /** A problem uses the danger state. */
   problem?: boolean;
   /** Visible name shown before the On/Off state text. */
   label?: string;

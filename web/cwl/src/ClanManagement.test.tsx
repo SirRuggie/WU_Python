@@ -110,6 +110,7 @@ beforeEach(() => {
     .mockImplementation(async (url, method, body) => {
       if (url === "/manage/clan-choices")
         return { roles: [], channels: [] } as never;
+      if (url.endsWith("/overview")) return { clans: [] } as never;
       if (url === "/manage/clans")
         return {
           clans: [clan],
@@ -147,7 +148,7 @@ afterEach(() => {
 it("defaults to Clans, exposes collapsible sections and one save for both revisions", async () => {
   await open();
   expect(button("Clans").getAttribute("aria-selected")).toBe("true");
-  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(6);
+  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(7);
   await editBoth();
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
     "2 unsaved changes",
@@ -543,3 +544,49 @@ it.each(["FWA", "fwa", "CWL"])(
     }
   },
 );
+
+it("keeps Logs read-only while preserving the existing editor actions", async () => {
+  await open();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
+      .find((item) => item.textContent === "Logs")!
+      .click(),
+  );
+  expect(host.querySelector(".clan-actions")).toBeNull();
+  expect(host.querySelector(".clan-danger-zone")).toBeNull();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
+      .find((item) => item.textContent === "Details")!
+      .click(),
+  );
+  expect(host.querySelector(".clan-actions")).toBeTruthy();
+  expect(host.querySelector(".clan-danger-zone")).toBeTruthy();
+});
+
+it("keeps a dirty editor discoverable on Logs without offering a save there", async () => {
+  await open();
+  await editBoth();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
+      .find((item) => item.textContent === "Logs")!
+      .click(),
+  );
+  expect(host.querySelector(".clan-actions")?.textContent).toContain(
+    "Unsaved changes",
+  );
+  expect(host.querySelector(".clan-actions")?.textContent).not.toContain(
+    "Save",
+  );
+  const before = vi
+    .mocked(api)
+    .mock.calls.filter((call) => call[1] && call[1] !== "GET").length;
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".clan-actions button")!.click(),
+  );
+  expect(host.querySelector(".clan-actions")?.textContent).toContain(
+    "2 unsaved changes",
+  );
+  expect(
+    vi.mocked(api).mock.calls.filter((call) => call[1] && call[1] !== "GET"),
+  ).toHaveLength(before);
+});

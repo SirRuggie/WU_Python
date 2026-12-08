@@ -1182,3 +1182,38 @@ success box with its message, details and links, without a duplicate notice or R
 Moderation selection styles and the unused roster selection surface are unchanged.
 
 Build roster uses the header's HelpButton sheet, ‘How Auto-place works’, for Auto-place, member grouping, order and Balance rules. Auto-place preview lists ‘Split from other accounts · {reason}’ under each split move and includes its split count in the status; Balance omits these lines.
+
+## Clan logs and staff health (329)
+
+The per-clan **Logs** tab and family **Clan logs** page read one typed log registry.
+Groups, eligibility, cadence, overview loaders and editor destinations belong to
+that registry. Rows keep the channel name visible, including the saved channel
+when switched off. Missing destinations link to the existing editor. Health uses
+a shared cause chip and one fix line, with text supporting warning colours. The
+War feed overview supplies board creation time but does not supply a confirmed
+post timestamp for board deliveries, so its rows omit last posted.
+
+Log switches use the shared 44px control with a gold selected state. Moderation
+category headings use Lucide icons. Group headings show the enabled count as
+“N of M on”. Below 480px, destinations sit below the row text and channel names
+stay on one line with ellipsis. Clean Logs views have no save actions; an existing
+unsaved draft keeps a visible route back to its editor, without saving from Logs.
+
+Staff overview shows Needs attention above Visitors only when there are problems,
+grouped by log type and cause, with counts and links into the existing editors.
+The same cause chip and fix-line component serves Moderation, Clan logs and Staff
+overview. Disabled events do not count as delivery failures. Missing inventory is
+reported as unavailable, never inferred as deleted or archived. Current Moderation
+inventory folds locked posts into can_post false; Post locked requires an explicit
+locked field. Reads respect existing page permissions; expired authorization clears
+privileged data and stale requests cannot restore it.
+
+Coming up is the smaller right column at 1200px and above; below that it follows
+Needs attention. It lists the next five family war ends and calendar events, ordered
+by time, with relative times, exact-time tooltips and Show all for remaining items.
+There is no nested scroll area or CWL group-end estimate. Only existing family-war
+readers see it. No new endpoints or writes are introduced.
+
+Backend follow-ups for the later wiring are B1 reminder delivery counts for a
+bounded number of days, B2 per-clan FWA plan state, B3 deleted versus archived
+Moderation destinations, B4 next scheduled reminder, and B5 CWL end per group.

@@ -83,3 +83,26 @@ describe("page tab and filter params", () => {
     expect(window.history.length).toBe(before);
   });
 });
+
+it("retains reminder status through canonical family routes and discards invalid values", () => {
+  for (const status of ["enabled", "off", "not_set_up", "attention"]) {
+    const route = dashboardTarget(
+      `?reminder-status=${status}`,
+      "/clans/reminders",
+    );
+    expect(route.pageState).toBe(`reminder-status=${status}`);
+    expect(dashboardPath(route)).toBe(
+      `/clans/reminders?reminder-status=${status}`,
+    );
+  }
+  for (const status of ["all", "unknown"]) {
+    expect(
+      dashboardPath(
+        dashboardTarget(`?reminder-status=${status}`, "/clans/reminders"),
+      ),
+    ).toBe("/clans/reminders");
+  }
+  expect(
+    dashboardPath(dashboardTarget("?reminder-status=off", "/clans/war-feed")),
+  ).toBe("/clans/war-feed");
+});

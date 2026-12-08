@@ -1,3 +1,15 @@
+import LogProblem from "./clanLogs/LogProblem";
+import { moderationProblem } from "./clanLogs/moderationProblem";
+import "./clanLogs/ClanLogs.css";
+import {
+  Users,
+  Shield,
+  Tags,
+  MessagesSquare,
+  Hash,
+  Server,
+  Link as LinkIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ModerationDestinationPicker from "./ModerationDestinationPicker";
 import ModerationPreviewCard from "./ModerationPreviewCard";
@@ -70,9 +82,11 @@ export function moderationRoutingSummary(
         state.target.channel_id,
         destinationName(state.target, channels),
       );
-    } else notPosting++;
+    } else if (draft.events[kind].enabled && state.source !== "off")
+      notPosting++;
   }
-  if (destinations.size === 0) return "Not posting";
+  if (destinations.size === 0)
+    return notPosting ? `${notPosting} not posting` : "Not posting";
   const place =
     destinations.size === 1
       ? [...destinations.values()][0]
@@ -83,7 +97,6 @@ export function moderationRoutingSummary(
 export default function ModerationCategoryCard({
   category,
   label,
-  icon,
   events,
   draft,
   saved,
@@ -108,6 +121,15 @@ export default function ModerationCategoryCard({
   const [categoryEditing, setCategoryEditing] = useState(false);
   const [openPicker, setOpenPicker] = useState<ModerationKind | null>(null);
   const [openPreview, setOpenPreview] = useState<ModerationKind | null>(null);
+  const CategoryIcon = {
+    members: Users,
+    moderation: Shield,
+    roles: Tags,
+    messages: MessagesSquare,
+    channels: Hash,
+    server: Server,
+    invites: LinkIcon,
+  }[category];
   const config = draft.categories[category];
   const active = config.mode !== "off";
   const previousMode = useRef<"main" | "own">(
@@ -148,9 +170,22 @@ export default function ModerationCategoryCard({
         >
           <span className="moderation-category-title">
             <span className="moderation-category-name">
-              <span aria-hidden="true">{icon}</span> {label}
+              <CategoryIcon size={20} aria-hidden="true" /> {label}
             </span>
-            <small>{summary}</small>
+            <small
+              className={
+                summary.includes("not posting")
+                  ? "roster-ui is-warning"
+                  : undefined
+              }
+            >
+              {
+                events.filter(
+                  (event) => active && draft.events[event.key].enabled,
+                ).length
+              }{" "}
+              of {events.length} on · {summary}
+            </small>
             {feedbackFor(`category:${category}`)}
           </span>
           <label
@@ -237,6 +272,15 @@ export default function ModerationCategoryCard({
             channels,
             inventoryAvailable,
           );
+          const problem = moderationProblem(
+            draft,
+            event.key,
+            channels,
+            inventoryAvailable,
+          );
+          const blockedDestination =
+            problem?.cause === "missing-permission" ||
+            problem?.cause === "post-locked";
           const channel = channels.find(
             (item) => item.id === effective.target?.channel_id,
           );
@@ -300,12 +344,15 @@ export default function ModerationCategoryCard({
               <p
                 className={`moderation-event-status roster-ui${state.unavailable ? " is-unavailable" : ""}`}
               >
-                {state.unavailable
-                  ? "Channel unavailable · not posting"
-                  : state.posting
-                    ? `Posts to ${destinationName(state.target, channels)}`
-                    : "Not posting"}
+                {blockedDestination
+                  ? "Not posting"
+                  : state.unavailable
+                    ? "Channel unavailable · not posting"
+                    : state.posting
+                      ? `Posts to ${destinationName(state.target, channels)}`
+                      : "Not posting"}
               </p>
+              <LogProblem problem={problem} />
               {feedbackFor(`event:${event.key}`)}
               {editing && (
                 <div className="moderation-event-editor">

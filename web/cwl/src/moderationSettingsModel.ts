@@ -130,6 +130,8 @@ export type Destination = {
   type: "text" | "forum" | "forum_post";
   available_tags: { id: string; name: string; moderated: boolean }[];
   can_post: boolean;
+  /** Optional explicit state; never inferred from can_post. */
+  locked?: boolean;
   requires_tag: boolean;
   can_manage_threads: boolean;
 };

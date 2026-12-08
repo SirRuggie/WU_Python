@@ -1,3 +1,4 @@
+import StaffLogHealth, { type HealthAccess } from "./clanLogs/StaffLogHealth";
 import EmptyState from "./EmptyState";
 import DashboardLink from "./DashboardLink";
 import { dashboardPath } from "./dashboardHistory";
@@ -35,9 +36,16 @@ type Snapshot = {
 export default function StaffOverview({
   onNavigate,
   seasons = [],
+  healthAccess = {
+    clans: false,
+    moderation: false,
+    familyWars: false,
+    warPlans: false,
+  },
 }: {
   onNavigate: (view: DashboardView, season?: string) => void;
   seasons?: readonly Season[];
+  healthAccess?: HealthAccess;
 }) {
   const [data, setData] = useState<Snapshot | null>(null),
     [error, setError] = useState(""),
@@ -108,6 +116,10 @@ export default function StaffOverview({
           showRefresh={!error}
         />
       </CwlPageHeader>
+      <StaffLogHealth
+        access={healthAccess}
+        refresh={data?.checked_at || refresh}
+      />
       <VisitorSummary refresh={refresh} />
       <LoadError
         message={error}

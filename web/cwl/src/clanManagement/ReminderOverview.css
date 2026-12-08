@@ -243,3 +243,26 @@
     grid-column: 1 / -1;
   }
 }
+
+.overview-status-chips,
+.shell .filter-chips.overview-status-chips {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  margin-block: var(--wu-space-3);
+}
+.overview-last-sent {
+  color: var(--wu-text-muted);
+  margin-block: var(--wu-space-2);
+}
+.overview-not-set-up {
+  list-style: none;
+}
+.overview-not-set-up > details > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: var(--wu-space-3);
+  box-sizing: border-box;
+}
+.overview-not-set-up .overview-list {
+  margin-top: 0;
+}

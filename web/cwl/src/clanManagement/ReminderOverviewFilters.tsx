@@ -33,6 +33,7 @@ export default function ReminderOverviewFilters({
   rows,
   statusLabel = "Reminder status",
   readOnly = false,
+  showStatus = true,
   query,
   names,
   channelsReady,
@@ -44,6 +45,7 @@ export default function ReminderOverviewFilters({
   rows: OverviewRow<OverviewSettings>[];
   statusLabel?: string;
   readOnly?: boolean;
+  showStatus?: boolean;
   query: string;
   names: Map<string, string>;
   channelsReady: boolean;
@@ -87,25 +89,27 @@ export default function ReminderOverviewFilters({
             />
           </div>
         )}
-        <div>
-          <h3>Status</h3>
-          <FilterChips
-            className="filter-chips--flow"
-            label={statusLabel}
-            options={(readOnly
-              ? (["all", "attention"] as OverviewFilter[])
-              : (Object.keys(statusLabels) as OverviewFilter[])
-            ).map((filter) => ({
-              value: filter,
-              label: statusLabels[filter],
-              count: count(filter, draft.category),
-            }))}
-            value={draft.filter}
-            onChange={(filter) => setDraft({ ...draft, filter })}
-            variant="pill"
-            role="group"
-          />
-        </div>
+        {showStatus && (
+          <div>
+            <h3>Status</h3>
+            <FilterChips
+              className="filter-chips--flow"
+              label={statusLabel}
+              options={(readOnly
+                ? (["all", "attention"] as OverviewFilter[])
+                : (Object.keys(statusLabels) as OverviewFilter[])
+              ).map((filter) => ({
+                value: filter,
+                label: statusLabels[filter],
+                count: count(filter, draft.category),
+              }))}
+              value={draft.filter}
+              onChange={(filter) => setDraft({ ...draft, filter })}
+              variant="pill"
+              role="group"
+            />
+          </div>
+        )}
       </div>
     </ActionPanel>
   );

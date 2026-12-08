@@ -394,6 +394,8 @@ it("round-trips replacement clan and player targets without losing the flow orig
 it("round-trips family clan routes without stealing Strikes or Replacements", () => {
   for (const path of [
     "/clans/reminders",
+    "/clans/logs",
+    "/clans/%23P0LYQ/logs",
     "/clans/history",
     "/clans/%23P0LYQ",
     "/clans/%23P0LYQ/war-reminders",

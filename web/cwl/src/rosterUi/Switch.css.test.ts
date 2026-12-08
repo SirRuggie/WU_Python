@@ -16,3 +16,12 @@ it("keeps a 44px hit area, a visible focus ring and a red problem state", () => 
   expect(css).toContain("outline: 2px solid var(--wu-focus)");
   expect(css).toContain(".wu-switch.is-problem input:checked");
 });
+
+it("uses the selected gold treatment for log switches", () => {
+  expect(css).toMatch(
+    /\.wu-switch\.log-switch input:checked \+ \.wu-switch-track \{[^}]*border-color: var\(--wu-accent\)/,
+  );
+  expect(css).toMatch(
+    /\.wu-switch\.log-switch input:checked \+ \.wu-switch-track::after \{[^}]*background: var\(--wu-accent-ink\)/,
+  );
+});

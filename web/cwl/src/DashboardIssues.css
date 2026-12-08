@@ -39,6 +39,45 @@
 .issues-list:empty {
   display: none;
 }
+.issue-group + .issue-group {
+  border-top: 1px solid var(--wu-border-subtle);
+}
+.issue-group-summary {
+  min-height: 44px;
+  padding: var(--wu-space-4);
+  cursor: pointer;
+  color: var(--wu-text);
+  overflow-wrap: anywhere;
+}
+.issue-group-summary::marker {
+  color: var(--wu-text-muted);
+}
+.issue-group-summary:hover {
+  background: var(--wu-surface-raised);
+}
+.issue-group-summary:focus-visible {
+  outline: 2px solid var(--wu-focus);
+  outline-offset: -3px;
+}
+.issue-group-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wu-space-2);
+  font-size: var(--wu-text-xl);
+  font-weight: var(--wu-weight-bold);
+  line-height: 1.2;
+}
+.issue-group-meta {
+  display: block;
+  margin-top: var(--wu-space-2);
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.issue-group[open] > .issue-group-summary {
+  border-bottom: 1px solid var(--wu-border-subtle);
+}
 .issue-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
