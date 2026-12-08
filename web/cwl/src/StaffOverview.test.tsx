@@ -297,3 +297,72 @@ it("labels every staff destination and return reminders from the shared navigati
     host.remove();
   }
 });
+
+it("keeps log health reads on open and manual Refresh while the staff snapshot ticks every 30 seconds", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.useFakeTimers();
+  let checked = 1;
+  vi.mocked(api)
+    .mockReset()
+    .mockImplementation(async (path) => {
+      if (path === "/manage/staff-overview")
+        return {
+          checked_at: checked++,
+          seasons: [],
+          tickets: null,
+          failures_count: 0,
+          failures: [],
+          warnings: [],
+          areas: [],
+        };
+      if (path === "/manage/clan-choices") return { channels: [] };
+      if (path === "/manage/member-events/settings")
+        return { events: {}, categories: {}, main: {}, channels: [] };
+      return { clans: [] };
+    });
+  const host = document.createElement("div"),
+    root = createRoot(host);
+  document.body.append(host);
+  const count = (path: string) =>
+    vi.mocked(api).mock.calls.filter(([actual]) => actual === path).length;
+  try {
+    await act(async () =>
+      root.render(
+        <StaffOverview
+          onNavigate={vi.fn()}
+          healthAccess={{
+            clans: true,
+            moderation: true,
+            familyWars: false,
+            warPlans: false,
+          }}
+        />,
+      ),
+    );
+    expect(count("/manage/war-reminders/overview")).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90000);
+    });
+    expect(count("/manage/staff-overview")).toBeGreaterThan(1);
+    expect(count("/manage/war-reminders/overview")).toBe(1);
+    expect(count("/manage/war-feed/overview")).toBe(1);
+    expect(count("/manage/member-events/settings")).toBe(1);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.cwl-page-header button[aria-label="Refresh"]',
+        )!
+        .click(),
+    );
+    expect(count("/manage/war-reminders/overview")).toBe(2);
+    expect(count("/manage/war-feed/overview")).toBe(2);
+    expect(count("/manage/member-events/settings")).toBe(2);
+    expect(
+      vi.mocked(api).mock.calls.every((call) => call[1] === undefined),
+    ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});

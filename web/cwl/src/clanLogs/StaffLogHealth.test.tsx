@@ -315,3 +315,182 @@ it("keeps each failed log type's last good rows while refreshing siblings, then 
   expect(host.querySelector(".staff-needs-attention")).toBeNull();
   expect(host.querySelector("[role=alert]")?.textContent).toContain("War feed");
 });
+
+it("adds only supplied future enabled reminder times to Coming up, sorted with war ends", () => {
+  const reminder: LogRow = {
+    id: "war-reminders",
+    name: "War reminders",
+    group: "War",
+    clan: { tag: "a", name: "Alpha", type: "FWA", logo: "", revision: "1" },
+    enabled: true,
+    cadence: "",
+    channelId: "c",
+    needsChannel: true,
+    postedAt: null,
+    editor: "/clans",
+    next_run_at: new Date(now + 30000).toISOString(),
+  };
+  const events = comingEvents(
+    [
+      {
+        tag: "a",
+        name: "Alpha",
+        regular: { state: "inWar", ends_at: (now + 60000) / 1000 },
+      },
+    ],
+    now,
+    [
+      reminder,
+      { ...reminder, clan: { ...reminder.clan, tag: "b" }, enabled: false },
+      { ...reminder, next_run_at: "bad" },
+    ],
+  );
+  expect(events[0]).toEqual({
+    id: "reminder:a",
+    title: "Alpha next reminder",
+    at: now + 30000,
+  });
+  expect(events[1].title).toBe("Alpha war ends");
+  expect(
+    events.filter((event) => event.id.startsWith("reminder:")),
+  ).toHaveLength(1);
+});
+
+it("keeps historical reminder failures when reminders are off or have no destination, without duplicate failure groups", async () => {
+  const row: LogRow = {
+    id: "war-reminders",
+    name: "War reminders",
+    group: "War",
+    clan: { tag: "a", name: "Off clan", type: "FWA", logo: "", revision: "1" },
+    enabled: false,
+    cadence: "",
+    channelId: null,
+    needsChannel: true,
+    postedAt: null,
+    editor: "/clans",
+    counts: { sent: 0, skipped: 0, failed: 2, uncertain: 0 },
+  };
+  const issues = groupLogIssues(
+    [
+      row,
+      {
+        ...row,
+        clan: { ...row.clan, tag: "b", name: "Missing channel" },
+        enabled: true,
+      },
+      {
+        ...row,
+        clan: { ...row.clan, tag: "c", name: "Configured" },
+        enabled: true,
+        channelId: "c",
+      },
+    ],
+    [{ id: "c", name: "war", type: 0 }],
+    true,
+  );
+  expect(issues.map((issue) => [issue.problem.cause, issue.count])).toEqual([
+    ["delivery-failed", 3],
+    ["no-channel", 1],
+  ]);
+  await act(async () =>
+    root.render(<StaffHealthContent issues={issues} events={[]} now={now} />),
+  );
+  expect(host.textContent).toContain(
+    "3 War reminders had failed deliveries in the last 3 days",
+  );
+  expect(host.textContent).toContain("1 War reminder has no channel");
+});
+it("omits malformed or zero historical counts from the staff failure grouping", () => {
+  const row: LogRow = {
+    id: "war-reminders",
+    name: "War reminders",
+    group: "War",
+    clan: { tag: "a", name: "A", type: "FWA", logo: "", revision: "1" },
+    enabled: false,
+    cadence: "",
+    channelId: null,
+    needsChannel: true,
+    postedAt: null,
+    editor: "/clans",
+  };
+  expect(
+    groupLogIssues(
+      [
+        { ...row, counts: { sent: 0, skipped: 0, failed: 0, uncertain: 0 } },
+        { ...row, counts: { sent: 0, skipped: 0, failed: -1, uncertain: 0 } },
+      ],
+      [],
+      true,
+    ),
+  ).toEqual([]);
+});
+
+it("expires displayed Coming up rows on the presentation clock and promotes the next known item without new reads", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  vi.mocked(api).mockResolvedValue({
+    clans: Array.from({ length: 7 }, (_, index) => ({
+      tag: "war" + index,
+      name: "Clan " + index,
+      regular: { state: "inWar", ends_at: (now + (index + 1) * 30000) / 1000 },
+    })),
+  });
+  try {
+    await act(async () =>
+      root.render(<StaffLogHealth access={access} refresh={0} />),
+    );
+    const list = () =>
+      [...host.querySelectorAll(".staff-coming-up li strong")].map(
+        (node) => node.textContent,
+      );
+    expect(list()).toEqual([
+      "Clan 0 war ends",
+      "Clan 1 war ends",
+      "Clan 2 war ends",
+      "Clan 3 war ends",
+      "Clan 4 war ends",
+    ]);
+    const reads = vi.mocked(api).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(list()).toEqual([
+      "Clan 2 war ends",
+      "Clan 3 war ends",
+      "Clan 4 war ends",
+      "Clan 5 war ends",
+      "Clan 6 war ends",
+    ]);
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("counts a saved FWA failed plan while auto-post is Off without calling it a current posting failure", async () => {
+  const row: LogRow = {
+    id: "fwa-war-plans",
+    name: "FWA war plans",
+    group: "War",
+    clan: { tag: "a", name: "A", type: "FWA", logo: "", revision: "1" },
+    enabled: false,
+    cadence: "",
+    channelId: "c",
+    needsChannel: true,
+    postedAt: null,
+    editor: "/server/fwa",
+    problem: {
+      cause: "fwa-plan-failed",
+      label: "War plan failed",
+      fix: "Review FWA war plans.",
+    },
+  };
+  const issues = groupLogIssues([row], [], true);
+  expect(issues).toHaveLength(1);
+  expect(issues[0].count).toBe(1);
+  await act(async () =>
+    root.render(<StaffHealthContent issues={issues} events={[]} now={now} />),
+  );
+  expect(host.textContent).toContain("1 FWA war plan has a saved failure");
+  expect(host.textContent).not.toContain("not posting");
+});

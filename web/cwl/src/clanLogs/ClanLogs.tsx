@@ -21,13 +21,26 @@ import { useClanLogs } from "./useClanLogs";
 import LogProblem from "./LogProblem";
 import "./ClanLogs.css";
 
-export function PostedTime({ at }: { at: string | null }) {
+export function PostedTime({
+  at,
+  estimated = false,
+}: {
+  at: string | null;
+  estimated?: boolean;
+}) {
   if (!at || !Number.isFinite(Date.parse(at))) return null;
   const date = new Date(at);
   const relative = relativeTime(at);
   return (
-    <time dateTime={at} title={formatDateTime(date, { seconds: true })}>
+    <time
+      dateTime={at}
+      title={
+        (estimated ? "Estimated post time · " : "") +
+        formatDateTime(date, { seconds: true })
+      }
+    >
       Posted {relative}
+      {estimated ? " (estimated)" : ""}
     </time>
   );
 }
@@ -78,11 +91,15 @@ export function ClanLogRow({
         <p>{row.cadence}</p>
         <div className="clan-log-meta">
           <span
-            className={`roster-ui-status ${row.enabled ? "is-success" : "is-neutral"}`}
+            className={`roster-ui-status ${row.enabled && row.enabledKnown !== false ? "is-success" : "is-neutral"}`}
           >
-            {row.enabled ? "On" : "Off"}
+            {row.enabledKnown === false
+              ? "Unknown"
+              : row.enabled
+                ? "On"
+                : "Off"}
           </span>
-          <PostedTime at={row.postedAt} />
+          <PostedTime at={row.postedAt} estimated={row.postedAtEstimated} />
         </div>
         {row.stateLabel && <p>{row.stateLabel}</p>}
         {row.health &&
@@ -185,8 +202,15 @@ export function ClanLogsContent({
               <h3>
                 {group.name}
                 <span>
-                  {group.rows.filter((row) => row.enabled).length} of{" "}
-                  {group.rows.length} on
+                  {
+                    group.rows.filter(
+                      (row) => row.enabled && row.enabledKnown !== false,
+                    ).length
+                  }{" "}
+                  of {group.rows.length} on
+                  {group.rows.some((row) => row.enabledKnown === false)
+                    ? " · auto-post state unavailable"
+                    : ""}
                 </span>
               </h3>
               <ul>
@@ -215,8 +239,15 @@ export function ClanLogsContent({
                   <span>
                     {groupRows.length}{" "}
                     {groupRows.length === 1 ? "clan" : "clans"} ·{" "}
-                    {groupRows.filter((row) => row.enabled).length} of{" "}
-                    {groupRows.length} on
+                    {
+                      groupRows.filter(
+                        (row) => row.enabled && row.enabledKnown !== false,
+                      ).length
+                    }{" "}
+                    of {groupRows.length} on
+                    {groupRows.some((row) => row.enabledKnown === false)
+                      ? " · auto-post state unavailable"
+                      : ""}
                   </span>
                   {attention > 0 && (
                     <span className="roster-ui-status is-warning">
