@@ -147,6 +147,15 @@ def _channel_type(channel):
     return None
 
 
+def _channel_problem(channel, kind, can_post):
+    metadata = channel.get('thread_metadata', {}) if kind == 'forum_post' else {}
+    if metadata.get('locked'):
+        return 'locked_post'
+    if metadata.get('archived'):
+        return 'archived_thread'
+    return None if can_post else 'missing_permission'
+
+
 def _channel_option(channel, actor, effective, staff=None, parent=None):
     from hikari import Permissions
     kind = _channel_type(channel)
@@ -169,9 +178,10 @@ def _channel_option(channel, actor, effective, staff=None, parent=None):
     tags = [{"id": str(tag["id"]), "name": str(tag.get("name") or tag["id"]),
              "moderated": bool(tag.get("moderated"))}
             for tag in channel.get("available_tags", [])] if kind == "forum" else []
+    can_post = (bool(rights & Permissions.ADMINISTRATOR) or rights & needed == needed) and not (kind == "forum_post" and channel.get("thread_metadata", {}).get("locked"))
     return {"id": str(channel["id"]), "name": str(channel.get("name") or channel["id"]),
             "type": kind, "available_tags": tags,
-            "can_post": (bool(rights & Permissions.ADMINISTRATOR) or rights & needed == needed) and not (kind == "forum_post" and channel.get("thread_metadata", {}).get("locked")),
+            "can_post": can_post, "problem": _channel_problem(channel, kind, can_post),
             "requires_tag": kind == "forum" and bool(int(channel.get("flags") or 0) & 16),
             "can_manage_threads": bool(rights & (Permissions.ADMINISTRATOR | Permissions.MANAGE_THREADS))}
 
@@ -238,6 +248,9 @@ async def settings(request):
     else:
         saved["ignored_bot_ids"] = resolve_ignored_bots(saved, own["id"] if own else None)
     bot_actors = _bot_actors(stored_actors, own)
+    configured = [saved["main"], *saved["categories"].values(), *saved["events"].values()]
+    problems = {}
+    unavailable = []
     try:
         from .server_management import discord
         actor, effective = await _bot_permissions(request)
@@ -255,20 +268,44 @@ async def settings(request):
         except web.HTTPException:
             post_warning = "Forum post search is unavailable. You can still look up a post by ID."
         known = {row["id"] for row in options}
-        configured = [saved["main"], *saved["categories"].values(), *saved["events"].values()]
         for channel_id in {config.get("channel_id") for config in configured if config.get("channel_id")} - known:
             try:
                 option = await _resolve_option(request, channel_id, actor, effective, staff)
                 if option:
                     options.append(option)
-            except (web.HTTPNotFound, web.HTTPForbidden):
-                pass
+                else:
+                    problems[channel_id] = 'missing_permission'
+            except web.HTTPNotFound:
+                problems[channel_id] = 'deleted'
+            except web.HTTPForbidden:
+                problems[channel_id] = 'missing_permission'
+            except web.HTTPException:
+                unavailable.append('destinations')
         channels_available = True
         warning = post_warning if int(actor["permissions"]) & ((1 << 7) | 8) else "WU Wizard lacks View Audit Log. Kick events cannot be confirmed."
     except web.HTTPException:
         options = None
         channels_available = False
         warning = "Discord channel inventory is unavailable; saved settings are shown."
+    by_id = {row['id']: row for row in options or []}
+
+    def destination_problem(config):
+        channel_id = config.get('channel_id')
+        return ('unset' if not channel_id else problems.get(channel_id)
+                or by_id.get(channel_id, {}).get('problem'))
+
+    def destination_diagnostic(config):
+        return {'channel_id': config.get('channel_id'), 'problem': destination_problem(config)}
+
+    destination_problems = {'main': destination_diagnostic(saved['main']),
+                            'categories': {}, 'events': {}}
+    for key, config in saved['categories'].items():
+        destination = config if config['mode'] == 'own' else saved['main']
+        destination_problems['categories'][key] = (
+            {'channel_id': None, 'problem': None} if config['mode'] == 'off'
+            else destination_diagnostic(destination))
+    for kind, config in saved['events'].items():
+        destination_problems['events'][kind] = destination_diagnostic(effective_event(saved, kind))
     try:
         from .server_management import discord
         rows = await discord(request, "GET", f"/guilds/{GUILD_ID}/roles")
@@ -290,6 +327,8 @@ async def settings(request):
                                   "preview_names": preview_names, "preview_cards": preview_cards,
                                   "forum_preview_cards": forum_preview_cards, "channels": options,
                                   "channels_available": channels_available, "warning": warning,
+                                  "destination_problems": destination_problems,
+                                  "unavailable": sorted(set(unavailable)) if channels_available else ['channels'],
                                   "roles": roles, "roles_available": roles_available})
     response.headers["Cache-Control"] = "no-store"
     return response

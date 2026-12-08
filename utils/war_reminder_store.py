@@ -45,7 +45,11 @@ class WarReminderStore:
             await self.settings.create_index('enabled', name='enabled_reminders')
 
     async def family_overview(self):
-        clans = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+        rows = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+        clans = [row for row in rows if isinstance(row, dict)
+                 and isinstance(row.get('tag'), str) and row['tag'].startswith('#')
+                 and len(row['tag']) > 1 and not any(c.isspace() for c in row['tag'])]
+        self.overview_unavailable = ['clan_identity'] if len(clans) != len(rows) else []
         tags = [row['tag'] for row in clans]
         if not tags:
             return []
@@ -60,6 +64,81 @@ class WarReminderStore:
         ], maxTimeMS=10000)
         latest = {row['_id']: row['latest'] for row in await cursor.to_list(length=None)}
         return [(row, configs.get(row['tag']), states.get(row['tag']), latest.get(row['tag'])) for row in clans]
+
+    async def delivery_counts(self, since, *, clan_tags=None, now=None):
+        """Scheduled delivery totals for current clans in a bounded time window."""
+        from datetime import timedelta
+        from utils.ints import strict_int
+
+        now = timestamp(now) if now is not None else datetime.now(timezone.utc)
+        since = timestamp(since)
+        if now is None or since is None or not now - timedelta(days=30) <= since <= now:
+            raise ValueError('Select a count window of at most 30 days.')
+        if clan_tags is None:
+            rows = await self.db.clans.find({}, {'tag': 1, '_id': 0}).to_list(length=None)
+            clan_tags = [row['tag'] for row in rows]
+        clan_tags = list(dict.fromkeys(clan_tags))
+        empty = dict(sent=0, skipped=0, failed=0, uncertain=0)
+        per_clan = {tag: dict(empty) for tag in clan_tags}
+        totals = dict(empty)
+        if not clan_tags:
+            return totals, per_clan, []
+        cursor = await self.deliveries.aggregate([
+            {'$match': {'clan_tag': {'$in': clan_tags}, 'test': False,
+                        'at': {'$gte': since, '$lte': now}}},
+            {'$group': {'_id': {'clan_tag': '$clan_tag', 'status': '$status'},
+                        'count': {'$sum': 1}}},
+        ], maxTimeMS=10000)
+        unavailable = []
+        for row in await cursor.to_list(length=None):
+            identity = row.get('_id') or {}
+            tag, status = identity.get('clan_tag'), identity.get('status')
+            count = row.get('count')
+            if tag not in per_clan:
+                continue
+            status = 'uncertain' if status == 'sending' else status
+            if not isinstance(status, str) or status not in empty or not strict_int(count) or count < 0:
+                if tag not in unavailable:
+                    unavailable.append(tag)
+                continue
+            per_clan[tag][status] += int(count)
+            totals[status] += int(count)
+        return totals, per_clan, unavailable
+
+    async def next_run(self, config, state, now):
+        """Read current receipt claims without changing the recovery window."""
+        from utils import war_reminders as reminders
+
+        if not config or not config.get('enabled') or not config.get('channel_id'):
+            return None
+        state = state or {}
+        if state.get('error') or not checked_settings(config, state):
+            return None
+        start, end = timestamp(state.get('war_start')), timestamp(state.get('war_end'))
+        if start is None or end is None or not start <= now < end:
+            return None
+        values = reminders.validate(reminders.settings(config))
+        war = {'start': start, 'end': end}
+        maintenance_since = timestamp(state.get('maintenance_since'))
+        if maintenance_since is not None and not await self.current_maintenance_window(
+                config, maintenance_since, start):
+            return None
+        events = reminders.scheduled_events(war, values)
+        keys = {occurrence_key(config['_id'], start, event): event for event, _ in events}
+        claims = await self.deliveries.find({'_id': {'$in': list(keys)}}, {'_id': 1}).to_list(length=len(keys))
+        claimed = [keys[row['_id']] for row in claims]
+        return reminders.next_run(war, values, now, claimed,
+                                  maintenance_since=maintenance_since, prior_war_start=start)
+
+    async def next_runs(self, rows, now):
+        """One malformed clan leaves other schedule summaries available."""
+        runs, unavailable = {}, []
+        for clan, config, state, _ in rows:
+            try:
+                runs[clan['tag']] = await self.next_run(config, state, now)
+            except Exception:
+                unavailable.append(clan['tag'])
+        return runs, unavailable
 
     async def copy_targets(self):
         clans = await self.db.clans.find({}).sort('name', 1).to_list(length=None)

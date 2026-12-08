@@ -12,6 +12,18 @@ before maintenance still counts. Older receipts and strike rows are not rewritte
 
 ## Auto-post and switch (D1, D6)
 
+### Read-only clan overview (330a)
+
+`GET /api/cwl/manage/fwa-war-plans/overview` uses the existing clan-management
+permission and returns each active FWA clan's announcement channel and latest
+automation state in the last 30 days. States are `idle`, `claimed`, `sent` and
+`failed`, with the saved outcome and available update/sent timestamps. The
+announcement channel comes from the same clan field the posting service uses.
+An unavailable clan is listed in `unavailable` without hiding the other clans.
+The global `auto_post` value is included only for administrators who can already
+read the FWA points setting. This read uses the existing automation key prefix
+and does not alter claims, receipts or delivery behavior.
+
 `/manage` → FWA → Points Monitor has **Auto-post war plans**, On/Off, for
 Administrators only. It defaults **Off**, independently of the monitoring flag.
 The control rechecks Administrator permission, panel ownership and expected

@@ -1,5 +1,5 @@
 """HTTP adapters for per-clan reminder settings, previews, and test delivery."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
 import re
@@ -73,20 +73,51 @@ async def read(request):
     )
 
 
+def count_days(query):
+    value = query.get('days', '3')
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,2}', value) or not 1 <= int(value) <= 30:
+        raise web.HTTPBadRequest(text='Select a count window from 1 to 30 days.')
+    return int(value)
+
+
 async def overview(request):
     await require_manage(request, 'clans')
-    async with mongo(request) as db:
-        rows = await WarReminderStore(db).family_overview()
+    days = count_days(request.query)
     now = datetime.now(timezone.utc)
+    async with mongo(request) as db:
+        store = WarReminderStore(db)
+        rows = await store.family_overview()
+        next_runs, unavailable = await store.next_runs(rows, now)
+        unavailable = [*getattr(store, 'overview_unavailable', []), *unavailable]
+        try:
+            counts, clan_counts, count_unavailable = await store.delivery_counts(
+                now - timedelta(days=days), clan_tags=[row['tag'] for row, _, _, _ in rows], now=now)
+        except Exception:
+            counts, clan_counts = None, {}
+            count_unavailable = [row['tag'] for row, _, _, _ in rows]
+        unavailable = list(dict.fromkeys([*unavailable, *count_unavailable]))
     entries = []
     for row, config, state, delivery in rows:
-        category, label, detail = health(config, state, delivery, now)
+        try:
+            values = reminders.settings(config)
+            category, label, detail = health(config, state, delivery, now)
+            checked_at = (state or {}).get('checked_at')
+        except (KeyError, TypeError, ValueError, AttributeError):
+            values = reminders.settings()
+            checked_at = None
+            category, label, detail = 'attention', 'Summary unavailable', 'Could not read this clan’s reminder summary.'
+            if row['tag'] not in unavailable:
+                unavailable.append(row['tag'])
+        next_run = next_runs.get(row['tag'])
         entries.append(dict(
-            clan=public_clan(row), settings=reminders.settings(config), revision=revision(config),
+            clan=public_clan(row), settings=values, revision=revision(config),
             health=dict(category=category, label=label, detail=detail),
-            checked_at=(state or {}).get('checked_at'), last_delivery=delivery,
+            checked_at=checked_at, last_delivery=delivery,
+            next_run_at=next_run[0] if next_run else None,
+            next_event=next_run[1] if next_run else None,
+            counts=clan_counts.get(row['tag']),
         ))
-    return web.json_response(dict(clans=entries, generated_at=now),
+    return web.json_response(dict(clans=entries, generated_at=now, counts=counts, days=days, unavailable=unavailable),
                              dumps=partial(json.dumps, default=json_value))
 
 
