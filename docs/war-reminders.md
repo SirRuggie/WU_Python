@@ -3,7 +3,7 @@
 [War feed](war-feed.md) owns live war boards; war-start and war-end pings stay in War reminders.
 [Lazy CWL reminders](lazy-cwl-reminders.md) use one schedule across the member season's Lazy clans.
 
-Open **Family clans → select a clan → War reminders**. Choose a text or announcement channel, select whether to notify players with any attacks remaining or only players with zero attacks, and add times before war end. Times support whole minutes from 1 minute to 24 hours; quick choices are optional shortcuts. War-start notices are independently selectable. Save and enable each clan separately.
+Open **Family clans → Clan logs → War reminders** and use **Edit** for a clan. Select a text or announcement channel, select whether to notify players with any attacks remaining or only players with zero attacks, and add times before war end. Times support whole minutes from 1 minute to 24 hours; quick choices are optional shortcuts. War-start notices are independently selectable. Save and enable each clan separately.
 
 The clan directory has name/tag search, type filtering, and a scrollable list instead of pagination. On mobile, use **Change clan** to reopen the list.
 
@@ -284,13 +284,19 @@ overview data, and the affected clan tags appear in `unavailable`.
 
 ### Family overview status filters
 
-The War reminders list keeps All, On, Off, Not set up and Needs attention counts
-visible in shared filter chips; the selected status is restored from the
-`reminder-status` URL parameter. The Filters panel keeps the clan-type filter.
-Clans without a channel are grouped behind one disclosure unless Not set up is
-selected. The summary uses the latest successful `last_delivery` among the loaded
-clans. Delivery times are relative with exact timestamps in tooltips. These views
-use existing overview fields and add no delivery, settings or notification writes.
+Open the family list at `/clans/logs?type=war-reminders`. The former
+`/clans/reminders` URL redirects with its supported filters. All, On, Off, Not
+set up and Needs attention counts stay visible in shared filter chips. Search and
+the selected chip stay in the URL, and the Filters panel keeps the clan-type
+filter. The editor’s War reminders return link restores the filtered list and
+scroll position. Previous and Next move through that list’s clan order.
+
+Clans without a destination show “Not set up · Select a channel” and an editor
+link. One disclosure groups these clans unless Not set up is selected. A reminder
+configuration without a channel uses “Select a channel.” or “Select a reminder
+channel.” as appropriate. Delivery times are relative with exact timestamps in
+tooltips. The family summary uses the latest successful `last_delivery` from the
+loaded clans.
 
 The family summary displays the bounded delivery counts when they are available,
 including failed and unconfirmed receipts, plus the earliest enabled next run.

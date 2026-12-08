@@ -53,6 +53,15 @@ export type OverviewRow<S extends OverviewSettings = ReminderSettings> = {
   revision: string;
   health: Health;
   checked_at: string | null;
+  details?: unknown;
+  display?: {
+    cadence: string;
+    postedAt: string | null;
+    estimated?: boolean;
+    enabledKnown?: boolean;
+    stateLabel?: string;
+    editor: string;
+  };
   counts?: DeliveryCounts | null;
   next_run_at?: string | null;
   next_event?: string | null;
@@ -190,8 +199,14 @@ export function visibleRows<S extends OverviewSettings>(
         (filter === "all" ||
           (filter === "attention" &&
             rowHealth(row, ids, available).category === "attention") ||
-          (filter === "enabled" && row.settings.enabled) ||
-          (filter === "off" && !row.settings.enabled && !notSetUp(row)) ||
+          (filter === "enabled" &&
+            row.settings.enabled &&
+            row.display?.enabledKnown !== false &&
+            !notSetUp(row)) ||
+          (filter === "off" &&
+            !row.settings.enabled &&
+            row.display?.enabledKnown !== false &&
+            !notSetUp(row)) ||
           (filter === "not_set_up" && notSetUp(row))) &&
         `${row.clan.name} ${row.clan.tag} ${row.clan.type} ${channels.get(row.settings.channel_id) || ""}`
           .toLowerCase()

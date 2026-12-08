@@ -2,9 +2,17 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import FeedOverview from "./FeedOverview";
+import ClanFeatureOverview, { type OverviewProps } from "./ClanFeatureOverview";
+import { logOverviewFeature, logTypes } from "../clanLogs/logTypes";
 import { api, ApiError } from "../api";
 import { clanPath, clanRoute, clanSections } from "./routes";
+const feature = logOverviewFeature(
+  logTypes.find((type) => type.id === "war-feed")!,
+  { clans: [], canViewWarPlans: false },
+);
+function FeedOverview(props: OverviewProps) {
+  return <ClanFeatureOverview {...props} feature={feature} />;
+}
 vi.mock("../api", () => ({
   api: vi.fn(),
   ApiError: class extends Error {
@@ -64,7 +72,7 @@ afterEach(() => {
 it("exposes both feed route forms after reminders", () => {
   expect(clanSections.slice(-3)).toEqual(["War reminders", "War feed", "Logs"]);
   expect(clanRoute("/clans/war-feed")).toEqual({ tab: "feed" });
-  expect(clanPath({ tab: "feed" })).toBe("/clans/war-feed");
+  expect(clanPath({ tab: "feed" })).toBe("/clans/logs?type=war-feed");
   expect(clanRoute("/clans/%23AAA/war-feed")).toEqual({
     tab: "clans",
     tag: "#AAA",
@@ -75,9 +83,7 @@ it("uses the feed endpoint and names destinations without exposing IDs", async (
   await render();
   expect(api).toHaveBeenCalledWith("/manage/war-feed/overview");
   expect(host.textContent).toContain("War feed across your family");
-  expect(host.textContent).toContain(
-    "#war-room · CWL not posted · No boards posted yet",
-  );
+  expect(host.textContent).toContain("#war-room · One board for each war");
   expect(host.textContent).not.toContain(settings.channel_id);
 });
 it("keeps toggle failures visible, restores the saved switch, and reloads a 409", async () => {

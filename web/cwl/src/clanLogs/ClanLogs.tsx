@@ -1,25 +1,18 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "../clanManagement/types";
 import { clanRoute, type ClanRoute } from "../clanManagement/routes";
 import CwlPageHeader from "../CwlPageHeader";
 import DashboardLink from "../DashboardLink";
-import FilterChips from "../FilterChips";
-import { searchInputProps } from "../inputProps";
 import { formatDateTime } from "../format";
 import { relativeTime } from "../commandTime";
 import LoadError from "../LoadError";
 import { RefreshButton } from "../RefreshControl";
-import {
-  logGroups,
-  logProblem,
-  logTypes,
-  type LogRow,
-  type LogType,
-} from "./logTypes";
+import { logGroups, logProblem, type LogRow, type LogType } from "./logTypes";
 import { useClanLogs } from "./useClanLogs";
 import LogProblem from "./LogProblem";
 import "./ClanLogs.css";
+import ClanLogsOverview from "./ClanLogsOverview";
 
 export function PostedTime({
   at,
@@ -84,6 +77,20 @@ export function ClanLogRow({
 }) {
   const channel = channels.find((item) => item.id === row.channelId);
   const problem = logProblem(row, channels, channelsReady);
+  if (row.needsChannel && !row.channelId)
+    return (
+      <li className="clan-log-row">
+        <div className="clan-log-main">
+          <strong>{family ? row.clan.name : row.name}</strong>
+          <p>
+            Not set up ·{" "}
+            <EditorLink row={row} onNavigate={onNavigate}>
+              Select a channel
+            </EditorLink>
+          </p>
+        </div>
+      </li>
+    );
   return (
     <li className={`clan-log-row${row.enabled ? "" : " is-off"}`}>
       <div className="clan-log-main">
@@ -143,7 +150,6 @@ export function ClanLogsContent({
   channels,
   channelsReady,
   clanTag,
-  registry = logTypes,
   onNavigate,
 }: {
   rows: LogRow[];
@@ -153,126 +159,43 @@ export function ClanLogsContent({
   registry?: readonly LogType[];
   onNavigate?: (route: ClanRoute) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState(
-    () => new URLSearchParams(window.location.search).get("type") || "all",
-  );
-  const term = query.trim().toLocaleLowerCase();
-  const scoped = rows.filter(
-    (row) =>
-      (!clanTag || row.clan.tag === clanTag) &&
-      (filter === "all" || row.id === filter) &&
-      `${row.clan.name} ${row.name} ${channels.find((item) => item.id === row.channelId)?.name || ""}`
-        .toLocaleLowerCase()
-        .includes(term),
-  );
+  const scoped = rows.filter((row) => !clanTag || row.clan.tag === clanTag);
   return (
     <>
-      {!clanTag && (
-        <div className="clan-logs-toolbar">
-          <label>
-            <span className="sr-only">Search clan logs</span>
-            <input
-              {...searchInputProps}
-              aria-label="Search clan logs"
-              value={query}
-              placeholder="Search clans or channels"
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <FilterChips
-            label="Log types"
-            value={filter}
-            onChange={setFilter}
-            className="filter-chips--flow"
-            role="group"
-            options={[
-              { value: "all", label: "All logs" },
-              ...registry
-                .filter((type) => rows.some((row) => row.id === type.id))
-                .map((type) => ({ value: type.id, label: type.name })),
-            ]}
-          />
-        </div>
-      )}
       {!scoped.length && <p>No clan logs match this view.</p>}
-      {clanTag
-        ? logGroups(scoped).map((group) => (
-            <section className="clan-log-group" key={group.name}>
-              <h3>
-                {group.name}
-                <span>
-                  {
-                    group.rows.filter(
-                      (row) => row.enabled && row.enabledKnown !== false,
-                    ).length
-                  }{" "}
-                  of {group.rows.length} on
-                  {group.rows.some((row) => row.enabledKnown === false)
-                    ? " · auto-post state unavailable"
-                    : ""}
-                </span>
-              </h3>
-              <ul>
-                {group.rows.map((row) => (
-                  <ClanLogRow
-                    key={`${row.id}:${row.clan.tag}`}
-                    row={row}
-                    channels={channels}
-                    channelsReady={channelsReady}
-                    onNavigate={onNavigate}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))
-        : registry.map((type) => {
-            const groupRows = scoped.filter((row) => row.id === type.id);
-            if (!groupRows.length) return null;
-            const attention = groupRows.filter(
-              (row) => !!logProblem(row, channels, channelsReady),
-            ).length;
-            return (
-              <details className="clan-log-family" key={type.id}>
-                <summary>
-                  <strong>{type.name}</strong>
-                  <span>
-                    {groupRows.length}{" "}
-                    {groupRows.length === 1 ? "clan" : "clans"} ·{" "}
-                    {
-                      groupRows.filter(
-                        (row) => row.enabled && row.enabledKnown !== false,
-                      ).length
-                    }{" "}
-                    of {groupRows.length} on
-                    {groupRows.some((row) => row.enabledKnown === false)
-                      ? " · auto-post state unavailable"
-                      : ""}
-                  </span>
-                  {attention > 0 && (
-                    <span className="roster-ui-status is-warning">
-                      {attention} {attention === 1 ? "needs" : "need"} attention
-                    </span>
-                  )}
-                </summary>
-                <ul>
-                  {groupRows.map((row) => (
-                    <ClanLogRow
-                      key={row.clan.tag}
-                      row={row}
-                      channels={channels}
-                      channelsReady={channelsReady}
-                      family
-                      onNavigate={onNavigate}
-                    />
-                  ))}
-                </ul>
-              </details>
-            );
-          })}
+      {logGroups(scoped).map((group) => (
+        <section className="clan-log-group" key={group.name}>
+          <h3>
+            {group.name}
+            <span>
+              {
+                group.rows.filter(
+                  (row) => row.enabled && row.enabledKnown !== false,
+                ).length
+              }{" "}
+              of {group.rows.length} on
+              {group.rows.some((row) => row.enabledKnown === false)
+                ? " · auto-post state unavailable"
+                : ""}
+            </span>
+          </h3>
+          <ul>
+            {group.rows.map((row) => (
+              <ClanLogRow
+                key={`${row.id}:${row.clan.tag}`}
+                row={row}
+                channels={channels}
+                channelsReady={channelsReady}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
     </>
   );
 }
+
 export default function ClanLogs({
   active,
   clans,
@@ -290,7 +213,24 @@ export default function ClanLogs({
   clanTag?: string;
   onNavigate?: (route: ClanRoute) => void;
 }) {
-  const state = useClanLogs(active, { clans, canViewWarPlans });
+  const state = useClanLogs(active && !!clanTag, { clans, canViewWarPlans });
+  if (!clanTag)
+    return (
+      <ClanLogsOverview
+        active={active}
+        clans={clans}
+        channels={channels}
+        channelsReady={channelsReady}
+        choicesError=""
+        onRetryChoices={() => {}}
+        canViewWarPlans={canViewWarPlans}
+        returnTag={null}
+        onAdd={() => onNavigate?.({ tab: "clans" })}
+        onOpenLog={(clan, section) =>
+          onNavigate?.({ tab: "clans", tag: clan.tag, section })
+        }
+      />
+    );
   return (
     <section
       className="clan-logs roster-ui"

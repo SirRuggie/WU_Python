@@ -108,9 +108,13 @@ describe("registry-driven clan logs", () => {
       { name: "Fixture group", rows: [{ ...row, group: "Fixture group" }] },
     ]);
   });
-  it("round-trips both Logs destinations", () => {
-    for (const path of ["/clans/logs", "/clans/%23P0Y/logs"])
-      expect(clanPath(clanRoute(path)!)).toBe(path);
+  it("canonicalizes the family Logs destination and preserves the clan route", () => {
+    expect(clanPath(clanRoute("/clans/logs")!)).toBe(
+      "/clans/logs?type=war-reminders",
+    );
+    expect(clanPath(clanRoute("/clans/%23P0Y/logs")!)).toBe(
+      "/clans/%23P0Y/logs",
+    );
   });
 });
 

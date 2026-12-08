@@ -64,7 +64,7 @@ it("shows grouped read-only rows, channel names and exact timestamps without IDs
   );
   expect(host.textContent).toContain("1 of 2 on");
   expect(host.textContent).toContain("#war-room");
-  expect(host.textContent).toContain("No channel");
+  expect(host.textContent).toContain("Not set up");
   expect(host.textContent).not.toContain(channels[0].id);
   expect(host.querySelector("time")?.getAttribute("title")).toBeTruthy();
   expect(host.querySelectorAll("input[role=switch]")).toHaveLength(0);
@@ -74,45 +74,6 @@ it("shows grouped read-only rows, channel names and exact timestamps without IDs
     ),
   ).toBeTruthy();
   expect(vi.mocked(api)).not.toHaveBeenCalled();
-});
-it("family totals and filtering come from registry rows, including a fixture-only type", async () => {
-  const fixture = {
-    ...row,
-    id: "fixture",
-    name: "Fixture log",
-    group: "Another group",
-    enabled: false,
-    channelId: null,
-  };
-  const extra = {
-    id: "fixture",
-    name: "Fixture log",
-    group: "Another group",
-    applies: () => true,
-    endpoint: "/fixture",
-    load: () => [fixture],
-  };
-  await act(async () =>
-    root.render(
-      <ClanLogsContent
-        rows={[row, fixture]}
-        channels={channels}
-        channelsReady
-        registry={[...logTypes, extra]}
-      />,
-    ),
-  );
-  expect(host.textContent).toContain("1 clan · 1 of 1 on");
-  expect(host.textContent).toContain("Fixture log");
-  expect(host.querySelectorAll("details.clan-log-family")).toHaveLength(2);
-  const filter = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Fixture log",
-  )!;
-  await act(async () => filter.click());
-  expect(host.querySelectorAll("details.clan-log-family")).toHaveLength(1);
-  expect(
-    host.querySelector("details.clan-log-family summary")?.textContent,
-  ).toContain("Fixture log");
 });
 it("renders every health category as an explicit state or cause", async () => {
   const categories = [
@@ -137,7 +98,6 @@ it("renders every health category as an explicit state or cause", async () => {
       />,
     ),
   );
-  expect(host.textContent).toContain("1 needs attention");
   expect(host.querySelectorAll(".clan-log-row")).toHaveLength(6);
 });
 it("keeps successful sources when one endpoint fails and never reads hidden FWA settings", async () => {
@@ -163,7 +123,13 @@ it("keeps successful sources when one endpoint fails and never reads hidden FWA 
   });
   await act(async () =>
     root.render(
-      <ClanLogs active clans={[clan]} channels={channels} channelsReady />,
+      <ClanLogs
+        active
+        clans={[clan]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
     ),
   );
   expect(host.textContent).toContain("War feed could not be loaded.");
@@ -213,10 +179,16 @@ it("clears a protected source after permission denial and keeps other sources", 
   });
   await act(async () =>
     root.render(
-      <ClanLogs active clans={[clan]} channels={channels} channelsReady />,
+      <ClanLogs
+        active
+        clans={[clan]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
     ),
   );
-  expect(host.querySelectorAll("details.clan-log-family")).toHaveLength(1);
+  expect(host.querySelectorAll(".clan-log-row")).toHaveLength(1);
   denied = true;
   await act(async () =>
     host
@@ -225,7 +197,7 @@ it("clears a protected source after permission denial and keeps other sources", 
       )!
       .click(),
   );
-  expect(host.querySelectorAll("details.clan-log-family")).toHaveLength(0);
+  expect(host.querySelectorAll(".clan-log-row")).toHaveLength(0);
   expect(host.textContent).toContain("War reminders could not be loaded.");
 });
 
@@ -243,7 +215,7 @@ it("shows one missing-channel cause and one fix link without a duplicate chip", 
   expect(
     host.querySelector(".clan-log-destination .clan-log-channel"),
   ).toBeNull();
-  expect(host.textContent?.match(/No channel/g)).toHaveLength(1);
+  expect(host.textContent?.match(/Not set up/g)).toHaveLength(1);
   expect(host.textContent?.match(/Select a channel/g)).toHaveLength(1);
 });
 
@@ -269,18 +241,6 @@ it("shows the saved FWA failure while Off and qualifies only FWA post times as e
   expect(host.textContent).toContain("Off");
   expect(host.textContent).toContain("Auto-post off for all FWA clans");
   expect(host.textContent).toContain("War plan failed");
-  await act(async () =>
-    root.render(
-      <ClanLogsContent rows={[failed]} channels={channels} channelsReady />,
-    ),
-  );
-  expect(host.querySelector("summary")?.textContent).toContain(
-    "1 needs attention",
-  );
-  expect(host.querySelector("summary")?.textContent).toContain("0 of 1 on");
-  expect(host.textContent).toContain(
-    "Check the clan channel and review FWA war plans.",
-  );
   const sent = fwa.load(
     {
       auto_post: true,
@@ -344,7 +304,7 @@ it("keeps the saved FWA failure visible with a missing-channel fix link", async 
       />,
     ),
   );
-  expect(host.textContent).toContain("War plan failed");
+  expect(host.textContent).toContain("Not set up");
   expect(
     host.querySelector(
       'a[aria-label="Select a channel for FWA war plans in Fixture clan"]',

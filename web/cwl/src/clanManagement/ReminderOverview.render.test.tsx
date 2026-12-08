@@ -2,8 +2,16 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import ReminderOverview from "./ReminderOverview";
+import ClanFeatureOverview, { type OverviewProps } from "./ClanFeatureOverview";
+import { logOverviewFeature, logTypes } from "../clanLogs/logTypes";
 import { api } from "../api";
+const feature = logOverviewFeature(
+  logTypes.find((type) => type.id === "war-reminders")!,
+  { clans: [], canViewWarPlans: false },
+);
+function ReminderOverview(props: OverviewProps) {
+  return <ClanFeatureOverview {...props} feature={feature} />;
+}
 vi.mock("../api", () => ({
   api: vi.fn(),
   ApiError: class extends Error {
@@ -87,7 +95,11 @@ const li = (name: string) =>
 const sw = (name: string) =>
   li(name).querySelector<HTMLInputElement>('input[role="switch"]')!;
 const button = (scope: ParentNode, text: string) =>
-  [...scope.querySelectorAll("button")].find(
+  [
+    ...scope.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>(
+      "button, a",
+    ),
+  ].find(
     (b) => b.textContent?.replace(/\s+/g, " ").trim() === text,
   ) as HTMLButtonElement;
 beforeEach(() => {
@@ -126,10 +138,16 @@ it("lists every clan with a channel with a switch and the rest with Set up", asy
   expect(li("Quiet clan").textContent).toContain("· saved");
   expect(li("Quiet clan").classList.contains("is-off")).toBe(true);
   expect(li("Fresh clan").querySelector('input[role="switch"]')).toBeNull();
-  expect(button(li("Fresh clan"), "Set up")).toBeTruthy();
+  expect(
+    li("Fresh clan").querySelector<HTMLAnchorElement>("a.overview-setup-link")!,
+  ).toBeTruthy();
   expect(button(li("Alpha"), "Edit")).toBeTruthy();
   expect(host.textContent).toContain("Check the channel before acting");
-  act(() => button(li("Fresh clan"), "Set up").click());
+  act(() =>
+    li("Fresh clan")
+      .querySelector<HTMLAnchorElement>("a.overview-setup-link")!
+      .click(),
+  );
   expect(onOpen).toHaveBeenCalledWith({
     tag: "#CCC",
     name: "Fresh clan",
@@ -143,8 +161,8 @@ it("never shows a raw channel ID and asks for a new channel when it is missing",
   await render(rows(), []);
   expect(host.textContent).toContain("Channel missing · select a new one");
   expect(host.textContent).not.toContain(settings.channel_id);
-  expect(button(li("Alpha"), "Review")).toBeTruthy();
-  expect(button(li("Quiet clan"), "Review")).toBeTruthy();
+  expect(button(li("Alpha"), "Edit")).toBeTruthy();
+  expect(button(li("Quiet clan"), "Edit")).toBeTruthy();
 });
 
 it("shows a red problem switch for a clan that needs attention", async () => {
@@ -389,8 +407,9 @@ it("summarizes only the latest successful delivery and shows relative row times 
   expect(time.textContent).toBe("2 hours ago");
   expect(time.getAttribute("datetime")).toBe(sent);
   expect(time.title).not.toBe("");
-  expect(li("Skipped clan").textContent).toContain("Skipped 1 minute ago");
-  expect(li("Skipped clan").querySelector("time")?.title).not.toBe("");
+  expect(li("Skipped clan").textContent).not.toContain("Sent");
+  expect(li("Skipped clan").querySelector("time")).toBeNull();
+  expect(li("Failed clan").querySelector("time")).toBeNull();
   expect(host.textContent).not.toContain("Next run");
 });
 

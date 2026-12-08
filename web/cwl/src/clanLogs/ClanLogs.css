@@ -1,16 +1,6 @@
 .clan-logs {
   min-width: 0;
 }
-.clan-logs-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--wu-space-3);
-  margin-block: var(--wu-space-4) var(--wu-space-5);
-}
-.clan-logs-toolbar input {
-  width: min(100%, 32rem);
-  min-height: 44px;
-}
 .clan-logs ul {
   list-style: none;
   padding: 0;
@@ -96,39 +86,6 @@
   align-items: center;
   gap: var(--wu-space-1);
 }
-.clan-log-family {
-  border-block-start: 1px solid var(--wu-border-subtle);
-}
-.clan-log-family > summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--wu-space-3);
-  min-height: 64px;
-  padding-block: var(--wu-space-3);
-  cursor: pointer;
-}
-.clan-log-family > summary::before {
-  content: "+";
-  color: var(--wu-accent);
-  font-size: var(--wu-text-lg);
-}
-.clan-log-family[open] > summary::before {
-  content: "−";
-}
-.clan-log-family > summary strong {
-  color: var(--wu-accent);
-}
-.clan-log-family > summary > span {
-  color: var(--wu-text-muted);
-  font-size: var(--wu-text-sm);
-}
-.clan-log-family > summary > .is-warning {
-  color: var(--wu-warning);
-}
-.clan-log-family ul {
-  margin-inline-start: var(--wu-space-4);
-}
 @media (max-width: 650px) {
   .clan-log-row {
     grid-template-columns: minmax(0, 1fr) minmax(7rem, 40%);
@@ -139,9 +96,6 @@
   }
   .clan-log-group h3 {
     flex-wrap: wrap;
-  }
-  .clan-log-family ul {
-    margin-inline-start: 0;
   }
 }
 

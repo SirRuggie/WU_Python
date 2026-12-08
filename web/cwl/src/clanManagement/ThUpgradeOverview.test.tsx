@@ -2,9 +2,18 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import ThUpgradeOverview, { type UpgradeAlert } from "./ThUpgradeOverview";
+import ClanFeatureOverview, { type OverviewProps } from "./ClanFeatureOverview";
+import { logOverviewFeature, logTypes } from "../clanLogs/logTypes";
+import type { UpgradeAlert } from "./ThUpgradeHistory";
 import { api, ApiError } from "../api";
 import { clanPath, clanRoute } from "./routes";
+const feature = logOverviewFeature(
+  logTypes.find((type) => type.id === "th-upgrades")!,
+  { clans: [], canViewWarPlans: false },
+);
+function ThUpgradeOverview(props: OverviewProps) {
+  return <ClanFeatureOverview {...props} feature={feature} />;
+}
 vi.mock("../api", () => ({
   api: vi.fn(),
   ApiError: class extends Error {
@@ -65,7 +74,7 @@ async function render(active = true, returnTag: string | null = null) {
 const recent = () =>
   host
     .querySelector<HTMLAnchorElement>(
-      '[aria-label="Change chat channel for Alpha"]',
+      '[aria-label="Edit TH upgrades for Alpha"]',
     )!
     .closest("li")!
     .querySelector<HTMLDetailsElement>(".upgrade-recent")!;
@@ -78,6 +87,7 @@ async function openRecent() {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.useFakeTimers();
+  history.replaceState({}, "", "/clans/logs?type=th-upgrades");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -95,11 +105,11 @@ afterEach(() => {
 });
 it("parses the TH upgrade route and links to Channels with focus return", async () => {
   expect(clanRoute("/clans/th-upgrades")).toEqual({ tab: "upgrades" });
-  expect(clanPath({ tab: "upgrades" })).toBe("/clans/th-upgrades");
+  expect(clanPath({ tab: "upgrades" })).toBe("/clans/logs?type=th-upgrades");
   await render(true, "#AAA");
   await act(async () => vi.advanceTimersByTimeAsync(20));
   const link = host.querySelector<HTMLAnchorElement>(
-    '[aria-label="Change chat channel for Alpha"]',
+    '[aria-label="Edit TH upgrades for Alpha"]',
   )!;
   expect(link.getAttribute("href")).toBe("/clans/%23AAA/channels");
   expect(document.activeElement).toBe(link);
@@ -109,15 +119,20 @@ it("parses the TH upgrade route and links to Channels with focus return", async 
 it("shows truthful read-only states and escaped names without IDs or switches", async () => {
   await render();
   expect(host.querySelector('[role="switch"]')).toBeNull();
-  expect(host.textContent).toContain("#chat · Clan chat channel");
-  expect(host.textContent).toContain("No chat channel · alerts skipped");
-  expect(host.textContent).toContain("Status unknown");
-  expect(host.textContent).toContain("check the channel");
-  expect(host.textContent).toContain("Failed");
-  expect(host.textContent).toContain("No alerts yet");
+  expect(host.textContent).toContain(
+    "#chat · When a Town Hall upgrade is seen",
+  );
+  expect(host.textContent).toContain("Not set up · Select a channel");
+  expect(host.textContent).toContain("Check the channel");
+  expect(host.textContent).toContain("Alert failed");
+  expect(host.textContent).toContain("Recent alerts");
   expect(host.textContent).not.toContain(channel);
   expect(host.querySelector("img")).toBeNull();
-  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
+  expect(
+    host.querySelector(".upgrade-latest > .upgrade-latest-content details"),
+  ).not.toBeNull();
+  expect(host.querySelector(".upgrade-latest p details")).toBeNull();
+
   expect(host.querySelectorAll('a[target="_blank"]')).toHaveLength(1);
   expect(vi.mocked(api).mock.calls.every((call) => call[1] === undefined)).toBe(
     true,
@@ -183,29 +198,24 @@ it("clears all protected rows on an expired recent session and ignores a late ta
   await act(async () => done(data));
   expect(host.textContent).not.toContain("Alpha");
 });
-it("offers only All and Needs attention and filters problem rows", async () => {
+it("uses the same visible status chips and unset fold as other log types", async () => {
   await render();
+  const status = host.querySelector('[aria-label="TH upgrades status"]')!;
+  expect(status.textContent).toContain("Not set up 1");
+  expect(status.textContent).toContain("Needs attention 3");
+  expect(
+    host.querySelector(".overview-not-set-up summary")?.textContent,
+  ).toContain("1 clan not set up");
   await act(async () =>
-    [...host.querySelectorAll("button")]
-      .find((b) => b.textContent === "Filters")!
+    [...status.querySelectorAll("button")]
+      .find((button) => button.textContent?.startsWith("Needs attention"))!
       .click(),
   );
-  const dialog = document.querySelector("dialog")!;
-  expect(dialog.textContent).toContain("Needs attention");
-  expect(dialog.textContent).not.toContain("Not set up");
-  expect(dialog.textContent).not.toContain("Clan type");
-  await act(async () =>
-    [...dialog.querySelectorAll("button")]
-      .find((b) => b.textContent?.startsWith("Needs attention"))!
-      .click(),
-  );
-  await act(async () =>
-    [...dialog.querySelectorAll("button")]
-      .find((b) => b.textContent === "Apply")!
-      .click(),
-  );
-  expect(host.textContent).not.toContain("Alpha");
-  expect(host.textContent).not.toContain("Delta");
+  const rows = [...host.querySelectorAll(".overview-row")]
+    .map((row) => row.textContent)
+    .join(" ");
+  expect(rows).not.toContain("Alpha");
+  expect(rows).not.toContain("Delta");
   expect(host.textContent).toContain("Beta");
   expect(host.textContent).toContain("Gamma");
 });

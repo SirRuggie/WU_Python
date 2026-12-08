@@ -1,5 +1,11 @@
 import { activityFilterKeys } from "./strikeActivityFilters";
-import { clanRoute, clanPath, type ClanRoute } from "./clanManagement/routes";
+import {
+  clanRoute,
+  clanPath,
+  parseClanLogsState,
+  validClanLogsOrigin,
+  type ClanRoute,
+} from "./clanManagement/routes";
 import { memberPaths, savedSignupTarget } from "./memberLinks";
 import { dashboardViews, type DashboardView } from "./SidebarNavigation";
 import { cwlPaths } from "./staffLinks";
@@ -62,6 +68,16 @@ export function dashboardTarget(
           ) as ClanRoute["tab"],
         }
       : familyPath;
+  if (family) {
+    if (["logs", "overview", "feed", "upgrades"].includes(family.tab)) {
+      family.list = parseClanLogsState(search, family.tab);
+      family.tab = "logs";
+    } else if (family.tag) {
+      family.from = validClanLogsOrigin(
+        new URLSearchParams(search).get("from"),
+      );
+    }
+  }
   const townHallPath = townHallManagementPath(pathname);
   const params = new URLSearchParams(search);
   const saved = savedSignupTarget(search, pathname);
@@ -180,14 +196,7 @@ export function dashboardPath(route: DashboardRoute) {
   }
   if (route.view === "clan-management" && route.familyClan) {
     const path = clanPath(route.familyClan);
-    const status = parsePageParam(
-      "clan-management",
-      "reminder-status",
-      route.pageState || "",
-    );
-    return route.familyClan.tab === "overview" && status !== "all"
-      ? `${path}?reminder-status=${status}`
-      : path;
+    return path;
   }
   if (route.view === "signup" && route.signupPanel === "saved")
     return "/my-signups";
@@ -304,11 +313,13 @@ export class DashboardHistory {
     )
       url.searchParams.set("ticket", current.ticket);
     // Page tabs and filters belong to the view, so a season change keeps them.
-    if (sameView && !route.pageState)
+    if (sameView && !route.pageState && !route.familyClan)
       new URLSearchParams(
         pageParamQuery(route.view, window.location.search),
       ).forEach((value, key) => url.searchParams.set(key, value));
     const state = samePage ? { ...this.history.state } : {};
+    if (route.view === "clan-management" && this.history.state?.wuClanLogs)
+      state.wuClanLogs = this.history.state.wuClanLogs;
     this.history[push ? "pushState" : "replaceState"](
       {
         ...state,

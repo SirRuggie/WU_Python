@@ -1,14 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import DashboardLink from "../DashboardLink";
 import LoadError from "../LoadError";
 import { RefreshButton } from "../RefreshControl";
-import ClanFeatureOverview, {
-  type OverviewFeature,
-  type OverviewProps,
-} from "./ClanFeatureOverview";
 import HistoryTime from "./HistoryTime";
-import { clanPath } from "./routes";
 import type { Clan } from "./types";
 import type { OverviewRow, OverviewSettings } from "./reminderOverview";
 
@@ -27,7 +21,6 @@ export type UpgradeClan = Pick<Clan, "tag" | "name" | "type"> & {
   chat_channel_id: string;
   last_alert: UpgradeAlert | null;
 };
-type UpgradeSettings = OverviewSettings & { alert: UpgradeAlert | null };
 const messageUrl = (alert: UpgradeAlert) =>
   alert.state === "sent" &&
   /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
@@ -190,120 +183,27 @@ function RecentAlerts({
   );
 }
 
-const feature: OverviewFeature<UpgradeSettings> = {
-  slug: "th-upgrade-alerts",
-  name: "TH upgrades",
-  noun: "TH upgrades",
-  readOnly: true,
-  loading: "Loading TH upgrades…",
-  empty: "",
-  note: "",
-  noDelivery: "No alerts yet",
-  summary: () => "",
-  normalize: (value) => {
-    const result = value as { clans: UpgradeClan[]; generated_at: string };
-    return {
-      generated_at: result.generated_at,
-      clans: result.clans.map((clan) => ({
-        clan: {
-          tag: clan.tag,
-          name: clan.name,
-          type: clan.type,
-          revision: "",
-          logo: "",
-        },
-        settings: {
-          enabled: true,
-          channel_id: clan.chat_channel_id,
-          alert: clan.last_alert,
-        },
-        revision: "",
-        checked_at: null,
-        last_delivery: null,
-        health: {
-          category:
-            !clan.chat_channel_id ||
-            (clan.last_alert && clan.last_alert.state !== "sent")
-              ? "attention"
-              : "tracking",
-          label: "",
-          detail: "",
-        },
-      })),
-    };
-  },
-  renderRow: (row, context) => (
-    <UpgradeRow key={row.clan.tag} row={row} {...context} />
-  ),
-};
-function UpgradeRow({
-  row,
-  names,
-  channelsReady,
-  active,
-  remember,
-  onOpen,
-  onDenied,
-}: {
-  row: OverviewRow<UpgradeSettings>;
-  names: Map<string, string>;
-  channelsReady: boolean;
-  active: boolean;
-  remember: (element: HTMLAnchorElement | null) => void;
-  onOpen: () => void;
-  onDenied: () => void;
-}) {
-  const clan = row.clan;
-  const alert = row.settings.alert;
-  const channel = row.settings.channel_id;
-  const missing = !channel || (channelsReady && !names.has(channel));
-  const label = missing ? "No chat channel" : alert ? alertLabel(alert) : "";
-  const problem = missing || (alert && alert.state !== "sent");
+export function renderUpgradeHistory(
+  row: OverviewRow<OverviewSettings>,
+  context: { active: boolean; onDenied: () => void },
+) {
+  const alert = row.details as UpgradeAlert | null;
   return (
-    <li className={`overview-row upgrade-row${problem ? " is-problem" : ""}`}>
-      <div className="overview-row-text">
-        <p className="overview-row-name">
-          <strong title={clan.name}>{clan.name}</strong>
-          <span>{clan.type}</span>
-        </p>
-        <p className="overview-row-line">
-          {missing
-            ? "No chat channel · alerts skipped"
-            : `${names.has(channel) ? `#${names.get(channel)}` : "Channel name unavailable"} · Clan chat channel`}
-        </p>
-        <div className="overview-row-line upgrade-alert">
-          {alert ? <AlertText alert={alert} /> : "No alerts yet"}
-        </div>
-      </div>
-      {label && (
-        <span
-          className={`roster-ui-status upgrade-status ${missing || alert?.state === "failed" ? "is-danger" : alert?.state === "claimed" ? "is-warning" : "is-success"}`}
-        >
-          {label}
-        </span>
+    <div className="upgrade-history">
+      {alert && (
+        <details className="upgrade-latest">
+          <summary>Latest alert</summary>
+          <div className="upgrade-latest-content">
+            <AlertText alert={alert} /> <AlertLink alert={alert} />
+          </div>
+        </details>
       )}
-      <div
-        className="upgrade-actions"
-        ref={(element) => remember(element?.querySelector("a") || null)}
-      >
-        <DashboardLink
-          href={clanPath({ tab: "clans", tag: clan.tag, section: "Channels" })}
-          onNavigate={onOpen}
-          aria-label={`Change chat channel for ${clan.name}`}
-        >
-          Change in Channels
-        </DashboardLink>
-        {alert && <AlertLink alert={alert} />}
-      </div>
       <RecentAlerts
-        tag={clan.tag}
-        name={clan.name}
-        active={active}
-        onDenied={onDenied}
+        tag={row.clan.tag}
+        name={row.clan.name}
+        active={context.active}
+        onDenied={context.onDenied}
       />
-    </li>
+    </div>
   );
-}
-export default function ThUpgradeOverview(props: OverviewProps) {
-  return <ClanFeatureOverview {...props} feature={feature} />;
 }

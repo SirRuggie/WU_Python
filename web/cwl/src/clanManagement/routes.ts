@@ -12,6 +12,8 @@ export type ClanRoute = {
   tab: "clans" | "overview" | "feed" | "upgrades" | "history" | "logs";
   tag?: string;
   section?: ClanSection;
+  list?: ClanLogsListState;
+  from?: string;
 };
 const slugs = [
   "details",
@@ -56,16 +58,123 @@ export function clanRoute(path: string): ClanRoute | undefined {
   return { tab: "clans", tag, section: clanSections[index] };
 }
 export function clanPath(route: ClanRoute): string {
-  if (route.tab === "overview") return "/clans/reminders";
-  if (route.tab === "feed") return "/clans/war-feed";
-  if (route.tab === "upgrades") return "/clans/th-upgrades";
-  if (route.tab === "logs") return "/clans/logs";
+  if (["overview", "feed", "upgrades", "logs"].includes(route.tab))
+    return clanLogsPath(route.list || parseClanLogsState("", route.tab));
+
   if (route.tab === "history") return "/clans/history";
   if (!route.tag || !/^#[A-Z0-9]{3,15}$/.test(route.tag)) return "/clans";
   const section = clanSections.indexOf(route.section || "Details");
-  return (
+  const path =
     "/clans/" +
     encodeURIComponent(route.tag) +
-    (section > 0 ? "/" + slugs[section] : "")
+    (section > 0 ? "/" + slugs[section] : "");
+  const origin = validClanLogsOrigin(route.from);
+  return origin ? path + "?from=" + encodeURIComponent(origin) : path;
+}
+export const clanLogTypes = [
+  "war-reminders",
+  "war-feed",
+  "fwa-war-plans",
+  "th-upgrades",
+] as const;
+export type ClanLogType = (typeof clanLogTypes)[number];
+export type ClanLogsListState = {
+  type: string;
+  status: "all" | "enabled" | "off" | "not_set_up" | "attention";
+  query: string;
+  category: string;
+};
+export function parseClanLogsState(
+  search: string,
+  tab = "logs",
+): ClanLogsListState {
+  const params = new URLSearchParams(search);
+  const legacyType =
+    tab === "feed"
+      ? "war-feed"
+      : tab === "upgrades"
+        ? "th-upgrades"
+        : "war-reminders";
+  const requested = params.get("type") || legacyType;
+  const status = params.get("status") || params.get("reminder-status") || "all";
+  return {
+    type: clanLogTypes.includes(requested as ClanLogType)
+      ? requested
+      : legacyType,
+    status: ["all", "enabled", "off", "not_set_up", "attention"].includes(
+      status,
+    )
+      ? (status as ClanLogsListState["status"])
+      : "all",
+    query: (params.get("q") || "").slice(0, 200),
+    category: (params.get("category") || "").slice(0, 80),
+  };
+}
+export function clanLogsPath(state: ClanLogsListState): string {
+  const safe = parseClanLogsState(
+    new URLSearchParams({
+      type: state.type,
+      status: state.status,
+      q: state.query,
+      category: state.category,
+    }).toString(),
+  );
+  const params = new URLSearchParams({ type: safe.type });
+  if (safe.status !== "all") params.set("status", safe.status);
+  if (safe.query) params.set("q", safe.query);
+  if (safe.category) params.set("category", safe.category);
+  return "/clans/logs?" + params;
+}
+export function validClanLogsOrigin(value?: string | null): string | undefined {
+  if (
+    !value ||
+    !value.startsWith("/clans/logs") ||
+    /[\\\u0000-\u001f]/.test(value)
+  )
+    return;
+  try {
+    decodeURIComponent(value);
+    const url = new URL(value, "https://dashboard.invalid");
+    if (
+      url.origin !== "https://dashboard.invalid" ||
+      url.pathname !== "/clans/logs" ||
+      url.hash
+    )
+      return;
+    const canonical = new URL(
+      clanLogsPath(parseClanLogsState(url.search)),
+      url.origin,
+    );
+    const scroll = url.searchParams.get("scroll");
+    if (scroll && /^\d{1,7}$/.test(scroll))
+      canonical.searchParams.set("scroll", scroll);
+    return canonical.pathname + canonical.search;
+  } catch {
+    return;
+  }
+}
+export function clanLogsOriginScroll(origin?: string): number {
+  const safe = validClanLogsOrigin(origin);
+  return safe
+    ? Number(
+        new URL(safe, "https://dashboard.invalid").searchParams.get("scroll") ||
+          0,
+      )
+    : 0;
+}
+export function clanLogsOriginLabel(origin?: string): string {
+  const type = parseClanLogsState(
+    new URL(
+      validClanLogsOrigin(origin) || "/clans/logs",
+      "https://dashboard.invalid",
+    ).search,
+  ).type;
+  return (
+    {
+      "war-reminders": "War reminders",
+      "war-feed": "War feed",
+      "fwa-war-plans": "FWA war plans",
+      "th-upgrades": "TH upgrades",
+    }[type] || "Clan logs"
   );
 }
