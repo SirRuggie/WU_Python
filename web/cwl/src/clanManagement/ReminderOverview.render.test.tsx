@@ -232,7 +232,7 @@ it("reloads the overview and shows the server message on a conflict", async () =
   );
 });
 
-it("does not let the 30 second refresh overwrite a row with a save in flight", async () => {
+it("does not let a manual refresh overwrite a row with a save in flight", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     await render();
@@ -246,7 +246,11 @@ it("does not let the 30 second refresh overwrite a row with a save in flight", a
       generated_at: "2026-11-15T12:01:00Z",
     });
     await act(async () => {
-      vi.advanceTimersByTime(30000);
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Refresh reminder summaries"]',
+        )!
+        .click();
     });
     expect(vi.mocked(api).mock.calls.at(-1)![0]).toBe(
       "/manage/war-reminders/overview",
@@ -274,7 +278,11 @@ it("drops a refresh that started before a toggle and ended after it", async () =
       () => new Promise((resolve) => (finishLoad = resolve)),
     );
     await act(async () => {
-      vi.advanceTimersByTime(30000);
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Refresh reminder summaries"]',
+        )!
+        .click();
     });
     vi.mocked(api).mockResolvedValueOnce({
       settings: { ...settings, enabled: true },
@@ -426,4 +434,173 @@ it("restores status from the address when returning to the mounted reminders tab
       "Off 1",
     ).getAttribute("aria-pressed"),
   ).toBe("true");
+});
+
+it("shows backend totals and earliest enabled reminder without polling summary reads", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-08T12:00:00Z"));
+  const list = [
+    row("#AAA", "Alpha", { next_run_at: "2026-12-08T13:00:00Z" }),
+    row("#BBB", "Off clan", {
+      settings: off,
+      next_run_at: "2026-12-08T12:01:00Z",
+    }),
+    row("#CCC", "Broken time", { next_run_at: "invalid" }),
+  ];
+  vi.mocked(api).mockResolvedValue({
+    clans: list,
+    counts: { sent: 8, skipped: 2, failed: 1, uncertain: 1 },
+    days: 3,
+    unavailable: [],
+    generated_at: "2026-12-08T12:00:00Z",
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <ReminderOverview
+          active
+          channels={channels}
+          channelsReady
+          choicesError=""
+          onRetryChoices={vi.fn()}
+          onOpen={onOpen}
+          returnTag={null}
+          onAdd={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain(
+      "Last 3 days: 8 sent · 2 skipped · 1 failed · 1 unconfirmed",
+    );
+    expect(host.textContent).toContain("Next: Alpha in 1 hour");
+    const reads = vi.mocked(api).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90000);
+    });
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Refresh reminder summaries"]',
+        )!
+        .click(),
+    );
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads + 1);
+    expect(
+      vi.mocked(api).mock.calls.every((call) => call[1] === undefined),
+    ).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("keeps old summaries compatible and explains a partial response without showing malformed counts", async () => {
+  vi.mocked(api).mockResolvedValue({
+    clans: rows(),
+    counts: { sent: "8", skipped: 0, failed: -1 },
+    unavailable: ["#AAA"],
+    generated_at: "2026-12-08T12:00:00Z",
+  });
+  await act(async () =>
+    root.render(
+      <ReminderOverview
+        active
+        channels={channels}
+        channelsReady
+        choicesError=""
+        onRetryChoices={vi.fn()}
+        onOpen={onOpen}
+        returnTag={null}
+        onAdd={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Some reminder summaries are unavailable");
+  expect(host.textContent).not.toContain("Last 3 days");
+  expect(host.textContent).not.toContain("Next:");
+});
+
+it("advances the next known reminder after its time passes without reading the overview again", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-08T12:00:00Z"));
+  vi.mocked(api).mockResolvedValue({
+    clans: [
+      row("#OLD", "Expired", { next_run_at: "2026-12-08T11:59:00Z" }),
+      row("#AAA", "Alpha", { next_run_at: "2026-12-08T12:00:30Z" }),
+      row("#BBB", "Bravo", { next_run_at: "2026-12-08T13:00:00Z" }),
+    ],
+    generated_at: "2026-12-08T12:00:00Z",
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <ReminderOverview
+          active
+          channels={channels}
+          channelsReady
+          choicesError=""
+          onRetryChoices={vi.fn()}
+          onOpen={onOpen}
+          returnTag={null}
+          onAdd={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Next: Alpha");
+    const reads = vi.mocked(api).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(host.textContent).toContain("Next: Bravo");
+    expect(host.textContent).not.toContain("Next: Alpha");
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("preserves server-reported due work as a snapshot marker while future Next advances without inventing a due claim", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-08T12:00:10Z"));
+  vi.mocked(api).mockResolvedValue({
+    clans: [
+      row("#DUE", "Recovered clan", { next_run_at: "2026-12-08T12:00:00Z" }),
+      row("#SOON", "Soon clan", { next_run_at: "2026-12-08T12:00:30Z" }),
+      row("#NEXT", "Later clan", { next_run_at: "2026-12-08T13:00:00Z" }),
+    ],
+    generated_at: "2026-12-08T12:00:00Z",
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <ReminderOverview
+          active
+          channels={channels}
+          channelsReady
+          choicesError=""
+          onRetryChoices={vi.fn()}
+          onOpen={onOpen}
+          returnTag={null}
+          onAdd={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain(
+      "Due at last successful update: Recovered clan",
+    );
+    expect(host.textContent).toContain("Next: Soon clan");
+    const reads = vi.mocked(api).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(host.textContent).toContain(
+      "Due at last successful update: Recovered clan",
+    );
+    expect(host.textContent).not.toContain(
+      "Due at last successful update: Soon clan",
+    );
+    expect(host.textContent).toContain("Next: Later clan");
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads);
+  } finally {
+    vi.useRealTimers();
+  }
 });

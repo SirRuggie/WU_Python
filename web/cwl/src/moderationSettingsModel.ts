@@ -132,14 +132,32 @@ export type Destination = {
   can_post: boolean;
   /** Optional explicit state; never inferred from can_post. */
   locked?: boolean;
+  problem?: DestinationProblem | null;
   requires_tag: boolean;
   can_manage_threads: boolean;
+};
+export type DestinationProblem =
+  | "deleted"
+  | "archived_thread"
+  | "locked_post"
+  | "missing_permission"
+  | "unset";
+export type DestinationDiagnostic = {
+  channel_id: string | null;
+  problem: DestinationProblem | null;
+};
+export type DestinationProblems = {
+  main?: DestinationDiagnostic;
+  categories?: Partial<Record<CategoryKind, DestinationDiagnostic>>;
+  events?: Partial<Record<ModerationKind, DestinationDiagnostic>>;
 };
 export type SettingsResponse = SettingsDraft & {
   schema_version: 2;
   revision: number;
   channels?: Destination[] | null;
   channels_available?: boolean;
+  destination_problems?: DestinationProblems;
+  unavailable?: string[];
   roles?: RoleChoice[] | null;
   roles_available?: boolean;
   warning?: string | null;

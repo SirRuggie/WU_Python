@@ -2,6 +2,7 @@ import type { AnnouncementChannel } from "../announcements";
 import { clanCategory } from "../clanManagement/ClanCategories";
 import {
   scheduleSummary,
+  deliveryCounts,
   type Health,
   type OverviewData,
   type OverviewSettings,
@@ -18,16 +19,19 @@ export type LogRow = {
   name: string;
   group: string;
   enabled: boolean;
+  enabledKnown?: boolean;
   cadence: string;
   channelId: string | null;
   needsChannel: boolean;
   postedAt: string | null;
+  postedAtEstimated?: boolean;
   editor: string;
   health?: Health;
   stateLabel?: string;
   problem?: LogProblem | null;
   counts?: Partial<Record<"sent" | "skipped" | "failed" | "uncertain", number>>;
   next_run_at?: string | null;
+  next_event?: string | null;
   group_ends_at?: string | null;
 };
 export type LogContext = { clans: Clan[]; canViewWarPlans: boolean };
@@ -42,7 +46,7 @@ export type LogType = {
 };
 type SummaryRow = OverviewData<OverviewSettings>["clans"][number] &
   Pick<LogRow, "counts" | "next_run_at" | "group_ends_at" | "problem">;
-type SummaryData = { clans: SummaryRow[] };
+type SummaryData = { clans: SummaryRow[]; unavailable?: string[] };
 const everyClan = () => true;
 const fwaClan = (clan: Clan) => clanCategory(clan.type).toUpperCase() === "FWA";
 function overviewRows(
@@ -72,9 +76,18 @@ function overviewRows(
       tag: row.clan.tag,
       section: id === "war-feed" ? "War feed" : "War reminders",
     }),
-    health: row.health,
+    health:
+      data.unavailable?.includes(row.clan.tag) &&
+      row.health?.category !== "attention"
+        ? {
+            category: "pending",
+            label: "Summary unavailable",
+            detail: "Some reminder counts or next runs could not be loaded.",
+          }
+        : row.health,
     counts: row.counts,
     next_run_at: row.next_run_at,
+    next_event: row.next_event,
     group_ends_at: row.group_ends_at,
     problem: row.problem,
   }));
@@ -112,27 +125,88 @@ export const logTypes: readonly LogType[] = [
     name: "FWA war plans",
     group: "War",
     applies: fwaClan,
-    endpoint: "/manage/operations/fwa_points/settings",
+    endpoint: "/manage/fwa-war-plans/overview",
     permitted: (context) => context.canViewWarPlans,
     load: (value, context) => {
-      const fields =
-        (value as { fields?: { key: string; value: unknown }[] }).fields || [];
-      const setting = fields.find((field) => field.key === "auto_post");
-      // The existing server omits this field for callers without admin access.
-      if (!setting || typeof setting.value !== "boolean") return [];
-      return context.clans.filter(fwaClan).map((clan) => ({
-        id: "fwa-war-plans",
-        name: "FWA war plans",
-        group: "War",
-        clan,
-        enabled: setting.value === true,
-        cadence: "When a new FWA war is seen",
-        channelId: null,
-        needsChannel: false,
-        postedAt: null,
-        stateLabel: `Auto-post ${setting.value ? "on" : "off"} for all FWA clans`,
-        editor: "/server/fwa?points=settings",
-      }));
+      const data = value as {
+        auto_post?: boolean;
+        unavailable?: string[];
+        clans?: {
+          tag: string;
+          name: string;
+          type: string;
+          channel_id?: string | null;
+          state: string | null;
+          sent_at?: string | null;
+        }[];
+      };
+      return (data.clans || []).flatMap((item) => {
+        const clan = context.clans.find((clan) => clan.tag === item.tag);
+        if (!clan || !fwaClan(clan)) return [];
+        const unavailable =
+          data.unavailable?.includes(item.tag) ||
+          !["idle", "claimed", "sent", "failed"].includes(item.state || "");
+        return [
+          {
+            id: "fwa-war-plans",
+            name: "FWA war plans",
+            group: "War",
+            clan,
+            enabled: data.auto_post !== false,
+            enabledKnown: typeof data.auto_post === "boolean",
+            cadence: "When a new FWA war is seen",
+            channelId: item.channel_id || null,
+            needsChannel: true,
+            postedAt:
+              item.state === "sent" && !unavailable
+                ? item.sent_at || null
+                : null,
+            // The endpoint does not distinguish finish-time estimates from seeded receipts.
+            postedAtEstimated: true,
+            problem:
+              item.state === "failed" && !unavailable
+                ? {
+                    label: "War plan failed",
+                    fix: "Check the clan channel and review FWA war plans.",
+                    cause: "fwa-plan-failed",
+                  }
+                : null,
+            stateLabel:
+              typeof data.auto_post === "boolean"
+                ? "Auto-post " +
+                  (data.auto_post ? "on" : "off") +
+                  " for all FWA clans"
+                : "Auto-post setting unavailable",
+            health: unavailable
+              ? {
+                  category: "pending" as const,
+                  label: "Summary unavailable",
+                  detail: "Could not load this clan’s war plan state.",
+                }
+              : item.state === "failed"
+                ? {
+                    category: "attention" as const,
+                    label: "War plan failed",
+                    detail: "Check the clan channel and review FWA war plans.",
+                  }
+                : item.state === "claimed"
+                  ? {
+                      category: "pending" as const,
+                      label: "Delivery unconfirmed",
+                      detail:
+                        "Check the clan channel before sending another plan.",
+                    }
+                  : item.state === "idle"
+                    ? {
+                        category: "pending" as const,
+                        label: "No recent war plan",
+                        detail: "",
+                      }
+                    : undefined,
+            editor: "/server/fwa?points=settings",
+          },
+        ];
+      });
     },
   },
   {
@@ -182,6 +256,8 @@ export function logProblem(
   channels: AnnouncementChannel[],
   ready: boolean,
 ): LogProblem | null {
+  if (row.id === "fwa-war-plans" && row.problem?.cause === "fwa-plan-failed")
+    return row.problem;
   if (!row.enabled) return null;
   if (row.problem) return row.problem;
   if (row.needsChannel && !row.channelId)
@@ -189,6 +265,13 @@ export function logProblem(
       label: "No channel",
       fix: "Select a channel.",
       cause: "no-channel",
+    };
+  const counts = deliveryCounts(row.counts);
+  if (row.id === "war-reminders" && counts && counts.failed > 0)
+    return {
+      label: "Reminder delivery failed",
+      fix: "Review the clan’s reminder history and channel.",
+      cause: "delivery-failed",
     };
   if (row.health?.category === "attention")
     return {

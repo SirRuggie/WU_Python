@@ -246,3 +246,108 @@ it("shows one missing-channel cause and one fix link without a duplicate chip", 
   expect(host.textContent?.match(/No channel/g)).toHaveLength(1);
   expect(host.textContent?.match(/Select a channel/g)).toHaveLength(1);
 });
+
+it("shows the saved FWA failure while Off and qualifies only FWA post times as estimates", async () => {
+  const fwa = logTypes.find((type) => type.id === "fwa-war-plans")!;
+  const failed = fwa.load(
+    {
+      auto_post: false,
+      clans: [{ ...clan, state: "failed", channel_id: channels[0].id }],
+    },
+    { clans: [clan], canViewWarPlans: true },
+  )[0];
+  await act(async () =>
+    root.render(
+      <ClanLogsContent
+        rows={[failed]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Off");
+  expect(host.textContent).toContain("Auto-post off for all FWA clans");
+  expect(host.textContent).toContain("War plan failed");
+  await act(async () =>
+    root.render(
+      <ClanLogsContent rows={[failed]} channels={channels} channelsReady />,
+    ),
+  );
+  expect(host.querySelector("summary")?.textContent).toContain(
+    "1 needs attention",
+  );
+  expect(host.querySelector("summary")?.textContent).toContain("0 of 1 on");
+  expect(host.textContent).toContain(
+    "Check the clan channel and review FWA war plans.",
+  );
+  const sent = fwa.load(
+    {
+      auto_post: true,
+      clans: [
+        {
+          ...clan,
+          state: "sent",
+          channel_id: channels[0].id,
+          sent_at: row.postedAt,
+        },
+      ],
+    },
+    { clans: [clan], canViewWarPlans: true },
+  )[0];
+  await act(async () =>
+    root.render(
+      <ClanLogsContent
+        rows={[
+          sent,
+          row,
+          {
+            ...row,
+            id: "th-upgrades",
+            name: "TH upgrade alerts",
+            group: "Members",
+          },
+        ]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
+    ),
+  );
+  const times = [...host.querySelectorAll("time")];
+  expect(times).toHaveLength(3);
+  expect(times[0].textContent).toContain("(estimated)");
+  expect(times[0].title).toMatch(/^Estimated post time · /);
+  expect(times[0].dateTime).toBe(row.postedAt);
+  expect(times[1].textContent).not.toContain("estimated");
+  expect(times[1].title).not.toContain("Estimated");
+  expect(times[2].textContent).not.toContain("estimated");
+  expect(times[2].title).not.toContain("Estimated");
+});
+
+it("keeps the saved FWA failure visible with a missing-channel fix link", async () => {
+  const fwa = logTypes.find((type) => type.id === "fwa-war-plans")!;
+  const failed = fwa.load(
+    {
+      auto_post: true,
+      clans: [{ ...clan, state: "failed", channel_id: null }],
+    },
+    { clans: [clan], canViewWarPlans: true },
+  )[0];
+  await act(async () =>
+    root.render(
+      <ClanLogsContent
+        rows={[failed]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("War plan failed");
+  expect(
+    host.querySelector(
+      'a[aria-label="Select a channel for FWA war plans in Fixture clan"]',
+    ),
+  ).toBeTruthy();
+});

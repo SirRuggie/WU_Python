@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Clan } from "../clanManagement/types";
+import { deliveryCounts } from "../clanManagement/reminderOverview";
 import type { AnnouncementChannel } from "../announcements";
 import {
   availableLogTypes,
@@ -13,6 +14,7 @@ import { moderationProblem } from "./moderationProblem";
 import LogProblem from "./LogProblem";
 import { gameCalendar, countdown, localTime } from "../activity/calendar";
 import type { ClanActivity } from "../activity/useClanActivity";
+import { useClock } from "../activity/useClock";
 import "./ClanLogs.css";
 export type HealthAccess = {
   clans: boolean;
@@ -31,8 +33,21 @@ export type ComingEvent = { id: string; title: string; at: number };
 export function comingEvents(
   clans: ClanActivity[],
   now: number,
+  reminders: LogRow[] = [],
 ): ComingEvent[] {
   return [
+    ...reminders.flatMap((row) => {
+      const at = Date.parse(row.next_run_at || "");
+      return row.id === "war-reminders" && row.enabled && at > now
+        ? [
+            {
+              id: "reminder:" + row.clan.tag,
+              title: row.clan.name + " next reminder",
+              at,
+            },
+          ]
+        : [];
+    }),
     ...clans.flatMap((clan) => {
       const war = clan.regular;
       const at = war?.ends_at ? war.ends_at * 1000 : 0;
@@ -59,20 +74,35 @@ export function groupLogIssues(
 ): Issue[] {
   const groups = new Map<string, Issue>();
   for (const row of rows) {
-    if (!row.enabled) continue;
-    const problem = logProblem(row, channels, ready);
-    if (!problem) continue;
-    const id = `${row.id}:${problem.cause}`;
-    const group = groups.get(id);
-    if (group) group.count++;
-    else
-      groups.set(id, {
-        id,
-        count: 1,
-        name: row.name,
-        problem,
-        href: `/clans/logs?type=${encodeURIComponent(row.id)}`,
-      });
+    const counts =
+      row.id === "war-reminders" ? deliveryCounts(row.counts) : null;
+    const historical: Problem | null =
+      counts && counts.failed > 0
+        ? {
+            label: "Reminder delivery failed",
+            fix: "Review the clan’s reminder history and channel.",
+            cause: "delivery-failed",
+          }
+        : null;
+    const current = logProblem(row, channels, ready);
+    const problems = new Map(
+      [current, historical]
+        .filter((problem): problem is Problem => !!problem)
+        .map((problem) => [problem.cause, problem]),
+    );
+    for (const problem of problems.values()) {
+      const id = `${row.id}:${problem.cause}`;
+      const group = groups.get(id);
+      if (group) group.count++;
+      else
+        groups.set(id, {
+          id,
+          count: 1,
+          name: row.name,
+          problem,
+          href: `/clans/logs?type=${encodeURIComponent(row.id)}`,
+        });
+    }
   }
   return [...groups.values()];
 }
@@ -88,7 +118,8 @@ export function StaffHealthContent({
   stale?: boolean;
 }) {
   const [all, setAll] = useState(false);
-  if (!issues.length && !events.length) return null;
+  const futureEvents = events.filter((event) => event.at > now);
+  if (!issues.length && !futureEvents.length) return null;
   return (
     <div className="staff-health-grid">
       {issues.length > 0 && (
@@ -104,6 +135,7 @@ export function StaffHealthContent({
                     ? issue.name
                         .replace(/ logs$/, " log")
                         .replace(/reminders$/, "reminder")
+                        .replace(/plans$/, "plan")
                     : issue.name === "War feed"
                       ? "War feeds"
                       : issue.name}{" "}
@@ -111,7 +143,13 @@ export function StaffHealthContent({
                     ? issue.count === 1
                       ? "has no channel"
                       : "have no channel"
-                    : "not posting"}
+                    : issue.problem.cause === "delivery-failed"
+                      ? "had failed deliveries in the last 3 days"
+                      : issue.problem.cause === "fwa-plan-failed"
+                        ? issue.count === 1
+                          ? "has a saved failure"
+                          : "have saved failures"
+                        : "not posting"}
                 </a>
                 <LogProblem problem={issue.problem} />
               </li>
@@ -119,12 +157,12 @@ export function StaffHealthContent({
           </ul>
         </section>
       )}
-      {events.length > 0 && (
+      {futureEvents.length > 0 && (
         <section className="card staff-coming-up">
           <h2>Coming up</h2>
           {stale && <p role="status">Showing the last successful update.</p>}
           <ul>
-            {(all ? events : events.slice(0, 5)).map((event) => (
+            {(all ? futureEvents : futureEvents.slice(0, 5)).map((event) => (
               <li key={event.id}>
                 <strong>{event.title}</strong>
                 <span title={localTime(event.at)}>
@@ -133,7 +171,7 @@ export function StaffHealthContent({
               </li>
             ))}
           </ul>
-          {events.length > 5 && (
+          {futureEvents.length > 5 && (
             <button
               aria-expanded={all}
               onClick={() => setAll((value) => !value)}
@@ -153,10 +191,12 @@ export default function StaffLogHealth({
   access: HealthAccess;
   refresh: number;
 }) {
+  const now = useClock();
   const [data, setData] = useState<{
     issues: Issue[];
     clanSources: { id: string; rows: LogRow[] }[];
     events: ComingEvent[];
+    wars: ClanActivity[];
     now: number;
     signature: string;
   } | null>(null);
@@ -297,7 +337,12 @@ export default function StaffLogHealth({
                     [],
                 }))
               : prior?.clanSources || [];
+          const wars =
+            warResult.status === "fulfilled"
+              ? (warResult.value as ClanActivity[])
+              : prior?.wars || [];
           return {
+            wars,
             clanSources,
             issues: [
               ...(clanResult.status === "fulfilled"
@@ -316,9 +361,11 @@ export default function StaffLogHealth({
                   ) || []),
             ],
             events: access.familyWars
-              ? warResult.status === "fulfilled"
-                ? comingEvents(warResult.value as ClanActivity[], now)
-                : prior?.events || []
+              ? comingEvents(
+                  wars,
+                  now,
+                  clanSources.flatMap((source) => source.rows),
+                )
               : [],
             now,
             signature,
@@ -345,7 +392,7 @@ export default function StaffLogHealth({
     <>
       {error && <p role="alert">{error}</p>}
       {data && data.signature === signature && (
-        <StaffHealthContent {...data} stale={!!error} />
+        <StaffHealthContent {...data} now={now} stale={!!error} />
       )}
     </>
   );

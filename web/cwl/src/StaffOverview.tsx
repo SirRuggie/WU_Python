@@ -116,10 +116,7 @@ export default function StaffOverview({
           showRefresh={!error}
         />
       </CwlPageHeader>
-      <StaffLogHealth
-        access={healthAccess}
-        refresh={data?.checked_at || refresh}
-      />
+      <StaffLogHealth access={healthAccess} refresh={refresh} />
       <VisitorSummary refresh={refresh} />
       <LoadError
         message={error}

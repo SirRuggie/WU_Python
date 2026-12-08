@@ -1214,6 +1214,33 @@ by time, with relative times, exact-time tooltips and Show all for remaining ite
 There is no nested scroll area or CWL group-end estimate. Only existing family-war
 readers see it. No new endpoints or writes are introduced.
 
-Backend follow-ups for the later wiring are B1 reminder delivery counts for a
-bounded number of days, B2 per-clan FWA plan state, B3 deleted versus archived
-Moderation destinations, B4 next scheduled reminder, and B5 CWL end per group.
+The 330b wiring shows B1 reminder delivery totals for the server’s bounded
+window, including failed and unconfirmed receipts. A failed reminder count feeds
+Needs attention through the same registry. B2 FWA plan rows read the per-clan
+overview for the actual destination, sent-time projection and saved state. The
+FWA endpoint does not distinguish automatic finish-time estimates from seeded
+receipts, so FWA post times and their exact-time tooltip are labeled estimated.
+Confirmed reminder and TH post timestamps retain their existing wording. An
+unavailable global setting is labeled Unknown.
+B4 adds the earliest enabled reminder run to the family summary and the next
+reminders to Coming up, using only the server’s scheduler-derived timestamps.
+
+Reminder summaries and staff log health read on opening and manual Refresh.
+The existing 30-second staff snapshot refresh does not reload the log sources.
+Partial data keeps available results and names unavailable summaries. Existing
+settings guards and writes are unchanged.
+
+B3 uses the shared Moderation cause chip and fix line for the current destination.
+Saved diagnostics apply while the channel and forum tag still match. The editor
+keeps its existing send-test guards.
+
+| Cause              | Chip               | Fix                                              |
+| ------------------ | ------------------ | ------------------------------------------------ |
+| Deleted channel    | Channel deleted    | Select a new channel.                            |
+| Archived thread    | Archived thread    | Unarchive it in Discord or select a new channel. |
+| Locked post        | Post locked        | Unlock it or select another post.                |
+| Missing permission | Missing permission | Give WU Wizard Send Messages in this channel.    |
+| Unset destination  | No channel         | Select a channel.                                |
+
+B5 CWL end per group remains a later decision because the provider needs to
+retain group-end data when it fetches the group. Coming up omits the CWL end.

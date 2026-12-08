@@ -13,6 +13,35 @@ export type Health = {
   label: string;
   detail: string;
 };
+export type DeliveryCounts = {
+  sent: number;
+  skipped: number;
+  failed: number;
+  uncertain: number;
+};
+export function deliveryCounts(value: unknown): DeliveryCounts | null {
+  if (!value || typeof value !== "object") return null;
+  const counts = value as Record<string, unknown>;
+  if (
+    !["sent", "skipped", "failed"].every(
+      (key) =>
+        Number.isSafeInteger(counts[key]) && (counts[key] as number) >= 0,
+    )
+  )
+    return null;
+  if (
+    counts.uncertain !== undefined &&
+    (!Number.isSafeInteger(counts.uncertain) ||
+      (counts.uncertain as number) < 0)
+  )
+    return null;
+  return {
+    sent: counts.sent as number,
+    skipped: counts.skipped as number,
+    failed: counts.failed as number,
+    uncertain: (counts.uncertain as number | undefined) ?? 0,
+  };
+}
 export type OverviewSettings = {
   enabled: boolean;
   channel_id: string;
@@ -24,11 +53,17 @@ export type OverviewRow<S extends OverviewSettings = ReminderSettings> = {
   revision: string;
   health: Health;
   checked_at: string | null;
+  counts?: DeliveryCounts | null;
+  next_run_at?: string | null;
+  next_event?: string | null;
   last_delivery: { at: string; status: string; event: string } | null;
 };
 export type OverviewData<S extends OverviewSettings = ReminderSettings> = {
   clans: OverviewRow<S>[];
   generated_at: string;
+  counts?: DeliveryCounts | null;
+  days?: number;
+  unavailable?: string[];
 };
 export type OverviewFilter =
   "all" | "attention" | "enabled" | "off" | "not_set_up";
@@ -53,6 +88,20 @@ export function lastSent<S extends OverviewSettings>(rows: OverviewRow<S>[]) {
       (a, b) =>
         Date.parse(b.last_delivery!.at) - Date.parse(a.last_delivery!.at),
     )[0];
+}
+export function nextReminder<S extends OverviewSettings>(
+  rows: OverviewRow<S>[],
+  now = Date.now(),
+) {
+  return rows
+    .filter(
+      (row) =>
+        row.settings.enabled &&
+        row.next_run_at &&
+        Number.isFinite(Date.parse(row.next_run_at)) &&
+        Date.parse(row.next_run_at) > now,
+    )
+    .sort((a, b) => Date.parse(a.next_run_at!) - Date.parse(b.next_run_at!))[0];
 }
 /** On and Off both have a saved channel; a row without one is not set up. */
 export const notSetUp = (row: OverviewRow<OverviewSettings>) =>

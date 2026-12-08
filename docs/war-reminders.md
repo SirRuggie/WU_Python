@@ -107,8 +107,9 @@ On, Off, Not set up) with per-option counts, a draft state, and Apply/Reset.
 Applied filters show as removable chips with Clear all. "Not set up" means no
 saved channel; "Off" means a channel and disabled. Attention rows sort first.
 Edit opens the existing clan editor; returning preserves filters and returns
-focus to that clan. The view refreshes every 30 seconds while active, and a row
-with a save in flight is not overwritten by that refresh.
+focus to that clan. The overview loads on opening and manual Refresh. A row
+with a save in flight keeps its local state if a manual refresh finishes while
+the save is pending.
 
 The switch saves at once with `PUT /manage/clans/<tag>/war-reminders`, the saved
 settings with only `enabled` changed, and the row `revision`. Success replaces
@@ -290,3 +291,9 @@ Clans without a channel are grouped behind one disclosure unless Not set up is
 selected. The summary uses the latest successful `last_delivery` among the loaded
 clans. Delivery times are relative with exact timestamps in tooltips. These views
 use existing overview fields and add no delivery, settings or notification writes.
+
+The family summary displays the bounded delivery counts when they are available,
+including failed and unconfirmed receipts, plus the earliest enabled next run.
+The view does not infer zero when counts are unavailable. The summary names a
+partial response while leaving its available data visible. Next-run timestamps
+come from the backend scheduler projection and are not recomputed in the browser.

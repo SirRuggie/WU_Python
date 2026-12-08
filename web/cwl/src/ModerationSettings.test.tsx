@@ -1391,3 +1391,64 @@ it.each([
     ).toBe(false);
   },
 );
+
+it.each([
+  ["deleted", "Channel deleted"],
+  ["archived_thread", "Archived thread"],
+  ["locked_post", "Post locked"],
+  ["missing_permission", "Missing permission"],
+] as const)(
+  "renders the confirmed %s cause without claiming a working destination",
+  async (problem, label) => {
+    await remount({
+      destination_problems: {
+        events: { join: { channel_id: "main", problem } },
+      },
+    });
+    const row = host.querySelector('[data-event="join"]')!;
+    expect(row.closest("details")!.open).toBe(true);
+    expect(row.querySelector(".moderation-event-status")?.textContent).toBe(
+      "Not posting",
+    );
+    expect(row.textContent).toContain(label);
+    expect(row.textContent).not.toContain("Channel unavailable");
+    await openEvent("join");
+    expect(
+      [...row.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent === "Send test",
+      )!.disabled,
+    ).toBe(false);
+    expect(
+      transport.mock.calls.some((call) => ["POST", "PUT"].includes(call[1])),
+    ).toBe(false);
+  },
+);
+
+it("clears a saved destination cause when its draft points to another channel", async () => {
+  await remount({
+    destination_problems: {
+      events: { join: { channel_id: "main", problem: "deleted" } },
+    },
+  });
+  await openEvent("join");
+  const row = host.querySelector('[data-event="join"]')!;
+  const own = [...row.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Own channel",
+  )!;
+  await act(async () => own.click());
+  const select = row.querySelector<HTMLSelectElement>(
+    'select[aria-label="Joins channel override"]',
+  )!;
+  expect(select).not.toBeNull();
+  await act(async () => {
+    select.value = "other";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(row.textContent).not.toContain("Channel deleted");
+  expect(row.querySelector(".moderation-event-status")?.textContent).toBe(
+    "Posts to #other-logs",
+  );
+  expect(
+    transport.mock.calls.some((call) => ["POST", "PUT"].includes(call[1])),
+  ).toBe(false);
+});

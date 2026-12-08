@@ -1,5 +1,8 @@
 import FilterChips from "../FilterChips";
 import { relativeTime } from "../commandTime";
+import { countdown } from "../activity/calendar";
+import { useClock } from "../activity/useClock";
+import { RefreshButton } from "../RefreshControl";
 import { searchInputProps } from "../inputProps";
 import { formatDateTime, formatTime } from "../format";
 import LoadError from "../LoadError";
@@ -23,6 +26,8 @@ import {
   reminderStatus,
   setReminderStatus,
   lastSent,
+  deliveryCounts,
+  nextReminder,
   visibleRows,
   type OverviewData,
   type OverviewRow,
@@ -83,6 +88,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
   returnTag,
   onAdd,
 }: OverviewProps & { feature: OverviewFeature<S> }) {
+  const now = useClock();
   const [data, setData] = useState<OverviewData<S> | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState("");
@@ -148,9 +154,11 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       requestAnimationFrame(() => {
         (buttons.current.get(returnTag) || heading.current)?.focus();
       });
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 30000);
+    const timer = feature.statusChips
+      ? undefined
+      : setInterval(() => {
+          if (!document.hidden) void load();
+        }, 30000);
     return () => {
       clearInterval(timer);
       ++generation.current;
@@ -383,6 +391,24 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     ? visible.filter((row) => !notSetUp(row))
     : visible;
   const latest = feature.statusChips ? lastSent(rows) : undefined;
+  const counts = feature.statusChips ? deliveryCounts(data?.counts) : null;
+  const checkedAt = Date.parse(data?.generated_at || "");
+  const next = feature.statusChips
+    ? nextReminder(
+        rows,
+        Number.isFinite(checkedAt) ? Math.max(now, checkedAt) : now,
+      )
+    : undefined;
+  const dueAtLastUpdate =
+    feature.statusChips && Number.isFinite(checkedAt)
+      ? rows.filter(
+          (row) =>
+            row.settings.enabled &&
+            row.next_run_at &&
+            Number.isFinite(Date.parse(row.next_run_at)) &&
+            Date.parse(row.next_run_at) <= checkedAt,
+        )
+      : [];
   return (
     <section
       className="reminder-overview"
@@ -412,6 +438,13 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       ) : (
         <>
           <div className="overview-tools">
+            {feature.statusChips && (
+              <RefreshButton
+                busy={loading}
+                onRefresh={load}
+                label="Refresh reminder summaries"
+              />
+            )}
             <label>
               Find a clan
               <input
@@ -475,6 +508,47 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                 variant="pill"
                 role="group"
               />
+              {counts && (
+                <p className="overview-last-sent">
+                  Last {data.days || 3} days: {counts.sent} sent ·{" "}
+                  {counts.skipped} skipped · {counts.failed} failed
+                  {counts.uncertain > 0
+                    ? " · " + counts.uncertain + " unconfirmed"
+                    : ""}
+                </p>
+              )}
+              {feature.statusChips && !!data.unavailable?.length && (
+                <p role="status">
+                  Some reminder summaries are unavailable. Available totals and
+                  next runs are shown.
+                </p>
+              )}
+              {dueAtLastUpdate.map((row) => (
+                <p className="overview-last-sent" key={row.clan.tag}>
+                  Due at last successful update: {row.clan.name}{" "}
+                  <time
+                    dateTime={data.generated_at}
+                    title={formatDateTime(new Date(data.generated_at))}
+                  >
+                    {formatTime(new Date(data.generated_at), {
+                      format: { hour: "numeric", minute: "2-digit" },
+                    })}
+                  </time>
+                </p>
+              ))}
+              {next?.next_run_at && (
+                <p className="overview-last-sent">
+                  Next: {next.clan.name}{" "}
+                  <time
+                    dateTime={next.next_run_at}
+                    title={formatDateTime(new Date(next.next_run_at))}
+                  >
+                    {Date.parse(next.next_run_at) > now
+                      ? "in " + countdown(Date.parse(next.next_run_at), now)
+                      : "due now"}
+                  </time>
+                </p>
+              )}
               {latest?.last_delivery && (
                 <p className="overview-last-sent">
                   Last sent: {latest.clan.name}{" "}
@@ -512,7 +586,9 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
             {formatTime(new Date(data.generated_at), {
               format: { hour: "numeric", minute: "2-digit" },
             })}{" "}
-            · refreshes every 30s
+            {feature.statusChips
+              ? " · refresh on request"
+              : " · refreshes every 30s"}
           </p>
           {!rows.length ? (
             <div className="overview-empty">

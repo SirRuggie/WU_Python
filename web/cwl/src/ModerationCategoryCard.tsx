@@ -54,17 +54,23 @@ function postingState(
   kind: ModerationKind,
   channels: Destination[],
   inventoryAvailable: boolean,
+  saved?: SettingsResponse,
 ) {
   const effective = effectiveDestination(draft, kind);
-  const unavailable =
-    !!effective.target?.channel_id &&
-    (!inventoryAvailable || hasInvalidEventDestination(draft, kind, channels));
+  const problem = moderationProblem(
+    draft,
+    kind,
+    channels,
+    inventoryAvailable,
+    saved,
+  );
+  const unavailable = !!effective.target?.channel_id && !!problem;
   const posting =
     draft.events[kind].enabled &&
     effective.source !== "off" &&
     !!effective.target?.channel_id &&
     !unavailable;
-  return { ...effective, unavailable, posting };
+  return { ...effective, unavailable, posting, problem };
 }
 
 export function moderationRoutingSummary(
@@ -72,11 +78,18 @@ export function moderationRoutingSummary(
   draft: SettingsDraft,
   channels: Destination[],
   inventoryAvailable: boolean,
+  saved?: SettingsResponse,
 ) {
   const destinations = new Map<string, string>();
   let notPosting = 0;
   for (const kind of events) {
-    const state = postingState(draft, kind, channels, inventoryAvailable);
+    const state = postingState(
+      draft,
+      kind,
+      channels,
+      inventoryAvailable,
+      saved,
+    );
     if (state.posting && state.target?.channel_id) {
       destinations.set(
         state.target.channel_id,
@@ -114,7 +127,7 @@ export default function ModerationCategoryCard({
   const [open, setOpen] = useState(() =>
     events.some(
       (event) =>
-        postingState(draft, event.key, channels, inventoryAvailable)
+        postingState(draft, event.key, channels, inventoryAvailable, saved)
           .unavailable,
     ),
   );
@@ -155,6 +168,7 @@ export default function ModerationCategoryCard({
     draft,
     channels,
     inventoryAvailable,
+    saved,
   );
 
   return (
@@ -271,16 +285,14 @@ export default function ModerationCategoryCard({
             event.key,
             channels,
             inventoryAvailable,
+            saved,
           );
-          const problem = moderationProblem(
-            draft,
-            event.key,
-            channels,
-            inventoryAvailable,
-          );
+          const problem = state.problem;
           const blockedDestination =
-            problem?.cause === "missing-permission" ||
-            problem?.cause === "post-locked";
+            !!problem &&
+            !["channel-unavailable", "inventory-unavailable"].includes(
+              problem.cause,
+            );
           const channel = channels.find(
             (item) => item.id === effective.target?.channel_id,
           );
