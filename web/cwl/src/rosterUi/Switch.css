@@ -55,7 +55,16 @@
   background: var(--wu-success);
 }
 
-/* A problem never shows a green switch (Impeccable M6). */
+.wu-switch.log-switch input:checked + .wu-switch-track {
+  border-color: var(--wu-accent);
+  background: var(--wu-accent);
+}
+
+.wu-switch.log-switch input:checked + .wu-switch-track::after {
+  background: var(--wu-accent-ink);
+}
+
+/* Delivery problems retain their distinct danger state. */
 .wu-switch.is-problem input:checked + .wu-switch-track {
   border-color: var(--wu-danger-border);
   background: var(--wu-danger-surface);

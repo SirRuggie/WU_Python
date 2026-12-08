@@ -1,3 +1,4 @@
+import { parsePageParam, replacePageParam } from "../pageUrlState";
 import type { Clan } from "./types";
 import { timeLabel, type ReminderSettings } from "../warReminders/types";
 import { clanCategory } from "./ClanCategories";
@@ -31,6 +32,28 @@ export type OverviewData<S extends OverviewSettings = ReminderSettings> = {
 };
 export type OverviewFilter =
   "all" | "attention" | "enabled" | "off" | "not_set_up";
+export function reminderStatus(search: string): OverviewFilter {
+  return parsePageParam(
+    "clan-management",
+    "reminder-status",
+    search,
+  ) as OverviewFilter;
+}
+export function setReminderStatus(filter: OverviewFilter) {
+  replacePageParam("clan-management", "reminder-status", filter);
+}
+export function lastSent<S extends OverviewSettings>(rows: OverviewRow<S>[]) {
+  return rows
+    .filter(
+      (row) =>
+        row.last_delivery?.status === "sent" &&
+        Number.isFinite(Date.parse(row.last_delivery.at)),
+    )
+    .sort(
+      (a, b) =>
+        Date.parse(b.last_delivery!.at) - Date.parse(a.last_delivery!.at),
+    )[0];
+}
 /** On and Off both have a saved channel; a row without one is not set up. */
 export const notSetUp = (row: OverviewRow<OverviewSettings>) =>
   !row.settings.channel_id;

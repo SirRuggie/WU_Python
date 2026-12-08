@@ -18,8 +18,12 @@ export const pageParamSpecs: Partial<
   },
   participation: { pool: { values: ["main", "lazy"], fallback: "main" } },
   "clan-management": {
+    "reminder-status": {
+      values: ["all", "enabled", "off", "not_set_up", "attention"],
+      fallback: "all",
+    },
     tab: {
-      values: ["clans", "overview", "feed", "history"],
+      values: ["clans", "overview", "feed", "upgrades", "history", "logs"],
       fallback: "clans",
     },
   },

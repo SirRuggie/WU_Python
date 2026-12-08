@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import {
   deliveryLabel,
+  lastSent,
+  reminderStatus,
   destinationIssue,
   notSetUp,
   rowHealth,
@@ -252,4 +254,25 @@ it("names the feature in unavailable destination guidance while preserving remin
   const feedIssue = destinationIssue(row, new Set(), true, "war feed");
   expect(feedIssue).toContain("Discord may not allow war feed there.");
   expect(feedIssue).not.toContain("reminders");
+});
+
+it("validates reminder status URLs and selects successful delivery without changing source order", () => {
+  expect(reminderStatus("?reminder-status=off")).toBe("off");
+  expect(reminderStatus("?reminder-status=invalid")).toBe("all");
+  expect(reminderStatus("")).toBe("all");
+  const delivered = (status: string, at: string): OverviewRow => ({
+    ...row,
+    last_delivery: { status, at, event: "reminder" },
+  });
+  const older = delivered("sent", "2026-01-01T10:00:00Z");
+  const newer = delivered("sent", "2026-01-01T12:00:00Z");
+  const input = [
+    older,
+    delivered("failed", "2026-01-01T15:00:00Z"),
+    newer,
+    delivered("sent", "invalid"),
+  ];
+  expect(lastSent(input)).toBe(newer);
+  expect(input[0]).toBe(older);
+  expect(lastSent([row])).toBeUndefined();
 });

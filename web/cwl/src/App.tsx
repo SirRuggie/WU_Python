@@ -2093,6 +2093,20 @@ function App() {
               )}
               {view === "staff-overview" && (
                 <StaffOverview
+                  healthAccess={{
+                    clans:
+                      session.is_owner ||
+                      (session.dashboard_permissions || []).includes("clans"),
+                    moderation:
+                      session.is_owner ||
+                      (session.dashboard_permissions || []).includes(
+                        "member_roles",
+                      ),
+                    familyWars: session.can_edit,
+                    warPlans:
+                      session.is_owner ||
+                      (session.dashboard_permissions || []).includes("fwa"),
+                  }}
                   seasons={seasons}
                   onNavigate={(next, season) => {
                     if (season) setSeasonId(season);
@@ -2117,6 +2131,10 @@ function App() {
               )}
               {view === "clan-management" && (
                 <ClanManagement
+                  canViewWarPlans={
+                    session.is_owner ||
+                    (session.dashboard_permissions || []).includes("fwa")
+                  }
                   key={familyVisit}
                   initialRoute={familyRoute}
                   seasons={seasons}

@@ -62,7 +62,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 it("exposes both feed route forms after reminders", () => {
-  expect(clanSections.slice(-2)).toEqual(["War reminders", "War feed"]);
+  expect(clanSections.slice(-3)).toEqual(["War reminders", "War feed", "Logs"]);
   expect(clanRoute("/clans/war-feed")).toEqual({ tab: "feed" });
   expect(clanPath({ tab: "feed" })).toBe("/clans/war-feed");
   expect(clanRoute("/clans/%23AAA/war-feed")).toEqual({

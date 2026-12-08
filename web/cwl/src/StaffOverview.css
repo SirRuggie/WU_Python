@@ -47,3 +47,58 @@
     width: 100%;
   }
 }
+
+.staff-health-grid {
+  display: grid;
+  gap: var(--wu-space-4);
+  margin-bottom: var(--wu-space-4);
+  align-items: start;
+}
+.staff-health-grid ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.staff-health-grid li {
+  padding-block: var(--wu-space-3);
+  border-top: 1px solid var(--wu-border-subtle);
+}
+.staff-needs-attention a {
+  color: var(--wu-accent);
+}
+.staff-coming-up {
+  font-size: var(--wu-text-sm);
+}
+.staff-coming-up li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+  justify-content: space-between;
+}
+.staff-coming-up strong {
+  overflow-wrap: anywhere;
+}
+.staff-coming-up span {
+  color: var(--wu-text-muted);
+}
+@media (min-width: 1200px) {
+  .staff-overview:has(.staff-coming-up) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr);
+    column-gap: var(--wu-space-4);
+    align-items: start;
+  }
+  .staff-overview:has(.staff-coming-up) > * {
+    grid-column: 1;
+  }
+  .staff-overview:has(.staff-coming-up) > .cwl-page-header {
+    grid-column: 1 / -1;
+  }
+  .staff-overview:has(.staff-coming-up) .staff-health-grid {
+    display: contents;
+  }
+  .staff-overview .staff-coming-up {
+    grid-column: 2;
+    grid-row: 2 / span 4;
+  }
+}

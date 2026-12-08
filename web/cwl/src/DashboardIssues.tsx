@@ -2,7 +2,7 @@ import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import EmptyState from "./EmptyState";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
-import { formatDateTime } from "./format";
+import { formatDate, formatDateTime, formatTime } from "./format";
 import LoadError, { CopyStatus, useReferenceCopy } from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
 import { useEffect, useState } from "react";
@@ -19,6 +19,7 @@ export type Issue = {
   status: number;
   action: string;
   method: string;
+  error_type?: string | null;
 };
 type History = {
   items: Issue[];
@@ -46,6 +47,8 @@ export function matchesIssue(
     profile?.display_name,
     profile?.username,
     issueLabels[item.kind],
+    item.kind,
+    item.error_type,
     item.action,
   ]
     .join(" ")
@@ -54,6 +57,50 @@ export function matchesIssue(
     (!kind || item.kind === kind) &&
     text.includes(search.trim().toLocaleLowerCase())
   );
+}
+
+export type IssueGroup = {
+  key: string;
+  items: Issue[];
+  newestAt: number;
+  oldestAt: number;
+};
+
+export function groupIssues(items: Issue[]): IssueGroup[] {
+  const groups: IssueGroup[] = [];
+  const latestByType = new Map<string, IssueGroup>();
+  const newestFirst = [...items].sort((left, right) => right.at - left.at);
+  for (const item of newestFirst) {
+    const type = JSON.stringify([
+      item.kind,
+      item.status,
+      item.error_type || "",
+    ]);
+    const previous = latestByType.get(type);
+    if (previous && previous.oldestAt - item.at <= 10 * 60) {
+      previous.items.push(item);
+      previous.oldestAt = item.at;
+    } else {
+      const group = {
+        key: `${type}:${item.id}`,
+        items: [item],
+        newestAt: item.at,
+        oldestAt: item.at,
+      };
+      groups.push(group);
+      latestByType.set(type, group);
+    }
+  }
+  return groups;
+}
+
+export function issueTimeRange(group: IssueGroup): string {
+  const first = new Date(group.oldestAt * 1000);
+  const last = new Date(group.newestAt * 1000);
+  if (group.oldestAt === group.newestAt) return formatDateTime(last);
+  if (formatDate(first) === formatDate(last))
+    return `${formatTime(first)}–${formatTime(last)}`;
+  return `${formatDateTime(first)}–${formatDateTime(last)}`;
 }
 
 export default function DashboardIssues() {
@@ -91,6 +138,7 @@ export default function DashboardIssues() {
   const matching = history.items.filter((item) =>
     matchesIssue(item, members, search, kind),
   );
+  const groups = groupIssues(matching);
   return (
     <section className="dashboard-issues" aria-labelledby="issues-title">
       <CwlPageHeader
@@ -155,7 +203,7 @@ export default function DashboardIssues() {
       <p className="issues-count" role="status">
         {loading && !history.items.length
           ? "Loading reports…"
-          : `${countLabel(matching.length, "report")} · Last 30 days`}
+          : `${countLabel(matching.length, "report")} · ${countLabel(groups.length, "group")} · Last 30 days`}
       </p>
       {!loading && !error && !matching.length && (
         <EmptyState
@@ -169,80 +217,113 @@ export default function DashboardIssues() {
       )}
       <CopyStatus copied={copied} />
       <div className="issues-list" aria-busy={loading}>
-        {matching.slice(0, limit).map((item) => (
-          <article className="issue-row" key={item.id}>
-            <div className="issue-summary">
-              <h2>
+        {groups.slice(0, limit).map((group) => (
+          <details
+            className="issue-group"
+            key={group.key}
+            open={search.trim() ? true : undefined}
+          >
+            <summary className="issue-group-summary">
+              <span className="issue-group-heading">
                 <span
-                  className={`issue-dot ${item.kind === "action_rejected" ? "issue-dot-warning" : ""}`}
+                  className={`issue-dot ${group.items[0].kind === "action_rejected" ? "issue-dot-warning" : ""}`}
                   aria-hidden="true"
                 />
-                {issueLabels[item.kind] || "Dashboard issue"}
-              </h2>
-              <time dateTime={new Date(item.at * 1000).toISOString()}>
-                {formatDateTime(new Date(item.at * 1000))}
-              </time>
-              <span className="issue-reference">
-                Reference <code>{item.id}</code>
-                <button type="button" onClick={() => void copy(item.id)}>
-                  {copiedRef !== item.id
-                    ? "Copy"
-                    : copied === "done"
-                      ? "Copied"
-                      : copied === "failed"
-                        ? "Could not copy"
-                        : "Copy"}
-                </button>
+                {issueLabels[group.items[0].kind] || "Dashboard issue"}
               </span>
+              <span className="issue-group-meta">
+                {countLabel(group.items.length, "report")} ·{" "}
+                {issueTimeRange(group)} ·{" "}
+                {countLabel(
+                  new Set(
+                    group.items.map((item) => item.member).filter(Boolean),
+                  ).size,
+                  "signed-in user",
+                )}
+              </span>
+            </summary>
+            <div className="issue-group-reports">
+              {group.items.map((item) => (
+                <article className="issue-row" key={item.id}>
+                  <div className="issue-summary">
+                    <h2>{issueLabels[item.kind] || "Dashboard issue"}</h2>
+                    <time dateTime={new Date(item.at * 1000).toISOString()}>
+                      {formatDateTime(new Date(item.at * 1000))}
+                    </time>
+                    <span className="issue-reference">
+                      Reference <code>{item.id}</code>
+                      <button type="button" onClick={() => void copy(item.id)}>
+                        {copiedRef !== item.id
+                          ? "Copy"
+                          : copied === "done"
+                            ? "Copied"
+                            : copied === "failed"
+                              ? "Could not copy"
+                              : "Copy"}
+                      </button>
+                    </span>
+                  </div>
+                  <div className="issue-member">
+                    <span className="issues-hint">Affected user</span>
+                    {item.member ? (
+                      <DiscordIdentity
+                        userId={item.member}
+                        resolvedMember={members[item.member] || null}
+                      />
+                    ) : (
+                      <p className="issues-unsigned">
+                        Not signed in{" "}
+                        <small>No Discord identity was recorded.</small>
+                      </p>
+                    )}
+                    {item.member && !/^\d{15,22}$/.test(item.member) && (
+                      <small>Recorded ID: {item.member}</small>
+                    )}
+                  </div>
+                  <details className="issue-details">
+                    <summary>Technical details</summary>
+                    <dl>
+                      <dt>Request</dt>
+                      <dd>
+                        <code>
+                          {item.method} {item.action}
+                        </code>
+                      </dd>
+                      {item.error_type && (
+                        <>
+                          <dt>Error type</dt>
+                          <dd>
+                            <code>{item.error_type}</code>
+                          </dd>
+                        </>
+                      )}
+                      <dt>Response</dt>
+                      <dd>
+                        {item.status
+                          ? `HTTP ${item.status}`
+                          : "Browser report · not independently verified"}
+                      </dd>
+                    </dl>
+                    {item.kind === "action_rejected" && (
+                      <p>
+                        A permission or input check may have rejected this
+                        action.
+                      </p>
+                    )}
+                  </details>
+                </article>
+              ))}
             </div>
-            <div className="issue-member">
-              <span className="issues-hint">Affected user</span>
-              {item.member ? (
-                <DiscordIdentity
-                  userId={item.member}
-                  resolvedMember={members[item.member] || null}
-                />
-              ) : (
-                <p className="issues-unsigned">
-                  Not signed in <small>No Discord identity was recorded.</small>
-                </p>
-              )}
-              {item.member && !/^\d{15,22}$/.test(item.member) && (
-                <small>Recorded ID: {item.member}</small>
-              )}
-            </div>
-            <details className="issue-details">
-              <summary>Technical details</summary>
-              <dl>
-                <dt>Request</dt>
-                <dd>
-                  <code>
-                    {item.method} {item.action}
-                  </code>
-                </dd>
-                <dt>Response</dt>
-                <dd>
-                  {item.status
-                    ? `HTTP ${item.status}`
-                    : "Browser report · not independently verified"}
-                </dd>
-              </dl>
-              {item.kind === "action_rejected" && (
-                <p>
-                  A permission or input check may have rejected this action.
-                </p>
-              )}
-            </details>
-          </article>
+          </details>
         ))}
       </div>
-      {matching.length > limit && (
+      {groups.length > limit && (
         <button
           className="issues-more"
           type="button"
           onClick={() => setLimit((value) => value + 25)}
         >
-          Show more · {matching.length - limit} remaining
+          Show more · {countLabel(groups.length - limit, "group")} remaining
         </button>
       )}
       <details className="issues-history">

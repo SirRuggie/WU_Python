@@ -28,10 +28,12 @@ import AddClan from "./clanManagement/AddClan";
 import UsageLinks from "./clanManagement/UsageLinks";
 import WarReminders, { type ReminderEditor } from "./WarReminders";
 import ConfirmDialog from "./ConfirmDialog";
+import ClanLogs from "./clanLogs/ClanLogs";
 type Directory = { clans: Clan[]; types: string[]; town_halls: string[] };
 type Choice = { id: string; name: string; avatar_url?: string };
 const path = (tag: string) => "/manage/clans/" + encodeURIComponent(tag);
 function sectionSummary(section: string, clan: Clan, reminder: string): string {
+  if (section === "Logs") return "Reminders, feeds and alerts";
   if (section === "Details") return clan.type || "Clan type not set";
   if (section === "Roles")
     return `${["leader_role_id", "role_id"].filter((key) => clan[key]).length} of 2 roles set`;
@@ -48,20 +50,22 @@ export default function ClanManagement({
   onNavigate,
   seasons = [],
   currentSeasonId = null,
+  canViewWarPlans = false,
 }: {
   onDirty: (value: boolean) => void;
   initialRoute?: ClanRoute;
   seasons?: Season[];
   currentSeasonId?: number | null;
+  canViewWarPlans?: boolean;
   onWorking?: (busy: boolean) => void;
   onNavigate?: (route: ClanRoute, replace?: boolean) => void;
 }) {
   const [view, setView] = useState<
-    "overview" | "feed" | "upgrades" | "clans" | "history"
+    "overview" | "feed" | "upgrades" | "clans" | "history" | "logs"
   >(
     initialRoute?.tab ||
       (parsePageParam("clan-management", "tab", location.search) as
-        "clans" | "overview" | "feed" | "upgrades" | "history"),
+        "clans" | "overview" | "feed" | "upgrades" | "history" | "logs"),
   );
   const feedEditor = useRef<ReminderEditor | null>(null);
   const [feedChanges, setFeedChanges] = useState(0);
@@ -506,6 +510,7 @@ export default function ClanManagement({
         label="Clan management views"
         items={[
           { id: "clans", label: "Clans" },
+          { id: "logs", label: "Clan logs" },
           { id: "overview", label: "War reminders" },
           { id: "feed", label: "War feed" },
           { id: "upgrades", label: "TH upgrades" },
@@ -516,6 +521,25 @@ export default function ClanManagement({
         onChange={(key) => void changeView(key)}
       />
       <SectionTabPanel id="family-clan-views" value={view}>
+        {view === "logs" && (
+          <ClanLogs
+            active
+            clans={data.clans}
+            channels={channels}
+            channelsReady={channelsReady && !choicesError}
+            canViewWarPlans={canViewWarPlans}
+            onNavigate={(route) => {
+              if (route.tag) {
+                const clan = data.clans.find((item) => item.tag === route.tag);
+                if (clan)
+                  openReminderClan(
+                    clan,
+                    route.section as "War reminders" | "War feed" | "Channels",
+                  );
+              }
+            }}
+          />
+        )}
         <div hidden={view !== "overview"}>
           <ReminderOverview
             active={view === "overview"}
@@ -566,7 +590,8 @@ export default function ClanManagement({
         </div>
         {view === "overview" ||
         view === "feed" ||
-        view === "upgrades" ? null : view === "history" ? (
+        view === "upgrades" ||
+        view === "logs" ? null : view === "history" ? (
           <ClanHistory onRestored={() => void load()} />
         ) : (
           <>
@@ -765,7 +790,23 @@ export default function ClanManagement({
                         role="tabpanel"
                         aria-labelledby={`clan-section-${index}`}
                       >
-                        {item === "War reminders" ? (
+                        {item === "Logs" ? (
+                          <ClanLogs
+                            active={section === "Logs" && !sectionCollapsed}
+                            clans={data.clans}
+                            clanTag={draft.tag}
+                            channels={channels}
+                            channelsReady={channelsReady && !choicesError}
+                            canViewWarPlans={canViewWarPlans}
+                            onNavigate={(route) => {
+                              if (route.section) {
+                                setSection(route.section);
+                                setSectionCollapsed(false);
+                                onNavigate?.(route);
+                              }
+                            }}
+                          />
+                        ) : item === "War reminders" ? (
                           <WarReminders
                             embedded
                             active={
@@ -826,74 +867,101 @@ export default function ClanManagement({
                       </div>
                     </div>
                   ))}
-                  <div className="clan-actions">
-                    <span role="status">
-                      {Object.keys(draft).filter(
-                        (key) =>
-                          !["tag", "revision"].includes(key) &&
-                          draft[key] !== saved?.[key],
-                      ).length +
-                        reminderChanges +
-                        feedChanges}{" "}
-                      unsaved changes
-                    </span>
-                    <button
-                      className={dirty ? "primary" : undefined}
-                      disabled={disabled || !dirty}
-                      onClick={() => void save()}
-                    >
-                      Save
-                    </button>
-                    <button
-                      disabled={disabled || !dirty}
-                      onClick={async () => {
-                        if (
-                          await confirmAction("Discard unsaved clan changes?")
-                        )
-                          discard();
-                      }}
-                    >
-                      Discard
-                    </button>
-                  </div>
-                  <section
-                    className="clan-danger-zone"
-                    aria-label="Danger zone"
-                  >
-                    <h3>Danger zone</h3>
-                    <p>
-                      Remove this family clan. You can restore its settings from
-                      History.
-                    </p>
-                    <button
-                      className="danger-link"
-                      disabled={disabled}
-                      onClick={async () => {
-                        if (
-                          !saved ||
-                          !(await confirmAction(
-                            `Remove ${saved.name}? You can restore it from History.`,
-                          ))
-                        )
-                          return;
-                        void run(async () => {
-                          await api(path(saved.tag), "DELETE", {
-                            revision: saved.revision,
-                            confirm_tag: saved.tag,
-                          });
-                          setSaved(null);
-                          setDraft(null);
-                          setReminderDirty(false);
-                          setFeedDirty(false);
-                          onNavigate?.({ tab: "clans" });
-                          await load();
-                          setNotice("Clan removed from the family directory.");
-                        });
-                      }}
-                    >
-                      Remove clan
-                    </button>
-                  </section>
+                  {section === "Logs" && dirty && (
+                    <div className="clan-actions" role="status">
+                      <span>Unsaved changes in this clan’s editor.</span>
+                      <button
+                        onClick={() => {
+                          setSection(
+                            reminderDirty
+                              ? "War reminders"
+                              : feedDirty
+                                ? "War feed"
+                                : "Details",
+                          );
+                          setSectionCollapsed(false);
+                        }}
+                      >
+                        Return to unsaved changes
+                      </button>
+                    </div>
+                  )}
+                  {section !== "Logs" && (
+                    <>
+                      <div className="clan-actions">
+                        <span role="status">
+                          {Object.keys(draft).filter(
+                            (key) =>
+                              !["tag", "revision"].includes(key) &&
+                              draft[key] !== saved?.[key],
+                          ).length +
+                            reminderChanges +
+                            feedChanges}{" "}
+                          unsaved changes
+                        </span>
+                        <button
+                          className={dirty ? "primary" : undefined}
+                          disabled={disabled || !dirty}
+                          onClick={() => void save()}
+                        >
+                          Save
+                        </button>
+                        <button
+                          disabled={disabled || !dirty}
+                          onClick={async () => {
+                            if (
+                              await confirmAction(
+                                "Discard unsaved clan changes?",
+                              )
+                            )
+                              discard();
+                          }}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                      <section
+                        className="clan-danger-zone"
+                        aria-label="Danger zone"
+                      >
+                        <h3>Danger zone</h3>
+                        <p>
+                          Remove this family clan. You can restore its settings
+                          from History.
+                        </p>
+                        <button
+                          className="danger-link"
+                          disabled={disabled}
+                          onClick={async () => {
+                            if (
+                              !saved ||
+                              !(await confirmAction(
+                                `Remove ${saved.name}? You can restore it from History.`,
+                              ))
+                            )
+                              return;
+                            void run(async () => {
+                              await api(path(saved.tag), "DELETE", {
+                                revision: saved.revision,
+                                confirm_tag: saved.tag,
+                              });
+                              setSaved(null);
+                              setDraft(null);
+                              setReminderDirty(false);
+                              setFeedDirty(false);
+                              onNavigate?.({ tab: "clans" });
+                              await load();
+                              setNotice(
+                                "Clan removed from the family directory.",
+                              );
+                            });
+                          }}
+                        >
+                          Remove clan
+                        </button>
+                      </section>
+                    </>
+                  )}
                 </section>
               ) : (
                 <EmptyState

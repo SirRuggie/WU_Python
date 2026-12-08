@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError } from "../api";
+import {
+  availableLogTypes,
+  logTypes,
+  type LogContext,
+  type LogRow,
+  type LogType,
+} from "./logTypes";
+
+/** Independent reads retain only their own last successful rows on an outage. */
+export function useClanLogs(
+  active: boolean,
+  context: LogContext,
+  registry: readonly LogType[] = logTypes,
+) {
+  const [rows, setRows] = useState<Record<string, LogRow[]>>({});
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const generation = useRef(0);
+  const pending = useRef(false);
+  const signature = `${context.canViewWarPlans}:${context.clans.map((clan) => `${clan.tag}:${clan.name}:${clan.type}`).join("|")}`;
+  const load = useCallback(async () => {
+    if (pending.current || !active) return;
+    pending.current = true;
+    const turn = ++generation.current;
+    setLoading(true);
+    const types = availableLogTypes(context, registry);
+    const denied = new Set<string>();
+    const scope = (type: LogType) =>
+      type.id === "fwa-war-plans" ? "fwa" : "clans";
+    await Promise.all(
+      types.map(async (type) => {
+        try {
+          const value = await api(type.endpoint);
+          const mapped = type
+            .load(value, context)
+            .filter((row) => type.applies(row.clan));
+          if (turn !== generation.current || denied.has(scope(type))) return;
+          setRows((old) => ({ ...old, [type.id]: mapped }));
+          setFailures((old) => ({ ...old, [type.id]: "" }));
+        } catch (error) {
+          if (turn !== generation.current) return;
+          if (error instanceof ApiError && [401, 403].includes(error.status)) {
+            denied.add(scope(type));
+            setRows((old) =>
+              Object.fromEntries(
+                Object.entries(old).filter(
+                  ([id]) => scope({ id } as LogType) !== scope(type),
+                ),
+              ),
+            );
+          }
+          setFailures((old) => ({
+            ...old,
+            [type.id]: `${type.name} could not be loaded.`,
+          }));
+        }
+      }),
+    );
+    if (turn === generation.current) {
+      pending.current = false;
+      setLoading(false);
+    }
+  }, [active, signature, registry]);
+  useEffect(() => {
+    setRows({});
+    setFailures({});
+    if (active) void load();
+    return () => {
+      ++generation.current;
+      pending.current = false;
+    };
+  }, [load]);
+  const types = availableLogTypes(context, registry);
+  return {
+    rows: types.flatMap((type) => rows[type.id] || []),
+    failures: types.map((type) => failures[type.id]).filter(Boolean),
+    loading,
+    refresh: load,
+  };
+}

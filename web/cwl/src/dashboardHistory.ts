@@ -178,8 +178,17 @@ export function dashboardPath(route: DashboardRoute) {
     const path = townHallManagementPath(route.townHallPath);
     if (path) return path;
   }
-  if (route.view === "clan-management" && route.familyClan)
-    return clanPath(route.familyClan);
+  if (route.view === "clan-management" && route.familyClan) {
+    const path = clanPath(route.familyClan);
+    const status = parsePageParam(
+      "clan-management",
+      "reminder-status",
+      route.pageState || "",
+    );
+    return route.familyClan.tab === "overview" && status !== "all"
+      ? `${path}?reminder-status=${status}`
+      : path;
+  }
   if (route.view === "signup" && route.signupPanel === "saved")
     return "/my-signups";
   if (

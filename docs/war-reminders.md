@@ -280,3 +280,13 @@ uncertain. The query uses authorized current clan tags and the existing
 `clan_delivery_history` index prefix with a ten-second aggregation limit.
 An unavailable count query returns null counts while preserving the other
 overview data, and the affected clan tags appear in `unavailable`.
+
+### Family overview status filters
+
+The War reminders list keeps All, On, Off, Not set up and Needs attention counts
+visible in shared filter chips; the selected status is restored from the
+`reminder-status` URL parameter. The Filters panel keeps the clan-type filter.
+Clans without a channel are grouped behind one disclosure unless Not set up is
+selected. The summary uses the latest successful `last_delivery` among the loaded
+clans. Delivery times are relative with exact timestamps in tooltips. These views
+use existing overview fields and add no delivery, settings or notification writes.

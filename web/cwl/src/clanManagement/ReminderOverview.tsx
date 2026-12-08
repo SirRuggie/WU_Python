@@ -12,6 +12,7 @@ const reminders: OverviewFeature<ReminderSettings> = {
   note: "Times count back from the end of the active war. A status check does not prove a delivery.",
   summary: scheduleSummary,
   noDelivery: "No reminders sent yet",
+  statusChips: true,
 };
 export default function ReminderOverview(props: OverviewProps) {
   return <ClanFeatureOverview {...props} feature={reminders} />;

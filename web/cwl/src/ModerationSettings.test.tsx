@@ -639,7 +639,7 @@ it("shows the missing effective channel without changing enabled settings", asyn
   );
   expect(
     card.querySelector(".moderation-category-title small")?.textContent,
-  ).toBe("Not posting");
+  ).toBe("5 of 5 on · 5 not posting");
   expect(card.querySelectorAll(".moderation-event-row")).toHaveLength(5);
   for (const row of card.querySelectorAll(".moderation-event-row")) {
     expect(row.querySelector(".moderation-event-status")?.textContent).toBe(
@@ -687,14 +687,17 @@ it("renders all seven categories", () => {
   const titles = [...host.querySelectorAll(".moderation-category-name")].map(
     (item) => item.textContent?.trim(),
   );
+  expect(host.querySelectorAll(".moderation-category-name svg")).toHaveLength(
+    7,
+  );
   expect(titles).toEqual([
-    "👥 Members",
-    "🛡️ Moderation",
-    "🏷️ Roles",
-    "💬 Messages",
-    "📚 Channels",
-    "🏰 Server",
-    "📨 Invites",
+    "Members",
+    "Moderation",
+    "Roles",
+    "Messages",
+    "Channels",
+    "Server",
+    "Invites",
   ]);
   expect(host.textContent).toContain("Profile changes");
   expect(host.textContent).toContain("Timeout removals");
@@ -1149,12 +1152,12 @@ it("starts the other-invites group closed on the Invites tab", async () => {
 it.each([
   ["all", "Posts to #main-logs"],
   ["none", "Not posting"],
-  ["mixed", "Posts to #main-logs · 1 not posting"],
+  ["mixed", "Posts to #main-logs"],
   ["dead", "Posts to #main-logs · 1 not posting"],
   ["different", "Posts to 2 channels"],
-  ["different-mixed", "Posts to 2 channels · 1 not posting"],
+  ["different-mixed", "Posts to 2 channels"],
   ["cannot-post", "Posts to #main-logs · 1 not posting"],
-  ["inventory", "Not posting"],
+  ["inventory", "3 not posting"],
 ])(
   "summarizes %s routes without hiding nonposting notices",
   (scenario, expected) => {
@@ -1362,3 +1365,29 @@ it("uses one header refresh and keeps its error retry busy without a second read
   expect(transport.mock.calls.length).toBe(reads + 1);
   await act(async () => finish(structuredClone(fixture)));
 });
+
+it.each([
+  ["missing permission", { can_post: false }, "Missing permission"],
+  ["locked post", { locked: true }, "Post locked"],
+] as const)(
+  "uses honest Not posting status for an existing destination with %s",
+  async (_scenario, change, label) => {
+    const channels = structuredClone(fixture.channels)!.map((channel) =>
+      channel.id === "main" ? { ...channel, ...change } : channel,
+    );
+    await remount({ channels });
+    const row = host.querySelector('[data-event="join"]')!;
+    expect(row.querySelector(".moderation-event-status")?.textContent).toBe(
+      "Not posting",
+    );
+    expect(row.textContent).toContain(label);
+    expect(row.textContent).not.toContain("Channel unavailable");
+    expect(
+      host.querySelector<HTMLInputElement>('[aria-label="Joins logging"]')!
+        .checked,
+    ).toBe(true);
+    expect(
+      transport.mock.calls.some((call) => ["POST", "PUT"].includes(call[1])),
+    ).toBe(false);
+  },
+);

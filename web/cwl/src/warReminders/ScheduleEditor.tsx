@@ -47,6 +47,7 @@ export default function ScheduleEditor({
     <>
       <div className="war-switch-row">
         <Switch
+          className="log-switch"
           label="Reminders"
           checked={settings.enabled}
           disabled={

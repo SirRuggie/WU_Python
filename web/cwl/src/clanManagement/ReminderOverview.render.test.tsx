@@ -59,7 +59,7 @@ const rows = () => [
 let host: HTMLDivElement, root: Root;
 const onOpen = vi.fn();
 const channels = [{ id: settings.channel_id, name: "war-room", type: 0 }];
-async function render(list = rows(), channelList = channels) {
+async function render(list = rows(), channelList = channels, active = true) {
   vi.mocked(api).mockImplementation(async (path: string, method?: string) => {
     if (path.endsWith("/overview"))
       return { clans: list, generated_at: "2026-11-15T12:00:00Z" };
@@ -68,7 +68,7 @@ async function render(list = rows(), channelList = channels) {
   await act(async () =>
     root.render(
       <ReminderOverview
-        active
+        active={active}
         channels={channelList}
         channelsReady
         choicesError=""
@@ -101,6 +101,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
+  window.history.replaceState(null, "", "/clans/reminders");
   vi.mocked(api).mockReset();
   onOpen.mockReset();
   host = document.createElement("div");
@@ -291,61 +292,98 @@ it("drops a refresh that started before a toggle and ended after it", async () =
   }
 });
 
-it("filters through one panel with Type and Status counts, chips and Clear all", async () => {
+it("keeps ordered status counts visible and folds unset clans until selected", async () => {
   await render();
-  expect(host.querySelector(".overview-applied")).toBeNull();
-  expect(host.textContent).toContain("4 of 4 clans");
-  expect(host.textContent).not.toContain("Refresh overview");
-  expect(host.querySelector(".clan-category-filters")).toBeNull();
+  const group = host.querySelector('[aria-label="Reminder status"]')!;
+  expect(
+    [...group.querySelectorAll("button")].map((b) =>
+      b.textContent?.replace(/\s+/g, " ").trim(),
+    ),
+  ).toEqual(["All 4", "On 2", "Off 1", "Not set up 1", "Needs attention 1"]);
+  const fold = host.querySelector<HTMLDetailsElement>(
+    ".overview-not-set-up details",
+  )!;
+  expect(fold.open).toBe(false);
+  expect(fold.querySelector("summary")?.textContent).toContain(
+    "1 clan not set up · Show",
+  );
+  expect(fold.querySelectorAll(".overview-row")).toHaveLength(1);
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => button(group, "Not set up 1").click());
+  expect(location.search).toBe("?reminder-status=not_set_up");
+  expect(host.querySelector(".overview-not-set-up")).toBeNull();
+  expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
+  expect(li("Fresh clan")).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(1);
   await act(async () => button(host, "Filters").click());
   const panel = document.querySelector("dialog")!;
-  expect(panel.textContent).toContain("Filter clans");
-  const group = (name: string) =>
-    panel.querySelector(`[aria-label="${name}"]`)!;
-  const labels = (name: string) =>
-    [...group(name).querySelectorAll("button")].map((b) =>
-      b.textContent?.replace(/\s+/g, " ").trim(),
-    );
-  expect(labels("Clan type")).toEqual(["All 4", "CWL 3", "FWA 1"]);
-  expect(labels("Reminder status")).toEqual([
-    "All 4",
-    "Needs attention 1",
-    "On 2",
-    "Off 1",
-    "Not set up 1",
-  ]);
-  await act(async () => button(group("Reminder status"), "Off 1").click());
-  expect(labels("Clan type")).toEqual(["All 1", "CWL 1", "FWA 0"]);
-  expect(panel.querySelector("[role=status]")!.textContent).toBe("1 clans");
-  // A draft changes nothing until Apply.
-  expect(host.textContent).toContain("4 of 4 clans");
-  await act(async () => button(panel, "Reset").click());
-  expect(panel.querySelector("[role=status]")!.textContent).toBe("4 clans");
+  expect(panel.querySelector('[aria-label="Reminder status"]')).toBeNull();
+  expect(panel.querySelector('[aria-label="Clan type"]')).toBeTruthy();
   await act(async () =>
-    button(group("Reminder status"), "Not set up 1").click(),
+    button(panel.querySelector('[aria-label="Clan type"]')!, "FWA 1").click(),
   );
   await act(async () => button(panel, "Apply").click());
-  expect(document.querySelector("dialog")).toBeNull();
-  expect(host.textContent).toContain("1 of 4 clans");
   expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
   expect(button(host, "Filters · 1")).toBeTruthy();
-  const chips = [...host.querySelectorAll(".overview-applied button")].map(
-    (b) => b.textContent?.replace(/\s+/g, " ").trim(),
-  );
-  expect(chips).toEqual(["Not set up ✕", "Clear all"]);
-  await act(async () => button(host, "Not set up ✕").click());
-  expect(host.querySelector(".overview-applied")).toBeNull();
-  expect(host.querySelectorAll("li.overview-row")).toHaveLength(4);
-  await act(async () => button(host, "Filters").click());
-  const again = document.querySelector("dialog")!;
-  await act(async () =>
-    button(again.querySelector('[aria-label="Clan type"]')!, "FWA 1").click(),
-  );
-  await act(async () => button(again, "Apply").click());
-  expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
   await act(async () => button(host, "Clear all").click());
+  expect(location.search).toBe("");
   expect(host.querySelectorAll("li.overview-row")).toHaveLength(4);
-  expect(host.querySelector(".overview-applied")).toBeNull();
+});
+
+it("restores a valid URL status and follows browser navigation without losing unrelated fields", async () => {
+  window.history.replaceState(
+    { existing: true },
+    "",
+    "/clans/reminders?other=keep&reminder-status=off#section",
+  );
+  await render();
+  expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
+  expect(li("Quiet clan")).toBeTruthy();
+  await act(async () =>
+    button(
+      host.querySelector('[aria-label="Reminder status"]')!,
+      "On 2",
+    ).click(),
+  );
+  expect(location.search).toBe("?other=keep&reminder-status=enabled");
+  expect(location.hash).toBe("#section");
+  expect(history.state).toEqual({ existing: true });
+  await act(async () => {
+    history.replaceState(null, "", "/clans/reminders?reminder-status=unknown");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(host.querySelectorAll("li.overview-row")).toHaveLength(4);
+});
+
+it("summarizes only the latest successful delivery and shows relative row times with exact tooltips", async () => {
+  const now = Date.now();
+  const sent = new Date(now - 2 * 3600000).toISOString();
+  const skipped = new Date(now - 60000).toISOString();
+  await render([
+    row("#ONE", "Sent clan", {
+      last_delivery: { status: "sent", at: sent, event: "reminder" },
+    }),
+    row("#TWO", "Skipped clan", {
+      last_delivery: { status: "skipped", at: skipped, event: "reminder" },
+    }),
+    row("#THREE", "Failed clan", {
+      last_delivery: {
+        status: "failed",
+        at: new Date(now).toISOString(),
+        event: "reminder",
+      },
+    }),
+  ]);
+  expect(host.querySelector(".overview-last-sent")?.textContent).toContain(
+    "Last sent: Sent clan 2 hours ago",
+  );
+  const time = li("Sent clan").querySelector("time")!;
+  expect(time.textContent).toBe("2 hours ago");
+  expect(time.getAttribute("datetime")).toBe(sent);
+  expect(time.title).not.toBe("");
+  expect(li("Skipped clan").textContent).toContain("Skipped 1 minute ago");
+  expect(li("Skipped clan").querySelector("time")?.title).not.toBe("");
+  expect(host.textContent).not.toContain("Next run");
 });
 
 it("finds a clan by name and keeps the placeholder with an ellipsis", async () => {
@@ -373,4 +411,19 @@ it("renders maintenance as a gold status in the shared desktop/mobile record wit
   expect(notice?.textContent).toContain("Reminders continue when it ends.");
   expect(li("Maintenance clan").classList.contains("is-problem")).toBe(false);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("restores status from the address when returning to the mounted reminders tab", async () => {
+  await render();
+  await render(rows(), channels, false);
+  window.history.replaceState(null, "", "/clans/reminders?reminder-status=off");
+  await render();
+  expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
+  expect(li("Quiet clan")).toBeTruthy();
+  expect(
+    button(
+      host.querySelector('[aria-label="Reminder status"]')!,
+      "Off 1",
+    ).getAttribute("aria-pressed"),
+  ).toBe("true");
 });

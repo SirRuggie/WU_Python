@@ -226,6 +226,7 @@ export default function WarFeed({
     <section className="war-reminders war-feed" aria-label="War feed settings">
       <div className="war-feed-heading">
         <Switch
+          className="log-switch"
           checked={draft.enabled}
           disabled={locked || !data.settings.channel_id}
           aria-label="War feed"
