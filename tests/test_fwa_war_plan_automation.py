@@ -912,11 +912,76 @@ def test_persisted_bson_binding_is_same_instant_and_changed_war_still_rejected()
         assert current['preparation_start'].tzinfo is timezone.utc
         assert same_war(saved, current)
         changed = {**current, 'war_end': current['war_end'] + timedelta(seconds=1)}
-        assert not same_war(saved, changed)
-        assert not same_war({**saved, 'war_end': None}, current)
+        assert same_war(saved, changed)
+        assert same_war({**saved, 'war_end': None}, current)
+        assert not same_war(saved, {**current,
+            'preparation_start': current['preparation_start'] + timedelta(seconds=1)})
+        assert not same_war(saved, {**current, 'opponent_tag': '#PYY'})
         assert not same_war({**saved, 'preparation_start': 'malformed'}, current)
         unbound = {'clan_tag': CLAN, 'bound': False}
         assert same_war(bson_roundtrip(unbound), unbound)
+    run(scenario())
+
+
+def test_latest_receipt_survives_maintenance_end_shift():
+    async def scenario():
+        f = fixture()
+        original = await seed_record(f)
+        posted = await post(f)
+        f.war.end_time.time += timedelta(minutes=33)
+        shifted = await binding(f)
+        assert shifted['war_end'] == original['war_end'] + timedelta(minutes=33)
+        assert (await WarPlanStore(f.db).latest(GUILD, shifted))['message_id'] == posted.message_id
+    run(scenario())
+
+
+def test_receipt_survives_maintenance_end_shift_and_settles_battle_alert():
+    async def scenario():
+        f = fixture()
+        original = await seed_record(f)
+        store = WarPlanAutomationStore(f.db)
+        await store.add_row(GUILD, '8', original, name='Fixture Clan',
+                            opponent='Enemy', reason='Unknown')
+        assert (await post(f)).state == 'sent'
+        receipt_before = dict(next(iter(f.db.fwa_war_plans.rows.values())))
+        f.rest.create_message.reset_mock()
+        f.war.state = 'inWar'
+        f.war.end_time.time += timedelta(minutes=33)
+        shifted = await binding(f)
+        assert shifted['war_end'] == original['war_end'] + timedelta(minutes=33)
+        await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
+        assert not any('No war plan posted' in call.kwargs.get('content', '')
+                       for call in f.rest.create_message.call_args_list)
+        assert (await store.row(GUILD, '8', CLAN))['state'] == 'handled'
+        assert next(iter(f.db.fwa_war_plans.rows.values())) == receipt_before
+        assert (await post(f, expected=original)).state == 'existing'
+        assert not any(call.kwargs['channel'] == 222 for call in f.rest.create_message.call_args_list)
+    run(scenario())
+
+
+@pytest.mark.parametrize('changed', ['preparation', 'opponent'])
+def test_receipt_from_different_war_does_not_suppress_battle_ping(changed):
+    async def scenario():
+        f = fixture()
+        original = await seed_record(f)
+        assert (await post(f)).state == 'sent'
+        f.rest.create_message.reset_mock()
+        f.war.state = 'inWar'
+        f.war.end_time.time += timedelta(minutes=33)
+        if changed == 'preparation':
+            f.war.preparation_start_time.time += timedelta(minutes=1)
+        else:
+            f.war.opponent.tag = '#PYY'
+        current = await seed_record(f, our_outcome='unknown')
+        assert binding_key(current) != binding_key(original)
+        assert await WarPlanStore(f.db).latest(GUILD, current) is None
+        await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
+        await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
+        pings = [call.kwargs for call in f.rest.create_message.call_args_list
+                 if 'No war plan posted' in call.kwargs.get('content', '')]
+        assert len(pings) == 1
+        assert pings[0]['channel'] == REP_CHANNEL
+        assert not any(call.kwargs['channel'] == 222 for call in f.rest.create_message.call_args_list)
     run(scenario())
 
 

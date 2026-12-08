@@ -56,14 +56,10 @@ def same_war(left, right):
     if not all(left.get(key) == right.get(key) for key in ('clan_tag', 'opponent_tag', 'bound')):
         return False
     try:
-        for key in ('preparation_start', 'war_end'):
-            before, after = left.get(key), right.get(key)
-            if before is None or after is None:
-                if before is not after:
-                    return False
-            elif instant(before) != instant(after):
-                return False
-        return True
+        before, after = left.get('preparation_start'), right.get('preparation_start')
+        if before is None or after is None:
+            return before is after
+        return instant(before) == instant(after)
     except (TypeError, ValueError):
         return False
 

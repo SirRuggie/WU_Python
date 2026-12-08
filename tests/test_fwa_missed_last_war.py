@@ -41,7 +41,9 @@ def snapshot(*, days_ago=1, kind='regular', complete=True, attacks=(0, 1, 0)):
     return {'guild_id': GUILD, 'clan_tag': CLAN, 'end_time': end,
             'status': 'finalized' if complete else 'incomplete',
             'war': {'type': kind, 'state': 'warEnded', 'complete': complete,
-                    'clan_tag': CLAN, 'end_time': end, 'team_size': 3,
+                    'clan_tag': CLAN, 'opponent_tag': '#8GG8',
+                    'preparation_start_time': end - timedelta(days=2),
+                    'end_time': end, 'team_size': 3,
                     'members': members}}
 
 
@@ -128,12 +130,33 @@ def test_everyone_attacked_exact_empty_text():
     lambda war: war['members'][0].update(name=None),
     lambda war: war['members'][0].update(tag=war['members'][1]['tag']),
     lambda war: war.update(clan_tag='#8GG8'),
-    lambda war: war.update(end_time=PREPARATION),
+    lambda war: war.update(preparation_start_time=None),
 ])
 def test_unusable_saved_members_fail_as_unavailable(mutation):
     async def run():
         row = snapshot()
         mutation(row['war'])
+        mongo, coc, _, token = await fixture([row])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+    asyncio.run(run())
+
+
+def test_maintenance_shifted_nested_end_still_returns_last_war_misses():
+    async def run():
+        row = snapshot()
+        row['war']['end_time'] += timedelta(minutes=33)
+        mongo, coc, _, token = await fixture([row])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == 'Zero — #2\nAbsent — not in this war'
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('field', ['opponent_tag', 'preparation_start_time'])
+def test_missing_last_war_identity_fails_closed(field):
+    row = snapshot()
+    del row['war'][field]
+    with pytest.raises(ValueError, match='Last war incomplete'):
+        missed._misses(row, CLAN)
+    async def run():
         mongo, coc, _, token = await fixture([row])
         assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
     asyncio.run(run())

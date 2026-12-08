@@ -92,8 +92,10 @@ def _misses(snapshot, clan):
             or not isinstance(war, dict) or war.get('type') != 'regular'
             or war.get('state') != 'warEnded' or war.get('complete') is not True
             or tag(war.get('clan_tag')) != clan
-            or instant(war['end_time']) != instant(snapshot['end_time'])):
+            or not war.get('opponent_tag') or not war.get('preparation_start_time')):
         raise ValueError('Last war incomplete')
+    tag(war['opponent_tag'])
+    instant(war['preparation_start_time'])
     size, members = war.get('team_size'), war.get('members')
     if (type(size) is not int or not 1 <= size <= 50
             or not isinstance(members, list) or len(members) != size):

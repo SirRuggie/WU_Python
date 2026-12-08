@@ -25,6 +25,13 @@ def clan_tag(value):
     return normalize('#' + value.strip().lstrip('#'))
 
 
+def _preparation_matches(row, preparation):
+    try:
+        return instant(row.get('preparation_start')) == preparation
+    except (TypeError, ValueError):
+        return False
+
+
 async def capture_binding(client, clan, opponent_name):
     """Read before posting; an unreadable/unbound plan cannot suppress strikes."""
     result = {'clan_tag': clan_tag(clan), 'bound': False, 'binding_reason': 'War plan check failed'}
@@ -60,12 +67,12 @@ class WarPlanStore:
         """Newest confirmed receipt for this exact current clan/war binding."""
         if not binding.get('bound'):
             return None
+        preparation = instant(binding['preparation_start'])
         rows = await self.collection.find({'guild_id': int(guild_id),
-            'clan_tag': clan_tag(binding['clan_tag']),
-            'war_end': instant(binding['war_end'])}).to_list(length=None)
+            'clan_tag': clan_tag(binding['clan_tag'])}).to_list(length=None)
         rows = [r for r in rows if r.get('bound')
                 and r.get('opponent_tag') == binding['opponent_tag']
-                and instant(r['preparation_start']) == instant(binding['preparation_start'])]
+                and _preparation_matches(r, preparation)]
         return max(rows, key=lambda r: (instant(r['posted_at']), int(r['message_id']))) if rows else None
 
     async def record(self, *, guild_id, message_id, channel_id, actor_id, outcome, binding, posted_at,
@@ -92,12 +99,21 @@ class WarPlanStore:
                 raise ValueError('Confirmed message already has a different receipt')
 
     async def outcome(self, guild_id, war):
-        """Exact tags/end match; ambiguity or late posts fail open to normal strikes."""
+        """Match the war identity; ambiguous or late plans use normal strikes."""
         try:
             ended = instant(war['end_time'])
+            preparation = war.get('preparation_start_time')
+            query = {'guild_id': int(guild_id), 'clan_tag': clan_tag(war['clan_tag'])}
+            if preparation is None:
+                query['war_end'] = ended
             with pymongo.timeout(30):
-                rows = await self.collection.find({'guild_id': int(guild_id),
-                    'clan_tag': clan_tag(war['clan_tag']), 'war_end': ended}).to_list(length=None)
+                rows = await self.collection.find(query).to_list(length=None)
+            if preparation is not None:
+                preparation = instant(preparation)
+                opponent = clan_tag(war['opponent_tag'])
+                rows = [row for row in rows
+                        if row.get('opponent_tag') == opponent
+                        and _preparation_matches(row, preparation)]
             if not rows:
                 return None, 'War plan not found'
             opponent = clan_tag(war['opponent_tag'])
