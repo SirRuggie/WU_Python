@@ -55,13 +55,19 @@ def snapshot(war, clan_tag):
                               th=m.town_hall, used=len(m.attacks)) for m in members])
 
 
+def scheduled_events(war, config):
+    """The worker and read-only summaries share the configured thresholds."""
+    events = [('start', war['start'])] if config['war_started'] else []
+    events += [(str(n), war['end'] - timedelta(minutes=n)) for n in config['minutes']]
+    return [(key, at) for key, at in events if war['start'] <= at]
+
+
 def due(war, config, now):
     """Only send within five minutes of a threshold; never replay stale reminders."""
     if not config['enabled'] or not war or not war['start'] <= now < war['end']:
         return []
-    events = [('start', war['start'])] if config['war_started'] else []
-    events += [(str(n), war['end'] - timedelta(minutes=n)) for n in config['minutes']]
-    return [key for key, at in events if war['start'] <= at and 0 <= (now-at).total_seconds() < 300]
+    return [key for key, at in scheduled_events(war, config)
+            if 0 <= (now-at).total_seconds() < 300]
 
 
 def catchup_events(war, config, now, maintenance_since, prior_war_start):
@@ -75,10 +81,8 @@ def catchup_events(war, config, now, maintenance_since, prior_war_start):
             or not war['start'] <= now < war['end']):
         return []
     since = utc(maintenance_since) - timedelta(seconds=60)
-    events = [('start', war['start'])] if config['war_started'] else []
-    events += [(str(n), war['end'] - timedelta(minutes=n)) for n in config['minutes']]
-    return sorted([(key, at) for key, at in events
-                   if war['start'] <= at and since <= at < now - timedelta(seconds=300)],
+    return sorted([(key, at) for key, at in scheduled_events(war, config)
+                   if since <= at < now - timedelta(seconds=300)],
                   key=lambda item: (item[1], item[0]))
 
 
@@ -91,6 +95,20 @@ def catchup_boundary(war, config, now, maintenance_since, prior_war_start):
     """
     return any(at == now - timedelta(seconds=300) for _, at in catchup_events(
         war, config, now + timedelta(microseconds=1), maintenance_since, prior_war_start))
+
+
+
+def next_run(war, config, now, claimed=(), *, maintenance_since=None, prior_war_start=None):
+    """Next eligible threshold; a due or recovered occurrence is ready now."""
+    if not config['enabled'] or not war or not war['start'] <= now < war['end']:
+        return None
+    claimed = set(claimed)
+    due_events = set(due(war, config, now))
+    missed = catchup_events(war, config, now, maintenance_since, prior_war_start)
+    latest_missed = missed[-1][0] if missed else None
+    candidates = [(max(now, at), key) for key, at in scheduled_events(war, config)
+                  if key not in claimed and (at >= now or key in due_events or key == latest_missed)]
+    return min(candidates, key=lambda item: item[0]) if candidates else None
 
 
 def pending(war, audience):

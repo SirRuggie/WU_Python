@@ -3,13 +3,14 @@
 No claim expires: a process can die after Discord accepts a message. Only a
 confirmed receipt can authorize an explicit correction, never an automatic retry.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
+import re
 import uuid
 
 from pymongo.errors import DuplicateKeyError
 
-from utils.fwa_war_plan_store import clan_tag, instant
+from utils.fwa_war_plan_store import OUTCOMES, clan_tag, instant
 
 
 def now():
@@ -38,6 +39,7 @@ def cycle_key(record, binding):
 
 class WarPlanAutomationStore:
     def __init__(self, mongo):
+        self.mongo = mongo
         self.auto = mongo.fwa_war_plan_auto
         self.alerts = mongo.fwa_war_plan_alerts
 
@@ -47,6 +49,68 @@ class WarPlanAutomationStore:
 
     async def delivery(self, guild, binding):
         return await self.auto.find_one({'_id': self.key(guild, binding)})
+
+    async def overview(self, guild, *, at=None):
+        """Project recent automation state using the existing unique key prefix."""
+        from utils.player_activity_polling import active_clan
+
+        at = instant(at) if at is not None else now()
+        since = at - timedelta(days=30)
+        fields = {'tag': 1, 'name': 1, 'type': 1, 'guild_id': 1,
+                  'announcement_id': 1, 'archived': 1, 'removed': 1, 'deleted': 1,
+                  'removed_at': 1, 'deleted_at': 1, 'active': 1, 'status': 1}
+        clans = await self.mongo.clans.find({'type': 'FWA'}, fields).to_list(length=None)
+        entries, unavailable = [], []
+        for clan in clans:
+            try:
+                if not active_clan(clan):
+                    continue
+                if clan.get('guild_id') is not None and str(clan['guild_id']) != str(guild):
+                    continue
+                tag = clan_tag(clan['tag'])
+            except (KeyError, TypeError, ValueError):
+                unavailable.append('clan_identity')
+                continue
+            entry = {'tag': tag, 'name': str(clan.get('name') or tag), 'type': 'FWA',
+                     'channel_id': clan.get('announcement_id'), 'state': 'idle',
+                     'outcome': None, 'updated_at': None, 'sent_at': None}
+            try:
+                query = {'_id': {'$regex': '^' + re.escape(f'{int(guild)}:{tag}:')},
+                         '$or': [{field: {'$gte': since, '$lte': at}}
+                                 for field in ('updated_at', 'sent_at', 'claimed_at')]}
+                rows = await self.auto.find(query, {
+                    '_id': 1, 'state': 1, 'outcome': 1, 'updated_at': 1,
+                    'sent_at': 1, 'claimed_at': 1}, max_time_ms=5000).to_list(length=None)
+                valid = []
+                for row in rows:
+                    if row.get('state') == 'claimed':
+                        timestamp_fields = ('claimed_at',) if row.get('claimed_at') is not None else ('updated_at',)
+                    elif row.get('state') == 'sent':
+                        timestamp_fields = ('updated_at', 'sent_at')
+                    else:
+                        timestamp_fields = ('updated_at', 'claimed_at')
+                    timestamps = [instant(row[field]) for field in timestamp_fields if row.get(field) is not None]
+                    if timestamps:
+                        valid.append((max(timestamps), str(row['_id']), row))
+                if valid:
+                    changed_at, _, latest = max(valid, key=lambda item: item[:2])
+                    if latest.get('state') not in ('claimed', 'sent', 'failed', 'idle'):
+                        raise ValueError('Unknown automation state')
+                    if latest.get('outcome') not in OUTCOMES and latest['state'] != 'idle':
+                        raise ValueError('Unknown automation outcome')
+                    entry.update(state=latest['state'], outcome=latest.get('outcome') if latest.get('outcome') in OUTCOMES else None,
+                                 updated_at=changed_at,
+                                 sent_at=changed_at if latest['state'] == 'sent' else None)
+            except Exception:
+                entry['state'] = None
+                unavailable.append(tag)
+            entries.append(entry)
+        return {'clans': sorted(entries, key=lambda entry: (entry['name'].casefold(), entry['tag'])),
+                'unavailable': sorted(set(unavailable))}
+
+    async def auto_post_enabled(self):
+        config = await self.mongo.fwa_points.find_one({'_id': 'config'}) or {}
+        return config.get('auto_post_enabled') is True
 
     async def claim(self, guild, binding, outcome, actor, *, correction=None, manual=False):
         key, token = self.key(guild, binding), uuid.uuid4().hex

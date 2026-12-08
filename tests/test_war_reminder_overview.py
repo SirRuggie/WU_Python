@@ -66,7 +66,7 @@ def test_overview_endpoint_auth_before_database_access(monkeypatch):
     monkeypatch.setattr(api,'require_manage',AsyncMock(side_effect=web.HTTPForbidden()))
     db=Mock()
     monkeypatch.setattr(api,'mongo',db)
-    with pytest.raises(web.HTTPForbidden):asyncio.run(api.overview(NS()))
+    with pytest.raises(web.HTTPForbidden):asyncio.run(api.overview(NS(query={})))
     db.assert_not_called()
 
 
@@ -77,8 +77,10 @@ def test_overview_response_is_read_only_and_contains_public_fields(monkeypatch):
     async def mongo(request):yield object()
     monkeypatch.setattr(api,'mongo',mongo)
     rows=[({'_id':'private-id','tag':'#P0LY','name':'Warriors'},None,None,None)]
-    monkeypatch.setattr(api,'WarReminderStore',lambda db:NS(family_overview=AsyncMock(return_value=rows)))
-    request=NS()
+    monkeypatch.setattr(api,'WarReminderStore',lambda db:NS(family_overview=AsyncMock(return_value=rows),
+        next_runs=AsyncMock(return_value=({}, [])),
+        delivery_counts=AsyncMock(return_value=({}, {}, []))))
+    request=NS(query={})
     response=asyncio.run(api.overview(request))
     body=json.loads(response.text)
     assert body['clans'][0]['health']['category']=='not_configured'
@@ -98,13 +100,15 @@ def test_overview_row_revision_matches_the_clan_read_route(monkeypatch):
     stored={'#P0LY':saved,'#NONE':None}
     def make_store(db):
         return NS(family_overview=AsyncMock(return_value=rows),
+                  next_runs=AsyncMock(return_value=({}, [])),
+        delivery_counts=AsyncMock(return_value=({}, {}, [])),
                   clan=AsyncMock(side_effect=lambda tag:next(r[0] for r in rows if r[0]['tag']==tag)),
                   get_settings=AsyncMock(side_effect=lambda tag:stored[tag]),
                   recent_deliveries=AsyncMock(return_value=[]),
                   get_status=AsyncMock(return_value=None),
                   latest_scheduled_delivery=AsyncMock(return_value=None))
     monkeypatch.setattr(api,'WarReminderStore',make_store)
-    body=json.loads(asyncio.run(api.overview(NS())).text)
+    body=json.loads(asyncio.run(api.overview(NS(query={}))).text)
     assert all(isinstance(entry['revision'],str) and entry['revision'] for entry in body['clans'])
     for entry in body['clans']:
         monkeypatch.setattr(api,'tag',lambda request,value=entry['clan']['tag']:value)

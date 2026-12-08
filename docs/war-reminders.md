@@ -253,3 +253,30 @@ were removed rather than promoted to a CAS transition. No migration, transaction
 claim deletion or new stored field was introduced. Original-window clearCAS and
 BSON/status safety remain. An exact five-minute threshold boundary retains the
 window for the next existing scan, without sending early or adding a poll.
+
+## Read-only next reminder summary (330)
+
+The family overview includes nullable `next_run_at` and `next_event` for each
+clan. The summary uses the same pure threshold list as the worker's normal
+five-minute due window and maintenance catch-up. Existing occurrence receipts in
+any state exclude that event, including uncertain delivery. An eligible due or
+recovery event has the current observation time as its next run time. This is a
+schedule estimate; the worker still checks current settings, pending attacks and
+the destination before sending.
+
+Disabled reminders, an absent current war, a paused maintenance check or a
+settings identity that the worker has not observed produce null values. Recovery
+uses the existing `current_maintenance_window` read to verify its saved war and
+settings before showing the latest catch-up event. The read does not clear the
+maintenance window or claim a reminder. A clan whose schedule data cannot be read
+is listed in the overview's `unavailable` array while other summaries remain
+available.
+
+The same overview accepts `days=1` through `days=30`, defaulting to three days,
+and returns `counts` for the family and each current clan. Counts include only
+scheduled receipts with `test: false` in that window. The statuses are `sent`,
+`skipped`, `failed` and `uncertain`; an in-progress `sending` receipt counts as
+uncertain. The query uses authorized current clan tags and the existing
+`clan_delivery_history` index prefix with a ten-second aggregation limit.
+An unavailable count query returns null counts while preserving the other
+overview data, and the affected clan tags appear in `unavailable`.

@@ -2586,6 +2586,8 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     app.cleanup_ctx.append(owner_prank.lifecycle)
     app.cleanup_ctx.append(search.lifecycle)
     app.cleanup_ctx.append(th_upgrade_alerts.lifecycle)
+    from .fwa_war_plans import routes as fwa_war_plan_routes
+    routes.extend(fwa_war_plan_routes)
     from .clan_artwork_cleanup import lifecycle as clan_artwork_cleanup_lifecycle
     app.cleanup_ctx.append(clan_artwork_cleanup_lifecycle)
     for module in (search, town_halls, server_roles, th_upgrade_alerts, member_role_runs, member_timezones, war_reminders, lazy_cwl_reminders, war_feed, staff_overview, clan_history, clan_usage, manage_clans, server_management, manage_roles, manage_tickets, manage_returns, manage_operations, manage_return_bulk, manage_return_channels, text_commands, change_history, member_events, member_events_insights, owner_prank, world_clocks):
