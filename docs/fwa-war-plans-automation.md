@@ -5,7 +5,10 @@ service. It loads the existing guild template, captures the current war, allows
 only the clan role mention, posts once, and records the confirmed message through
 `WarPlanStore`. Blacklisted adds only the captured, bound CoC opponent through
 the existing blacklist owner. Receipts affect strikes: the latest valid confirmed
-receipt for that exact war wins. Older receipts and strike rows are not rewritten.
+receipt for that exact war wins. A war is identified by clan, opponent and
+preparation start time. The war end time is not part of the identity: Clash
+maintenance can move a running war's start and end times, and a receipt posted
+before maintenance still counts. Older receipts and strike rows are not rewritten.
 
 ## Auto-post and switch (D1, D6)
 
