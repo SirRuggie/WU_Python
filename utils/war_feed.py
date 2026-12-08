@@ -1,6 +1,8 @@
 """Pure official-war snapshots and measured Components V2 war-board rendering."""
 from datetime import datetime, timedelta, timezone
+import hashlib
 import math
+import re
 
 from hikari.impl import (
     LinkButtonBuilder as LinkButton,
@@ -13,12 +15,39 @@ from hikari.impl import (
 from utils.discord_components import gold_container, payload_budget, safe
 from utils.town_halls import town_hall_emoji
 from utils.dashboard_urls import WARS_URL
+from utils.ints import strict_int
 from utils.war_time import utc, war_identity
 
 MAX_ATTACK_LINES = 25
 MAX_COMPONENTS = 40
 MAX_TEXT_UNITS = 4000
 FOOTER = 'assets/Gold_Footer.png'
+
+
+class MapPositionError(ValueError):
+    """A rejected roster position, with player-free diagnostic values."""
+
+    def __init__(self, side, positions):
+        super().__init__('War map position is unavailable.')
+        self.side = side
+        self.positions = tuple(_position_repr(value) for value in sorted(
+            positions, key=lambda value: (0, int(value)) if strict_int(value)
+            else (1, _position_repr(value))))
+        raw_values = sorted((type(value).__name__, repr(value)) for value in positions)
+        self.signature = hashlib.sha256(repr(raw_values).encode()).hexdigest()
+
+
+def _position_repr(value):
+    if strict_int(value):
+        return repr(int(value))
+    if value is None or type(value) is bool:
+        return repr(value)
+    if type(value) is float:
+        return repr(value)
+    if type(value) is str and re.fullmatch(r'[+-]?[0-9]{1,32}', value):
+        return repr(value)
+    # An upstream type error must not put arbitrary external text in a log.
+    return '<redacted str>' if isinstance(value, str) else '<unsupported value>'
 
 
 def _integer(value, label, minimum, maximum):
@@ -47,24 +76,28 @@ def _tag(value):
     return value
 
 
-def _members(side, size, limit):
+def _members(side, size, limit, *, side_name='clan'):
     source = getattr(side, 'members', None)
     if not isinstance(source, (list, tuple)) or len(source) != size:
         raise ValueError('War roster is incomplete.')
+    positions = [getattr(member, 'map_position', None) for member in source]
+    if (any(not strict_int(position) or position < 1 for position in positions)
+            or len(set(positions)) != size):
+        raise MapPositionError(side_name, positions)
     members = []
-    for member in source:
+    for position, member in enumerate(sorted(source, key=lambda member: member.map_position), 1):
         attacks = getattr(member, 'attacks', None)
         if not isinstance(attacks, (list, tuple)) or len(attacks) > limit:
             raise ValueError('War attack list is incomplete.')
         members.append({
             'tag': _tag(member.tag), 'name': str(member.name),
-            'position': _integer(member.map_position, 'map position', 1, size),
+            'position': position,
             'th': _integer(member.town_hall, 'Town Hall', 1, 99),
             'used': len(attacks),
         })
-    if len({member['tag'] for member in members}) != size or {member['position'] for member in members} != set(range(1, size + 1)):
+    if len({member['tag'] for member in members}) != size:
         raise ValueError('War roster contains duplicate members.')
-    return sorted(members, key=lambda member: member['position'])
+    return members
 
 
 def _attacks(side, members, opponents, limit):
@@ -110,7 +143,8 @@ def snapshot(war, clan_tag, *, round_number=None):
     start, end = _time(war.start_time), _time(war.end_time)
     if end <= start:
         raise ValueError('War timing is unavailable.')
-    members, opponent_members = _members(side, size, limit), _members(opponent, size, limit)
+    members = _members(side, size, limit)
+    opponent_members = _members(opponent, size, limit, side_name='opponent')
     if {member['tag'] for member in members} & {member['tag'] for member in opponent_members}:
         raise ValueError('War rosters overlap.')
     attacks = _attacks(side, members, opponent_members, limit)
