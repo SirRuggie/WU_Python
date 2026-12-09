@@ -3,7 +3,8 @@ import {
   clanRoute,
   clanPath,
   parseClanLogsState,
-  validClanLogsOrigin,
+  validClanOrigin,
+  parseClanDirectoryState,
   type ClanRoute,
 } from "./clanManagement/routes";
 import { memberPaths, savedSignupTarget } from "./memberLinks";
@@ -73,9 +74,9 @@ export function dashboardTarget(
       family.list = parseClanLogsState(search, family.tab);
       family.tab = "logs";
     } else if (family.tag) {
-      family.from = validClanLogsOrigin(
-        new URLSearchParams(search).get("from"),
-      );
+      family.from = validClanOrigin(new URLSearchParams(search).get("from"));
+    } else if (family.tab === "clans") {
+      family.directory = parseClanDirectoryState(search);
     }
   }
   const townHallPath = townHallManagementPath(pathname);
@@ -318,8 +319,12 @@ export class DashboardHistory {
         pageParamQuery(route.view, window.location.search),
       ).forEach((value, key) => url.searchParams.set(key, value));
     const state = samePage ? { ...this.history.state } : {};
-    if (route.view === "clan-management" && this.history.state?.wuClanLogs)
-      state.wuClanLogs = this.history.state.wuClanLogs;
+    if (route.view === "clan-management") {
+      if (this.history.state?.wuClanLogs)
+        state.wuClanLogs = this.history.state.wuClanLogs;
+      if (this.history.state?.wuClanDirectory)
+        state.wuClanDirectory = this.history.state.wuClanDirectory;
+    }
     this.history[push ? "pushState" : "replaceState"](
       {
         ...state,

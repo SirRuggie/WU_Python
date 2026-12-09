@@ -67,8 +67,8 @@ describe("registry-driven clan logs", () => {
       fwa.load(
         { auto_post: true, clans: [{ ...clan, state: "idle" }] },
         context,
-      )[0].stateLabel,
-    ).toBe("Auto-post on for all FWA clans");
+      )[0],
+    ).not.toHaveProperty("stateLabel");
   });
   it("keeps a delivery failure before destination problems and derives channel causes", () => {
     expect(logProblem(row, [], false)).toBeNull();
@@ -227,7 +227,7 @@ it("keeps omitted FWA auto-post state explicit, filters foreign clans, and suppr
   expect(result).toHaveLength(1);
   expect(result[0].enabledKnown).toBe(false);
   expect(result[0].postedAt).toBeNull();
-  expect(result[0].stateLabel).toBe("Auto-post setting unavailable");
+  expect(result[0]).not.toHaveProperty("stateLabel");
 });
 it("uses bounded failed reminder counts as a distinct attention cause while preserving missing-channel priority", () => {
   const failure = {

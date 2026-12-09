@@ -18,6 +18,7 @@ import {
 } from "react";
 import { api, ApiError } from "../api";
 import Switch from "../rosterUi/Switch";
+import { StatusPill } from "../rosterUi/primitives";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "./types";
 import {
@@ -55,14 +56,14 @@ export type OverviewProps = {
   channelsReady: boolean;
   choicesError: string;
   onRetryChoices: () => void;
-  onOpen: (clan: Clan) => void;
+  onOpen: (clan: Clan, setUp?: boolean) => void;
   returnTag: string | null;
   onAdd: () => void;
   listState?: OverviewListState;
   onListStateChange?: (state: OverviewListState) => void;
   onVisibleClans?: (clans: Clan[]) => void;
   onLoaded?: () => void;
-  editorHref?: (clan: Clan) => string;
+  editorHref?: (clan: Clan, setUp?: boolean) => string;
 };
 export type OverviewFeature<S extends OverviewSettings> = {
   slug: string;
@@ -79,20 +80,9 @@ export type OverviewFeature<S extends OverviewSettings> = {
   readOnly?: boolean;
   loading?: string;
   normalize?: (data: unknown) => OverviewData<S>;
-  renderDetails?: (
-    row: OverviewRow<S>,
-    context: { active: boolean; onDenied: () => void },
-  ) => ReactNode;
-  renderRow?: (
-    row: OverviewRow<S>,
-    context: {
-      names: Map<string, string>;
-      channelsReady: boolean;
-      active: boolean;
-      remember: (element: HTMLAnchorElement | null) => void;
-      onOpen: () => void;
-      onDenied: () => void;
-    },
+  renderSummary?: (
+    data: OverviewData<S>,
+    refresh: () => Promise<void>,
   ) => ReactNode;
 };
 export default function ClanFeatureOverview<S extends OverviewSettings>({
@@ -135,46 +125,51 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
   const buttons = useRef(
     new Map<string, HTMLButtonElement | HTMLAnchorElement>(),
   );
-  const load = useCallback(async () => {
-    if (pending.current) return;
-    pending.current = true;
-    const turn = ++generation.current;
-    setLoading(true);
-    try {
-      const response = await api<OverviewData<S>>(
-        feature.endpoint || `/manage/${feature.slug}/overview`,
-      );
-      const result = feature.normalize ? feature.normalize(response) : response;
-      if (turn === generation.current) {
-        // A row with a save in flight keeps its local state until that save ends.
-        setData((old) => ({
-          ...result,
-          clans: result.clans.map(
-            (row) =>
-              (inflight.current.has(row.clan.tag) &&
-                old?.clans.find((item) => item.clan.tag === row.clan.tag)) ||
-              row,
-          ),
-        }));
-        setError("");
-      }
-    } catch (e) {
-      if (turn === generation.current) {
-        if (e instanceof ApiError && [401, 403].includes(e.status))
-          setData(null);
-        setError(
-          e instanceof Error
-            ? e.message
-            : "Could not load the family overview.",
+  const load = useCallback(
+    async (afterSave = false) => {
+      if (pending.current && !afterSave) return;
+      pending.current = true;
+      const turn = ++generation.current;
+      setLoading(true);
+      try {
+        const response = await api<OverviewData<S>>(
+          feature.endpoint || `/manage/${feature.slug}/overview`,
         );
+        const result = feature.normalize
+          ? feature.normalize(response)
+          : response;
+        if (turn === generation.current) {
+          // A row with a save in flight keeps its local state until that save ends.
+          setData((old) => ({
+            ...result,
+            clans: result.clans.map(
+              (row) =>
+                (inflight.current.has(row.clan.tag) &&
+                  old?.clans.find((item) => item.clan.tag === row.clan.tag)) ||
+                row,
+            ),
+          }));
+          setError("");
+        }
+      } catch (e) {
+        if (turn === generation.current) {
+          if (e instanceof ApiError && [401, 403].includes(e.status))
+            setData(null);
+          setError(
+            e instanceof Error
+              ? e.message
+              : "Could not load the family overview.",
+          );
+        }
+      } finally {
+        if (turn === generation.current) {
+          pending.current = false;
+          setLoading(false);
+        }
       }
-    } finally {
-      if (turn === generation.current) {
-        pending.current = false;
-        setLoading(false);
-      }
-    }
-  }, [feature]);
+    },
+    [feature],
+  );
   useEffect(() => {
     if (data && active) loadedCallback.current?.();
   }, [data, active]);
@@ -319,28 +314,6 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       else buttons.current.delete(tag);
     };
   const renderRow = (row: OverviewRow<S>) => {
-    if (feature.readOnly && feature.renderRow) {
-      const tag = row.clan.tag;
-      return feature.renderRow(row, {
-        names,
-        channelsReady,
-        active,
-        remember: (element) => {
-          if (element) buttons.current.set(tag, element);
-          else buttons.current.delete(tag);
-        },
-        onOpen: () => onOpen(row.clan),
-        onDenied: () => {
-          ++generation.current;
-          pending.current = false;
-          setLoading(false);
-          setData(null);
-          setError(
-            "Your session or permission changed. Select Try again to reload.",
-          );
-        },
-      });
-    }
     const state = rowHealth(row, ids, channelsReady),
       config = row.settings,
       tag = row.clan.tag,
@@ -362,7 +335,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
             (config.enabled ? "" : " · saved"),
         ].join(" · ");
     const editor =
-      editorHref?.(row.clan) ||
+      editorHref?.(row.clan, setUp) ||
       (setUp ? row.display?.editor : undefined) ||
       clanPath({
         tab: "clans",
@@ -407,13 +380,13 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                     href={editor}
                     onPointerDown={(event) => {
                       event.currentTarget.href =
-                        editorHref?.(row.clan) || editor;
+                        editorHref?.(row.clan, setUp) || editor;
                     }}
                     onKeyDown={(event) => {
                       event.currentTarget.href =
-                        editorHref?.(row.clan) || editor;
+                        editorHref?.(row.clan, setUp) || editor;
                     }}
-                    onNavigate={() => onOpen(row.clan)}
+                    onNavigate={() => onOpen(row.clan, setUp)}
                   >
                     Select a channel
                   </DashboardLink>
@@ -433,6 +406,11 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                     {" "}
                     <time
                       dateTime={delivery.at}
+                      aria-description={
+                        row.display?.estimated
+                          ? "Estimated post time"
+                          : undefined
+                      }
                       title={
                         (row.display?.estimated
                           ? "Estimated post time · "
@@ -443,15 +421,11 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                         ? relativeTime(delivery.at)
                         : formatDateTime(new Date(delivery.at))}
                     </time>
-                    {row.display?.estimated ? " (estimated)" : ""}
                   </>
                 )}
               </>
             )}
           </p>
-          {setUp && row.display?.stateLabel && (
-            <p className="overview-row-line">{row.display.stateLabel}</p>
-          )}
           {setUp && state.category === "maintenance" && (
             <p className="notice reminder-maintenance" role="status">
               <strong>{state.label}</strong>
@@ -469,25 +443,29 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
             </p>
           )}
         </div>
-        {!feature.readOnly && setUp && (
-          <Switch
-            className="log-switch"
-            checked={config.enabled}
-            disabled={busyTags.includes(tag)}
-            problem={state.category === "attention"}
-            aria-label={`${feature.name} for ${row.clan.name}`}
-            onChange={(next) => void toggle(row, next)}
-          />
-        )}
-        {feature.readOnly && setUp && (
-          <span className="roster-ui-status is-neutral">
-            {row.display?.enabledKnown === false
-              ? "Unknown"
-              : config.enabled
-                ? "On"
-                : "Off"}
-          </span>
-        )}
+        <div className="overview-row-state">
+          {!feature.readOnly && setUp && (
+            <Switch
+              className="log-switch"
+              checked={config.enabled}
+              disabled={busyTags.includes(tag)}
+              problem={state.category === "attention"}
+              aria-label={`${feature.name} for ${row.clan.name}`}
+              onChange={(next) => void toggle(row, next)}
+            />
+          )}
+          {(feature.readOnly || !setUp) && (
+            <StatusPill tone="neutral">
+              {!setUp
+                ? "Not set up"
+                : row.display?.enabledKnown === false
+                  ? "Unknown"
+                  : config.enabled
+                    ? "On"
+                    : "Off"}
+            </StatusPill>
+          )}
+        </div>
         {setUp &&
           (row.display?.editor && !row.display.editor.startsWith("/clans/") ? (
             <a
@@ -503,13 +481,15 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               data-clan-edit={tag}
               href={editor}
               onPointerDown={(event) => {
-                event.currentTarget.href = editorHref?.(row.clan) || editor;
+                event.currentTarget.href =
+                  editorHref?.(row.clan, setUp) || editor;
               }}
               onKeyDown={(event) => {
-                event.currentTarget.href = editorHref?.(row.clan) || editor;
+                event.currentTarget.href =
+                  editorHref?.(row.clan, setUp) || editor;
               }}
               aria-label={`Edit ${feature.noun} for ${row.clan.name}`}
-              onNavigate={() => onOpen(row.clan)}
+              onNavigate={() => onOpen(row.clan, setUp)}
             >
               Edit
             </DashboardLink>
@@ -517,24 +497,11 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
             <button
               ref={remember(tag)}
               aria-label={`${!setUp ? "Set up" : issue ? "Review" : "Edit"} ${feature.noun} for ${row.clan.name}`}
-              onClick={() => onOpen(row.clan)}
+              onClick={() => onOpen(row.clan, setUp)}
             >
               Edit
             </button>
           ))}
-        {setUp &&
-          feature.renderDetails?.(row, {
-            active,
-            onDenied: () => {
-              ++generation.current;
-              pending.current = false;
-              setLoading(false);
-              setData(null);
-              setError(
-                "Your session or permission changed. Select Try again to reload.",
-              );
-            },
-          })}
       </li>
     );
   };
@@ -597,6 +564,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         </p>
       ) : (
         <>
+          {feature.renderSummary?.(data, () => load(true))}
           <div className="overview-tools">
             {feature.statusChips && (
               <RefreshButton
@@ -723,10 +691,19 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                   Last sent: {latest.clan.name}{" "}
                   <time
                     dateTime={latest.last_delivery.at}
-                    title={formatDateTime(new Date(latest.last_delivery.at))}
+                    aria-description={
+                      latest.display?.estimated
+                        ? "Estimated post time"
+                        : undefined
+                    }
+                    title={
+                      (latest.display?.estimated
+                        ? "Estimated post time · "
+                        : "") +
+                      formatDateTime(new Date(latest.last_delivery.at))
+                    }
                   >
                     {relativeTime(latest.last_delivery.at)}
-                    {latest.display?.estimated ? " (estimated)" : ""}
                   </time>
                 </p>
               )}

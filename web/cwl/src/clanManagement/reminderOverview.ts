@@ -59,7 +59,6 @@ export type OverviewRow<S extends OverviewSettings = ReminderSettings> = {
     postedAt: string | null;
     estimated?: boolean;
     enabledKnown?: boolean;
-    stateLabel?: string;
     editor: string;
   };
   counts?: DeliveryCounts | null;
@@ -70,12 +69,17 @@ export type OverviewRow<S extends OverviewSettings = ReminderSettings> = {
 export type OverviewData<S extends OverviewSettings = ReminderSettings> = {
   clans: OverviewRow<S>[];
   generated_at: string;
+  familyAutoPost?: boolean;
   counts?: DeliveryCounts | null;
   days?: number;
   unavailable?: string[];
 };
 export type OverviewFilter =
-  "all" | "attention" | "enabled" | "off" | "not_set_up";
+  | "all"
+  | "attention"
+  | "enabled"
+  | "off"
+  | "not_set_up";
 export function reminderStatus(search: string): OverviewFilter {
   return parsePageParam(
     "clan-management",

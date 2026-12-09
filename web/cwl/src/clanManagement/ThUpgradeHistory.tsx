@@ -207,3 +207,84 @@ export function renderUpgradeHistory(
     </div>
   );
 }
+
+/** The existing alert reads run only while the editor section is open. */
+export function ThUpgradeHistoryEditor({
+  clan,
+  active,
+}: {
+  clan: Clan;
+  active: boolean;
+}) {
+  const [row, setRow] = useState<UpgradeClan | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  async function load() {
+    const turn = ++generation.current;
+    setBusy(true);
+    try {
+      const result = await api<{ clans: UpgradeClan[] }>(
+        "/manage/th-upgrade-alerts/overview",
+      );
+      if (generation.current !== turn) return;
+      setRow(result.clans.find((item) => item.tag === clan.tag) || null);
+      setError("");
+    } catch (failure) {
+      if (generation.current !== turn) return;
+      if (failure instanceof ApiError && [401, 403].includes(failure.status))
+        setRow(null);
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not load TH upgrades.",
+      );
+    } finally {
+      if (generation.current === turn) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (active) void load();
+    else setBusy(false);
+    return () => {
+      ++generation.current;
+    };
+  }, [active, clan.tag]);
+  const currentRow = row?.tag === clan.tag ? row : null;
+  return (
+    <section aria-label="TH upgrades history" hidden={!active}>
+      <RefreshButton busy={busy} onRefresh={load} label="Refresh TH upgrades" />
+      <LoadError
+        message={error}
+        disabled={busy}
+        onRetry={load}
+        note={
+          currentRow && error ? "Showing the last loaded alerts." : undefined
+        }
+      />
+      {busy && !currentRow ? (
+        <p role="status">Loading TH upgrades…</p>
+      ) : !currentRow ? (
+        <p>{error ? "TH upgrades unavailable." : "No alerts yet"}</p>
+      ) : (
+        renderUpgradeHistory(
+          {
+            clan,
+            details: currentRow.last_alert,
+          } as OverviewRow<OverviewSettings>,
+          {
+            active,
+            onDenied: () => {
+              ++generation.current;
+              setBusy(false);
+              setRow(null);
+              setError(
+                "Your session or permission changed. Select Try again to reload.",
+              );
+            },
+          },
+        )
+      )}
+    </section>
+  );
+}

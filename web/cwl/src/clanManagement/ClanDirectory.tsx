@@ -1,149 +1,216 @@
+import { useEffect, useMemo, useRef } from "react";
 import { searchInputProps } from "../inputProps";
 import LoadError from "../LoadError";
+import DashboardLink from "../DashboardLink";
 import ClanCategories, { clanCategory } from "./ClanCategories";
-import { useEffect, useRef } from "react";
-import "../navList.css";
+import { useClanLogs } from "../clanLogs/useClanLogs";
+import { availableLogTypes, type LogRow } from "../clanLogs/logTypes";
+import type { Clan } from "./types";
 
 type Row = { tag: string; name: string; type: string; logo: string };
 type Props<T extends Row> = {
   clans: T[];
-  types: string[];
-  selected: T | null;
   query: string;
   onQuery: (value: string) => void;
   clanType: string;
   onType: (value: string) => void;
-  expanded: boolean;
-  onExpanded: (value: boolean) => void;
   disabled: boolean;
   loading: boolean;
   error: string;
   onRetry: () => void;
   onSelect: (row: T) => void;
+  editorHref?: (row: T) => string;
+  canViewWarPlans?: boolean;
+  onVisibleClans?: (rows: T[]) => void;
+  onLoaded?: () => void;
+  onClear?: () => void;
+  returnTag?: string | null;
 };
+
+export function filterDirectoryClans<T extends Row>(
+  clans: T[],
+  query: string,
+  category: string,
+): T[] {
+  return clans.filter(
+    (clan) =>
+      (!category || clanCategory(clan.type) === category) &&
+      `${clan.name} ${clan.tag} ${clan.type}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+}
+
+function logCount(
+  rows: LogRow[],
+  types: ReturnType<typeof availableLogTypes>,
+  clan: Clan,
+) {
+  const applicable = types.filter((type) => type.applies(clan));
+  const records = applicable.map((type) =>
+    rows.find((row) => row.id === type.id && row.clan.tag === clan.tag),
+  );
+  if (
+    !records.length ||
+    records.some(
+      (row) =>
+        !row ||
+        row.enabledKnown === false ||
+        row.health?.label === "Summary unavailable",
+    )
+  )
+    return null;
+  return `${records.filter((row) => row!.enabled && (!row!.needsChannel || !!row!.channelId)).length} of ${records.length} logs on`;
+}
 
 export default function ClanDirectory<T extends Row>({
   clans,
-  types: _types,
-  selected,
   query,
   onQuery,
   clanType,
   onType,
-  expanded,
-  onExpanded,
   disabled,
   loading,
   error,
   onRetry,
   onSelect,
+  editorHref,
+  canViewWarPlans = false,
+  onVisibleClans,
+  onLoaded,
+  onClear,
+  returnTag,
 }: Props<T>) {
   const search = useRef<HTMLInputElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const filtered = clans.filter(
-    (clan) =>
-      (!clanType || clanCategory(clan.type) === clanType) &&
-      `${clan.name} ${clan.tag} ${clan.type}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+  const context = useMemo(
+    () => ({ clans: clans as unknown as Clan[], canViewWarPlans }),
+    [clans, canViewWarPlans],
+  );
+  const logs = useClanLogs(!loading && !!clans.length, context);
+  const types = availableLogTypes(context);
+  const filtered = useMemo(
+    () => filterDirectoryClans(clans, query, clanType),
+    [clans, clanType, query],
   );
   useEffect(() => {
-    if (expanded) search.current?.focus();
-  }, [expanded]);
+    onVisibleClans?.(filtered);
+  }, [filtered, onVisibleClans]);
+  useEffect(() => {
+    if (loading || logs.loading) return;
+    const timer = setTimeout(() => {
+      if (returnTag)
+        document
+          .querySelector<HTMLElement>(
+            `[data-clan-tag="${CSS.escape(returnTag)}"]`,
+          )
+          ?.focus({ preventScroll: true });
+      onLoaded?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loading, logs.loading, onLoaded, returnTag]);
   return (
-    <aside
-      className="card"
+    <section
+      className="clan-directory-page"
       aria-label="Family clan directory"
       aria-busy={loading}
     >
-      <button
-        ref={toggle}
-        className="clan-mobile-switch"
-        disabled={disabled}
-        aria-controls="clan-directory-picker"
-        aria-expanded={!selected || expanded}
-        onClick={() => onExpanded(!expanded)}
-      >
-        {selected ? `Change clan · ${selected.name}` : "Select a clan"}
-      </button>
-      <div
-        id="clan-directory-picker"
-        className={selected && !expanded ? "clan-picker-closed" : ""}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && selected && expanded) {
-            onExpanded(false);
-            toggle.current?.focus();
-          }
-        }}
-      >
-        <label>
-          Find a clan
-          <input
-            {...searchInputProps}
-            ref={search}
-            type="search"
-            placeholder="Name, tag or type"
-            value={query}
-            onChange={(event) => onQuery(event.target.value)}
-          />
-        </label>
-        <ClanCategories clans={clans} value={clanType} onChange={onType} />
-        {loading ? (
-          <p role="status">Loading clans…</p>
-        ) : error ? (
-          <LoadError message={error} onRetry={onRetry} />
-        ) : (
-          <>
-            <p className="small" role="status">
-              {filtered.length} of {clans.length} clans
-            </p>
-            <div className="clan-directory nav-list">
-              {filtered.map((row) => (
-                <button
-                  disabled={disabled}
-                  key={row.tag}
-                  aria-pressed={selected?.tag === row.tag}
-                  onClick={() => onSelect(row)}
-                >
+      <label>
+        Find a clan
+        <input
+          {...searchInputProps}
+          ref={search}
+          type="search"
+          placeholder="Name, tag or type"
+          value={query}
+          disabled={disabled}
+          onChange={(event) => onQuery(event.target.value)}
+        />
+      </label>
+      <ClanCategories clans={clans} value={clanType} onChange={onType} />
+      {loading && !clans.length ? <p role="status">Loading clans…</p> : null}
+      <LoadError message={error} onRetry={onRetry} />
+      {error && clans.length > 0 && (
+        <p className="small">Showing previously loaded clans.</p>
+      )}
+      {!loading && (!error || clans.length > 0) && (
+        <>
+          <p className="small" role="status">
+            {filtered.length} of {clans.length} clans
+          </p>
+          <div className="clan-directory">
+            {filtered.map((row) => {
+              const count =
+                !logs.loading && !logs.failures.length
+                  ? logCount(logs.rows, types, row as unknown as Clan)
+                  : null;
+              const content = (
+                <>
                   {row.logo && (
                     <img
                       src={row.logo}
                       alt=""
-                      width={36}
-                      height={36}
+                      width={40}
+                      height={40}
                       loading="lazy"
                     />
                   )}
-                  <span>
+                  <span className="clan-directory-identity">
                     <strong>{row.name}</strong>
                     <small>
                       {row.tag} · {clanCategory(row.type) || "Type not set"}
                     </small>
+                    {count && <small>{count}</small>}
                   </span>
+                </>
+              );
+              return editorHref ? (
+                <DashboardLink
+                  key={row.tag}
+                  className="clan-directory-card"
+                  data-clan-tag={row.tag}
+                  href={editorHref(row)}
+                  disabled={disabled}
+                  onNavigate={() => onSelect(row)}
+                >
+                  {content}
+                </DashboardLink>
+              ) : (
+                <button
+                  key={row.tag}
+                  className="clan-directory-card"
+                  data-clan-tag={row.tag}
+                  disabled={disabled}
+                  onClick={() => onSelect(row)}
+                >
+                  {content}
                 </button>
-              ))}
-            </div>
-            {!filtered.length && (
-              <p>
-                {clans.length
-                  ? "No clans match these filters."
-                  : "No family clans yet. Add a clan by tag."}
-              </p>
-            )}
-            {(query || clanType) && (
-              <button
-                onClick={() => {
+              );
+            })}
+          </div>
+          {!filtered.length && (
+            <p>
+              {clans.length
+                ? "No clans match these filters."
+                : "No family clans yet. Add a clan by tag."}
+            </p>
+          )}
+          {(query || clanType) && (
+            <button
+              disabled={disabled}
+              onClick={() => {
+                if (onClear) onClear();
+                else {
                   onQuery("");
                   onType("");
-                  search.current?.focus();
-                }}
-              >
-                Clear filters
-              </button>
-            )}
-          </>
-        )}
-      </div>
-    </aside>
+                }
+                search.current?.focus();
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

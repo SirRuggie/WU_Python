@@ -1,6 +1,6 @@
 .clan-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wu-space-4);
   align-items: start;
 }
@@ -26,7 +26,7 @@
   display: grid;
   gap: var(--wu-space-2);
 }
-.clan-directory button {
+.clan-directory-card {
   display: flex;
   gap: var(--wu-space-2);
   text-align: left;
@@ -87,7 +87,7 @@
     grid-template-columns: 1fr;
   }
   .clan-directory {
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
   .clan-add {
     flex-wrap: wrap;
@@ -98,13 +98,8 @@
   .clan-tabs button {
     flex: 1;
   }
-  .clan-layout > aside {
-    max-height: none;
-  }
 }
 
-.clan-mobile-switch,
-.clan-all-link,
 .clan-section-toggle {
   display: none;
 }
@@ -126,9 +121,6 @@
 }
 @media (max-width: 800px) {
   .clan-detail-open > aside {
-    display: none;
-  }
-  .clan-layout:not(.clan-detail-open) > section {
     display: none;
   }
   .clan-all-link {
@@ -239,24 +231,6 @@
   white-space: nowrap;
 }
 
-@media (min-width: 801px) {
-  .clan-layout > aside {
-    position: sticky;
-    top: 20px;
-  }
-  .clan-directory {
-    max-height: 62vh;
-    overflow: auto;
-    scrollbar-gutter: stable;
-  }
-}
-.clan-layout > aside label + label {
-  margin-top: var(--wu-space-3);
-}
-.clan-directory button {
-  width: 100%;
-  border-radius: var(--wu-radius-md);
-}
 .clan-directory strong {
   display: block;
 }
@@ -330,4 +304,45 @@
 .clan-tabs[aria-label="Clan management views"] > button {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.clan-directory-page {
+  min-width: 0;
+  display: grid;
+  gap: var(--wu-space-3);
+}
+.clan-directory-card {
+  width: 100%;
+  min-height: 72px;
+  box-sizing: border-box;
+  padding: var(--wu-space-3);
+  border: 1px solid var(--wu-border);
+  border-radius: var(--wu-radius-md);
+  background: var(--wu-surface);
+  color: var(--wu-text);
+  text-decoration: none;
+}
+.clan-directory-card strong {
+  color: var(--wu-accent);
+}
+.clan-directory-card small {
+  color: var(--wu-text-muted);
+}
+.clan-directory-card:focus-visible {
+  outline: 2px solid var(--wu-accent);
+  outline-offset: 2px;
+}
+.clan-directory-card[aria-disabled="true"] {
+  opacity: 0.6;
+}
+.clan-directory-identity {
+  display: grid;
+  gap: var(--wu-space-1);
+}
+.clan-directory-page .filter-chips.clan-category-filters.filter-chips--flow {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.clan-all-link {
+  display: block;
 }

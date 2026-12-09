@@ -1192,19 +1192,28 @@ upgrades. The type switch, status chips and search preserve their selections in
 the list URL. The three former overview URLs redirect to their corresponding log
 types and preserve supported filters.
 
-Clan cards show the clan name and type, followed by the destination, cadence and
-last post when available. War feed has a board creation time and needs a
-confirmed delivery timestamp to show last posted. Supported switches use the
-shared 44px control with a gold selected state. FWA plan rows show state and link
-to their settings. Each unset card shows “Not set up · Select a channel” with one
-editor link. One disclosure groups unset clans unless Not set up is selected.
+All four types share a card with the clan name and type, a line for destination,
+cadence and last post when available, and a consistent action column. War feed
+needs a confirmed delivery timestamp to show last posted. Estimated times are
+identified in the accessible description. Editable rows use the shared 44px
+switch with a gold selected state. Read-only rows show an On, Off or Not set up
+pill in the same position. Each unset card has one setup link, and a disclosure
+groups unset clans unless Not set up is selected.
 
-An editor opened from Clan logs links back to the named log list and restores its
-filters and scroll after data loads. Previous and Next use the ordered clans from
-that filtered list, with controls disabled at the ends. The same unsaved-changes
-confirmation covers the return link, Previous, Next and browser Back. A direct
-editor entry with an invalid origin falls back to All clans. Existing editor
-permissions and revision checks apply to every write.
+FWA war plans shows one family-wide Auto-post setting above the list. The switch
+requires the existing administrator-only settings field and saves through the
+existing revision-checked document after an explicit selection. A conflict
+reloads the saved value for review. TH upgrade alert history is in the clan's
+TH upgrades editor section. Recent alerts load when their disclosure opens.
+
+The Clans tab shows one full-width list with logos, tags, types and a count of
+enabled logs when the overview data is available. Search and type filters use
+the list URL. An editor opened from Clans or Clan logs links back to its list
+and restores filters and scroll. Previous and Next follow the filtered order
+with controls disabled at the ends. The unsaved-changes confirmation covers
+the return link, Previous, Next and browser Back. A direct editor entry with an
+invalid origin falls back to All clans. Existing editor permissions and revision
+checks apply to every write.
 
 Staff overview shows Needs attention above Visitors only when there are problems,
 grouped by log type and cause, with counts and links into the existing editors.

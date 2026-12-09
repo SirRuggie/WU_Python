@@ -6,6 +6,7 @@ export const clanSections = [
   "War reminders",
   "War feed",
   "Logs",
+  "TH upgrades",
 ] as const;
 export type ClanSection = (typeof clanSections)[number];
 export type ClanRoute = {
@@ -13,6 +14,7 @@ export type ClanRoute = {
   tag?: string;
   section?: ClanSection;
   list?: ClanLogsListState;
+  directory?: ClanDirectoryState;
   from?: string;
 };
 const slugs = [
@@ -23,6 +25,7 @@ const slugs = [
   "war-reminders",
   "war-feed",
   "logs",
+  "th-upgrades",
 ];
 export function clanRoute(path: string): ClanRoute | undefined {
   const parts = path.replace(/\/$/, "").split("/").slice(1);
@@ -62,13 +65,14 @@ export function clanPath(route: ClanRoute): string {
     return clanLogsPath(route.list || parseClanLogsState("", route.tab));
 
   if (route.tab === "history") return "/clans/history";
-  if (!route.tag || !/^#[A-Z0-9]{3,15}$/.test(route.tag)) return "/clans";
+  if (!route.tag || !/^#[A-Z0-9]{3,15}$/.test(route.tag))
+    return clanDirectoryPath(route.directory || { query: "", category: "" });
   const section = clanSections.indexOf(route.section || "Details");
   const path =
     "/clans/" +
     encodeURIComponent(route.tag) +
     (section > 0 ? "/" + slugs[section] : "");
-  const origin = validClanLogsOrigin(route.from);
+  const origin = validClanOrigin(route.from);
   return origin ? path + "?from=" + encodeURIComponent(origin) : path;
 }
 export const clanLogTypes = [
@@ -177,4 +181,53 @@ export function clanLogsOriginLabel(origin?: string): string {
       "th-upgrades": "TH upgrades",
     }[type] || "Clan logs"
   );
+}
+
+export type ClanDirectoryState = { query: string; category: string };
+export function parseClanDirectoryState(search: string): ClanDirectoryState {
+  const params = new URLSearchParams(search);
+  return {
+    query: (params.get("q") || "").slice(0, 200),
+    category: (params.get("category") || "").slice(0, 80),
+  };
+}
+export function clanDirectoryPath(state: ClanDirectoryState): string {
+  const params = new URLSearchParams();
+  if (state.query) params.set("q", state.query.slice(0, 200));
+  if (state.category) params.set("category", state.category.slice(0, 80));
+  return "/clans" + (params.size ? "?" + params : "");
+}
+export function validClanOrigin(value?: string | null): string | undefined {
+  const logs = validClanLogsOrigin(value);
+  if (logs) return logs;
+  if (!value || /[\\\u0000-\u001f]/.test(value)) return;
+  try {
+    decodeURIComponent(value);
+    const url = new URL(value, "https://dashboard.invalid");
+    if (
+      url.origin !== "https://dashboard.invalid" ||
+      url.pathname !== "/clans" ||
+      url.hash
+    )
+      return;
+    const canonical = new URL(
+      clanDirectoryPath(parseClanDirectoryState(url.search)),
+      url.origin,
+    );
+    const scroll = url.searchParams.get("scroll");
+    if (scroll && /^\d{1,7}$/.test(scroll))
+      canonical.searchParams.set("scroll", scroll);
+    return canonical.pathname + canonical.search;
+  } catch {
+    return;
+  }
+}
+export function clanOriginScroll(origin?: string): number {
+  const safe = validClanOrigin(origin);
+  return safe
+    ? Number(
+        new URL(safe, "https://dashboard.invalid").searchParams.get("scroll") ||
+          0,
+      )
+    : 0;
 }

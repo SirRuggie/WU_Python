@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ClanFeatureOverview, { type OverviewProps } from "./ClanFeatureOverview";
 import { logOverviewFeature, logTypes } from "../clanLogs/logTypes";
-import type { UpgradeAlert } from "./ThUpgradeHistory";
+import { ThUpgradeHistoryEditor, type UpgradeAlert } from "./ThUpgradeHistory";
 import { api, ApiError } from "../api";
 import { clanPath, clanRoute } from "./routes";
 const feature = logOverviewFeature(
@@ -55,29 +55,37 @@ const data = {
 };
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const onOpen = vi.fn();
+let editorMode = false;
 async function render(active = true, returnTag: string | null = null) {
   await act(async () =>
     root.render(
-      <ThUpgradeOverview
-        active={active}
-        channels={[{ id: channel, name: "chat", type: 0 }]}
-        channelsReady
-        choicesError=""
-        onRetryChoices={vi.fn()}
-        onOpen={onOpen}
-        returnTag={returnTag}
-        onAdd={vi.fn()}
-      />,
+      editorMode ? (
+        <ThUpgradeHistoryEditor
+          clan={{
+            tag: "#AAA",
+            name: "Alpha",
+            type: "FWA",
+            logo: "",
+            revision: "r1",
+          }}
+          active={active}
+        />
+      ) : (
+        <ThUpgradeOverview
+          active={active}
+          channels={[{ id: channel, name: "chat", type: 0 }]}
+          channelsReady
+          choicesError=""
+          onRetryChoices={vi.fn()}
+          onOpen={onOpen}
+          returnTag={returnTag}
+          onAdd={vi.fn()}
+        />
+      ),
     ),
   );
 }
-const recent = () =>
-  host
-    .querySelector<HTMLAnchorElement>(
-      '[aria-label="Edit TH upgrades for Alpha"]',
-    )!
-    .closest("li")!
-    .querySelector<HTMLDetailsElement>(".upgrade-recent")!;
+const recent = () => host.querySelector<HTMLDetailsElement>(".upgrade-recent")!;
 async function openRecent() {
   await act(async () => {
     recent().open = true;
@@ -91,6 +99,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  editorMode = false;
   onOpen.mockReset();
   vi.mocked(api)
     .mockReset()
@@ -103,18 +112,26 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
 });
-it("parses the TH upgrade route and links to Channels with focus return", async () => {
+it("parses the TH upgrade route and links to editor history with focus return", async () => {
   expect(clanRoute("/clans/th-upgrades")).toEqual({ tab: "upgrades" });
   expect(clanPath({ tab: "upgrades" })).toBe("/clans/logs?type=th-upgrades");
+  expect(clanRoute("/clans/%23AAA/th-upgrades")).toEqual({
+    tab: "clans",
+    tag: "#AAA",
+    section: "TH upgrades",
+  });
   await render(true, "#AAA");
   await act(async () => vi.advanceTimersByTimeAsync(20));
   const link = host.querySelector<HTMLAnchorElement>(
     '[aria-label="Edit TH upgrades for Alpha"]',
   )!;
-  expect(link.getAttribute("href")).toBe("/clans/%23AAA/channels");
+  expect(link.getAttribute("href")).toBe("/clans/%23AAA/th-upgrades");
   expect(document.activeElement).toBe(link);
   await act(async () => link.click());
-  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tag: "#AAA" }));
+  expect(onOpen).toHaveBeenCalledWith(
+    expect.objectContaining({ tag: "#AAA" }),
+    true,
+  );
 });
 it("shows truthful read-only states and escaped names without IDs or switches", async () => {
   await render();
@@ -125,20 +142,19 @@ it("shows truthful read-only states and escaped names without IDs or switches", 
   expect(host.textContent).toContain("Not set up · Select a channel");
   expect(host.textContent).toContain("Check the channel");
   expect(host.textContent).toContain("Alert failed");
-  expect(host.textContent).toContain("Recent alerts");
+  expect(host.textContent).not.toContain("Recent alerts");
   expect(host.textContent).not.toContain(channel);
   expect(host.querySelector("img")).toBeNull();
-  expect(
-    host.querySelector(".upgrade-latest > .upgrade-latest-content details"),
-  ).not.toBeNull();
+  expect(host.querySelector(".upgrade-latest")).toBeNull();
   expect(host.querySelector(".upgrade-latest p details")).toBeNull();
 
-  expect(host.querySelectorAll('a[target="_blank"]')).toHaveLength(1);
+  expect(host.querySelectorAll('a[target="_blank"]')).toHaveLength(0);
   expect(vi.mocked(api).mock.calls.every((call) => call[1] === undefined)).toBe(
     true,
   );
 });
 it("fetches recent alerts only on first open and preserves them across the overview poll", async () => {
+  editorMode = true;
   await render();
   expect(api).toHaveBeenCalledTimes(1);
   await openRecent();
@@ -179,6 +195,7 @@ it("fetches recent alerts only on first open and preserves them across the overv
   ).toHaveLength(2);
 });
 it("clears all protected rows on an expired recent session and ignores a late tab response", async () => {
+  editorMode = true;
   await render();
   vi.mocked(api).mockRejectedValueOnce(new ApiError("Expired", 401));
   await openRecent();
@@ -220,6 +237,7 @@ it("uses the same visible status chips and unset fold as other log types", async
   expect(host.textContent).toContain("Gamma");
 });
 it("omits malformed sent message links and displays recent read failures", async () => {
+  editorMode = true;
   vi.mocked(api).mockResolvedValueOnce({
     ...data,
     clans: [
@@ -234,6 +252,7 @@ it("omits malformed sent message links and displays recent read failures", async
   expect(host.textContent).not.toContain("No alerts yet");
 });
 it("resumes an interrupted first history read on tab return and rejects its late response", async () => {
+  editorMode = true;
   await render();
   let resolveOld!: (value: unknown) => void;
   vi.mocked(api).mockImplementationOnce(

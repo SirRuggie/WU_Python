@@ -306,3 +306,68 @@ it("keeps configured FWA Edit on its global settings when an origin callback is 
     "#CCC",
   ]);
 });
+it("uses one state slot and Edit part across all four card types, with read-only pills", async () => {
+  for (const type of [
+    "war-reminders",
+    "war-feed",
+    "fwa-war-plans",
+    "th-upgrades",
+  ]) {
+    history.replaceState({}, "", "/clans/logs?type=" + type);
+    await act(async () =>
+      root.render(<ClanLogsOverview key={type} {...props} />),
+    );
+    const row = host.querySelector<HTMLLIElement>(".overview-row")!;
+    expect(row.querySelector(".overview-row-name strong")?.textContent).toBe(
+      "Alpha",
+    );
+    expect(row.querySelector(".overview-row-line")).not.toBeNull();
+    expect(row.querySelector(".overview-edit-link")).not.toBeNull();
+    const slot = row.querySelector(".overview-row-state")!;
+    if (type === "fwa-war-plans" || type === "th-upgrades") {
+      expect(slot.querySelector('[role="switch"]')).toBeNull();
+      expect(slot.querySelector(".roster-ui-status")?.textContent).toBe("On");
+    } else expect(slot.querySelector('[role="switch"]')).not.toBeNull();
+    expect(row.querySelector(".upgrade-history")).toBeNull();
+    expect(row.textContent).not.toContain("Auto-post on for all FWA clans");
+    expect(row.textContent).not.toContain("(estimated)");
+  }
+});
+it("preserves the estimate in the accessible time description", async () => {
+  history.replaceState({}, "", "/clans/logs?type=fwa-war-plans");
+  await render();
+  expect(
+    host
+      .querySelector('time[aria-description="Estimated post time"]')
+      ?.getAttribute("title"),
+  ).toContain("Estimated post time");
+  expect(host.textContent).not.toContain("(estimated)");
+});
+it("keeps an unset TH channel link separate from the configured editor section", async () => {
+  const registry = logTypes.map((type) =>
+    type.id === "th-upgrades"
+      ? {
+          ...type,
+          overview: { ...type.overview!, section: "War feed" as const },
+        }
+      : type,
+  );
+  history.replaceState({}, "", "/clans/logs?type=th-upgrades");
+  await act(async () =>
+    root.render(
+      <ClanLogsOverview
+        {...props}
+        registry={registry}
+        editorHref={(clan, section) =>
+          "/fixture/" + encodeURIComponent(clan.tag) + "/" + section
+        }
+      />,
+    ),
+  );
+  const configured = host.querySelector<HTMLAnchorElement>(
+    '[data-clan-edit="#AAA"]',
+  )!;
+  expect(configured.getAttribute("href")).toContain("/War feed");
+  const setup = host.querySelector<HTMLAnchorElement>(".overview-setup-link")!;
+  expect(setup.getAttribute("href")).toContain("/Channels");
+});
