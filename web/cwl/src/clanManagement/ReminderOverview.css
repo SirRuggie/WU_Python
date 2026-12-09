@@ -49,7 +49,7 @@
 }
 .overview-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) 88px 44px;
   align-items: center;
   gap: var(--wu-space-2) var(--wu-space-3);
   min-height: 64px;
@@ -138,9 +138,6 @@
   .overview-row {
     gap: var(--wu-space-2);
     padding: var(--wu-space-2);
-  }
-  .overview-row .wu-switch-text {
-    display: none;
   }
   .overview-tools > label {
     max-width: none;
@@ -233,8 +230,26 @@
   min-height: 44px;
   color: var(--wu-accent);
 }
-.overview-row:has(.overview-setup-link) {
-  grid-template-columns: minmax(0, 1fr);
+.overview-row-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 0;
+}
+.overview-row-state .roster-ui-status {
+  text-align: center;
+  white-space: normal;
+}
+.overview-family-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wu-space-3);
+  margin-block: var(--wu-space-3);
+}
+.overview-family-setting > .error {
+  flex-basis: 100%;
 }
 
 .upgrade-history {

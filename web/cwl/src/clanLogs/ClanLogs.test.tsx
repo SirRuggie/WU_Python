@@ -239,7 +239,7 @@ it("shows the saved FWA failure while Off and qualifies only FWA post times as e
     ),
   );
   expect(host.textContent).toContain("Off");
-  expect(host.textContent).toContain("Auto-post off for all FWA clans");
+  expect(host.textContent).not.toContain("Auto-post off for all FWA clans");
   expect(host.textContent).toContain("War plan failed");
   const sent = fwa.load(
     {
@@ -276,7 +276,8 @@ it("shows the saved FWA failure while Off and qualifies only FWA post times as e
   );
   const times = [...host.querySelectorAll("time")];
   expect(times).toHaveLength(3);
-  expect(times[0].textContent).toContain("(estimated)");
+  expect(times[0].textContent).not.toContain("(estimated)");
+  expect(times[0].getAttribute("aria-description")).toBe("Estimated post time");
   expect(times[0].title).toMatch(/^Estimated post time · /);
   expect(times[0].dateTime).toBe(row.postedAt);
   expect(times[1].textContent).not.toContain("estimated");

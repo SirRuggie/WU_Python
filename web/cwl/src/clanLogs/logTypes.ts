@@ -9,10 +9,7 @@ import {
 } from "../clanManagement/reminderOverview";
 import { clanPath } from "../clanManagement/routes";
 import type { Clan } from "../clanManagement/types";
-import {
-  renderUpgradeHistory,
-  type UpgradeClan,
-} from "../clanManagement/ThUpgradeHistory";
+import type { UpgradeClan } from "../clanManagement/ThUpgradeHistory";
 import type { OverviewFeature } from "../clanManagement/ClanFeatureOverview";
 import type { ReminderSettings } from "../warReminders/types";
 
@@ -31,7 +28,6 @@ export type LogRow = {
   postedAtEstimated?: boolean;
   editor: string;
   health?: Health;
-  stateLabel?: string;
   problem?: LogProblem | null;
   counts?: Partial<Record<"sent" | "skipped" | "failed" | "uncertain", number>>;
   next_run_at?: string | null;
@@ -49,8 +45,7 @@ export type LogType = {
     label: string;
     noun: string;
     readOnly: boolean;
-    section: "War reminders" | "War feed" | "Channels";
-    renderDetails?: OverviewFeature<OverviewSettings>["renderDetails"];
+    section: "War reminders" | "War feed" | "Channels" | "TH upgrades";
   };
   applies: (clan: Clan) => boolean;
   load: (response: unknown, context: LogContext) => LogRow[];
@@ -200,12 +195,6 @@ export const logTypes: readonly LogType[] = [
                     cause: "fwa-plan-failed",
                   }
                 : null,
-            stateLabel:
-              typeof data.auto_post === "boolean"
-                ? "Auto-post " +
-                  (data.auto_post ? "on" : "off") +
-                  " for all FWA clans"
-                : "Auto-post setting unavailable",
             health: unavailable
               ? {
                   category: "pending" as const,
@@ -244,8 +233,7 @@ export const logTypes: readonly LogType[] = [
       label: "TH upgrades",
       noun: "TH upgrades",
       readOnly: true,
-      section: "Channels",
-      renderDetails: renderUpgradeHistory,
+      section: "TH upgrades",
     },
     name: "TH upgrade alerts",
     group: "Members",
@@ -269,7 +257,11 @@ export const logTypes: readonly LogType[] = [
         needsChannel: true,
         postedAt:
           item.last_alert?.state === "sent" ? item.last_alert.sent_at : null,
-        editor: clanPath({ tab: "clans", tag: item.tag, section: "Channels" }),
+        editor: clanPath({
+          tab: "clans",
+          tag: item.tag,
+          section: item.chat_channel_id ? "TH upgrades" : "Channels",
+        }),
         health:
           item.last_alert && item.last_alert.state !== "sent"
             ? {
@@ -350,20 +342,18 @@ export function logOverviewFeature(
     noDelivery: "",
     readOnly: meta?.readOnly !== false,
     statusChips: true,
-    renderDetails: meta?.renderDetails,
     summary: () => "",
     normalize: (value) => {
       const response = value as Partial<OverviewData<OverviewSettings>>;
       const source = Array.isArray(response.clans) ? response.clans : [];
-      const alerts = new Map(
-        (source as unknown as UpgradeClan[])
-          .filter((item) => item.tag)
-          .map((item) => [item.tag, item.last_alert]),
-      );
       const raw = new Map(
         source.filter((row) => row.clan?.tag).map((row) => [row.clan.tag, row]),
       );
       return {
+        familyAutoPost:
+          typeof (value as { auto_post?: unknown }).auto_post === "boolean"
+            ? (value as { auto_post: boolean }).auto_post
+            : undefined,
         generated_at: response.generated_at || new Date().toISOString(),
         counts: response.counts,
         days: response.days,
@@ -377,7 +367,6 @@ export function logOverviewFeature(
             return {
               ...original,
               clan: row.clan,
-              details: alerts.get(row.clan.tag) || null,
               settings: original?.settings || {
                 enabled: row.enabled,
                 channel_id: row.channelId || "",
@@ -416,7 +405,6 @@ export function logOverviewFeature(
                 postedAt: row.postedAt,
                 estimated: row.postedAtEstimated,
                 enabledKnown: row.enabledKnown,
-                stateLabel: row.stateLabel,
                 editor: row.editor,
               },
             };

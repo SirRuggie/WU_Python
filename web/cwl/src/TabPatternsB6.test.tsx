@@ -139,28 +139,32 @@ it("uses the shared underline tabs for Moderation and keeps both section actions
   expect(route).toHaveBeenCalledWith("");
 });
 
-it("marks the selected clan as a navigation item", () => {
+it("offers native clan editor links and the shared flowing category filters", () => {
   const clan = { tag: "#AAA", name: "Fixture clan", type: "war", logo: "" };
   const html = renderToStaticMarkup(
     <ClanDirectory
       clans={[clan, { ...clan, tag: "#BBB", name: "Other clan" }]}
-      types={[]}
-      selected={clan}
       query=""
       onQuery={() => {}}
       clanType=""
       onType={() => {}}
-      expanded
-      onExpanded={() => {}}
       disabled={false}
       loading={false}
       error=""
       onRetry={() => {}}
       onSelect={() => {}}
+      editorHref={(row) =>
+        "/clans/" + encodeURIComponent(row.tag) + "?from=%2Fclans"
+      }
     />,
   );
-  expect(html).toContain('class="clan-directory nav-list"');
-  expect(html).toMatch(/aria-pressed="true"[^>]*>.*Fixture clan/);
+  expect(html).toContain('aria-label="Family clan directory"');
+  expect(html).toContain('class="clan-directory"');
+  expect(html).toMatch(
+    /<a[^>]*href="\/clans\/%23AAA\?from=%2Fclans"[^>]*>.*Fixture clan/,
+  );
+  expect(html).toContain("filter-chips--flow");
+  expect(html).not.toMatch(/<a[^>]*aria-pressed=/);
 });
 
 it("fades only the edge of a tab or chip rail that hides items", async () => {

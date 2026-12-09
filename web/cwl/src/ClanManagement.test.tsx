@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ClanManagement from "./ClanManagement";
 import { api, apiUpload } from "./api";
-vi.mock("./api", () => ({ api: vi.fn(), apiUpload: vi.fn() }));
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  api: vi.fn(),
+  apiUpload: vi.fn(),
+}));
 vi.mock("./clanManagement/ReminderOverview", () => ({ default: () => null }));
 vi.mock("./ClanHistory", () => ({ default: () => null }));
 const clan = {
@@ -49,7 +53,7 @@ async function click(text: string) {
 async function open() {
   await act(async () => root.render(<ClanManagement onDirty={onDirty} />));
   await act(async () =>
-    host.querySelector<HTMLButtonElement>(".clan-directory button")!.click(),
+    host.querySelector<HTMLElement>(".clan-directory-card")!.click(),
   );
 }
 async function editBoth() {
@@ -75,7 +79,7 @@ it("uses Add clan in the directory and only the dirty Save in the editor", async
   expect(primary()).toHaveLength(1);
   expect(primary()[0].textContent?.trim()).toBe("+ Add clan");
   await act(async () =>
-    host.querySelector<HTMLButtonElement>(".clan-directory button")!.click(),
+    host.querySelector<HTMLElement>(".clan-directory-card")!.click(),
   );
   expect(primary()).toHaveLength(0);
   const name = host.querySelector<HTMLInputElement>('input[maxlength="120"]')!;
@@ -148,7 +152,7 @@ afterEach(() => {
 it("defaults to Clans, exposes collapsible sections and one save for both revisions", async () => {
   await open();
   expect(button("Clans").getAttribute("aria-selected")).toBe("true");
-  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(7);
+  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(8);
   await editBoth();
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
     "2 unsaved changes",
@@ -276,8 +280,7 @@ it("restores a shared clan section link and emits section navigation", async () 
   await click("‹ All clans");
   expect(onNavigate).toHaveBeenLastCalledWith({
     tab: "clans",
-    tag: undefined,
-    section: "Details",
+    directory: { query: "", category: "" },
   });
 });
 
@@ -361,7 +364,7 @@ it("returns to the directory route after confirmed removal", async () => {
     root.render(<ClanManagement onDirty={onDirty} onNavigate={onNavigate} />),
   );
   await act(async () =>
-    host.querySelector<HTMLButtonElement>(".clan-directory button")!.click(),
+    host.querySelector<HTMLElement>(".clan-directory-card")!.click(),
   );
   await click("Remove clan");
   await act(async () =>

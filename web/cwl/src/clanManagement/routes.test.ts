@@ -40,3 +40,34 @@ describe("Clan logs origin", () => {
     expect(clanLogsOriginScroll("/clans/logs?scroll=-1")).toBe(0);
   });
 });
+
+import {
+  clanDirectoryPath,
+  clanPath,
+  parseClanDirectoryState,
+  validClanOrigin,
+  clanOriginScroll,
+} from "./routes";
+it("round trips directory filters and safe editor origins", () => {
+  const state = parseClanDirectoryState("?q=Golden&category=FWA");
+  expect(clanDirectoryPath(state)).toBe("/clans?q=Golden&category=FWA");
+  const from = validClanOrigin(
+    "/clans?q=Golden&category=FWA&scroll=123&next=evil",
+  );
+  expect(from).toBe("/clans?q=Golden&category=FWA&scroll=123");
+  expect(clanOriginScroll(from)).toBe(123);
+  expect(
+    clanPath({ tab: "clans", tag: "#ABC", section: "Details", from }),
+  ).toBe("/clans/%23ABC?from=" + encodeURIComponent(from!));
+});
+it.each([
+  "https://evil.example/clans",
+  "//evil.example/clans",
+  "/other",
+  "/clans?q=%ZZ",
+  "/clans#bad",
+  "/clans/a",
+  "/clans\\evil",
+])("rejects invalid directory origin %s", (value) => {
+  expect(validClanOrigin(value)).toBeUndefined();
+});

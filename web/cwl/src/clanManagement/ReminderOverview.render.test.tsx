@@ -148,11 +148,14 @@ it("lists every clan with a channel with a switch and the rest with Set up", asy
       .querySelector<HTMLAnchorElement>("a.overview-setup-link")!
       .click(),
   );
-  expect(onOpen).toHaveBeenCalledWith({
-    tag: "#CCC",
-    name: "Fresh clan",
-    type: "FWA",
-  });
+  expect(onOpen).toHaveBeenCalledWith(
+    {
+      tag: "#CCC",
+      name: "Fresh clan",
+      type: "FWA",
+    },
+    false,
+  );
   expect(host.textContent).not.toContain("Refresh overview");
   expect(host.textContent).not.toContain("the bot");
 });

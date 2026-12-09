@@ -34,7 +34,11 @@ const fixtures = vi.hoisted(() => ({
     },
   ],
 }));
-vi.mock("./api", () => ({ api: vi.fn(), apiUpload: vi.fn() }));
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  api: vi.fn(),
+  apiUpload: vi.fn(),
+}));
 vi.mock("./ClanHistory", () => ({ default: () => null }));
 vi.mock("./WarReminders", () => ({ default: () => null }));
 vi.mock("./WarFeed", () => ({ default: () => null }));
@@ -237,17 +241,17 @@ it("clears log origin after explicitly entering the Clans directory", async () =
   });
   await press("History");
   await press("Clans");
-  const directory = host.querySelectorAll<HTMLButtonElement>(
-    ".clan-directory button",
+  const directory = host.querySelectorAll<HTMLElement>(
+    ".clan-directory-card",
   )[1]!;
   await act(async () => directory.click());
   expect(button("‹ All clans")).toBeTruthy();
-  expect(button("‹ Previous")).toBeUndefined();
+  expect(button("‹ Previous")).toBeTruthy();
   expect(navigate.mock.lastCall?.[0]).toMatchObject({
     tag: "#BBB",
     tab: "clans",
   });
-  expect(navigate.mock.lastCall?.[0].from).toBeUndefined();
+  expect(navigate.mock.lastCall?.[0].from).toMatch(/^\/clans(?:\?|$)/);
 });
 it("returns after save with a fresh list read and the same origin state", async () => {
   await render({
@@ -277,4 +281,78 @@ it("returns after save with a fresh list read and the same origin state", async 
         ([path, method]) => path === "/manage/clans" && !method,
       ).length,
   ).toBeGreaterThan(reads);
+});
+
+it("directory search and category survive editor reload and Back with scroll", async () => {
+  history.replaceState({}, "", "/clans?q=First&category=CWL");
+  Object.defineProperty(window, "scrollY", { configurable: true, value: 300 });
+  await render({
+    tab: "clans",
+    directory: { query: "First", category: "CWL" },
+  });
+  expect(host.querySelectorAll(".clan-directory-card")).toHaveLength(1);
+  expect(host.textContent).not.toContain("No clan selected");
+  await act(async () =>
+    host.querySelector<HTMLAnchorElement>(".clan-directory-card")!.click(),
+  );
+  const from = new URLSearchParams(location.search).get("from")!;
+  expect(from).toBe("/clans?q=First&category=CWL&scroll=300");
+  expect(button("Next ›").disabled).toBe(true);
+  expect(button("‹ Previous").disabled).toBe(true);
+  await press("‹ All clans");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(location.pathname + location.search).toBe(
+    "/clans?q=First&category=CWL",
+  );
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="search"]')!.value,
+  ).toBe("First");
+  expect(window.scrollTo).toHaveBeenCalledWith({
+    top: 300,
+    behavior: "instant",
+  });
+});
+it.each(["‹ All clans", "Next ›", "‹ Previous"])(
+  "directory editor guards %s on reload",
+  async (label) => {
+    await render({
+      tab: "clans",
+      tag: label === "‹ Previous" ? "#BBB" : "#AAA",
+      section: "Details",
+      from: "/clans?q=clan&category=CWL&scroll=25",
+    });
+    await dirty();
+    await press(label);
+    expect(document.querySelector("dialog")?.textContent).toContain(
+      "Discard unsaved clan changes?",
+    );
+    await press("Cancel");
+    expect(navigate).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("1 unsaved changes");
+    await press(label);
+    await press("Confirm");
+    expect(navigate).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("shows and recovers an initial editor directory failure without losing its origin", async () => {
+  vi.mocked(api).mockRejectedValueOnce(new Error("Directory offline"));
+  const from = "/clans?q=clan&category=CWL&scroll=90";
+  await render({ tab: "clans", tag: "#BBB", section: "Details", from });
+  expect(host.textContent).toContain("Directory offline");
+  expect(button("Try again")).toBeTruthy();
+  expect(button("‹ All clans")).toBeTruthy();
+  await press("Try again");
+  expect(host.textContent).not.toContain("Directory offline");
+  expect(host.querySelector("h2")?.textContent).toBe("Second clan");
+  expect(button("‹ Previous").disabled).toBe(false);
+  await press("‹ All clans");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(location.pathname + location.search).toBe(
+    "/clans?q=clan&category=CWL",
+  );
+  expect(window.scrollTo).toHaveBeenCalledWith({
+    top: 90,
+    behavior: "instant",
+  });
 });

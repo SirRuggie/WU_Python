@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import FamilyAutoPost from "./FamilyAutoPost";
 import SectionTabs from "../SectionTabs";
 import ClanFeatureOverview, {
   type OverviewListState,
@@ -78,10 +79,19 @@ export default function ClanLogsOverview({
     visible.current = items;
     visibleCallback.current?.(items);
   }, []);
-  const feature = useMemo(
-    () => (type ? logOverviewFeature(type, context) : null),
-    [type, context],
-  );
+  const feature = useMemo(() => {
+    if (!type) return null;
+    const feature = logOverviewFeature(type, context);
+    if (type.id === "fwa-war-plans")
+      feature.renderSummary = (data, refresh) => (
+        <FamilyAutoPost
+          active={props.active}
+          value={data.familyAutoPost}
+          onSaved={refresh}
+        />
+      );
+    return feature;
+  }, [type, context, props.active]);
   useEffect(() => {
     if (listState) return;
     const restore = () => setLocal(readClanLogsListState(location.search));
@@ -136,18 +146,22 @@ export default function ClanLogsOverview({
         onVisibleClans={recordVisible}
         editorHref={
           editorHref
-            ? (clan) =>
+            ? (clan, setUp) =>
                 editorHref(
                   clan,
-                  type.overview?.section || "Channels",
+                  type.id === "th-upgrades" && setUp === false
+                    ? "Channels"
+                    : type.overview?.section || "Channels",
                   visible.current.map((item) => item.tag),
                 )
             : undefined
         }
-        onOpen={(clan) =>
+        onOpen={(clan, setUp) =>
           onOpenLog(
             clan,
-            type.overview?.section || "Channels",
+            type.id === "th-upgrades" && setUp === false
+              ? "Channels"
+              : type.overview?.section || "Channels",
             visible.current.map((item) => item.tag),
           )
         }

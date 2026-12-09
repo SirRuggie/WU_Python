@@ -27,13 +27,13 @@ export function PostedTime({
   return (
     <time
       dateTime={at}
+      aria-description={estimated ? "Estimated post time" : undefined}
       title={
         (estimated ? "Estimated post time · " : "") +
         formatDateTime(date, { seconds: true })
       }
     >
       Posted {relative}
-      {estimated ? " (estimated)" : ""}
     </time>
   );
 }
@@ -108,7 +108,6 @@ export function ClanLogRow({
           </span>
           <PostedTime at={row.postedAt} estimated={row.postedAtEstimated} />
         </div>
-        {row.stateLabel && <p>{row.stateLabel}</p>}
         {row.health &&
           !["attention", "tracking", "off"].includes(row.health.category) && (
             <p role="status">
