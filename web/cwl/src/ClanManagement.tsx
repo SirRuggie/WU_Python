@@ -62,12 +62,14 @@ export default function ClanManagement({
   seasons = [],
   currentSeasonId = null,
   canViewWarPlans = false,
+  onOpenFwaPointsSettings,
 }: {
   onDirty: (value: boolean) => void;
   initialRoute?: ClanRoute;
   seasons?: Season[];
   currentSeasonId?: number | null;
   canViewWarPlans?: boolean;
+  onOpenFwaPointsSettings?: () => void;
   onWorking?: (busy: boolean) => void;
   onNavigate?: (route: ClanRoute, replace?: boolean) => void;
 }) {
@@ -745,6 +747,7 @@ export default function ClanManagement({
               choicesError={choicesError}
               onRetryChoices={() => void loadChoices()}
               canViewWarPlans={canViewWarPlans}
+              onOpenFwaPointsSettings={onOpenFwaPointsSettings}
               returnTag={overviewReturnTag}
               onAdd={() => {
                 setView("clans");
@@ -1043,6 +1046,7 @@ export default function ClanManagement({
                             channels={channels}
                             channelsReady={channelsReady && !choicesError}
                             canViewWarPlans={canViewWarPlans}
+                            onOpenFwaPointsSettings={onOpenFwaPointsSettings}
                             onNavigate={(route) => {
                               if (route.section) {
                                 setSection(route.section);

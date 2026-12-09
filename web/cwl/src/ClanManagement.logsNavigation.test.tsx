@@ -49,6 +49,7 @@ vi.mock("./clanLogs/ClanLogsOverview", () => ({
     onOpenLog: (clan: unknown, section: string, tags: string[]) => void;
     onVisibleClans: (clans: unknown[]) => void;
     onLoaded: () => void;
+    onOpenFwaPointsSettings?: () => void;
   }) => {
     useEffect(() => {
       props.onVisibleClans(fixtures.clans.slice(0, 2));
@@ -56,6 +57,9 @@ vi.mock("./clanLogs/ClanLogsOverview", () => ({
     }, [props.onVisibleClans, props.onLoaded]);
     return (
       <div data-list-state={JSON.stringify(props.listState)}>
+        <button onClick={props.onOpenFwaPointsSettings}>
+          Open FWA points settings
+        </button>
         <button
           onClick={() =>
             props.onOpenLog(fixtures.clans[0], "Details", ["#AAA", "#BBB"])
@@ -355,4 +359,29 @@ it("shows and recovers an initial editor directory failure without losing its or
     top: 90,
     behavior: "instant",
   });
+});
+
+it("forwards the FWA points settings navigation from the normal Clan logs entry", async () => {
+  const openFwaSettings = vi.fn();
+  await act(async () =>
+    root.render(
+      <ClanManagement
+        initialRoute={{
+          tab: "logs",
+          list: {
+            type: "fwa-war-plans",
+            status: "all",
+            query: "",
+            category: "",
+          },
+        }}
+        onDirty={() => {}}
+        onNavigate={navigate}
+        onOpenFwaPointsSettings={openFwaSettings}
+      />,
+    ),
+  );
+  await press("Open FWA points settings");
+  expect(openFwaSettings).toHaveBeenCalledTimes(1);
+  expect(navigate).not.toHaveBeenCalled();
 });

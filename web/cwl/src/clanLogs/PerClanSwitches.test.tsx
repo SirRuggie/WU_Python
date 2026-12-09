@@ -18,7 +18,10 @@ const clan = {
 };
 const channel = { id: "111111111111111111", name: "war-room", type: 0 };
 const generated_at = "2026-12-09T12:00:00Z";
+const fixtureClans = [clan];
+const fixtureChannels = [channel];
 const transport = vi.mocked(api);
+const openFwaSettings = vi.fn();
 let host: HTMLDivElement, root: Root;
 const response = (
   _type: string,
@@ -41,19 +44,25 @@ const response = (
     },
   ],
 });
-function render(type = "fwa-war-plans", key = "view") {
+function render(
+  type = "fwa-war-plans",
+  key = "view",
+  inApp = true,
+  onOpenFwaSettings = openFwaSettings,
+) {
   history.replaceState({}, "", "/clans/logs?type=" + type);
   return act(async () =>
     root.render(
       <ClanLogsOverview
         key={key}
         active
-        clans={[clan]}
-        channels={[channel]}
+        clans={fixtureClans}
+        channels={fixtureChannels}
         channelsReady
         choicesError=""
         onRetryChoices={vi.fn()}
         canViewWarPlans
+        onOpenFwaPointsSettings={inApp ? onOpenFwaSettings : undefined}
         returnTag={null}
         onAdd={vi.fn()}
         onOpenLog={vi.fn()}
@@ -70,6 +79,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   transport.mockReset();
+  openFwaSettings.mockReset();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -293,4 +303,87 @@ it("does not show a family Off notice from an unavailable family setting", async
   await render();
   expect(host.textContent).not.toContain("Auto-post is off for all FWA clans");
   expect(control()?.checked).toBe(true);
+});
+
+it("uses the gold dashboard link and handles a plain selection in app", async () => {
+  transport.mockResolvedValue(response("fwa-war-plans", true, "r1", false));
+  await render();
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href="/server/fwa?points=settings"]',
+  )!;
+  expect(link.classList.contains("overview-edit-link")).toBe(true);
+  const click = new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+  });
+  await act(async () => {
+    link.dispatchEvent(click);
+  });
+  expect(click.defaultPrevented).toBe(true);
+  expect(openFwaSettings).toHaveBeenCalledTimes(1);
+});
+it.each([
+  { ctrlKey: true },
+  { metaKey: true },
+  { shiftKey: true },
+  { altKey: true },
+  { button: 1 },
+])(
+  "preserves native link behavior for a modified selection (%j)",
+  async (modifiers) => {
+    transport.mockResolvedValue(response("fwa-war-plans", true, "r1", false));
+    await render();
+    const link = host.querySelector<HTMLAnchorElement>(
+      'a[href="/server/fwa?points=settings"]',
+    )!;
+    const click = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ...modifiers,
+    });
+    await act(async () => {
+      link.dispatchEvent(click);
+    });
+    expect(click.defaultPrevented).toBe(false);
+    expect(openFwaSettings).not.toHaveBeenCalled();
+    expect(link.getAttribute("href")).toBe("/server/fwa?points=settings");
+  },
+);
+
+it("retains a working gold anchor for existing standalone callers", async () => {
+  transport.mockResolvedValue(response("fwa-war-plans", true, "r1", false));
+  await render("fwa-war-plans", "standalone", false);
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href="/server/fwa?points=settings"]',
+  )!;
+  expect(link.classList.contains("overview-edit-link")).toBe(true);
+  const click = new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+  });
+  await act(async () => {
+    link.dispatchEvent(click);
+  });
+  expect(click.defaultPrevented).toBe(false);
+  expect(openFwaSettings).not.toHaveBeenCalled();
+});
+
+it("uses the latest navigation callback without reading the overview again on rerender", async () => {
+  transport.mockResolvedValue(response("fwa-war-plans", true, "r1", false));
+  const first = vi.fn(),
+    second = vi.fn();
+  await render("fwa-war-plans", "same-view", true, first);
+  await render("fwa-war-plans", "same-view", true, second);
+  expect(transport.mock.calls.filter((call) => !call[1])).toHaveLength(1);
+  await act(async () =>
+    host
+      .querySelector<HTMLAnchorElement>(
+        'a[href="/server/fwa?points=settings"]',
+      )!
+      .click(),
+  );
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledTimes(1);
 });

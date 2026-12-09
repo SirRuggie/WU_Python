@@ -2141,6 +2141,28 @@ function App() {
                   currentSeasonId={memberSeason.season_id}
                   onWorking={setFamilyWorking}
                   onDirty={setManageDirty}
+                  onOpenFwaPointsSettings={() => {
+                    if (navigation.current?.pending) return;
+                    const proceed = () => {
+                      const destination = allowedView("fwa-settings");
+                      setTownHallPath(undefined);
+                      navigation.current?.write(
+                        {
+                          view: destination,
+                          season: "",
+                          ...(destination === "fwa-settings"
+                            ? { pageState: "points=settings" }
+                            : {}),
+                        },
+                        !isTourReadOnly(),
+                      );
+                      setActivityVisit(
+                        window.history.state?.wuDashboardIndex || 0,
+                      );
+                      acceptRoute(destination);
+                    };
+                    if (canLeave(proceed)) proceed();
+                  }}
                   onNavigate={(route, replace = false) => {
                     setFamilyRoute(route);
                     navigation.current?.write(

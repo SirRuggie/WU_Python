@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import SectionTabs from "../SectionTabs";
+import DashboardLink from "../DashboardLink";
 import ClanFeatureOverview, {
   type OverviewListState,
   type OverviewProps,
@@ -40,6 +41,7 @@ export type ClanLogsOverviewProps = Omit<
 > & {
   clans: Clan[];
   canViewWarPlans?: boolean;
+  onOpenFwaPointsSettings?: () => void;
   registry?: readonly LogType[];
   listState?: ClanLogsListState;
   onListStateChange?: (state: ClanLogsListState) => void;
@@ -59,6 +61,7 @@ export default function ClanLogsOverview({
   onOpenLog,
   editorHref,
   onVisibleClans,
+  onOpenFwaPointsSettings,
   ...props
 }: ClanLogsOverviewProps) {
   const [local, setLocal] = useState(() =>
@@ -71,6 +74,8 @@ export default function ClanLogsOverview({
   const types = availableLogTypes(context, registry);
   const selected = listState || local;
   const type = types.find((item) => item.id === selected.type) || types[0];
+  const openFwaSettings = useRef(onOpenFwaPointsSettings);
+  openFwaSettings.current = onOpenFwaPointsSettings;
   const visible = useRef<Clan[]>([]);
   const visibleCallback = useRef(onVisibleClans);
   visibleCallback.current = onVisibleClans;
@@ -86,7 +91,22 @@ export default function ClanLogsOverview({
         data.familyAutoPost === false ? (
           <p className="overview-last-sent">
             Auto-post is off for all FWA clans ·{" "}
-            <a href="/server/fwa?points=settings">FWA points settings</a>
+            {openFwaSettings.current ? (
+              <DashboardLink
+                className="overview-edit-link"
+                href="/server/fwa?points=settings"
+                onNavigate={() => openFwaSettings.current?.()}
+              >
+                FWA points settings
+              </DashboardLink>
+            ) : (
+              <a
+                className="overview-edit-link"
+                href="/server/fwa?points=settings"
+              >
+                FWA points settings
+              </a>
+            )}
           </p>
         ) : null;
     return feature;

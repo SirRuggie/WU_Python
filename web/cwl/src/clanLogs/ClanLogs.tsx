@@ -201,6 +201,7 @@ export default function ClanLogs({
   channels,
   channelsReady,
   canViewWarPlans = false,
+  onOpenFwaPointsSettings,
   clanTag,
   onNavigate,
 }: {
@@ -209,6 +210,7 @@ export default function ClanLogs({
   channels: AnnouncementChannel[];
   channelsReady: boolean;
   canViewWarPlans?: boolean;
+  onOpenFwaPointsSettings?: () => void;
   clanTag?: string;
   onNavigate?: (route: ClanRoute) => void;
 }) {
@@ -223,6 +225,7 @@ export default function ClanLogs({
         choicesError=""
         onRetryChoices={() => {}}
         canViewWarPlans={canViewWarPlans}
+        onOpenFwaPointsSettings={onOpenFwaPointsSettings}
         returnTag={null}
         onAdd={() => onNavigate?.({ tab: "clans" })}
         onOpenLog={(clan, section) =>
