@@ -21,6 +21,7 @@ export type LogRow = {
   group: string;
   enabled: boolean;
   enabledKnown?: boolean;
+  revision?: string;
   cadence: string;
   channelId: string | null;
   needsChannel: boolean;
@@ -45,6 +46,7 @@ export type LogType = {
     label: string;
     noun: string;
     readOnly: boolean;
+    settingsEndpoint?: string;
     section: "War reminders" | "War feed" | "Channels" | "TH upgrades";
   };
   applies: (clan: Clan) => boolean;
@@ -143,7 +145,8 @@ export const logTypes: readonly LogType[] = [
     overview: {
       label: "FWA war plans",
       noun: "war plans",
-      readOnly: true,
+      readOnly: false,
+      settingsEndpoint: "/manage/fwa-war-plans",
       section: "Channels",
     },
     name: "FWA war plans",
@@ -162,6 +165,8 @@ export const logTypes: readonly LogType[] = [
           channel_id?: string | null;
           state: string | null;
           sent_at?: string | null;
+          settings?: { enabled: boolean } | null;
+          revision?: string | null;
         }[];
       };
       return (data.clans || []).flatMap((item) => {
@@ -176,8 +181,12 @@ export const logTypes: readonly LogType[] = [
             name: "FWA war plans",
             group: "War",
             clan,
-            enabled: data.auto_post !== false,
-            enabledKnown: typeof data.auto_post === "boolean",
+            enabled: item.settings?.enabled === true,
+            enabledKnown:
+              typeof item.settings?.enabled === "boolean" &&
+              typeof item.revision === "string" &&
+              item.revision.length > 0,
+            revision: item.revision || "",
             cadence: "When a new FWA war is seen",
             channelId: item.channel_id || null,
             needsChannel: true,
@@ -232,7 +241,8 @@ export const logTypes: readonly LogType[] = [
     overview: {
       label: "TH upgrades",
       noun: "TH upgrades",
-      readOnly: true,
+      readOnly: false,
+      settingsEndpoint: "/manage/th-upgrade-alerts",
       section: "TH upgrades",
     },
     name: "TH upgrade alerts",
@@ -251,7 +261,12 @@ export const logTypes: readonly LogType[] = [
           logo: "",
           revision: "",
         },
-        enabled: true,
+        enabled: item.settings?.enabled === true,
+        enabledKnown:
+          typeof item.settings?.enabled === "boolean" &&
+          typeof item.revision === "string" &&
+          item.revision.length > 0,
+        revision: item.revision || "",
         cadence: "When a Town Hall upgrade is seen",
         channelId: item.chat_channel_id || null,
         needsChannel: true,
@@ -335,6 +350,7 @@ export function logOverviewFeature(
   return {
     slug: type.id,
     endpoint: type.endpoint,
+    settingsEndpoint: meta?.settingsEndpoint,
     name: meta?.label || type.name,
     noun: meta?.noun || type.name,
     empty: "No clans are available for this log type.",
@@ -351,6 +367,7 @@ export function logOverviewFeature(
       );
       return {
         familyAutoPost:
+          !response.unavailable?.includes("auto_post") &&
           typeof (value as { auto_post?: unknown }).auto_post === "boolean"
             ? (value as { auto_post: boolean }).auto_post
             : undefined,
@@ -371,7 +388,7 @@ export function logOverviewFeature(
                 enabled: row.enabled,
                 channel_id: row.channelId || "",
               },
-              revision: original?.revision || "",
+              revision: original?.revision || row.revision || "",
               checked_at: original?.checked_at || null,
               health: problem
                 ? {

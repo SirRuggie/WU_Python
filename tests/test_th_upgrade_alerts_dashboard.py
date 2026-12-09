@@ -49,6 +49,7 @@ class Rows:
     def find(self, query, projection=None):
         def matches(row):
             return all(row.get(key) in value['$in'] if isinstance(value, dict) and '$in' in value
+                       else row.get(key) != value['$ne'] if isinstance(value, dict) and '$ne' in value
                        else row.get(key) == value for key, value in query.items())
         return Cursor([row for row in self.rows if matches(row)])
 
@@ -173,9 +174,10 @@ def test_explicit_index_and_startup_only(fixture):
     db.th_upgrade_alerts.create_index.assert_awaited_once()
 
 
-def test_only_two_get_routes_and_registration():
+def test_read_routes_and_explicit_settings_save_registration():
     assert [(route.method, route.path) for route in api.routes] == [
         ('GET', '/api/cwl/manage/th-upgrade-alerts/overview'),
+        ('PUT', '/api/cwl/manage/th-upgrade-alerts/{tag}'),
         ('GET', '/api/cwl/manage/th-upgrade-alerts/{tag}/recent')]
     from pathlib import Path
     app = (Path(__file__).resolve().parents[1] / 'cwl_web/app.py').read_text()

@@ -1195,15 +1195,17 @@ types and preserve supported filters.
 All four types share a card with the clan name and type, a line for destination,
 cadence and last post when available, and a consistent action column. War feed
 needs a confirmed delivery timestamp to show last posted. Estimated times are
-identified in the accessible description. Editable rows use the shared 44px
-switch with a gold selected state. Read-only rows show an On, Off or Not set up
-pill in the same position. Each unset card has one setup link, and a disclosure
+identified in the accessible description. All four log types use the shared 44px switch with a gold selected state and
+revision-checked per-clan saves. Unavailable settings show an explicit unknown
+state and cannot be saved. Unset rows keep their Not set up state. Each unset card has one setup link, and a disclosure
 groups unset clans unless Not set up is selected.
 
-FWA war plans shows one family-wide Auto-post setting above the list. The switch
-requires the existing administrator-only settings field and saves through the
-existing revision-checked document after an explicit selection. A conflict
-reloads the saved value for review. TH upgrade alert history is in the clan's
+All four types use the same summary block for known delivery counts, the next
+run and the latest sent time. Unavailable data omits that line. FWA war plans
+shows one notice when the family master setting is Off, linking to FWA points
+settings. The master switch stays on that settings page. Clan log lists have no
+per-type controls above the list. A conflict reloads the saved value for review
+without retrying a write. TH upgrade alert history is in the clan's
 TH upgrades editor section. Recent alerts load when their disclosure opens.
 
 The Clans tab shows one full-width list with logos, tags, types and a count of

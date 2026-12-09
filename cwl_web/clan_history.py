@@ -11,7 +11,8 @@ from .manage_clans import public
 LABELS = {'add':'Clan added', 'before_edit':'Before this change',
           'before_remove':'Clan saved before removal', 'before_emoji':'Emoji update requested',
           'before_thread':'Thread update requested', 'before_restore':'Restore requested',
-          'restore':'Clan restored', 'reminders':'War reminders changed'}
+          'restore':'Clan restored', 'reminders':'War reminders changed',
+          'fwa_war_plans':'FWA war plans changed', 'th_upgrade_alerts':'TH upgrades changed'}
 
 FIELD_LABELS = {
     'name': 'Name', 'type': 'Clan type', 'th_requirements': 'Minimum Town Hall',
@@ -37,7 +38,7 @@ def history_value(field, value):
     return str(value)
 
 def history_label(row):
-    if row['action'] == 'reminders' and not row.get('confirmed'):
+    if row['action'] in ('reminders', 'fwa_war_plans', 'th_upgrade_alerts') and not row.get('confirmed'):
         return 'Not confirmed' if row.get('abandoned') else 'Saved snapshot'
     return LABELS.get(row['action'], 'Saved snapshot')
 
@@ -45,7 +46,9 @@ def history_label(row):
 def public_changes(row):
     if not row.get('confirmed'):
         return []
-    return [{'field': FIELD_LABELS[item['field']],
+    return [{'field': ('FWA war plans' if row.get('action') == 'fwa_war_plans'
+                       else 'TH upgrades' if row.get('action') == 'th_upgrade_alerts'
+                       else FIELD_LABELS[item['field']]),
              'before': item.get('display', {}).get('before') or history_value(item['field'], item.get('before')),
              'after': item.get('display', {}).get('after') or history_value(item['field'], item.get('after'))}
             for item in row.get('changes', []) if item.get('field') in FIELD_LABELS]

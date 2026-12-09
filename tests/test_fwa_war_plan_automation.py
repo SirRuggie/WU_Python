@@ -59,6 +59,9 @@ def fixture():
     db = SimpleNamespace(**{name: Collection() for name in ('clans', 'bot_config',
         'fwa_war_plans', 'fwa_war_plan_auto', 'fwa_war_plan_alerts', 'fwa_points',
         'fwa_blacklist', 'component_state', 'button_store')})
+    setting_collections = {}
+    db.bot_config.database = SimpleNamespace(get_collection=lambda name, **kwargs:
+        setting_collections.setdefault(name, Collection()))
     db.clans.rows['clan'] = clan
     db.fwa_war_plans.create_index = AsyncMock()
     coc = SimpleNamespace(get_clan_war=AsyncMock(return_value=war))

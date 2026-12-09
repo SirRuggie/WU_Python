@@ -241,16 +241,6 @@
   text-align: center;
   white-space: normal;
 }
-.overview-family-setting {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wu-space-3);
-  margin-block: var(--wu-space-3);
-}
-.overview-family-setting > .error {
-  flex-basis: 100%;
-}
 
 .upgrade-history {
   grid-column: 1 / -1;

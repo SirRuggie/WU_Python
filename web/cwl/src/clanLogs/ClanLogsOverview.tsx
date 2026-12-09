@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import FamilyAutoPost from "./FamilyAutoPost";
 import SectionTabs from "../SectionTabs";
 import ClanFeatureOverview, {
   type OverviewListState,
@@ -83,13 +82,13 @@ export default function ClanLogsOverview({
     if (!type) return null;
     const feature = logOverviewFeature(type, context);
     if (type.id === "fwa-war-plans")
-      feature.renderSummary = (data, refresh) => (
-        <FamilyAutoPost
-          active={props.active}
-          value={data.familyAutoPost}
-          onSaved={refresh}
-        />
-      );
+      feature.renderSummary = (data) =>
+        data.familyAutoPost === false ? (
+          <p className="overview-last-sent">
+            Auto-post is off for all FWA clans ·{" "}
+            <a href="/server/fwa?points=settings">FWA points settings</a>
+          </p>
+        ) : null;
     return feature;
   }, [type, context, props.active]);
   useEffect(() => {

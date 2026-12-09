@@ -174,7 +174,7 @@ export function ClanLogsContent({
               }{" "}
               of {group.rows.length} on
               {group.rows.some((row) => row.enabledKnown === false)
-                ? " · auto-post state unavailable"
+                ? " · log settings unavailable"
                 : ""}
             </span>
           </h3>

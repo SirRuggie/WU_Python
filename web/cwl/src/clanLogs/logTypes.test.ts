@@ -272,7 +272,15 @@ it("marks FWA sent times as estimates and preserves failed state while auto-post
   const failed = type.load(
     {
       auto_post: false,
-      clans: [{ ...clan, state: "failed", channel_id: row.channelId }],
+      clans: [
+        {
+          ...clan,
+          state: "failed",
+          channel_id: row.channelId,
+          settings: { enabled: false },
+          revision: "one",
+        },
+      ],
     },
     context,
   )[0];

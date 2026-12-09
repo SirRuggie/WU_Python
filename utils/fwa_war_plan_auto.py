@@ -40,12 +40,32 @@ def cycle_key(record, binding):
 class WarPlanAutomationStore:
     def __init__(self, mongo):
         self.mongo = mongo
+
         self.auto = mongo.fwa_war_plan_auto
         self.alerts = mongo.fwa_war_plan_alerts
 
     @staticmethod
     def key(guild, binding):
         return f"{int(guild)}:{clan_tag(binding['clan_tag'])}:{binding_key(binding)}"
+
+
+    @property
+    def settings_collection(self):
+        from utils.mongo_routes import collection_from
+        from pymongo.write_concern import WriteConcern
+        return collection_from(self.mongo.bot_config, 'fwa_war_plan_settings', write_concern=WriteConcern(w='majority'))
+
+    async def get_settings(self, clan):
+        return await self.settings_collection.find_one({'_id': clan_tag(clan)})
+
+    async def enabled(self, clan):
+        from utils.clan_log_settings import settings
+        return settings(await self.get_settings(clan))['enabled']
+
+    async def save_settings(self, clan, before, values, actor, *, history_context):
+        from utils.clan_log_settings import save
+        return await save(self.settings_collection, clan_tag(clan), before, values, actor,
+                          db=self.mongo, history_context=history_context, action='fwa_war_plans')
 
     async def delivery(self, guild, binding):
         return await self.auto.find_one({'_id': self.key(guild, binding)})
@@ -103,6 +123,13 @@ class WarPlanAutomationStore:
                                  sent_at=changed_at if latest['state'] == 'sent' else None)
             except Exception:
                 entry['state'] = None
+                unavailable.append(tag)
+            try:
+                from utils.clan_log_settings import settings, revision
+                config = await self.get_settings(tag)
+                entry.update(settings=settings(config), revision=revision(config))
+            except Exception:
+                entry.update(settings=None, revision=None)
                 unavailable.append(tag)
             entries.append(entry)
         return {'clans': sorted(entries, key=lambda entry: (entry['name'].casefold(), entry['tag'])),

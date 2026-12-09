@@ -104,6 +104,8 @@ PARENT_ALIASES = MappingProxyType({
     'lazy_cwl_reminder_status': 'bot_config',
     'lazy_cwl_reminder_deliveries': 'bot_config',
     'war_feed_settings': 'bot_config',
+    'fwa_war_plan_settings': 'bot_config',
+    'th_upgrade_alert_settings': 'bot_config',
     'war_feed_boards': 'bot_config',
     'war_feed_status': 'bot_config',
     'maintenance_alert': 'bot_config',

@@ -112,7 +112,7 @@ class WarPlanPostingService:
             author='Warriors United' if automatic else safe(actor_name, 32),
             clan_role_id=raw['role_id'], fwa_rep_role_id=REP_ROLE)
         components = self.decorate(components, binding)
-        if automatic and (await self.mongo.fwa_points.find_one({'_id': 'config'}) or {}).get('auto_post_enabled', False) is not True:
+        if automatic and (not await self.claims.auto_post_enabled() or not await self.claims.enabled(raw['tag'])):
             return PostResult('blocked', copy='Auto-post is off.')
         latest = await self.store.latest(guild, binding)
         if latest:
@@ -129,9 +129,16 @@ class WarPlanPostingService:
         if not same_war(binding, current):
             await self.claims.finish(guild, binding, token, state='failed', detail='War changed before send', attempted=False)
             raise ValueError('The current war changed. Open a new plan.')
-        if automatic and (await self.mongo.fwa_points.find_one({'_id': 'config'}) or {}).get('auto_post_enabled', False) is not True:
-            await self.claims.finish(guild, binding, token, state='failed', detail='Auto-post disabled before send', attempted=False)
-            return PostResult('blocked', copy='Auto-post is off.')
+        if automatic:
+            try:
+                enabled = await self.claims.auto_post_enabled() and await self.claims.enabled(raw['tag'])
+            except Exception:
+                await self.claims.finish(guild, binding, token, state='idle',
+                                         detail='Auto-post settings unavailable before send', attempted=False)
+                raise ValueError('Auto-post settings are unavailable. Check the current setting.') from None
+            if not enabled:
+                await self.claims.finish(guild, binding, token, state='idle', detail='Auto-post disabled before send', attempted=False)
+                return PostResult('blocked', copy='Auto-post is off.')
         try:
             posted = await self.send(channel=int(raw['announcement_id']), components=components,
                 role_mentions=[int(raw['role_id'])], user_mentions=False, mentions_everyone=False,

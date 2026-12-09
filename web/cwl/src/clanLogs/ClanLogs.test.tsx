@@ -224,7 +224,15 @@ it("shows the saved FWA failure while Off and qualifies only FWA post times as e
   const failed = fwa.load(
     {
       auto_post: false,
-      clans: [{ ...clan, state: "failed", channel_id: channels[0].id }],
+      clans: [
+        {
+          ...clan,
+          state: "failed",
+          channel_id: channels[0].id,
+          settings: { enabled: false },
+          revision: "r1",
+        },
+      ],
     },
     { clans: [clan], canViewWarPlans: true },
   )[0];
@@ -248,6 +256,8 @@ it("shows the saved FWA failure while Off and qualifies only FWA post times as e
         {
           ...clan,
           state: "sent",
+          settings: { enabled: true },
+          revision: "r1",
           channel_id: channels[0].id,
           sent_at: row.postedAt,
         },
