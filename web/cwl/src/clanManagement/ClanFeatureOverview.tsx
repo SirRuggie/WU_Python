@@ -75,16 +75,18 @@ export type OverviewFeature<S extends OverviewSettings> = {
   noDelivery: string;
   statusChips?: boolean;
   endpoint?: string;
+  /** Per-clan enabled-only settings use their existing overview prefix. */
+  settingsEndpoint?: string;
   deliveryName?: (status: string) => string;
   /** Read-only overviews expose destinations and history without settings controls. */
   readOnly?: boolean;
   loading?: string;
   normalize?: (data: unknown) => OverviewData<S>;
-  renderSummary?: (
-    data: OverviewData<S>,
-    refresh: () => Promise<void>,
-  ) => ReactNode;
+  renderSummary?: (data: OverviewData<S>) => ReactNode;
 };
+// Submitted per-clan saves survive switching log types or remounting the list.
+const pendingSaves = new Map<string, Promise<unknown>>();
+
 export default function ClanFeatureOverview<S extends OverviewSettings>({
   feature,
   active,
@@ -118,6 +120,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     [panelTrigger, setPanelTrigger] = useState<HTMLElement | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({}),
     [busyTags, setBusyTags] = useState<string[]>([]);
+  const hasLoaded = useRef(false);
   const generation = useRef(0),
     pending = useRef(false),
     inflight = useRef(new Set<string>()),
@@ -132,6 +135,13 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       const turn = ++generation.current;
       setLoading(true);
       try {
+        if (feature.settingsEndpoint && !hasLoaded.current) {
+          const submitted = [...pendingSaves.entries()]
+            .filter(([key]) => key.startsWith(feature.settingsEndpoint + "/"))
+            .map(([, operation]) => operation.catch(() => {}));
+          await Promise.all(submitted);
+          if (turn !== generation.current) return;
+        }
         const response = await api<OverviewData<S>>(
           feature.endpoint || `/manage/${feature.slug}/overview`,
         );
@@ -139,6 +149,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           ? feature.normalize(response)
           : response;
         if (turn === generation.current) {
+          hasLoaded.current = true;
           // A row with a save in flight keeps its local state until that save ends.
           setData((old) => ({
             ...result,
@@ -241,9 +252,12 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     );
   }
   async function toggle(row: OverviewRow<S>, next: boolean) {
-    if (feature.readOnly) return;
+    if (feature.readOnly || row.display?.enabledKnown === false) return;
     const tag = row.clan.tag;
-    if (inflight.current.has(tag)) return;
+    const endpoint = feature.settingsEndpoint
+      ? `${feature.settingsEndpoint}/${encodeURIComponent(tag)}`
+      : `/manage/clans/${encodeURIComponent(tag)}/${feature.slug}`;
+    if (inflight.current.has(tag) || pendingSaves.has(endpoint)) return;
     inflight.current.add(tag);
     // A load that started before this toggle may finish after it; drop it.
     if (pending.current) {
@@ -256,27 +270,40 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     const settings = { ...row.settings, enabled: next };
     patchRow(tag, { settings });
     let changedElsewhere = false;
+    const operation = api<{ settings: S; revision: string }>(endpoint, "PUT", {
+      settings: feature.settingsEndpoint ? { enabled: next } : settings,
+      revision: row.revision,
+    });
+    pendingSaves.set(endpoint, operation);
     try {
-      const result = await api<{ settings: S; revision: string }>(
-        `/manage/clans/${encodeURIComponent(tag)}/${feature.slug}`,
-        "PUT",
-        { settings, revision: row.revision },
-      );
-      patchRow(tag, { settings: result.settings, revision: result.revision });
+      const result = await operation;
+      patchRow(tag, {
+        settings: { ...settings, ...result.settings },
+        revision: result.revision,
+      });
     } catch (e) {
       patchRow(tag, { settings: row.settings });
       changedElsewhere = e instanceof ApiError && e.status === 409;
+      if (e instanceof ApiError && [401, 403].includes(e.status)) {
+        ++generation.current;
+        pending.current = false;
+        setLoading(false);
+        setData(null);
+        setError(e.message);
+      }
       setRowErrors((old) => ({
         ...old,
         [tag]: e instanceof Error ? e.message : "Could not save. Try again.",
       }));
     } finally {
+      if (pendingSaves.get(endpoint) === operation)
+        pendingSaves.delete(endpoint);
       inflight.current.delete(tag);
       setBusyTags([...inflight.current]);
     }
-    if (changedElsewhere) {
+    if (changedElsewhere || (feature.settingsEndpoint && pending.current)) {
       pending.current = false;
-      await load();
+      await load(true);
     }
   }
 
@@ -444,17 +471,21 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           )}
         </div>
         <div className="overview-row-state">
-          {!feature.readOnly && setUp && (
-            <Switch
-              className="log-switch"
-              checked={config.enabled}
-              disabled={busyTags.includes(tag)}
-              problem={state.category === "attention"}
-              aria-label={`${feature.name} for ${row.clan.name}`}
-              onChange={(next) => void toggle(row, next)}
-            />
-          )}
-          {(feature.readOnly || !setUp) && (
+          {!feature.readOnly &&
+            setUp &&
+            row.display?.enabledKnown !== false && (
+              <Switch
+                className="log-switch"
+                checked={config.enabled}
+                disabled={busyTags.includes(tag)}
+                problem={state.category === "attention"}
+                aria-label={`${feature.name} for ${row.clan.name}`}
+                onChange={(next) => void toggle(row, next)}
+              />
+            )}
+          {(feature.readOnly ||
+            !setUp ||
+            row.display?.enabledKnown === false) && (
             <StatusPill tone="neutral">
               {!setUp
                 ? "Not set up"
@@ -518,7 +549,10 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     if (data && active) onVisibleClans?.(orderedClans);
   }, [visibleSignature, data, active, onVisibleClans]);
   const latest = feature.statusChips ? lastSent(rows) : undefined;
-  const counts = feature.statusChips ? deliveryCounts(data?.counts) : null;
+  const counts =
+    feature.statusChips && Number.isSafeInteger(data?.days) && data!.days! > 0
+      ? deliveryCounts(data?.counts)
+      : null;
   const checkedAt = Date.parse(data?.generated_at || "");
   const next = feature.statusChips
     ? nextReminder(
@@ -564,7 +598,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         </p>
       ) : (
         <>
-          {feature.renderSummary?.(data, () => load(true))}
+          {feature.renderSummary?.(data)}
           <div className="overview-tools">
             {feature.statusChips && (
               <RefreshButton
@@ -646,8 +680,8 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               />
               {counts && (
                 <p className="overview-last-sent">
-                  Last {data.days || 3} days: {counts.sent} sent ·{" "}
-                  {counts.skipped} skipped · {counts.failed} failed
+                  Last {data.days} days: {counts.sent} sent · {counts.skipped}{" "}
+                  skipped · {counts.failed} failed
                   {counts.uncertain > 0
                     ? " · " + counts.uncertain + " unconfirmed"
                     : ""}

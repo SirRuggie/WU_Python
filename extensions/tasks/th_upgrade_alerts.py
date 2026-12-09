@@ -70,6 +70,12 @@ class UpgradeAlertWorker:
 
     async def deliver(self, event, attempt):
         try:
+            if not await self.store.event_enabled(event):
+                return True
+        except Exception:
+            log.warning('Town Hall alert settings unavailable')
+            return True
+        try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 ping, kind, users, roles = await self.ping(event)
         except asyncio.CancelledError:
@@ -96,12 +102,27 @@ class UpgradeAlertWorker:
             percent = self.domain.remaining_upgrades(event.player, self.client, event.town_hall)
             components = self.domain.build_alert(event, ping=ping, remaining_percent=percent,
                 base=self.domain.upgrade_base(event.town_hall))
+            if not await self.store.event_enabled(event):
+                return True
             if not await self.store.claim(event, event.channel_id, kind):
                 return True
         except asyncio.CancelledError:
             raise
         except Exception:
             log.warning('Town Hall upgrade alert preparation failed')
+            return True
+
+        try:
+            async with asyncio.timeout(REQUEST_TIMEOUT):
+                enabled = await self.store.event_enabled(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self.store.mark_suppressed(event)
+            log.warning('Town Hall alert settings unavailable before send')
+            return True
+        if not enabled:
+            await self.store.mark_suppressed(event)
             return True
 
         try:

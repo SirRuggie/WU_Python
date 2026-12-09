@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import FamilyAutoPost from "./FamilyAutoPost";
 import SectionTabs from "../SectionTabs";
+import DashboardLink from "../DashboardLink";
 import ClanFeatureOverview, {
   type OverviewListState,
   type OverviewProps,
@@ -41,6 +41,7 @@ export type ClanLogsOverviewProps = Omit<
 > & {
   clans: Clan[];
   canViewWarPlans?: boolean;
+  onOpenFwaPointsSettings?: () => void;
   registry?: readonly LogType[];
   listState?: ClanLogsListState;
   onListStateChange?: (state: ClanLogsListState) => void;
@@ -60,6 +61,7 @@ export default function ClanLogsOverview({
   onOpenLog,
   editorHref,
   onVisibleClans,
+  onOpenFwaPointsSettings,
   ...props
 }: ClanLogsOverviewProps) {
   const [local, setLocal] = useState(() =>
@@ -72,6 +74,8 @@ export default function ClanLogsOverview({
   const types = availableLogTypes(context, registry);
   const selected = listState || local;
   const type = types.find((item) => item.id === selected.type) || types[0];
+  const openFwaSettings = useRef(onOpenFwaPointsSettings);
+  openFwaSettings.current = onOpenFwaPointsSettings;
   const visible = useRef<Clan[]>([]);
   const visibleCallback = useRef(onVisibleClans);
   visibleCallback.current = onVisibleClans;
@@ -83,13 +87,28 @@ export default function ClanLogsOverview({
     if (!type) return null;
     const feature = logOverviewFeature(type, context);
     if (type.id === "fwa-war-plans")
-      feature.renderSummary = (data, refresh) => (
-        <FamilyAutoPost
-          active={props.active}
-          value={data.familyAutoPost}
-          onSaved={refresh}
-        />
-      );
+      feature.renderSummary = (data) =>
+        data.familyAutoPost === false ? (
+          <p className="overview-last-sent">
+            Auto-post is off for all FWA clans ·{" "}
+            {openFwaSettings.current ? (
+              <DashboardLink
+                className="overview-edit-link"
+                href="/server/fwa?points=settings"
+                onNavigate={() => openFwaSettings.current?.()}
+              >
+                FWA points settings
+              </DashboardLink>
+            ) : (
+              <a
+                className="overview-edit-link"
+                href="/server/fwa?points=settings"
+              >
+                FWA points settings
+              </a>
+            )}
+          </p>
+        ) : null;
     return feature;
   }, [type, context, props.active]);
   useEffect(() => {

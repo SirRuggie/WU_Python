@@ -74,3 +74,29 @@ Recent alerts are ordered by newest claim. The alert store uses an index on
 `clan_tag` and descending `claimed_at` for the clan history. This tab has no
 write action, delivery switch or test send. Changes made separately in Channels
 follow that page's existing save flow.
+
+## Per-clan alert setting (333)
+
+`ThUpgradeAlertStore` owns `th_upgrade_alert_settings` in the bot-config database.
+Clan-tag `_id` documents use majority writes and version-checked saves. A missing
+document or `enabled` field means On. There is no migration, backfill or new index.
+User saves record a before-image and confirmed change in clan history.
+
+The activity baseline advances while alerts are Off. Eligible observations carry
+the setting revision, and the worker re-reads it before preparation, claim and
+transport. A queued observation from an earlier setting revision is discarded,
+including after Off then On. A settings read failure fails closed while the player
+baseline still advances. Newly observed upgrades after re-enabling remain eligible.
+
+If Off wins after a permanent claim but before Discord transport, the receipt is
+marked `suppressed` and excluded from visible alert history. Its unique key stays
+durable to prevent replay. A request already accepted by Discord keeps its normal
+delivery receipt and is never automatically retried.
+
+Settings and alert claims are separate Mongo writes. A setting may turn Off
+between the pre-claim read and insertion; the post-claim guard records that
+receipt as suppressed without invoking Discord. A change after the last guard
+cannot revoke a transport already in flight. These checks do not claim atomic
+settings-and-transport admission.
+
+An alert already sending when Off is saved can still post.

@@ -20,6 +20,8 @@ export type UpgradeAlert = {
 export type UpgradeClan = Pick<Clan, "tag" | "name" | "type"> & {
   chat_channel_id: string;
   last_alert: UpgradeAlert | null;
+  settings?: { enabled: boolean } | null;
+  revision?: string | null;
 };
 const messageUrl = (alert: UpgradeAlert) =>
   alert.state === "sent" &&

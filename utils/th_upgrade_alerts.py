@@ -129,6 +129,32 @@ class ThUpgradeAlertStore:
         self.collection = mongo.th_upgrade_alerts
         self.mongo = mongo
 
+
+
+    @property
+    def settings_collection(self):
+        from utils.mongo_routes import collection_from
+        from pymongo.write_concern import WriteConcern
+        return collection_from(self.mongo.bot_config, 'th_upgrade_alert_settings', write_concern=WriteConcern(w='majority'))
+
+    async def get_settings(self, clan):
+        return await self.settings_collection.find_one({'_id': tag(clan)})
+
+    async def enabled(self, clan):
+        from utils.clan_log_settings import settings
+        return settings(await self.get_settings(clan))['enabled']
+
+    async def event_enabled(self, event):
+        from utils.clan_log_settings import settings, revision
+        current = await self.get_settings(event.clan_tag)
+        observed = getattr(event, 'settings_revision', None)
+        return settings(current)['enabled'] and revision(current) == (observed or '0')
+
+    async def save_settings(self, clan, before, values, actor, *, history_context):
+        from utils.clan_log_settings import save
+        return await save(self.settings_collection, tag(clan), before, values, actor,
+                          db=self.mongo, history_context=history_context, action='th_upgrade_alerts')
+
     async def ensure_indexes(self):
         """Create the dashboard history index during application startup."""
         await self.collection.create_index(
@@ -158,11 +184,11 @@ class ThUpgradeAlertStore:
 
     async def latest_alert(self, clan_tag):
         row = await self.collection.find_one(
-            {'clan_tag': tag(clan_tag)}, sort=[('claimed_at', -1), ('_id', -1)])
+            {'clan_tag': tag(clan_tag), 'state': {'$ne': 'suppressed'}}, sort=[('claimed_at', -1), ('_id', -1)])
         return (await self._player_names([row]))[0] if row else None
 
     async def recent_alerts(self, clan_tag):
-        rows = await self.collection.find({'clan_tag': tag(clan_tag)}).sort(
+        rows = await self.collection.find({'clan_tag': tag(clan_tag), 'state': {'$ne': 'suppressed'}}).sort(
             [('claimed_at', -1), ('_id', -1)]).limit(10).to_list(length=10)
         return await self._player_names(rows)
 
@@ -206,6 +232,10 @@ class ThUpgradeAlertStore:
         if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id <= 0:
             raise ValueError('Invalid alert message receipt')
         return await self._finish(event, 'sent', message_id=int(message_id))
+
+    async def mark_suppressed(self, event):
+        """Permanently consume an already-claimed alert disabled before transport."""
+        return await self._finish(event, 'suppressed', reason='disabled')
 
     async def mark_failed(self, event):
         """Call only for a confirmed rejection before Discord accepted a post."""

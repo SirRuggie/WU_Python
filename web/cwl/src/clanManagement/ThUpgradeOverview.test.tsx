@@ -42,7 +42,15 @@ const row = (
   name: string,
   last_alert: UpgradeAlert | null,
   chat_channel_id = channel,
-) => ({ tag, name, type: "FWA", chat_channel_id, last_alert });
+) => ({
+  tag,
+  name,
+  type: "FWA",
+  chat_channel_id,
+  last_alert,
+  settings: { enabled: true },
+  revision: "r1",
+});
 const data = {
   clans: [
     row("#AAA", "Alpha", alert),
@@ -133,9 +141,9 @@ it("parses the TH upgrade route and links to editor history with focus return", 
     true,
   );
 });
-it("shows truthful read-only states and escaped names without IDs or switches", async () => {
+it("shows shared switches and escaped names without IDs", async () => {
   await render();
-  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(host.querySelectorAll('[role="switch"]')).toHaveLength(4);
   expect(host.textContent).toContain(
     "#chat · When a Town Hall upgrade is seen",
   );

@@ -193,3 +193,22 @@ callbacks, restart claims, partial delivery, stale wars, revision conflicts,
 private dispatcher behavior and before/after fixture counts. Payload previews
 are drawn review mocks from actual builders at 360 and 1440 pixels, not a live
 Discord rendering or delivery claim. Frontend: no change, not run.
+
+## Per-clan automatic delivery (333)
+
+`WarPlanAutomationStore` owns `fwa_war_plan_settings` in the bot-config database.
+Each clan tag is its unique `_id`; settings use majority writes and version-checked
+saves. A missing document or `enabled` field means On. No backfill or new index
+is required. User saves record a before-image and confirmed change in clan history.
+
+Automatic delivery requires both the clan setting and the existing family
+`auto_post_enabled` master flag. Both are read before claiming and again before
+transport. The explicit manual post flow and the missing-plan checks continue
+using their existing behavior. The dashboard saves only an explicit per-clan
+On/Off action through its revision-checked manage endpoint.
+
+If a setting turns Off or becomes unavailable after a claim but before transport,
+the token-guarded receipt returns to the existing idle state with
+`send_attempted=False`. A later enabled cycle can safely claim that same war.
+A claim whose Discord request may have started retains its original permanent
+unknown-delivery guard.

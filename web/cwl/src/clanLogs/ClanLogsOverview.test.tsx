@@ -88,6 +88,8 @@ beforeEach(() => {
         clans: clans.map((clan, i) => ({
           ...clan,
           state: "sent",
+          settings: { enabled: i === 0 },
+          revision: "settings-r1",
           channel_id: i === 2 ? null : channels[0].id,
           sent_at: generated_at,
         })),
@@ -98,6 +100,8 @@ beforeEach(() => {
         clans: clans.map((clan, i) => ({
           ...clan,
           chat_channel_id: i === 2 ? "" : channels[0].id,
+          settings: { enabled: i === 0 },
+          revision: "settings-r1",
           last_alert: i === 2 ? null : { state: "sent", sent_at: generated_at },
         })),
       };
@@ -114,8 +118,8 @@ it("uses shared cards, count chips and unset fold for every type", async () => {
   for (const [label, id, editable] of [
     ["War reminders", "war-reminders", true],
     ["War feed", "war-feed", true],
-    ["FWA war plans", "fwa-war-plans", false],
-    ["TH upgrades", "th-upgrades", false],
+    ["FWA war plans", "fwa-war-plans", true],
+    ["TH upgrades", "th-upgrades", true],
   ] as const) {
     await act(async () => button(label).click());
     expect(location.search).toContain("type=" + id);
@@ -306,7 +310,7 @@ it("keeps configured FWA Edit on its global settings when an origin callback is 
     "#CCC",
   ]);
 });
-it("uses one state slot and Edit part across all four card types, with read-only pills", async () => {
+it("uses one state slot and Edit part across all four card types, with shared switches", async () => {
   for (const type of [
     "war-reminders",
     "war-feed",
@@ -324,10 +328,8 @@ it("uses one state slot and Edit part across all four card types, with read-only
     expect(row.querySelector(".overview-row-line")).not.toBeNull();
     expect(row.querySelector(".overview-edit-link")).not.toBeNull();
     const slot = row.querySelector(".overview-row-state")!;
-    if (type === "fwa-war-plans" || type === "th-upgrades") {
-      expect(slot.querySelector('[role="switch"]')).toBeNull();
-      expect(slot.querySelector(".roster-ui-status")?.textContent).toBe("On");
-    } else expect(slot.querySelector('[role="switch"]')).not.toBeNull();
+    expect(slot.querySelector('[role="switch"]')).not.toBeNull();
+    expect(slot.querySelector(".roster-ui-status")).toBeNull();
     expect(row.querySelector(".upgrade-history")).toBeNull();
     expect(row.textContent).not.toContain("Auto-post on for all FWA clans");
     expect(row.textContent).not.toContain("(estimated)");

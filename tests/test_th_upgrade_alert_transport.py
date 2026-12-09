@@ -18,6 +18,7 @@ class Store:
         self.claims = set()
         self.sent = []
         self.failed = []
+        self.suppressed = []
 
     @staticmethod
     def key(event):
@@ -26,6 +27,9 @@ class Store:
     @staticmethod
     def nonce(event):
         return 'stable-fixture-nonce'
+
+    async def event_enabled(self, event):
+        return True
 
     async def claim(self, event, channel_id, ping_kind):
         key = self.key(event)
@@ -36,6 +40,9 @@ class Store:
 
     async def mark_sent(self, event, message_id):
         self.sent.append(message_id)
+
+    async def mark_suppressed(self, event):
+        self.suppressed.append(self.key(event))
 
     async def mark_failed(self, event):
         self.failed.append(self.key(event))

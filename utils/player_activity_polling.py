@@ -79,6 +79,7 @@ class TownHallUpgrade:
     channel_id: object
     town_hall: int
     player: object
+    settings_revision: str | None = None
 
 
 def town_hall_upgraded(previous, player, now):
@@ -177,7 +178,7 @@ def player_payload(player):
     return result
 
 
-def _upgrade_observer(clan, clan_tag, player, on_upgrade):
+def _upgrade_observer(clan, clan_tag, player, on_upgrade, settings_revision=None):
     """Prepare a synchronous consumer only for a verified active FWA roster."""
     if on_upgrade is None or not clan or clan.get('type') != 'FWA' or not active_clan(clan):
         return None
@@ -204,13 +205,14 @@ def _upgrade_observer(clan, clan_tag, player, on_upgrade):
                 channel_id=channel_id,
                 town_hall=payload['townHallLevel'],
                 player=player,
+                settings_revision=settings_revision,
             ))
 
     return observed
 
 
 async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=time.monotonic,
-                    duration=3600, clans=None, on_upgrade=None):
+                    duration=3600, clans=None, on_upgrade=None, upgrade_settings=None):
     start = clock()
     count = len(members)
     success = failure = 0
@@ -223,7 +225,20 @@ async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=
             payload = player_payload(player)
             if payload.get('tag') != player_tag:
                 raise ValueError('Player response identity mismatch')
-            observer = _upgrade_observer((clans or {}).get(clan_tag), clan_tag, player, on_upgrade)
+            alert_callback, alert_revision = on_upgrade, None
+            eligible_alert = _upgrade_observer((clans or {}).get(clan_tag), clan_tag, player, on_upgrade)
+            if eligible_alert is not None and upgrade_settings is not None:
+                try:
+                    from utils.clan_log_settings import settings, revision
+                    alert_config = await upgrade_settings(clan_tag)
+                    alert_revision = revision(alert_config)
+                    if not settings(alert_config)['enabled']:
+                        alert_callback = None
+                except Exception:
+                    # Keep the activity baseline advancing while alert settings fail closed.
+                    alert_callback = None
+                    log.warning('Town Hall alert settings unavailable')
+            observer = _upgrade_observer((clans or {}).get(clan_tag), clan_tag, player, alert_callback, alert_revision)
             if observer is None:
                 await store.record(payload, clan_tag)
             else:
@@ -241,6 +256,10 @@ async def poll_hour(store, members, fetch_player, *, sleep=asyncio.sleep, clock=
 async def run(mongo, client, *, on_upgrade=None):
     client = PacedOfficialClient(client)
     store = PlayerActivityStore(mongo)
+    alert_settings = None
+    if on_upgrade is not None:
+        from utils.th_upgrade_alerts import ThUpgradeAlertStore
+        alert_settings = ThUpgradeAlertStore(mongo).get_settings
     indexes_ready = False
     seed_task = None
     history_task = None
@@ -260,7 +279,7 @@ async def run(mongo, client, *, on_upgrade=None):
                     from utils.player_activity_history import backfill_recent_wars
                     history_task = asyncio.create_task(backfill_recent_wars(mongo), name='player-activity-history')
                 counts = await poll_hour(store, members, client.get_player,
-                                         clans=sweep.clans, on_upgrade=on_upgrade,
+                                         clans=sweep.clans, on_upgrade=on_upgrade, upgrade_settings=alert_settings,
                                          duration=max(1, 3600 - (time.monotonic() - started)))
                 await capture_raids(store, client, sweep.clan_tags)
                 if (seed_task is None or (seed_task.done() and not seed_task.cancelled()

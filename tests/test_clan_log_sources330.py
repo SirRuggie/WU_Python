@@ -73,7 +73,10 @@ def claim(tag='#P0Y', state='sent', at=NOW, guild=GUILD, **extra):
 
 
 def fixture_db():
-    return NS(clans=Rows([
+    settings = Rows()
+    bot_config = Rows()
+    bot_config.database = NS(get_collection=lambda name, **options: settings)
+    return NS(bot_config=bot_config, clan_log_settings=settings, clans=Rows([
         {'tag': '#P0Y', 'name': 'Clan one', 'type': 'FWA', 'announcement_id': int(CHANNEL)},
         {'tag': '#Q2L', 'name': 'Clan two', 'type': 'FWA'},
         {'tag': '#P2L', 'type': 'FWA', 'active': False},
@@ -162,9 +165,13 @@ def test_plan_overview_uses_current_transition_after_seeded_receipt(state):
     assert db.fwa_war_plan_auto.rows == [before]
 
 
-@pytest.mark.parametrize('permissions,can_read_setting,visible', [(0, True, False), (8, False, False), (8, True, True)])
-def test_plan_endpoint_setting_visibility_and_safe_projection(monkeypatch, permissions, can_read_setting, visible):
+@pytest.mark.parametrize('permissions', [0, 8])
+@pytest.mark.parametrize('master_enabled', [False, True])
+def test_plan_endpoint_setting_visibility_and_safe_projection(monkeypatch, permissions, master_enabled):
     db = fixture_db()
+    db.fwa_points.rows[0]['auto_post_enabled'] = master_enabled
+    db.clan_log_settings.rows.append({'_id': '#P0Y', 'enabled': False, 'version': 3,
+                                      'updated_by': 'private actor', 'internal': 'not public'})
 
     @asynccontextmanager
     async def mongo(_request):
@@ -173,14 +180,18 @@ def test_plan_endpoint_setting_visibility_and_safe_projection(monkeypatch, permi
     monkeypatch.setattr(plans, 'mongo', mongo)
     guard = AsyncMock(return_value={'permissions': permissions})
     monkeypatch.setattr(plans, 'require_manage', guard)
-    monkeypatch.setattr(plans, 'allowed', AsyncMock(return_value=can_read_setting))
     response = run(plans.overview(NS()))
     result = json.loads(response.text)
-    assert ('auto_post' in result) is visible
+    assert result['auto_post'] is master_enabled
     assert result['window_days'] == 30
     assert result['clans'][0]['channel_id'] == CHANNEL
-    assert all(set(row) == {'tag', 'name', 'type', 'channel_id', 'state', 'outcome', 'updated_at', 'sent_at'}
+    assert all(set(row) == {'tag', 'name', 'type', 'channel_id', 'state', 'outcome', 'updated_at', 'sent_at', 'settings', 'revision'}
                for row in result['clans'])
+    assert result['clans'][0]['settings'] == {'enabled': False}
+    assert result['clans'][0]['revision'] == '3'
+    assert result['clans'][1]['settings'] == {'enabled': True}
+    assert result['clans'][1]['revision'] == '0'
+    assert 'private actor' not in response.text and 'not public' not in response.text
     guard.assert_awaited_once_with(guard.await_args.args[0], 'clans')
     assert response.headers['Cache-Control'] == 'no-store'
 

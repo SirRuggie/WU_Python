@@ -48,14 +48,22 @@ async def overview(request):
     await require_manage(request, 'clans')
     async with mongo(request) as db:
         store = ThUpgradeAlertStore(db)
-        clans = []
+        clans, unavailable = [], []
         for row in await store.active_fwa_clans():
-            clans.append({
+            entry = {
                 'tag': row['tag'], 'name': row.get('name') or row['tag'], 'type': 'FWA',
                 'chat_channel_id': snowflake(row.get('chat_channel_id')),
                 'last_alert': alert_public(await store.latest_alert(row['tag'])),
-            })
-    return web.json_response({'clans': clans, 'generated_at': datetime.now(timezone.utc).isoformat()})
+            }
+            try:
+                from utils.clan_log_settings import settings, revision
+                config = await store.get_settings(row['tag'])
+                entry.update(settings=settings(config), revision=revision(config))
+            except Exception:
+                entry.update(settings=None, revision=None)
+                unavailable.append(row['tag'])
+            clans.append(entry)
+    return web.json_response({'clans': clans, 'unavailable': unavailable, 'generated_at': datetime.now(timezone.utc).isoformat()})
 
 
 async def recent(request):
@@ -71,6 +79,11 @@ async def recent(request):
     return web.json_response({'alerts': [alert_public(row) for row in alerts]})
 
 
+async def save(request):
+    from .clan_log_settings import save_clan_setting
+    return await save_clan_setting(request, ThUpgradeAlertStore, 'TH upgrades')
+
+
 async def lifecycle(app):
     """Install the single approved index before serving dashboard requests."""
     db = app.get('dashboard_mongo')
@@ -81,5 +94,6 @@ async def lifecycle(app):
 
 routes = [
     web.get(API + '/th-upgrade-alerts/overview', overview),
+    web.put(API + '/th-upgrade-alerts/{tag}', save),
     web.get(API + '/th-upgrade-alerts/{tag}/recent', recent),
 ]
