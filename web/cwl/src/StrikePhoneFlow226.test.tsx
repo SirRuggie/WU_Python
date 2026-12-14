@@ -277,8 +277,18 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
     [...more.querySelectorAll(".strike-filter-scope select")].map((node) =>
       node.getAttribute("aria-label"),
     ),
-  ).toEqual(["Membership"]);
+  ).toEqual(["Membership", "Clan type"]);
   expect(select("Membership").value).toBe("current");
+  const scope = more.querySelector(".strike-filter-scope")!;
+  expect(
+    [...scope.children].map((node) =>
+      node.matches("label")
+        ? node.querySelector("select")?.getAttribute("aria-label")
+        : node.matches(".strike-shared-filters")
+          ? "Clan and Town Hall"
+          : node.textContent,
+    ),
+  ).toEqual(["Accounts", "Membership", "Clan and Town Hall", "Clan type"]);
   const heading = (node: Element) =>
     node.matches(".strike-filter-scope")
       ? "Accounts"

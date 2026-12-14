@@ -98,7 +98,7 @@ class Collection:
 class Mongo:
     def __init__(self):
         self.clans = Collection({'clan': {'tag': '#2UVGQU9'}})
-        self.strike_settings = Collection()
+        self.strike_settings = Collection({'123': {'_id': '123', 'exempt_role_ids': [778899]}})
         self.strike_leaves = Collection()
         self.strike_leave_history = Collection()
         self.strike_records = Collection()
@@ -196,7 +196,7 @@ async def _import_rechecks_role_and_honors_preview_exclusions():
     service = StrikeService(mongo, link_resolver=links, role_resolver=roles)
     first = await service.preview_import(123, [war()], actor_id=789)
     assert first['strikes'] == 1
-    current_roles.append(769130325460254740)
+    current_roles.append(778899)
     applied = await service.apply_import(123, first['preview_id'], 789)
     assert applied['strikes'] == 0
     assert next(iter(mongo.strike_records.rows.values()))['kind'] == 'exempt'

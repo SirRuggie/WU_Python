@@ -166,9 +166,11 @@ export default function StrikeSettingsEditor({
           }}
         />
       </label>
+      <p>The WU Strike System post does not update. Edit it in Manage.</p>
       <p>Marks accounts at this many active strikes. No automatic action.</p>
       <h3>Exempt roles</h3>
       <p>Members with these roles do not receive automatic war strikes.</p>
+      <p>FWA Rep: FWA clans only.</p>
       <div className="strikes-role-list">
         {roles.map((role) => (
           <div key={role.id}>

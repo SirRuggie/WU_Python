@@ -548,6 +548,85 @@ def test_as_of_metadata_does_not_hide_the_existing_tracking_behind_warning(monke
     asyncio.run(run())
 
 
+def test_activity_http_classifies_left_accounts_from_archived_clan_type(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from cwl_web import strikes
+    from cwl_web.strike_activity_reads import ActivityRead
+    from utils import clan_weights
+
+    left = {
+        'player_tag': '#LEFT', 'player_name': 'Left account',
+        'current_clan_tag': None, 'last_clan_tag': '#ARCHIVED',
+        'left_clan': True, 'departed_at': NOW,
+        'active_strikes': 0, 'total_strikes': 0,
+    }
+    unknown = {
+        'player_tag': '#UNKNOWN', 'player_name': 'Unknown type',
+        'current_clan_tag': None, 'last_clan_tag': '#UNKNOWNCLAN',
+        'left_clan': True, 'departed_at': NOW,
+        'active_strikes': 0, 'total_strikes': 0,
+    }
+    untyped = {
+        'player_tag': '#UNTYPED', 'player_name': 'Known untyped clan',
+        'current_clan_tag': None, 'last_clan_tag': '#UNTYPEDCLAN',
+        'left_clan': True, 'departed_at': NOW,
+        'active_strikes': 0, 'total_strikes': 0,
+    }
+
+    async def run():
+        @asynccontextmanager
+        async def mongo(request):
+            yield object()
+
+        async def fake_read(request, db, ledger, guild_id):
+            return ActivityRead(
+                activity=[],
+                context={
+                    'clans': [{'tag': '#ACTIVE', 'name': 'Active', 'type': 'CWL'}],
+                    'all_clan_types': {'#ARCHIVED': 'FWA', '#UNTYPEDCLAN': None},
+                },
+                warning=None, history_warning=None, checked_at=None,
+                updating=False, unavailable=False,
+            )
+
+        monkeypatch.setattr(strikes.shared, 'mongo', mongo)
+        monkeypatch.setattr(strikes, 'service', AsyncMock(return_value=object()))
+        monkeypatch.setattr('cwl_web.strike_activity_reads.read_activity', fake_read)
+        monkeypatch.setattr(
+            'utils.player_activity_overview.family_activity_rows',
+            lambda *args, **kwargs: [dict(left), dict(unknown), dict(untyped)],
+        )
+        monkeypatch.setattr(
+            'cwl_web.strike_activity_identity.account_identities',
+            AsyncMock(return_value=({}, None)),
+        )
+        monkeypatch.setattr('cwl_web.strike_activity_identity.identity_updating', lambda request: False)
+        monkeypatch.setattr(clan_weights, 'source_weights', AsyncMock(return_value={}))
+        monkeypatch.setattr(
+            clan_weights,
+            'overlay_accounts',
+            lambda store, payload: {'accounts': [
+                {'tag': account['tag'], 'war_weight': None}
+                for account in payload['accounts']
+            ]},
+        )
+        request = SimpleNamespace(
+            query={'left': 'true'},
+            app={'store': object(), 'providers': object()},
+        )
+        response = await strikes.activity_accounts(request)
+        return json.loads(response.body)
+
+    data = asyncio.run(run())
+    by_tag = {row['player_tag']: row for row in data['accounts']}
+    assert by_tag['#LEFT']['is_fwa'] is True
+    assert by_tag['#UNKNOWN']['is_fwa'] is None
+    assert by_tag['#UNTYPED']['is_fwa'] is False
+
+
 def test_identity_failure_retains_prior_discord_username(monkeypatch):
     import asyncio
     from types import SimpleNamespace

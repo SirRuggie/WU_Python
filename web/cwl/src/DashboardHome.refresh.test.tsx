@@ -6,6 +6,11 @@ import type { Session } from "./api";
 import DashboardHome from "./DashboardHome";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+const emptyStrikeStatus = {
+  accounts: [],
+  disputed_accounts: [],
+  links_partial: false,
+};
 vi.mock("./api", async (original) => ({ ...(await original<object>()), api }));
 
 it("offers one Try again and hides the duplicate header Refresh on failure", async () => {
@@ -104,9 +109,11 @@ it.each([false, true])(
                 visibility: "current",
                 draft_changed: false,
               }
-            : path === "/seasons"
-              ? { seasons: [season] }
-              : {},
+            : path === "/me/strikes"
+              ? emptyStrikeStatus
+              : path === "/seasons"
+                ? { seasons: [season] }
+                : {},
     );
     const host = document.createElement("div");
     document.body.append(host);
@@ -155,7 +162,9 @@ it.each([false, true])(
         expect(host.querySelector(".hub-selected-bar")).toBeNull();
         expect(host.querySelector(".hub-selection")).toBeNull();
       }
-      expect(api.mock.calls.every((call) => !call[1])).toBe(true);
+      expect(
+        api.mock.calls.every((call) => !call[1] || call[1] === "GET"),
+      ).toBe(true);
     } finally {
       await act(async () => root.unmount());
       host.remove();

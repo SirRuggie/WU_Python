@@ -53,6 +53,7 @@ def test_full_history_backfill_is_bounded_and_cannot_change_strikes_or_streaks()
 def test_partial_history_and_neutral_plan_never_invent_misses_or_receipt():
     async def run():
         db, _ = setup()
+        db.clans.rows['clan']['type'] = 'FWA'
         db.player_activity = ActivityCollection()
         db.fwa_war_plans = Collection()
         store = PlayerActivityStore(db)
@@ -277,11 +278,12 @@ def test_daily_refresh_heals_gap_and_local_unusable_war_stops_chain():
     asyncio.run(run())
 
 
-def test_fwa_no_plan_counts_and_non_regular_wars_are_ignored():
+def test_fwa_no_plan_is_neutral_and_non_regular_wars_are_ignored():
     from utils.player_activity_signals import activity_signals
     async def run():
-        for outcome, expected in ((None,2),('win',2),('mismatch',0)):
+        for outcome, expected in ((None,0),('win',2),('mismatch',0)):
             db,_=setup();db.player_activity=ActivityCollection();db.fwa_war_plans=Collection()
+            db.clans.rows['clan']['type']='FWA'
             store=PlayerActivityStore(db)
             await store.record({'tag':PLAYER,'attackWins':1},CLAN,now=NOW)
             fetch=AsyncMock(return_value={'wars':[war(1,0),{**war(2,0),'type':'friendly'},
@@ -327,4 +329,23 @@ def test_malformed_lineup_is_retried_daily_instead_of_four_times_a_day():
         assert fetch.await_count==1
         await backfill_recent_wars(db,fetch=fetch,now=NOW+timedelta(days=1))
         assert fetch.await_count==2
+    asyncio.run(run())
+
+
+def test_plan_read_failure_is_per_war_neutral_and_cancellation_propagates():
+    async def run():
+        db, _ = setup()
+        db.clans.rows['clan']['type'] = 'FWA'
+        db.player_activity = ActivityCollection()
+        db.fwa_war_plans = Collection()
+        store = PlayerActivityStore(db)
+        await store.record({'tag': PLAYER, 'attackWins': 1}, CLAN, now=NOW)
+        fetch = AsyncMock(return_value={'wars': [war(1, 0)]})
+        with patch('utils.player_activity_history.WarPlanStore.outcome', AsyncMock(side_effect=RuntimeError('fixture'))):
+            await backfill_recent_wars(db, fetch=fetch, now=NOW)
+        assert (await store.get(PLAYER))['recent_wars'][0]['neutral']
+        with patch('utils.player_activity_history.WarPlanStore.outcome', AsyncMock(side_effect=asyncio.CancelledError)):
+            import pytest
+            with pytest.raises(asyncio.CancelledError):
+                await backfill_recent_wars(db, fetch=fetch, now=NOW + timedelta(days=1))
     asyncio.run(run())

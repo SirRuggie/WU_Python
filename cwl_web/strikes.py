@@ -234,6 +234,93 @@ async def member_accounts(request):
     return web.json_response({'member': result})
 
 
+async def my_strikes(request):
+    """Read the signed-in member's own confirmed account strike summaries."""
+    from .app import _session
+
+    member_id = int(_session(request)['user_id'])
+    try:
+        links = await recruit_links.resolve(member_id)
+    except Exception as exc:
+        raise web.HTTPServiceUnavailable(text='Account links could not be checked. Try again.') from exc
+    disputed_tags = set(links.conflicts)
+    linked_tags = sorted(player_tag for player_tag in links.sources
+                         if player_tag not in disputed_tags)
+    if len(linked_tags) > 100:
+        raise web.HTTPServiceUnavailable(text='Too many linked accounts to check safely.')
+    if links.unavailable and not linked_tags and not links.conflicts:
+        raise web.HTTPServiceUnavailable(text='Account links are temporarily unavailable. Try again.')
+    disputed = [{'tag': player_tag, 'link_status': 'disputed'}
+                for player_tag in sorted(disputed_tags)]
+    if not linked_tags:
+        return web.json_response({
+            'accounts': [],
+            'disputed_accounts': disputed,
+            'links_partial': bool(links.unavailable),
+            'link_warning': ('Some account links could not be verified.'
+                             if links.unavailable else None),
+        })
+
+    try:
+        async with asyncio.timeout(12):
+            async with shared.mongo(request) as db:
+                ledger = await service(request, db)
+                now = datetime.now(timezone.utc)
+                names = {row['tag']: row['name'] for row in await clan_rows(db)}
+                profiles = await db.strike_profiles.find(
+                    {'guild_id': GUILD_ID, 'player_tag': {'$in': linked_tags}},
+                    {'player_tag': 1, 'player_name': 1, 'town_hall': 1,
+                     'current_clan_tag': 1, 'current_clan_name': 1},
+                ).to_list(length=100) if linked_tags else []
+                by_tag = {row['player_tag']: row for row in profiles}
+                query_limit = asyncio.Semaphore(8)
+
+                async def account(player_tag):
+                    async with query_limit:
+                        history = await ledger.history(
+                            GUILD_ID, player_tag=player_tag, status='active',
+                            limit=100, now=now)
+                        if history['total'] != len(history['items']):
+                            raise RuntimeError('Active strike history is incomplete.')
+                        streak = await ledger.streak(GUILD_ID, player_tag)
+                    count = max(0, int(streak.get('count', 0)))
+                    next_milestone = 2 if count < 2 else 4 if count < 4 else 6
+                    profile = by_tag.get(player_tag, {})
+                    active = [{
+                        'occurred_at': public(row.get('occurred_at')),
+                        'clan_tag': row.get('clan_tag'),
+                        'clan_name': row.get('clan_name') or names.get(row.get('clan_tag')),
+                        'reason': row.get('reason'),
+                        'expires_at': public(row.get('expires_at')),
+                    } for row in history['items']]
+                    fallback_name = (history['items'][0].get('player_name')
+                                     if history['items'] else None)
+                    clan_tag = profile.get('current_clan_tag')
+                    return {
+                        'tag': player_tag,
+                        'name': profile.get('player_name') or fallback_name or player_tag,
+                        'town_hall': profile.get('town_hall'),
+                        'current_clan_tag': clan_tag,
+                        'current_clan_name': profile.get('current_clan_name') or names.get(clan_tag),
+                        'link_status': 'partial' if links.unavailable else 'linked',
+                        'active_strikes': history['total'],
+                        'active': active,
+                        'streak': {'wars_played': count, 'next_milestone': next_milestone,
+                                   'wars_remaining': next_milestone - count},
+                    }
+
+                accounts = await asyncio.gather(*(account(player_tag) for player_tag in linked_tags))
+    except (asyncio.TimeoutError, PyMongoError, RuntimeError, ValueError) as exc:
+        raise web.HTTPServiceUnavailable(text='Strike data could not be checked. Try again.') from exc
+
+    return web.json_response({
+        'accounts': accounts,
+        'disputed_accounts': disputed,
+        'links_partial': bool(links.unavailable),
+        'link_warning': ('Some account links could not be verified.' if links.unavailable else None),
+    })
+
+
 def entry(row, clans, profile=None):
     profile = profile or {}
     current_tag = profile.get('current_clan_tag')
@@ -252,7 +339,7 @@ def entry(row, clans, profile=None):
                 or _OPPONENT_NAME_CACHE.get(row.get('opponent_tag'), (0, None))[1]
                 or row.get('opponent_tag'),
             'war_end': public(row['occurred_at']), 'expires_at': public(row.get('expires_at')),
-            'kind': kind if kind in ('no_attack', 'mismatch') else ('cwl' if kind == 'cwl' else ('strike' if kind == 'strike' else ('completed' if kind == 'completed' else 'miss'))),
+            'kind': kind if kind in ('no_attack', 'mismatch', 'plan_neutral') else ('cwl' if kind == 'cwl' else ('strike' if kind == 'strike' else ('completed' if kind == 'completed' else 'miss'))),
             'source': row.get('source'),
             'source_label': ('Clash API' if row.get('capture_source') == 'clash_api' else
                              'ClashKing (import)' if row.get('import_id') or
@@ -261,6 +348,7 @@ def entry(row, clans, profile=None):
             'status': 'recorded' if row.get('status') == 'missed' else row.get('status'),
             'missed_attacks': row.get('missed_attacks'), 'reason': row.get('reason'),
             'war_plan_reason': row.get('war_plan_reason'),
+            'neutral_reason': row.get('neutral_reason'),
             'exemption': row.get('exemption'), 'removed_reason': row.get('revoke_reason')}
 
 
@@ -270,7 +358,7 @@ async def overview(request):
     if len(query) > 80:
         raise ValueError('Use a shorter name or tag.')
     status = request.query.get('status') or 'strikes'
-    if status not in ('strikes', 'all', 'active', 'expired', 'removed', 'exempt', 'recorded', 'cwl', 'mismatch'):
+    if status not in ('strikes', 'all', 'active', 'expired', 'removed', 'exempt', 'recorded', 'cwl', 'mismatch', 'plan_neutral'):
         raise ValueError("Select a history status.")
     if status == 'recorded':
         status = 'missed'
@@ -360,6 +448,9 @@ async def activity_accounts(request):
         read = await read_activity(request, db, ledger, GUILD_ID)
         activity, context = read.activity, read.context
         activity_warning, history_warning = read.warning, read.history_warning
+        # Active filter options omit archived clans; the core's archived-inclusive
+        # type map still classifies accounts retained in Left history.
+        clan_types = context.get('all_clan_types', {})
         activity_as_of = activity_warning if activity_warning and activity_warning.startswith('Activity as of ') else None
         if activity_as_of:
             activity_warning = None
@@ -367,6 +458,11 @@ async def activity_accounts(request):
     if raw_left not in ('true', 'false'):
         raise ValueError('Select whether to show Left history.')
     rows = family_activity_rows(activity, **context, left_history=raw_left == 'true')
+    for row in rows:
+        clan_tag = row.get('last_clan_tag') if row.get('left_clan') else row.get('current_clan_tag')
+        clan_type = clan_types.get(clan_tag)
+        row['is_fwa'] = (None if clan_tag not in clan_types else
+                         clan_type if isinstance(clan_type, bool) else clan_type == 'FWA')
     if raw_left == 'true':
         from utils.strike_store import stamp
         rows.sort(key=lambda row: stamp(row['departed_at']), reverse=True)
@@ -1227,6 +1323,7 @@ async def tracking_resolve(request):
 
 
 routes = [web.get(API + '/tracking', tracking_status),
+          web.get('/api/cwl/me/strikes', my_strikes),
           web.get(API + '/tracking/review', tracking_review),
           web.post(API + '/tracking/retry', tracking_retry),
           web.post(API + '/tracking/resolve', tracking_resolve),

@@ -37,7 +37,7 @@ def observation_query(query):
     # Imported strikes still contribute to count_pipeline. Imported neutral
     # dispositions must remain available to remove matching backfilled wars.
     return {'$and': [query, {'source': 'war'}, {'$or': [
-        {'kind': {'$in': ['mismatch', 'exempt', 'no_attack']}},
+        {'kind': {'$in': ['mismatch', 'exempt', 'no_attack', 'plan_neutral']}},
         {'$expr': truthy('revoked_at')}, {'$expr': truthy('exemption')},
         {'capture_source': 'clash_api', 'war_type': {'$ne': 'cwl'},
          '$expr': {'$not': [truthy('import_id')]}},

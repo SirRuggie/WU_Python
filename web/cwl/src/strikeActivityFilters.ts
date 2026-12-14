@@ -46,6 +46,7 @@ export type ActivityFilters = {
   view: ActivityView;
   query: string;
   clans: string[];
+  clanType: "all" | "main" | "fwa";
   marked: boolean;
   includeLow: boolean;
   noAttackMin: 0 | 3 | 5 | 10 | 14;
@@ -73,6 +74,7 @@ export const activityFilterKeys = [
   "activity_view",
   "q",
   "clans",
+  "clan_type",
   "marked",
   "low",
   "wars",
@@ -248,6 +250,10 @@ export function parseActivityFilters(
     clans: tags(
       p.has("clans") ? p.get("clans") : listed(p, "slot_clan").join(","),
     ).slice(0, 25),
+    clanType:
+      p.get("clan_type") === "main" || p.get("clan_type") === "fwa"
+        ? (p.get("clan_type") as ActivityFilters["clanType"])
+        : "all",
     marked: p.has("marked") ? p.get("marked") === "1" : view === "replacements",
     includeLow: p.get("low") === "1",
     noAttackMin: threshold(
@@ -321,6 +327,7 @@ export function activityFilterQuery(f: ActivityFilters) {
   p.set("activity_view", f.view);
   if (f.query) p.set("q", f.query);
   if (f.clans.length) p.set("clans", [...f.clans].sort().join(","));
+  if (f.clanType !== "all") p.set("clan_type", f.clanType);
   p.set("marked", f.marked ? "1" : "0");
   if (f.includeLow) p.set("low", "1");
   p.set("wars", String(f.noAttackMin));
@@ -471,6 +478,10 @@ export function visibleActivityAccounts(
         (f.minWeight === null || (weight !== null && weight >= f.minWeight)) &&
         (f.maxWeight === null || (weight !== null && weight <= f.maxWeight)) &&
         (f.left === "all" || (f.left === "left") === !!row.left_clan) &&
+        (f.clanType === "all" ||
+          (f.clanType === "fwa"
+            ? row.is_fwa === true
+            : row.is_fwa === false)) &&
         (!f.noActivity || hasNoActivity(row))
       );
     })
@@ -642,6 +653,10 @@ export function appliedActivityFilters(
         .join(", "),
       { clans: [] },
     );
+  if (f.clanType !== "all")
+    add("clan_type", `Clan type: ${f.clanType === "fwa" ? "FWA" : "Main"}`, {
+      clanType: "all",
+    });
   if (f.left !== "current")
     add(
       "left",

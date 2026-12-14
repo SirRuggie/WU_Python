@@ -33,7 +33,7 @@ def _preparation_matches(row, preparation):
 
 
 async def capture_binding(client, clan, opponent_name):
-    """Read before posting; an unreadable/unbound plan cannot suppress strikes."""
+    """Read before posting; retain binding failures for neutral FWA war handling."""
     result = {'clan_tag': clan_tag(clan), 'bound': False, 'binding_reason': 'War plan check failed'}
     try:
         war = await client.get_clan_war(result['clan_tag'])
@@ -99,7 +99,7 @@ class WarPlanStore:
                 raise ValueError('Confirmed message already has a different receipt')
 
     async def outcome(self, guild_id, war):
-        """Match the war identity; ambiguous or late plans use normal strikes."""
+        """Match the war identity; ambiguous or late plans leave FWA wars neutral."""
         try:
             ended = instant(war['end_time'])
             preparation = war.get('preparation_start_time')

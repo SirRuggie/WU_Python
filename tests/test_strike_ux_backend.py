@@ -13,6 +13,7 @@ from aiohttp import web
 from pymongo.errors import DuplicateKeyError
 
 from cwl_web import strikes as api
+from utils.constants import FWA_REP_ROLE_ID
 from utils.strike_store import StrikeConflict, StrikeService, status_of
 
 NOW = datetime.now(timezone.utc)
@@ -173,7 +174,7 @@ class Collection:
                             continue
                         accumulator, expr = next(iter(spec.items()))
                         vals = [expression(row, expr) for row in members]
-                        result[key] = (vals[0] if accumulator == '$first' else sum(vals)
+                        result[key] = (list(dict.fromkeys(vals)) if accumulator == '$addToSet' else vals[0] if accumulator == '$first' else sum(vals)
                                        if accumulator == '$sum' else max((v for v in vals if v is not None), default=None))
                     output.append(result)
                 rows = output
@@ -389,6 +390,7 @@ def test_import_summary_matches_apply_and_reports_actual_race_outcome(race):
         db, store = setup()
         await db.clans.insert_one({'_id': 'clan', 'tag': '#Q2Y'})
         store.link_resolver = AsyncMock(return_value=PlayerOwners(owners={'#P2Y': '2', '#G2Y': '2'}))
+        await db.strike_settings.insert_one({'_id': '1', 'exempt_role_ids': [778899]})
         current_roles = []
         async def roles(*_):
             return current_roles
@@ -403,7 +405,7 @@ def test_import_summary_matches_apply_and_reports_actual_race_outcome(race):
         if race == 'duplicate':
             await db.strike_records.insert_one(strike)
         elif race == 'exempt':
-            current_roles.append(769130325460254740)
+            current_roles.append(778899)
         exclusions = [strike['_id']] if race == 'excluded' else []
         result = await store.apply_import(1, preview['preview_id'], 9, excluded_keys=exclusions)
         assert result['added_strikes'] == (1 if race == 'none' else 0)
@@ -539,7 +541,9 @@ def test_role_metadata_in_server_order_and_existing_unavailable_exemption_visibl
             result = json.loads((await api.settings(request)).text)
         assert [row['position'] for row in result['roles']] == [5, 2]
         assert result['roles'][0]['managed'] is True and result['roles'][1]['color'] == 123
-        assert result['excluded_roles'][0]['id'] == '769130325460254740'
+        assert result['excluded_roles'] == [{
+            'id': str(FWA_REP_ROLE_ID), 'name': f'Role {FWA_REP_ROLE_ID}',
+        }]
         assert result['strike_limit'] == 4 and result['revision'] == 0
     run(scenario())
 

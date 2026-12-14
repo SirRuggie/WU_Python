@@ -8,7 +8,8 @@ import pytest
 from pymongo.errors import DuplicateKeyError
 
 from utils.recruit_links import PlayerOwners
-from utils.strike_store import StrikeService, war_key, DEFAULT_EXEMPT_ROLE
+from utils.strike_store import StrikeService, war_key
+DEFAULT_EXEMPT_ROLE = 778899
 
 GUILD = 123
 PLAYER = '#PC9YGL0JL'
@@ -127,7 +128,7 @@ class Mongo:
         for name in ('clans', 'strike_records', 'strike_profiles', 'strike_war_snapshots',
                      'strike_settings', 'strike_leaves', 'strike_leave_history'):
             setattr(self, name, Collection())
-        self.clans.rows['clan'] = {'_id': 'clan', 'tag': CLAN, 'type': 'FWA'}
+        self.clans.rows['clan'] = {'_id': 'clan', 'tag': CLAN, 'type': 'Tactical'}
 
 
 async def links(tags):
@@ -140,6 +141,7 @@ async def roles(*args):
 
 def setup():
     db = Mongo()
+    db.strike_settings.rows[str(GUILD)] = {'_id': str(GUILD), 'exempt_role_ids': [DEFAULT_EXEMPT_ROLE]}
     return db, StrikeService(db, link_resolver=links, role_resolver=roles)
 
 
@@ -482,7 +484,7 @@ def test_departed_mark_visible_under_original_clan_during_grace(move):
     async def run():
         db, store = setup()
         other = '#8GG8'
-        db.clans.rows['other'] = {'_id': 'other', 'tag': other, 'type': 'FWA'}
+        db.clans.rows['other'] = {'_id': 'other', 'tag': other, 'type': 'Tactical'}
         start = datetime.now(timezone.utc) - timedelta(hours=6)
         await store.sync_roster(GUILD, CLAN, [{'tag': PLAYER}], observed_at=start)
         profile = db.strike_profiles.rows[f'{GUILD}:{PLAYER}']
@@ -598,7 +600,7 @@ def test_transferred_mark_read_grace_without_roster_sync(elapsed, visible):
     async def run():
         db, store = setup()
         other = '#8GG8'
-        db.clans.rows['other'] = {'_id': 'other', 'tag': other, 'type': 'FWA'}
+        db.clans.rows['other'] = {'_id': 'other', 'tag': other, 'type': 'Tactical'}
         await store.sync_roster(GUILD, CLAN, [{'tag': PLAYER}], observed_at=NOW)
         profile = db.strike_profiles.rows[f'{GUILD}:{PLAYER}']
         profile.update(replacement_listed=True, replacement_clan_tag=CLAN,

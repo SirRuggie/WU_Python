@@ -36,7 +36,7 @@ it("does not claim no missed attacks when whole wars could not be checked", () =
   expect(importEmptyText([], 0, 2)).toBe("No records ready to import.");
 });
 
-import { isCwlRecord, warSummary } from "./strikeHistoryView";
+import { isCwlRecord, planNeutralLabel, warSummary } from "./strikeHistoryView";
 it("labels CWL attack records without strike language", () => {
   expect(strikeBadge("cwl", "recorded", 0)).toBe("Attack missed");
   expect(strikeBadge("cwl", "recorded", 1)).toBe("Attack used");
@@ -50,6 +50,34 @@ it("labels CWL attack records without strike language", () => {
   expect(isCwlRecord({ kind: "cwl" })).toBe(true);
   expect(isCwlRecord({ war_type: "cwl" })).toBe(true);
   expect(isCwlRecord({ kind: "miss", war_type: "regular" })).toBe(false);
+});
+
+it("labels each neutral plan reason in history and Find war summaries", () => {
+  const expected = {
+    lose: "Lose war (no strike)",
+    blacklisted: "Blacklisted war (no strike)",
+    no_plan: "No war plan (no strike)",
+    lazy_clan: "Lazy clan (no strike)",
+  };
+  for (const [reason, label] of Object.entries(expected)) {
+    expect(planNeutralLabel(reason)).toBe(label);
+    expect(
+      warSummary({
+        strikes: 0,
+        one_missed: 0,
+        plan_neutral: true,
+        neutral_reason: reason,
+      }),
+    ).toBe(label);
+  }
+  expect(
+    warSummary({
+      strikes: 0,
+      one_missed: 0,
+      plan_neutral: true,
+      neutral_reasons: ["lose", "no_plan"],
+    }),
+  ).toBe("Neutral war (no strike)");
 });
 
 it("uses complete singular nouns and a no-attack label", () => {

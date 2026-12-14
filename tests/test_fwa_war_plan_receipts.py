@@ -12,6 +12,7 @@ from tests.test_strike_streaks import Collection, setup, war, GUILD, CLAN
 
 def fixture():
     db, service = setup()
+    db.clans.rows['clan']['type'] = 'FWA'
     db.fwa_war_plans = Collection()
     db.fwa_war_plans.create_index = AsyncMock()
     return db, service, WarPlanStore(db)
@@ -45,7 +46,7 @@ def test_capture_binding(state, bound):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('outcome,strikes', [('mismatch', 0), ('win', 1), ('lose', 1), ('blacklisted', 1), (None, 1)])
+@pytest.mark.parametrize('outcome,strikes', [('mismatch', 0), ('win', 1), ('lose', 0), ('blacklisted', 0), (None, 0)])
 def test_fwa_policy(outcome, strikes):
     async def run():
         db, service, store = fixture()
@@ -55,7 +56,7 @@ def test_fwa_policy(outcome, strikes):
         result = await service.process_war(GUILD, current)
         assert result['strikes'] == strikes
         row = next(iter(db.strike_records.rows.values()))
-        assert row['kind'] == ('mismatch' if outcome == 'mismatch' else 'strike')
+        assert row['kind'] == ('mismatch' if outcome == 'mismatch' else 'strike' if outcome == 'win' else 'plan_neutral')
         if outcome is None:
             assert row['war_plan_reason'] == 'War plan not found'
         # Repeated processing must not relabel an already finalized receipt.
@@ -73,7 +74,7 @@ def test_non_fwa_ignores_mismatch(kind):
         db.clans.rows['clan']['type'] = kind
         current = war(0, attacks=0)
         await record(store, current)
-        assert (await service.process_war(GUILD, current))['strikes'] == 1
+        assert (await service.process_war(GUILD, current))['strikes'] == (0 if kind == 'CWL' else 1)
     asyncio.run(run())
 
 
@@ -101,15 +102,15 @@ def test_unclear_receipts_never_suppress(change):
         if change == 'tie': await record(store, current, 'win', message=2)
         if change == 'start': await record(store, current, message=2, preparation_start=current['end_time']-timedelta(days=1))
         assert await store.outcome(GUILD, current) == (None, 'War plan unclear')
-        assert (await service.process_war(GUILD, current))['strikes'] == 1
+        assert (await service.process_war(GUILD, current))['strikes'] == 0
     asyncio.run(run())
 
 
-def test_storage_failure_uses_normal_strikes():
+def test_storage_failure_records_neutral_war():
     async def run():
         db, service, _ = fixture()
         db.fwa_war_plans.find = lambda *args: (_ for _ in ()).throw(RuntimeError('unavailable'))
-        assert (await service.process_war(GUILD, war(0, attacks=0)))['strikes'] == 1
+        assert (await service.process_war(GUILD, war(0, attacks=0)))['strikes'] == 0
         assert next(iter(db.strike_records.rows.values()))['war_plan_reason'] == 'War plan check failed'
     asyncio.run(run())
 
@@ -157,7 +158,7 @@ def test_command_records_only_confirmed_post_and_never_retries(monkeypatch, fail
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('outcome,expected', [('mismatch', 0), ('win', 1), (None, 1)])
+@pytest.mark.parametrize('outcome,expected', [('mismatch', 0), ('win', 1), ('lose', 0), ('blacklisted', 0), (None, 0)])
 def test_import_uses_receipts_without_rewriting_existing_rows(outcome, expected):
     async def run():
         db, service, store = fixture()

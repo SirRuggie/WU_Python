@@ -48,7 +48,7 @@ def test_imported_misses_do_not_invent_a_consecutive_history():
     assert signals['no_attack_wars']==1 and signals['missed_attacks']==6 and signals['observed_attacks']==10
 
 
-@pytest.mark.parametrize('kind',['mismatch','exempt','no_attack'])
+@pytest.mark.parametrize('kind',['mismatch','exempt','no_attack','plan_neutral'])
 def test_non_penalty_wars_neither_count_nor_break_chain(kind):
     rows=[{'war_key':str(n),'occurred_at':NOW-timedelta(days=n),'source':'war','capture_source':'clash_api',
            'kind':kind if n==1 else 'strike','missed_attacks':2} for n in range(4)]

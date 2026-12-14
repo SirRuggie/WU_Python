@@ -45,6 +45,7 @@ import TownHallIcon from "./TownHallIcon";
 import "./DashboardHome.css";
 import PlayerClanDetailsDialog from "./PlayerClanDetailsDialog";
 import MemberDetailActivity from "./MemberDetailActivity";
+import MyStrikesCard from "./MyStrikesCard";
 
 type Snapshot = {
   season?: Season;
@@ -626,6 +627,10 @@ export default function DashboardHome(props: Props) {
           showRefresh={!attentionError && !error && !seasonError}
         />
       </CwlPageHeader>
+      <MyStrikesCard
+        key={`${session.user.id}:${session.csrf_token}`}
+        userKey={`${session.user.id}:${session.csrf_token}`}
+      />
       {(cached || refreshing || error || seasonError || !data) && (
         <div className="hub-sync">
           <span role="status">

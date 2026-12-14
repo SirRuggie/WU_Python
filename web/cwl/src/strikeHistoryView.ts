@@ -1,4 +1,13 @@
 import { strikeCountLabel } from "./strikeCountLabel";
+export const planNeutralLabels: Record<string, string> = {
+  lose: "Lose war (no strike)",
+  blacklisted: "Blacklisted war (no strike)",
+  no_plan: "No war plan (no strike)",
+  lazy_clan: "Lazy clan (no strike)",
+};
+export function planNeutralLabel(reason?: string | null) {
+  return planNeutralLabels[reason || ""] || "No war plan (no strike)";
+}
 export function strikeBadge(
   kind: "strike" | "miss" | "completed" | "cwl",
   status: string,
@@ -65,6 +74,9 @@ export function isCwlRecord(item: {
 export function warSummary(war: {
   no_attack?: number | boolean;
   mismatch?: number | boolean;
+  plan_neutral?: number | boolean;
+  neutral_reason?: string | null;
+  neutral_reasons?: string[];
   war_type?: string | null;
   strikes: number;
   one_missed: number;
@@ -72,6 +84,16 @@ export function warSummary(war: {
 }): string {
   if (war.mismatch) return "⊖ Mismatch war (no strike)";
   if (war.no_attack) return "⊖ No-attack war (no strike)";
+  if (war.plan_neutral) {
+    const reasons = [
+      ...new Set(
+        war.neutral_reasons || (war.neutral_reason ? [war.neutral_reason] : []),
+      ),
+    ];
+    return reasons.length === 1
+      ? planNeutralLabel(reasons[0])
+      : "Neutral war (no strike)";
+  }
   return war.war_type === "cwl"
     ? `CWL · ${war.cwl_missed ?? 0} missed · No strikes`
     : `${strikeCountLabel(war.strikes, "strike")} · ${war.one_missed} one missed`;

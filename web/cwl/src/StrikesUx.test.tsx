@@ -7,6 +7,7 @@ import StrikeSettingsEditor, {
   type StrikeSettings,
 } from "./StrikeSettingsEditor";
 import StrikeHistoryRow from "./StrikeHistoryRow";
+import StrikesToolbar from "./strikes/StrikesToolbar";
 import {
   clickOption,
   openPicker,
@@ -181,6 +182,55 @@ it("uses its successful revision receipt for the next save without a racing sett
   expect(transport.mock.calls[1][2].revision).toBe(9);
   expect(transport.mock.calls).toHaveLength(2);
 });
+it("shows the FWA-only role hint and lets staff remove and add the saved role", async () => {
+  const rep = { id: "769130325460254740", name: "FWA Rep", managed: false };
+  const initial: StrikeSettings = {
+    ...settings,
+    excluded_roles: [...settings.excluded_roles, rep],
+    roles: [...settings.roles, rep],
+  };
+  function RepSettingsFixture() {
+    const [value, setValue] = useState(initial);
+    return (
+      <StrikeSettingsEditor
+        settings={value}
+        onSaved={setValue}
+        onDirty={() => {}}
+        onBusy={() => {}}
+      />
+    );
+  }
+  transport.mockResolvedValueOnce({ revision: 9, strike_limit: 7 });
+  await render(<RepSettingsFixture />);
+  expect(host.textContent).toContain("FWA Rep: FWA clans only.");
+  expect(host.textContent).not.toContain(
+    "replaced by the FWA Rep account list",
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove FWA Rep"]')!
+      .click(),
+  );
+  await click("Save settings");
+  expect(transport).toHaveBeenLastCalledWith("/strikes/settings/roles", "PUT", {
+    revision: 8,
+    role_ids: ["9"],
+    strike_limit: 7,
+  });
+  const picker = pickerByLabel(host, "Find exempt role");
+  await openPicker(picker);
+  await typeInPicker(picker, "FWA Rep");
+  expect(optionTexts(picker)).toEqual(["FWA Rep"]);
+  await clickOption(picker, "FWA Rep");
+  transport.mockResolvedValueOnce({ revision: 10, strike_limit: 7 });
+  await click("Save settings");
+  expect(transport).toHaveBeenLastCalledWith("/strikes/settings/roles", "PUT", {
+    revision: 9,
+    role_ids: ["9", rep.id],
+    strike_limit: 7,
+  });
+});
+
 it("loads the family once, filters locally and clears protected data on authorization loss", async () => {
   transport.mockResolvedValue({
     clans: [],
@@ -279,6 +329,46 @@ it.each([
         host.querySelector(`time[datetime="${item.expires_at}"]`),
       ).not.toBeNull();
     }
+  },
+);
+it.each([
+  ["lose", "Lose war (no strike)"],
+  ["blacklisted", "Blacklisted war (no strike)"],
+  ["no_plan", "No war plan (no strike)"],
+  ["lazy_clan", "Lazy clan (no strike)"],
+] as const)(
+  "shows the %s neutral label in the selected Find war summary",
+  async (reason, label) => {
+    await render(
+      <StrikesToolbar
+        canAdd={false}
+        busy={false}
+        loading={false}
+        status="all"
+        selectedAccount={null}
+        selectedWar={{
+          war_key: "war-123",
+          clan_tag: "#CLAN",
+          clan_name: "Family",
+          opponent_name: "Opponent",
+          war_end: "2026-10-01T00:00:00Z",
+          missed_accounts: 0,
+          strikes: 0,
+          one_missed: 0,
+          plan_neutral: true,
+          neutral_reason: reason,
+          war_plan_reason: label,
+        }}
+        showWarSearch={false}
+        onBack={() => {}}
+        onStatus={() => {}}
+        onAdd={() => {}}
+        onToggleWarSearch={() => {}}
+        onRefresh={() => {}}
+        onClearWar={() => {}}
+      />,
+    );
+    expect(host.textContent).toContain(label);
   },
 );
 it.each([1, 2])(

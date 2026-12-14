@@ -129,6 +129,48 @@ it("unknown and contradictory war samples never count as missed wars", () => {
   ).toEqual(["#PYY"]);
   expect(activityViewCounts(rows).not_attacking).toBe(1);
 });
+it("keeps Clan type in the URL and combines it with selected clan, excluding unknown types", () => {
+  const filters = {
+    ...parseActivityFilters("?activity_view=all&clans=%23P2Y"),
+    clanType: "fwa" as const,
+  };
+  const fwa = row({
+    player_tag: "#PYY",
+    current_clan_tag: "#P2Y",
+    is_fwa: true,
+  });
+  const main = row({
+    player_tag: "#PQQ",
+    current_clan_tag: "#P2Y",
+    is_fwa: false,
+  });
+  const unknown = row({
+    player_tag: "#PYQ",
+    current_clan_tag: "#P2Y",
+    is_fwa: null,
+  });
+  const otherClan = row({
+    player_tag: "#PYR",
+    current_clan_tag: "#Q2Y",
+    is_fwa: true,
+  });
+  const query = activityFilterQuery(filters);
+  expect(new URLSearchParams(query).get("clan_type")).toBe("fwa");
+  expect(parseActivityFilters(query)).toEqual(filters);
+  expect(
+    visibleActivityAccounts([fwa, main, unknown, otherClan], filters),
+  ).toEqual([fwa]);
+  expect(
+    appliedActivityFilters(filters).find((chip) => chip.key === "clan_type"),
+  ).toMatchObject({
+    label: "Clan type: FWA",
+    clear: { clanType: "all" },
+  });
+  expect(clearActivityFilters(filters).clanType).toBe("all");
+  expect(
+    parseActivityFilters("?activity_view=all&clan_type=main").clanType,
+  ).toBe("main");
+});
 it("round-trips every visible filter, direction and pagination, ignoring removed API status", () => {
   const f = {
     ...parseActivityFilters("?view=all"),
