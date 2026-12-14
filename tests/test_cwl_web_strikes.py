@@ -109,6 +109,145 @@ def test_confirmed_departed_discord_member_has_no_exempt_roles():
     asyncio.run(run())
 
 
+def test_my_strikes_is_signed_in_own_account_read_and_serializes_dates():
+    from datetime import datetime, timezone
+
+    strike_date = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    expiry = datetime(2027, 2, 8, 12, tzinfo=timezone.utc)
+    calls = []
+
+    class Cursor:
+        async def to_list(self, *, length):
+            assert length == 100
+            return [{'player_tag': '#OWN', 'player_name': 'Owned',
+                     'town_hall': 16, 'current_clan_tag': '#CLAN'}]
+
+    class Collection:
+        def find(self, query, projection):
+            assert query['player_tag']['$in'] == ['#OWN']
+            return Cursor()
+
+    class Ledger:
+        async def history(self, guild_id, *, player_tag, status, limit, now):
+            calls.append(('history', player_tag, status, limit, now))
+            return {'total': 1, 'items': [{
+                '_id': 'private-row', 'player_tag': player_tag,
+                'kind': 'strike', 'occurred_at': strike_date,
+                'expires_at': expiry, 'clan_tag': '#CLAN',
+                'reason': 'Missed both attacks', 'player_name': 'Owned',
+            }]}
+
+        async def streak(self, guild_id, player_tag):
+            calls.append(('streak', player_tag))
+            return {'count': 1}
+
+    @asynccontextmanager
+    async def fake_mongo(request):
+        yield SimpleNamespace(strike_profiles=Collection())
+
+    async def own_links(member_id):
+        assert member_id == 123
+        return SimpleNamespace(sources={'#OWN': 123}, conflicts=set(), unavailable=False)
+
+    async def fake_clans(db):
+        return [{'tag': '#CLAN', 'name': 'Clan name'}]
+
+    async def run():
+        request = SimpleNamespace(method='GET', app={})
+        with patch('cwl_web.app._session', return_value={'user_id': '123'}), \
+             patch.object(strikes.recruit_links, 'resolve', own_links), \
+             patch.object(strikes.shared, 'mongo', fake_mongo), \
+             patch.object(strikes, 'service', AsyncMock(return_value=Ledger())), \
+             patch.object(strikes, 'clan_rows', fake_clans):
+            response = await strikes.my_strikes(request)
+        return json.loads(response.text)
+
+    payload = asyncio.run(run())
+    assert [row['tag'] for row in payload['accounts']] == ['#OWN']
+    assert payload['accounts'][0]['active_strikes'] == 1
+    assert payload['accounts'][0]['active'][0]['occurred_at'] == strike_date.isoformat()
+    assert payload['accounts'][0]['active'][0]['expires_at'] == expiry.isoformat()
+    assert payload['accounts'][0]['active'][0]['clan_name'] == 'Clan name'
+    assert payload['accounts'][0]['streak'] == {
+        'wars_played': 1, 'next_milestone': 2, 'wars_remaining': 1,
+    }
+    assert {call[1] for call in calls} == {'#OWN'}
+
+
+def test_my_strikes_hides_disputed_accounts_and_marks_partial_links():
+    account_reads = []
+
+    @asynccontextmanager
+    async def fake_mongo(request):
+        account_reads.append('mongo')
+        yield SimpleNamespace(strike_profiles=SimpleNamespace())
+
+    async def links(member_id):
+        return SimpleNamespace(sources={}, conflicts={'#DISPUTED'}, unavailable=True)
+
+    async def fake_clans(db):
+        return []
+
+    async def run():
+        request = SimpleNamespace(method='GET', app={})
+        with patch('cwl_web.app._session', return_value={'user_id': '123'}), \
+             patch.object(strikes.recruit_links, 'resolve', links), \
+             patch.object(strikes.shared, 'mongo', fake_mongo), \
+             patch.object(strikes, 'service', AsyncMock(side_effect=lambda *args: account_reads.append('service'))), \
+             patch.object(strikes, 'clan_rows', fake_clans):
+            return await strikes.my_strikes(request)
+
+    payload = json.loads(asyncio.run(run()).text)
+    assert payload['accounts'] == []
+    assert payload['disputed_accounts'] == [{'tag': '#DISPUTED', 'link_status': 'disputed'}]
+    assert payload['links_partial'] is True
+    assert payload['link_warning']
+    assert account_reads == []
+
+
+def test_my_strikes_requires_a_signed_in_session():
+    from aiohttp import web
+
+    async def run():
+        request = SimpleNamespace(method='GET', app={})
+        with patch('cwl_web.app._session', side_effect=web.HTTPUnauthorized()):
+            with pytest.raises(web.HTTPUnauthorized):
+                await strikes.my_strikes(request)
+
+    asyncio.run(run())
+
+
+def test_overview_passes_plan_neutral_history_status_to_storage():
+    requested = []
+
+    class Ledger:
+        async def history(self, guild_id, **kwargs):
+            requested.append(kwargs)
+            return {'items': [], 'total': 0}
+
+    @asynccontextmanager
+    async def fake_mongo(request):
+        class Profiles:
+            def find(self, *args, **kwargs):
+                return SimpleNamespace(to_list=AsyncMock(return_value=[]))
+        yield SimpleNamespace(strike_profiles=Profiles())
+
+    async def fake_clans(db):
+        return []
+
+    async def run():
+        request = SimpleNamespace(method='GET', app={}, query={'status': 'plan_neutral'})
+        with patch.object(strikes.shared, 'require_manage', AsyncMock()), \
+             patch.object(strikes.shared, 'mongo', fake_mongo), \
+             patch.object(strikes, 'service', AsyncMock(return_value=Ledger())), \
+             patch.object(strikes, 'clan_rows', fake_clans):
+            return await strikes.overview(request)
+
+    response = asyncio.run(run())
+    assert response.status == 200
+    assert requested[0]['status'] == 'plan_neutral'
+
+
 def test_preview_api_separates_deferred_accounts_from_skipped_wars():
     from datetime import datetime, timezone
     from utils import strike_wars

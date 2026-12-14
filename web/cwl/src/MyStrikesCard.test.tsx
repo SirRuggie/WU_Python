@@ -1,0 +1,115 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MyStrikesCard from "./MyStrikesCard";
+
+const apiMock = vi.hoisted(() => vi.fn());
+vi.mock("./api", () => ({
+  api: apiMock,
+  ApiError: class ApiError extends Error {},
+}));
+
+const host = document.createElement("div");
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  document.body.append(host);
+  root = createRoot(host);
+  apiMock.mockReset();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+async function renderResult(result: unknown) {
+  apiMock.mockResolvedValue(result);
+  await act(async () => {
+    root.render(<MyStrikesCard userKey="member:session" />);
+  });
+  await act(async () => Promise.resolve());
+}
+
+describe("My strikes card", () => {
+  it("shows confirmed empty accounts only after a complete link read", async () => {
+    await renderResult({
+      accounts: [],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    expect(host.textContent).toContain("No linked Clash accounts were found");
+    expect(host.textContent).not.toContain("0 active strikes");
+  });
+
+  it("does not turn incomplete account-link reads into an empty state", async () => {
+    await renderResult({
+      accounts: [],
+      disputed_accounts: [],
+      links_partial: true,
+      link_warning: "Some account links could not be verified.",
+    });
+    expect(host.textContent).toContain("could not be fully checked");
+    expect(host.textContent).not.toContain("Link an account in Discord");
+    expect(host.textContent).not.toContain("0 active strikes");
+  });
+
+  it("shows only the disputed-link warning without strike details", async () => {
+    await renderResult({
+      accounts: [],
+      disputed_accounts: [{ tag: "#PRIVATE", link_status: "disputed" }],
+      links_partial: false,
+    });
+    expect(host.textContent).toContain("under review");
+    expect(host.textContent).toContain("details are hidden");
+    expect(host.textContent).not.toContain("#PRIVATE");
+    expect(host.textContent).not.toContain("0 active strikes");
+  });
+
+  it("renders confirmed strikes and expiry dates from a successful read", async () => {
+    await renderResult({
+      accounts: [
+        {
+          tag: "#OWNED",
+          name: "Owned account",
+          town_hall: 16,
+          current_clan_name: "North",
+          link_status: "linked",
+          active_strikes: 1,
+          active: [
+            {
+              occurred_at: "2026-12-10T12:00:00+00:00",
+              clan_tag: "#NORTH",
+              clan_name: "North",
+              reason: "Missed both attacks",
+              expires_at: "2027-02-08T12:00:00+00:00",
+            },
+          ],
+          streak: { wars_played: 1, next_milestone: 2, wars_remaining: 1 },
+        },
+      ],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    expect(host.textContent).toContain("Owned account");
+    expect(host.textContent).toContain("1active strike");
+    expect(host.textContent).toContain("Missed both attacks");
+    expect(host.textContent).toContain("expires");
+    expect(host.textContent).toContain(
+      "Each strike is removed automatically after 60 days.",
+    );
+  });
+
+  it("shows an unavailable error instead of a false zero", async () => {
+    apiMock.mockRejectedValue(new Error("Unavailable"));
+    await act(async () => {
+      root.render(<MyStrikesCard userKey="member:session" />);
+    });
+    await act(async () => Promise.resolve());
+    expect(host.textContent).toContain("could not be checked");
+    expect(host.textContent).toContain("Try again");
+    expect(host.textContent).not.toContain("0 active strikes");
+  });
+});

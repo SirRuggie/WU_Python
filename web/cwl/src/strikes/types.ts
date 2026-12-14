@@ -26,7 +26,14 @@ export type Entry = {
   war_end?: string | null;
   expires_at?: string | null;
   exemption?: string | null;
-  kind: "strike" | "miss" | "completed" | "cwl" | "no_attack" | "mismatch";
+  kind:
+    | "strike"
+    | "miss"
+    | "completed"
+    | "cwl"
+    | "no_attack"
+    | "mismatch"
+    | "plan_neutral";
   source: "war" | "manual" | "cwl";
   source_label?: string | null;
   war_type?: "regular" | "cwl";
@@ -44,6 +51,7 @@ export type Entry = {
     | "completed";
   reason?: string | null;
   war_plan_reason?: string | null;
+  neutral_reason?: "lose" | "blacklisted" | "no_plan" | "lazy_clan" | null;
   removed_reason?: string | null;
 };
 export type Overview = {
@@ -88,6 +96,9 @@ export type War = {
   one_missed: number;
   no_attack?: number | boolean;
   mismatch?: number | boolean;
+  plan_neutral?: number | boolean;
+  neutral_reason?: string | null;
+  neutral_reasons?: string[];
   war_plan_reason?: string | null;
   war_type?: "regular" | "cwl";
   cwl_missed?: number;

@@ -14,7 +14,7 @@ export default function StrikeSharedFilters({
   onChange,
 }: {
   accounts: ActivityAccount[];
-  clans: { tag: string; name: string }[];
+  clans: { tag: string; name: string; is_fwa?: boolean }[];
   selectedClans: string[];
   townHalls: number[];
   disabled?: boolean;

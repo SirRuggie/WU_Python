@@ -1,0 +1,213 @@
+import { useEffect, useState } from "react";
+import { ApiError, api } from "./api";
+import { formatDateTime } from "./format";
+import { strikeMemberReminders } from "./strikeHelp";
+import "./MyStrikesCard.css";
+
+type ActiveStrike = {
+  occurred_at: string | null;
+  clan_tag: string | null;
+  clan_name: string | null;
+  reason: string | null;
+  expires_at: string | null;
+};
+type AccountSummary = {
+  tag: string;
+  name: string;
+  town_hall: number | null;
+  current_clan_tag: string | null;
+  current_clan_name: string | null;
+  link_status: "linked" | "partial" | "disputed";
+  active_strikes?: number;
+  active?: ActiveStrike[];
+  streak?: {
+    wars_played: number;
+    next_milestone: number;
+    wars_remaining: number;
+  };
+};
+type MyStrikesResponse = {
+  accounts: AccountSummary[];
+  disputed_accounts: AccountSummary[];
+  links_partial: boolean;
+  link_warning?: string | null;
+};
+
+function safeDate(value: string | null) {
+  return value ? formatDateTime(value) : "Date unavailable";
+}
+
+export default function MyStrikesCard({
+  userKey,
+}: {
+  /** Remount when the authenticated identity or session changes. */
+  userKey: string;
+}) {
+  const [result, setResult] = useState<MyStrikesResponse | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let current = true;
+    setResult(null);
+    setError("");
+    setLoading(true);
+    void api<MyStrikesResponse>("/me/strikes", "GET", undefined, {
+      signal: controller.signal,
+    })
+      .then(
+        (data) => {
+          if (current) setResult(data);
+        },
+        (failure: unknown) => {
+          if (!current || controller.signal.aborted) return;
+          setError(
+            failure instanceof ApiError
+              ? failure.message
+              : "Your strike status could not be checked. Try again.",
+          );
+        },
+      )
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [userKey, retry]);
+
+  return (
+    <section className="my-strikes-card" aria-labelledby="my-strikes-title">
+      <div className="my-strikes-heading">
+        <div>
+          <p className="my-strikes-eyebrow">Strike status</p>
+          <h2 id="my-strikes-title">My strikes</h2>
+        </div>
+        {result && !error && (
+          <span className="my-strikes-account-count">
+            {result.accounts.length} linked account
+            {result.accounts.length === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+
+      {loading && <p role="status">Checking your linked accounts…</p>}
+      {!loading && error && (
+        <div className="my-strikes-error" role="alert">
+          <p>{error}</p>
+          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && result && (
+        <>
+          {result.links_partial && (
+            <p className="my-strikes-warning" role="status">
+              {result.link_warning ||
+                "Some account links could not be verified. The totals may be incomplete."}
+            </p>
+          )}
+          {result.disputed_accounts.length > 0 && (
+            <p className="my-strikes-warning" role="status">
+              {result.disputed_accounts.length} account link
+              {result.disputed_accounts.length === 1 ? " is" : "s are"} under
+              review. Strike details are hidden until ownership is confirmed.
+            </p>
+          )}
+          {result.accounts.length === 0 &&
+          result.disputed_accounts.length === 0 ? (
+            <p className="my-strikes-empty">
+              {result.links_partial
+                ? "Account links could not be fully checked. Retry before treating this as an empty account list."
+                : "No linked Clash accounts were found. Link an account in Discord to see its strike status."}
+            </p>
+          ) : (
+            <div className="my-strikes-accounts">
+              {result.accounts.map((account) => (
+                <article className="my-strikes-account" key={account.tag}>
+                  <div className="my-strikes-account-heading">
+                    <div>
+                      <h3>{account.name}</h3>
+                      <p>
+                        {account.tag}
+                        {account.town_hall ? ` · TH${account.town_hall}` : ""}
+                        {account.current_clan_name
+                          ? ` · ${account.current_clan_name}`
+                          : ""}
+                      </p>
+                    </div>
+                    {account.link_status === "partial" && (
+                      <span className="my-strikes-status">
+                        Partially checked
+                      </span>
+                    )}
+                  </div>
+
+                  {Number.isInteger(account.active_strikes) &&
+                  Array.isArray(account.active) &&
+                  account.streak ? (
+                    <div className="my-strikes-metrics">
+                      <div>
+                        <strong>{account.active_strikes}</strong>
+                        <span>
+                          active strike
+                          {account.active_strikes === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      <div>
+                        <strong>{account.streak.wars_played}</strong>
+                        <span>
+                          wars in a row · {account.streak.wars_remaining} to
+                          next milestone
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="my-strikes-warning" role="status">
+                      Strike details for this account are unavailable.
+                    </p>
+                  )}
+
+                  {account.active && account.active.length > 0 && (
+                    <ul className="my-strikes-ledger">
+                      {account.active.map((strike, index) => (
+                        <li key={`${strike.occurred_at || "unknown"}:${index}`}>
+                          <span>
+                            {strike.clan_name ||
+                              strike.clan_tag ||
+                              "Clan unavailable"}
+                            {strike.reason ? ` · ${strike.reason}` : ""}
+                          </span>
+                          <span>
+                            {safeDate(strike.occurred_at)} · expires{" "}
+                            {safeDate(strike.expires_at)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {account.active_strikes === 0 &&
+                    account.active?.length === 0 && (
+                      <p className="my-strikes-clear">No active strikes.</p>
+                    )}
+                </article>
+              ))}
+            </div>
+          )}
+          <div className="notice my-strikes-reminder-note" role="note">
+            <ul className="my-strikes-reminders" aria-label="Strike rules">
+              {strikeMemberReminders.map((reminder) => (
+                <li key={reminder}>{reminder}</li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

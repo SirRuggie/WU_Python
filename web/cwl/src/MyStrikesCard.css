@@ -1,0 +1,153 @@
+.my-strikes-card {
+  border: 1px solid var(--wu-border);
+  border-radius: var(--wu-radius-md);
+  background: var(--wu-surface);
+  padding: var(--wu-space-4);
+  margin: 0 0 var(--wu-space-4);
+}
+
+.my-strikes-heading,
+.my-strikes-account-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--wu-space-3);
+}
+
+.my-strikes-heading h2,
+.my-strikes-account-heading h3 {
+  margin: 0;
+  color: var(--wu-text);
+}
+
+.my-strikes-heading h2 {
+  font-size: var(--wu-text-xl);
+}
+
+.my-strikes-eyebrow {
+  margin: 0 0 var(--wu-space-1);
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-xs);
+  font-weight: var(--wu-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.my-strikes-account-count,
+.my-strikes-status {
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+}
+
+.my-strikes-account {
+  border-top: 1px solid var(--wu-border);
+  margin-top: var(--wu-space-3);
+  padding-top: var(--wu-space-3);
+}
+
+.my-strikes-account-heading p,
+.my-strikes-account > p {
+  margin: var(--wu-space-1) 0 0;
+  color: var(--wu-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.my-strikes-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wu-space-2);
+  margin-top: var(--wu-space-3);
+}
+
+.my-strikes-metrics > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wu-space-2);
+  border-radius: var(--wu-radius-sm);
+  background: var(--wu-surface-soft);
+  padding: var(--wu-space-2) var(--wu-space-3);
+  min-width: 0;
+}
+
+.my-strikes-metrics strong {
+  color: var(--wu-accent);
+  font-size: var(--wu-text-xl);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-strikes-metrics span,
+.my-strikes-ledger,
+.my-strikes-reminders,
+.my-strikes-empty,
+.my-strikes-warning,
+.my-strikes-clear {
+  font-size: var(--wu-text-sm);
+}
+
+.my-strikes-ledger,
+.my-strikes-reminders {
+  margin: var(--wu-space-3) 0 0;
+  padding-left: var(--wu-space-5);
+}
+
+.my-strikes-ledger li + li,
+.my-strikes-reminders li + li {
+  margin-top: var(--wu-space-2);
+}
+
+.my-strikes-ledger li span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.my-strikes-ledger li span + span {
+  color: var(--wu-text-muted);
+}
+
+.my-strikes-reminder-note {
+  align-items: flex-start;
+  margin-top: var(--wu-space-4);
+}
+
+.my-strikes-reminders {
+  flex: 1;
+  margin: 0;
+}
+
+.my-strikes-warning {
+  border-left: 3px solid var(--wu-warning, #a66a00);
+  padding-left: var(--wu-space-2);
+}
+
+.my-strikes-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--wu-space-3);
+  margin-top: var(--wu-space-3);
+}
+
+.my-strikes-error p,
+.my-strikes-empty,
+.my-strikes-clear {
+  margin: var(--wu-space-3) 0 0;
+}
+
+.my-strikes-error button {
+  min-height: 44px;
+}
+
+@media (max-width: 600px) {
+  .my-strikes-card {
+    padding: var(--wu-space-3);
+  }
+
+  .my-strikes-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .my-strikes-metrics > div {
+    flex-wrap: wrap;
+  }
+}

@@ -5,6 +5,7 @@ import ConfirmDialog from "./ConfirmDialog";
 
 import RolePicker, { type RoleChoice } from "./RolePicker";
 export type StrikeRole = RoleChoice;
+const FWA_REP_ROLE_ID = "769130325460254740";
 export type StrikeSettings = {
   revision: number;
   strike_limit: number;
@@ -166,32 +167,36 @@ export default function StrikeSettingsEditor({
           }}
         />
       </label>
+      <p>The WU Strike System post does not update. Edit it in Manage.</p>
       <p>Marks accounts at this many active strikes. No automatic action.</p>
       <h3>Exempt roles</h3>
       <p>Members with these roles do not receive automatic war strikes.</p>
+      <p>FWA Rep role: replaced by the FWA Rep account list</p>
       <div className="strikes-role-list">
-        {roles.map((role) => (
-          <div key={role.id}>
-            <span title={role.id}>
-              {/^Role \d+$/.test(role.name) ? "Unavailable role" : role.name}
-            </span>
-            <button
-              disabled={busy}
-              aria-label={`Remove ${role.name}`}
-              onClick={() => {
-                setRoles((current) =>
-                  current.filter((item) => item.id !== role.id),
-                );
-                setSaved(false);
-              }}
-            >
-              Remove
-            </button>
-          </div>
-        ))}
+        {roles
+          .filter((role) => role.id !== FWA_REP_ROLE_ID)
+          .map((role) => (
+            <div key={role.id}>
+              <span title={role.id}>
+                {/^Role \d+$/.test(role.name) ? "Unavailable role" : role.name}
+              </span>
+              <button
+                disabled={busy}
+                aria-label={`Remove ${role.name}`}
+                onClick={() => {
+                  setRoles((current) =>
+                    current.filter((item) => item.id !== role.id),
+                  );
+                  setSaved(false);
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
       </div>
       <RolePicker
-        roles={settings.roles}
+        roles={settings.roles.filter((role) => role.id !== FWA_REP_ROLE_ID)}
         selected={roles.map((role) => role.id)}
         disabled={busy}
         label="Find exempt role"

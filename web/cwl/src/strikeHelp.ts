@@ -2,6 +2,13 @@ import { strikeCountLabel } from "./strikeCountLabel";
 // Prompt 23 will wire the configurable setting into every consumer.
 export const DEFAULT_STRIKE_LIMIT = 4;
 
+/** Shared member-facing reminders used by the Home My strikes card. */
+export const strikeMemberReminders = [
+  "Use both attacks in 2 wars in a row: 1 strike is removed.",
+  "Use both attacks in 6 wars in a row: all strikes are removed.",
+  "Each strike is removed automatically after 60 days.",
+] as const;
+
 type HelpPart = { text: string; strong?: boolean };
 
 /** Canonical wording for the panel and future member-card/plain-text consumers. */
@@ -23,6 +30,14 @@ export function strikeHelpLines(limit = DEFAULT_STRIKE_LIMIT): HelpPart[][] {
       { text: ", but it breaks your streak." },
     ],
     [{ text: "CWL", strong: true }, { text: " never gives strikes." }],
+    [
+      { text: "FWA:", strong: true },
+      { text: " Only a war with a win plan gives strikes." },
+    ],
+    [
+      { text: "Lazy CWL clans", strong: true },
+      { text: " never give strikes." },
+    ],
     [
       { text: "Play 2 wars in a row", strong: true },
       { text: " (use both attacks) → " },

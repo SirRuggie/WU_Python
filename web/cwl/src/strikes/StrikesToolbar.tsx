@@ -1,4 +1,4 @@
-import { warMatchup } from "../strikeHistoryView";
+import { warMatchup, warSummary } from "../strikeHistoryView";
 import { dateText } from "./format";
 import type { StrikeAccount, War } from "./types";
 
@@ -52,6 +52,7 @@ export default function StrikesToolbar({
                 <option value="recorded">One attack missed (no strike)</option>
                 <option value="cwl">CWL miss (no strike)</option>
                 <option value="mismatch">Mismatch war (no strike)</option>
+                <option value="plan_neutral">Neutral war (no strike)</option>
                 <option value="exempt">Exempt (no strike)</option>
                 <option value="all">Everything</option>
               </select>
@@ -106,7 +107,7 @@ export default function StrikesToolbar({
                       ? " · ⊖ No-attack war (no strike)"
                       : selectedWar.incomplete
                         ? " · Incomplete · No automatic strikes"
-                        : " · All records"}
+                        : ` · ${warSummary(selectedWar)}`}
               </span>
               {selectedWar.war_plan_reason && (
                 <span>{selectedWar.war_plan_reason}</span>

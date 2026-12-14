@@ -8,6 +8,7 @@ export type ActivityAccount = {
   player_name: string;
   current_clan_tag?: string | null;
   current_clan_name?: string | null;
+  is_fwa?: boolean | null;
   last_clan_tag?: string | null;
   last_clan_name?: string | null;
   left_clan?: boolean;

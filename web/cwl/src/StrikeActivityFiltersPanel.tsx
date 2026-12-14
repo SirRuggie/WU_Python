@@ -24,7 +24,7 @@ export default function StrikeActivityFiltersPanel({
 }: {
   filters: ActivityFilters;
   accounts: ActivityAccount[];
-  clans: { tag: string; name: string }[];
+  clans: { tag: string; name: string; is_fwa?: boolean }[];
   trigger: HTMLElement;
   onClose: () => void;
   onChange: (next: Partial<ActivityFilters>) => void;
@@ -145,6 +145,22 @@ export default function StrikeActivityFiltersPanel({
       <div className="strike-activity-more">
         <fieldset className="strike-filter-scope">
           <legend>Accounts</legend>
+          <label>
+            Clan type
+            <select
+              aria-label="Clan type"
+              value={draft.clanType}
+              onChange={(event) =>
+                patch({
+                  clanType: event.target.value as ActivityFilters["clanType"],
+                })
+              }
+            >
+              <option value="all">All</option>
+              <option value="main">Main</option>
+              <option value="fwa">FWA</option>
+            </select>
+          </label>
           <label>
             Membership
             <select

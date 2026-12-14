@@ -10,10 +10,13 @@ import {
   XCircle,
 } from "lucide-react";
 import type { Entry } from "./StrikesWorkspace";
+import { planNeutralLabel } from "./strikeHistoryView";
 
 function statusText(item: Entry) {
   if (item.kind === "mismatch") return "Mismatch war (no strike)";
   if (item.kind === "no_attack") return "No-attack war (no strike)";
+  if (item.kind === "plan_neutral")
+    return planNeutralLabel(item.neutral_reason);
   if (item.status === "removed") return "Removed";
   if (item.status === "exempt") return "Exempt (no strike)";
   if (item.kind === "cwl")

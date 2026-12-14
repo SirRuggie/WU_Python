@@ -7,6 +7,7 @@ import StrikeSettingsEditor, {
   type StrikeSettings,
 } from "./StrikeSettingsEditor";
 import StrikeHistoryRow from "./StrikeHistoryRow";
+import StrikesToolbar from "./strikes/StrikesToolbar";
 import {
   clickOption,
   openPicker,
@@ -181,6 +182,42 @@ it("uses its successful revision receipt for the next save without a racing sett
   expect(transport.mock.calls[1][2].revision).toBe(9);
   expect(transport.mock.calls).toHaveLength(2);
 });
+it("keeps the retired FWA role hidden but preserves its saved ID on another settings save", async () => {
+  const legacy: StrikeSettings = {
+    ...settings,
+    excluded_roles: [
+      ...settings.excluded_roles,
+      { id: "769130325460254740", name: "Former FWA Rep", managed: false },
+    ],
+  };
+  function LegacySettingsFixture() {
+    const [value, setValue] = useState(legacy);
+    return (
+      <StrikeSettingsEditor
+        settings={value}
+        onSaved={setValue}
+        onDirty={() => {}}
+        onBusy={() => {}}
+      />
+    );
+  }
+  transport.mockResolvedValueOnce({ revision: 9, strike_limit: 8 });
+  await render(<LegacySettingsFixture />);
+  expect(host.textContent).toContain(
+    "FWA Rep role: replaced by the FWA Rep account list",
+  );
+  expect(host.textContent).not.toContain("Former FWA Rep");
+  const picker = pickerByLabel(host, "Find exempt role");
+  await openPicker(picker);
+  expect(optionTexts(picker)).not.toContain("Former FWA Rep");
+  await input('input[type="number"]', "8");
+  await click("Save settings");
+  expect(transport).toHaveBeenCalledWith("/strikes/settings/roles", "PUT", {
+    revision: 8,
+    role_ids: ["9", "769130325460254740"],
+    strike_limit: 8,
+  });
+});
 it("loads the family once, filters locally and clears protected data on authorization loss", async () => {
   transport.mockResolvedValue({
     clans: [],
@@ -279,6 +316,46 @@ it.each([
         host.querySelector(`time[datetime="${item.expires_at}"]`),
       ).not.toBeNull();
     }
+  },
+);
+it.each([
+  ["lose", "Lose war (no strike)"],
+  ["blacklisted", "Blacklisted war (no strike)"],
+  ["no_plan", "No war plan (no strike)"],
+  ["lazy_clan", "Lazy clan (no strike)"],
+] as const)(
+  "shows the %s neutral label in the selected Find war summary",
+  async (reason, label) => {
+    await render(
+      <StrikesToolbar
+        canAdd={false}
+        busy={false}
+        loading={false}
+        status="all"
+        selectedAccount={null}
+        selectedWar={{
+          war_key: "war-123",
+          clan_tag: "#CLAN",
+          clan_name: "Family",
+          opponent_name: "Opponent",
+          war_end: "2026-10-01T00:00:00Z",
+          missed_accounts: 0,
+          strikes: 0,
+          one_missed: 0,
+          plan_neutral: true,
+          neutral_reason: reason,
+          war_plan_reason: label,
+        }}
+        showWarSearch={false}
+        onBack={() => {}}
+        onStatus={() => {}}
+        onAdd={() => {}}
+        onToggleWarSearch={() => {}}
+        onRefresh={() => {}}
+        onClearWar={() => {}}
+      />,
+    );
+    expect(host.textContent).toContain(label);
   },
 );
 it.each([1, 2])(
