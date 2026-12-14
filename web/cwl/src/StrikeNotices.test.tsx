@@ -173,7 +173,10 @@ it("renders the renderer payload and requires a destination-bound test confirmat
       {
         type: 17,
         components: [
-          { type: 10, content: "## Sample strike notice" },
+          {
+            type: 10,
+            content: "## Sample strike notice\nWar ended <t:1767225600:f>",
+          },
           {
             type: 12,
             items: [
@@ -205,6 +208,11 @@ it("renders the renderer payload and requires a destination-bound test confirmat
   });
   await act(async () => vi.advanceTimersByTimeAsync(300));
   expect(host.textContent).toContain("Sample strike notice");
+  expect(host.textContent).not.toContain("<t:");
+  expect(host.textContent).toContain("War ended");
+  expect(sample.components[0].components[0].content).toContain(
+    "<t:1767225600:f>",
+  );
   const footer = host.querySelector('img[alt="Gold footer · end of board"]');
   expect(footer).not.toBeNull();
   expect(footer?.closest(".discord-container")).not.toBeNull();

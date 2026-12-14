@@ -168,7 +168,11 @@ export default function TestHistory({
             messages.map((message, index) => (
               <div key={index}>
                 <DiscordPreview
-                  parts={componentsPreview(message)}
+                  parts={componentsPreview(message, (text) =>
+                    text.replace(/<t:(\d+):f>/g, (_, seconds: string) =>
+                      formatDateTime(Number(seconds) * 1000),
+                    ),
+                  )}
                   label={`Sample strike notice · part ${index + 1} of ${messages.length}`}
                   caption="Sample data · approximate Discord view. Preview controls do not send or open anything."
                 />

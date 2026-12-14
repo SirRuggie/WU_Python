@@ -48,8 +48,27 @@ class StrikeNoticeService:
         await tracking.notice_done(snapshot['_id'])
         await self.store.clear_delivery_problem(event['clan_tag'], self.store.key(event['guild_id'], event['war_key']))
 
-    async def _recover_prepare(self, tracking, strikes, snapshot):
+    async def _recovery_settings(self, tracking, snapshot):
+        """Skip ineligible clans before reconstructing a notice or its totals."""
+        war, finalized = snapshot['war'], snapshot.get('finalized_at')
+        config = await self.store.get_settings(war['clan_tag']) or {}
+        epoch = config.get('enabled_since')
+        if (not config.get('enabled') or not config.get('channel_id') or
+                not isinstance(epoch, datetime) or
+                (isinstance(finalized, datetime) and notice_instant(epoch) > notice_instant(finalized))):
+            await self.store.record_check(war['clan_tag'], detail='Strike notices are off.')
+            await tracking.notice_done(snapshot['_id'])
+            await self.store.clear_delivery_problem(war['clan_tag'],
+                self.store.key(snapshot['guild_id'], war_key(war)))
+            return None
+        return config
+
+    async def _recover_prepare(self, tracking, strikes, snapshot, *, config=None):
         """Reconstruct only an enrolled event, with proven settings and honest totals."""
+        if config is None:
+            config = await self._recovery_settings(tracking, snapshot)
+        if config is None or strikes is None:
+            return
         war, finalized = snapshot['war'], snapshot.get('finalized_at')
         confirmed_final = snapshot.get('finalization_confirmed_at')
         if (not isinstance(finalized, datetime) or not isinstance(confirmed_final, datetime)
@@ -74,15 +93,7 @@ class StrikeNoticeService:
             await tracking.notice_done(snapshot['_id'])
             await self.store.clear_delivery_problem(war['clan_tag'], self.store.key(snapshot['guild_id'], war_key(war)))
             return
-        config = await self.store.get_settings(war['clan_tag']) or {}
-        epoch = config.get('enabled_since')
-        if (not config.get('enabled') or not config.get('channel_id') or
-                (isinstance(epoch, datetime) and notice_instant(epoch) > notice_instant(confirmed_final))):
-            await self.store.record_check(war['clan_tag'], detail='Not enabled for this finalization; notice skipped.')
-            await tracking.notice_done(snapshot['_id'])
-            await self.store.clear_delivery_problem(war['clan_tag'], self.store.key(snapshot['guild_id'], war_key(war)))
-            return
-        confirmed = config.get('confirmed_at')
+        epoch, confirmed = config.get('enabled_since'), config.get('confirmed_at')
         if (not isinstance(epoch, datetime) or not isinstance(confirmed, datetime) or
                 notice_instant(confirmed) >= notice_instant(finalized)):
             await self._review(tracking, snapshot, config, rows,
@@ -96,9 +107,10 @@ class StrikeNoticeService:
                 not snapshot.get('strike_notice_enrolled')):
             return
         if not snapshot.get('strike_notice'):
-            if strikes is None:
+            config = await self._recovery_settings(tracking, snapshot)
+            if config is None:
                 return
-            await self._recover_prepare(tracking, strikes, snapshot)
+            await self._recover_prepare(tracking, strikes, snapshot, config=config)
             snapshot = await tracking.snapshot(snapshot['guild_id'], snapshot['war']) or {}
             if snapshot.get('strike_notice_done'):
                 return

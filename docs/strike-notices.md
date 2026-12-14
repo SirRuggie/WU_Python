@@ -164,3 +164,11 @@ Release is held until the owner explicitly approves both new Mongo collections
 `strike_notice_settings` and `strike_notice_deliveries`. Live test posts require
 separate explicit authorization. Isolated mocks and sample screenshots do not
 prove live Discord delivery or recipient push notifications.
+
+Recovery checks whether a clan was enabled for the finalization before checking
+its timing or rebuilding strike totals. Off clans, clans without a channel or
+enable timestamp, and clans enabled after finalization finish with
+“Strike notices are off.” and create no delivery receipt. Equal enable and
+finalization timestamps still require review at database precision. The dashboard
+sample formats the war-end date for the viewer while the Discord payload keeps
+its native timestamp.
