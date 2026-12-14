@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import HelpButton from "./HelpButton";
 import { useLayoutEffect, useRef } from "react";
@@ -553,18 +554,25 @@ export default function SignupPage({
                                   {available.length})
                                 </label>
                               </div>
-                              <label className="signup-account-search">
-                                Find a player or clan
-                                <input
-                                  {...searchInputProps}
-                                  type="search"
-                                  value={signupSearch}
-                                  onChange={(event) =>
-                                    setSignupSearch(event.target.value)
-                                  }
-                                  placeholder="Find a player or clan"
-                                />
-                              </label>
+                              <ListToolbar
+                                className="signup-account-search"
+                                search={
+                                  <div className="roster-ui roster-ui-input">
+                                    <div className="roster-ui-input-control">
+                                      <input
+                                        aria-label="Find a player or clan"
+                                        {...searchInputProps}
+                                        type="search"
+                                        value={signupSearch}
+                                        onChange={(event) =>
+                                          setSignupSearch(event.target.value)
+                                        }
+                                        placeholder="Find a player or clan"
+                                      />
+                                    </div>
+                                  </div>
+                                }
+                              />
                             </>
                           )}
                           {visibleAccounts.length > 0 &&

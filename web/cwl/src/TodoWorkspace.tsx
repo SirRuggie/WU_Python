@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import HelpButton from "./HelpButton";
 import { formatTime } from "./format";
 import { searchInputProps } from "./inputProps";
@@ -388,84 +389,94 @@ export default function TodoWorkspace({
           />
           <SectionTabPanel id="task-activity" value={tab}>
             <h2 className="todo-visually-hidden">{config.label}</h2>
-            <div className="todo-toolbar">
-              <button
-                type="button"
-                className="todo-chip"
-                aria-expanded={pickerOpen}
-                aria-controls="todo-account-panel"
-                ref={accountsChip}
-                onClick={() => setPickerOpen((open) => !open)}
-              >
-                {selected === null
-                  ? data.linked_account_count &&
-                    accounts.length < data.linked_account_count
-                    ? `${accounts.length} of ${data.linked_account_count} accounts`
-                    : "All accounts"
-                  : countLabel(selectedCount, "account")}
-                <ChevronDown aria-hidden="true" size={16} />
-              </button>
-              {canFilter && (
-                <label className="todo-chip todo-sort">
-                  <span className="todo-visually-hidden">Sort tasks</span>
-                  <select
-                    name="todo-sort"
-                    value={sort}
-                    onChange={(event) => setSort(event.target.value)}
+            <ListToolbar
+              className="todo-toolbar"
+              search={
+                searchVisible ? (
+                  <div
+                    className="roster-ui roster-ui-input todo-search-row"
+                    id="todo-search"
                   >
-                    <option value="deadline">Ends soonest</option>
-                    <option value="th">Highest TH</option>
-                    <option value="name">Name A–Z</option>
-                  </select>
-                </label>
-              )}
-              {(canFilter || searchVisible) && (
-                <button
-                  type="button"
-                  className="todo-icon-button"
-                  aria-label="Search tasks"
-                  aria-expanded={searchVisible}
-                  aria-controls={searchVisible ? "todo-search" : undefined}
-                  ref={searchButton}
-                  onClick={openSearch}
-                >
-                  <Search aria-hidden="true" size={16} />
-                </button>
-              )}
-            </div>
-            {searchVisible && (
-              <div className="todo-search-row" id="todo-search">
-                <label className="todo-search">
-                  <span className="todo-visually-hidden">Search tasks</span>
-                  <Search aria-hidden="true" size={16} />
-                  <input
-                    {...searchInputProps}
-                    ref={searchInput}
-                    type="search"
-                    name="todo-search"
-                    autoComplete="off"
-                    value={search}
-                    onFocus={() => setSearchOpen(true)}
-                    onChange={(event) => {
-                      setSearchOpen(true);
-                      setSearch(event.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") closeSearch();
-                    }}
-                    placeholder="Account, tag or clan…"
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="todo-icon-button"
-                  aria-label="Clear and close search"
-                  onClick={closeSearch}
-                >
-                  <X aria-hidden="true" size={16} />
-                </button>
-              </div>
-            )}
+                    <div className="todo-search roster-ui-input-control">
+                      <Search aria-hidden="true" size={16} />
+                      <input
+                        aria-label="Search tasks"
+                        {...searchInputProps}
+                        ref={searchInput}
+                        type="search"
+                        name="todo-search"
+                        autoComplete="off"
+                        value={search}
+                        onFocus={() => setSearchOpen(true)}
+                        onChange={(event) => {
+                          setSearchOpen(true);
+                          setSearch(event.target.value);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") closeSearch();
+                        }}
+                        placeholder="Account, tag or clan…"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="todo-icon-button"
+                      aria-label="Clear and close search"
+                      onClick={closeSearch}
+                    >
+                      <X aria-hidden="true" size={16} />
+                    </button>
+                  </div>
+                ) : undefined
+              }
+              scope={
+                <>
+                  <button
+                    type="button"
+                    className="todo-chip"
+                    aria-expanded={pickerOpen}
+                    aria-controls="todo-account-panel"
+                    ref={accountsChip}
+                    onClick={() => setPickerOpen((open) => !open)}
+                  >
+                    {selected === null
+                      ? data.linked_account_count &&
+                        accounts.length < data.linked_account_count
+                        ? `${accounts.length} of ${data.linked_account_count} accounts`
+                        : "All accounts"
+                      : countLabel(selectedCount, "account")}
+                    <ChevronDown aria-hidden="true" size={16} />
+                  </button>
+                  {canFilter && (
+                    <label className="todo-chip todo-sort">
+                      <span className="todo-visually-hidden">Sort tasks</span>
+                      <select
+                        name="todo-sort"
+                        value={sort}
+                        onChange={(event) => setSort(event.target.value)}
+                      >
+                        <option value="deadline">Ends soonest</option>
+                        <option value="th">Highest TH</option>
+                        <option value="name">Name A–Z</option>
+                      </select>
+                    </label>
+                  )}
+                  {(canFilter || searchVisible) && (
+                    <button
+                      type="button"
+                      className="todo-icon-button"
+                      aria-label="Search tasks"
+                      aria-expanded={searchVisible}
+                      aria-controls={searchVisible ? "todo-search" : undefined}
+                      ref={searchButton}
+                      onClick={openSearch}
+                    >
+                      <Search aria-hidden="true" size={16} />
+                    </button>
+                  )}
+                </>
+              }
+            />
             <div
               id="todo-account-panel"
               className="todo-account-picker"

@@ -183,9 +183,6 @@
   gap: var(--wu-space-4);
   margin: var(--wu-space-4) 0;
 }
-.activity-toolbar > label:first-child {
-  flex: 1;
-}
 .activity-toolbar input {
   width: 100%;
 }
@@ -221,8 +218,8 @@
     gap: var(--wu-space-2);
   }
   .activity-toolbar {
-    flex-direction: column;
-    align-items: stretch;
+    flex-wrap: wrap;
+    align-items: center;
   }
   .activity-dates {
     gap: var(--wu-space-3);

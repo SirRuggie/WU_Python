@@ -1,3 +1,4 @@
+import ListToolbar from "../rosterUi/ListToolbar";
 import HelpButton from "../HelpButton";
 import { countLabel } from "../countLabel";
 import { searchInputProps } from "../inputProps";
@@ -377,26 +378,35 @@ export default function WarsWorkspace({
         revealSelection
       />
       <SectionTabPanel id="war-types" value={type}>
-        <div className="activity-toolbar">
-          <label>
-            Find a clan
-            <input
-              {...searchInputProps}
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Clan name or tag"
-            />
-          </label>
-          {canEdit && (
-            <button
-              aria-pressed={scope === "family"}
-              onClick={() => setScope(scope === "mine" ? "family" : "mine")}
-            >
-              {scope === "mine" ? "Show all clans" : "Show my clans"}
-            </button>
-          )}
-        </div>
+        <ListToolbar
+          className="activity-toolbar"
+          search={
+            <div className="roster-ui roster-ui-input">
+              <div className="roster-ui-input-control">
+                <input
+                  aria-label="Find a clan"
+                  {...searchInputProps}
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Clan name or tag"
+                />
+              </div>
+            </div>
+          }
+          actions={
+            <>
+              {canEdit && (
+                <button
+                  aria-pressed={scope === "family"}
+                  onClick={() => setScope(scope === "mine" ? "family" : "mine")}
+                >
+                  {scope === "mine" ? "Show all clans" : "Show my clans"}
+                </button>
+              )}
+            </>
+          }
+        />
         <ClanActivityStatus
           error={error}
           busy={busy}

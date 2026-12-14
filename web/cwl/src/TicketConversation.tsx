@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import HelpButton from "./HelpButton";
 import { searchInputProps } from "./inputProps";
 import RefreshControl from "./RefreshControl";
@@ -291,16 +292,22 @@ export default function TicketConversation({
               </summary>
               <div>
                 {" "}
-                <label>
-                  Find in these {data.messages.length} messages
-                  <input
-                    {...searchInputProps}
-                    type="search"
-                    placeholder="Name or words in this page"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </label>{" "}
+                <ListToolbar
+                  search={
+                    <div className="roster-ui roster-ui-input">
+                      <div className="roster-ui-input-control">
+                        <input
+                          aria-label={`Find in these ${data.messages.length} messages`}
+                          {...searchInputProps}
+                          type="search"
+                          placeholder="Name or words in this page"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  }
+                />{" "}
               </div>
             </details>
             <nav className="ticket-pages" aria-label="Message pages">

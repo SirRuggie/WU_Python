@@ -1,4 +1,4 @@
-import RefreshControl from "./RefreshControl";
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import HelpButton from "./HelpButton";
 import { parsePageParam, replacePageParam } from "./pageUrlState";
 import LoadError from "./LoadError";
@@ -264,6 +264,8 @@ export default function ClanManagement({
   const [directoryUpdatedAt, setDirectoryUpdatedAt] = useState<number | null>(
     null,
   );
+  const [logsRefreshControl, setLogsRefreshControl] =
+    useState<RefreshControlProps | null>(null);
   async function load(refresh = false) {
     const edit = editGeneration.current,
       turn = ++loadGeneration.current;
@@ -779,22 +781,26 @@ export default function ClanManagement({
         >
           + Add clan
         </button>
-        <RefreshControl
-          updatedAt={directoryUpdatedAt}
-          busy={directoryLoading}
-          disabled={disabled}
-          onRefresh={async () => {
-            if (!saved) return load();
-            if (
-              !clanDirty ||
-              (await confirmAction(
-                "Discard clan details and load current settings? Other section edits stay.",
-              ))
-            )
-              return run(() => load(true));
-          }}
-          showRefresh={!directoryError}
-        />
+        {view === "logs" ? (
+          logsRefreshControl && <RefreshControl {...logsRefreshControl} />
+        ) : (
+          <RefreshControl
+            updatedAt={directoryUpdatedAt}
+            busy={directoryLoading}
+            disabled={disabled}
+            onRefresh={async () => {
+              if (!saved) return load();
+              if (
+                !clanDirty ||
+                (await confirmAction(
+                  "Discard clan details and load current settings? Other section edits stay.",
+                ))
+              )
+                return run(() => load(true));
+            }}
+            showRefresh={!directoryError}
+          />
+        )}
       </CwlPageHeader>
       <SectionTabs
         id="family-clan-views"
@@ -820,6 +826,7 @@ export default function ClanManagement({
               channelsReady={channelsReady && !choicesError}
               choicesError={choicesError}
               onRetryChoices={() => void loadChoices()}
+              onRefreshControl={setLogsRefreshControl}
               canViewWarPlans={canViewWarPlans}
               onOpenFwaPointsSettings={onOpenFwaPointsSettings}
               returnTag={overviewReturnTag}

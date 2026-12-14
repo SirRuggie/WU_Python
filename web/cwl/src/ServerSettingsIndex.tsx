@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import type { ManagementSection } from "./serverManagement";
@@ -36,16 +37,22 @@ export default function ServerSettingsIndex({
   const categories = [...new Set(visible.map(settingsCategory))];
   return (
     <div className="server-settings-index">
-      <label>
-        Find a setting
-        <input
-          {...searchInputProps}
-          type="search"
-          value={query}
-          placeholder="Search tools and settings"
-          onChange={(event) => onQuery(event.target.value)}
-        />
-      </label>
+      <ListToolbar
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find a setting"
+                {...searchInputProps}
+                type="search"
+                value={query}
+                placeholder="Search tools and settings"
+                onChange={(event) => onQuery(event.target.value)}
+              />
+            </div>
+          </div>
+        }
+      />
       {categories.map((category) => {
         const items = visible.filter(
           (item) => settingsCategory(item) === category,

@@ -105,8 +105,6 @@
   display: flex;
   align-items: center;
   gap: var(--wu-space-2);
-  max-width: 520px;
-  margin-bottom: var(--wu-space-3);
 }
 .todo-search {
   position: relative;

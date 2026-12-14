@@ -1,7 +1,3 @@
-.application-index > label {
-  display: grid;
-  gap: var(--wu-space-2);
-}
 .application-index > details {
   border-bottom: 1px solid var(--border, var(--wu-border-subtle));
 }
