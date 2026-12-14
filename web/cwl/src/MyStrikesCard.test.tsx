@@ -225,7 +225,7 @@ describe("My strikes card", () => {
     expect(host.querySelector(".my-strikes-eyebrow")).toBeNull();
     const toggle = host.querySelector<HTMLButtonElement>("[aria-expanded]")!;
     expect(toggle.textContent).toBe("Show");
-    expect(host.textContent).toContain("1 accounts with no strikes");
+    expect(host.textContent).toContain("1 account with no strikes");
     await act(async () => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(names()).toEqual(["Alpha", "Charlie", "Beta", "Owned account"]);
@@ -234,19 +234,28 @@ describe("My strikes card", () => {
     expect(names()).toEqual(["Alpha", "Charlie", "Beta"]);
   });
 
-  it("shows No strikes above the collapsed all-zero disclosure", async () => {
-    await renderResult({
-      accounts: [account],
-      disputed_accounts: [],
-      links_partial: false,
-    });
-    expect(host.textContent).toContain("No strikes.");
-    expect(host.querySelector("h3")).toBeNull();
-    expect(host.querySelector('[aria-expanded="false"]')?.textContent).toBe(
-      "Show",
-    );
-    expect(apiMock).toHaveBeenCalledTimes(1);
-  });
+  it.each([1, 2])(
+    "labels %i zero-strike accounts with the correct noun",
+    async (count) => {
+      await renderResult({
+        accounts: Array.from({ length: count }, (_, index) => ({
+          ...account,
+          tag: `${account.tag}${index}`,
+        })),
+        disputed_accounts: [],
+        links_partial: false,
+      });
+      expect(host.textContent).toContain("No strikes.");
+      expect(host.textContent).toContain(
+        `${count} ${count === 1 ? "account" : "accounts"} with no strikes`,
+      );
+      expect(host.querySelector("h3")).toBeNull();
+      expect(host.querySelector('[aria-expanded="false"]')?.textContent).toBe(
+        "Show",
+      );
+      expect(apiMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("shows an unavailable error instead of a false zero", async () => {
     apiMock.mockRejectedValue(new Error("Unavailable"));

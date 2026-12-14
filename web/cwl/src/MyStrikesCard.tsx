@@ -271,7 +271,10 @@ export default function MyStrikesCard({
               {struckAccounts.map(accountCard)}
               {clearAccounts.length > 0 && (
                 <div className="my-strikes-clear-disclosure">
-                  <span>{clearAccounts.length} accounts with no strikes</span>
+                  <span>
+                    {clearAccounts.length}{" "}
+                    {countNoun(clearAccounts.length, "account")} with no strikes
+                  </span>
                   <button
                     type="button"
                     aria-expanded={showClearAccounts}

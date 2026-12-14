@@ -1058,7 +1058,11 @@
   .strike-activity-toolbar .roster-sort-trigger {
     width: 44px;
     min-width: 44px;
+    height: 44px;
+    min-height: 44px;
     padding: 0;
+    border-radius: var(--roster-radius-pill);
+    justify-content: center;
   }
   .strike-activity-toolbar .strike-activity-filters-button > span,
   .strike-activity-toolbar .roster-sort-trigger > span {
