@@ -14,13 +14,13 @@ type ActiveStrike = {
 type AccountSummary = {
   tag: string;
   name: string;
-  town_hall: number | null;
-  current_clan_tag: string | null;
-  current_clan_name: string | null;
-  link_status: "linked" | "partial" | "disputed";
-  active_strikes?: number;
-  active?: ActiveStrike[];
-  streak?: {
+  town_hall?: number | null;
+  current_clan_tag?: string | null;
+  current_clan_name?: string | null;
+  link_status: "linked" | "partial";
+  active_strikes: number;
+  active: ActiveStrike[];
+  streak: {
     wars_played: number;
     next_milestone: number;
     wars_remaining: number;
@@ -28,10 +28,65 @@ type AccountSummary = {
 };
 type MyStrikesResponse = {
   accounts: AccountSummary[];
-  disputed_accounts: AccountSummary[];
+  disputed_accounts: { tag: string; link_status: "disputed" }[];
   links_partial: boolean;
   link_warning?: string | null;
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isOptionalText(value: unknown) {
+  return value == null || typeof value === "string";
+}
+
+function isActiveStrike(value: unknown): value is ActiveStrike {
+  return (
+    isRecord(value) &&
+    ["occurred_at", "clan_tag", "clan_name", "reason", "expires_at"].every(
+      (field) => isOptionalText(value[field]),
+    )
+  );
+}
+
+function isAccountSummary(value: unknown): value is AccountSummary {
+  return (
+    isRecord(value) &&
+    typeof value.tag === "string" &&
+    typeof value.name === "string" &&
+    (value.link_status === "linked" || value.link_status === "partial") &&
+    (value.town_hall == null || Number.isInteger(value.town_hall)) &&
+    isOptionalText(value.current_clan_tag) &&
+    isOptionalText(value.current_clan_name) &&
+    Number.isInteger(value.active_strikes) &&
+    Number(value.active_strikes) >= 0 &&
+    Array.isArray(value.active) &&
+    value.active.every(isActiveStrike) &&
+    value.active.length === value.active_strikes &&
+    isRecord(value.streak) &&
+    Number.isInteger(value.streak.wars_played) &&
+    Number.isInteger(value.streak.next_milestone) &&
+    Number.isInteger(value.streak.wars_remaining)
+  );
+}
+
+function isMyStrikesResponse(value: unknown): value is MyStrikesResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.accounts) &&
+    value.accounts.every(isAccountSummary) &&
+    Array.isArray(value.disputed_accounts) &&
+    value.disputed_accounts.every(
+      (account) =>
+        isRecord(account) &&
+        typeof account.tag === "string" &&
+        account.link_status === "disputed",
+    ) &&
+    typeof value.links_partial === "boolean" &&
+    isOptionalText(value.link_warning)
+  );
+}
 
 function safeDate(value: string | null) {
   return value ? formatDateTime(value) : "Date unavailable";
@@ -54,12 +109,14 @@ export default function MyStrikesCard({
     setResult(null);
     setError("");
     setLoading(true);
-    void api<MyStrikesResponse>("/me/strikes", "GET", undefined, {
+    void api<unknown>("/me/strikes", "GET", undefined, {
       signal: controller.signal,
     })
       .then(
         (data) => {
-          if (current) setResult(data);
+          if (!current) return;
+          if (isMyStrikesResponse(data)) setResult(data);
+          else setError("Your strike status could not be checked. Try again.");
         },
         (failure: unknown) => {
           if (!current || controller.signal.aborted) return;
@@ -99,7 +156,7 @@ export default function MyStrikesCard({
         <div className="my-strikes-error" role="alert">
           <p>{error}</p>
           <button type="button" onClick={() => setRetry((value) => value + 1)}>
-            Try again
+            Retry My strikes
           </button>
         </div>
       )}
@@ -148,32 +205,24 @@ export default function MyStrikesCard({
                     )}
                   </div>
 
-                  {Number.isInteger(account.active_strikes) &&
-                  Array.isArray(account.active) &&
-                  account.streak ? (
-                    <div className="my-strikes-metrics">
-                      <div>
-                        <strong>{account.active_strikes}</strong>
-                        <span>
-                          active strike
-                          {account.active_strikes === 1 ? "" : "s"}
-                        </span>
-                      </div>
-                      <div>
-                        <strong>{account.streak.wars_played}</strong>
-                        <span>
-                          wars in a row · {account.streak.wars_remaining} to
-                          next milestone
-                        </span>
-                      </div>
+                  <div className="my-strikes-metrics">
+                    <div>
+                      <strong>{account.active_strikes}</strong>
+                      <span>
+                        active strike
+                        {account.active_strikes === 1 ? "" : "s"}
+                      </span>
                     </div>
-                  ) : (
-                    <p className="my-strikes-warning" role="status">
-                      Strike details for this account are unavailable.
-                    </p>
-                  )}
+                    <div>
+                      <strong>{account.streak.wars_played}</strong>
+                      <span>
+                        wars in a row · {account.streak.wars_remaining} to next
+                        milestone
+                      </span>
+                    </div>
+                  </div>
 
-                  {account.active && account.active.length > 0 && (
+                  {account.active.length > 0 && (
                     <ul className="my-strikes-ledger">
                       {account.active.map((strike, index) => (
                         <li key={`${strike.occurred_at || "unknown"}:${index}`}>
@@ -192,7 +241,7 @@ export default function MyStrikesCard({
                     </ul>
                   )}
                   {account.active_strikes === 0 &&
-                    account.active?.length === 0 && (
+                    account.active.length === 0 && (
                       <p className="my-strikes-clear">No active strikes.</p>
                     )}
                 </article>

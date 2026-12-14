@@ -12,6 +12,11 @@ import App from "./App";
 import { memberSignupsOpen } from "./memberSeason";
 import type { MyAssignments } from "./publication";
 const mocks = vi.hoisted(() => ({ api: vi.fn(), accounts: vi.fn() }));
+const emptyStrikeStatus = {
+  accounts: [],
+  disputed_accounts: [],
+  links_partial: false,
+};
 vi.mock("./api", async (original) => ({
   ...(await original<object>()),
   api: mocks.api,
@@ -231,13 +236,15 @@ it("loads seasons on first hidden mount and refreshes on visibility, not while h
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
-        : path.includes("my-assignments")
-          ? assignment
-          : path.includes("signups")
-            ? { signups: [] }
-            : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
+          : path.includes("my-assignments")
+            ? assignment
+            : path.includes("signups")
+              ? { signups: [] }
+              : { dev_fixture: false },
   );
   mocks.accounts.mockResolvedValue({
     accounts: [],
@@ -247,7 +254,9 @@ it("loads seasons on first hidden mount and refreshes on visibility, not while h
   });
   await render(<App />);
   const reads = () =>
-    mocks.api.mock.calls.filter(([path]) => path === "/seasons").length;
+    mocks.api.mock.calls.filter(([path]) =>
+      path === "/me/strikes" ? emptyStrikeStatus : path === "/seasons",
+    ).length;
   expect(reads()).toBeGreaterThan(0);
   expect(host.textContent).toContain("November");
   expect(host.textContent).not.toContain("No CWL season available");
@@ -285,15 +294,17 @@ it("retains Home account and signup data through refresh failure, then recovers 
   });
   mocks.api.mockImplementation(async (path: string) => {
     if (failure) throw failure;
-    return path === "/seasons"
-      ? { seasons: [season] }
-      : path.includes("my-assignments")
-        ? assignment
-        : {
-            signups: [
-              { tag: "#P2Y", player_name: "Retained player", pool: "main" },
-            ],
-          };
+    return path === "/me/strikes"
+      ? emptyStrikeStatus
+      : path === "/seasons"
+        ? { seasons: [season] }
+        : path.includes("my-assignments")
+          ? assignment
+          : {
+              signups: [
+                { tag: "#P2Y", player_name: "Retained player", pool: "main" },
+              ],
+            };
   });
   await render(
     <DashboardHome
@@ -343,7 +354,7 @@ it("keeps the known Home season after a failed focus refresh and recovers", asyn
   let fail = false;
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/auth/me") return session;
-    if (path === "/seasons") {
+    if (path === "/me/strikes" ? emptyStrikeStatus : path === "/seasons") {
       if (fail) throw new Error("private upstream failure");
       return {
         seasons: [season],
@@ -384,11 +395,13 @@ it("puts linking help before the pool choice when a completed read has no linked
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
-        : path.includes("signups")
-          ? { signups: [] }
-          : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
+          : path.includes("signups")
+            ? { signups: [] }
+            : { dev_fixture: false },
   );
   mocks.accounts.mockResolvedValue({
     accounts: [],
@@ -409,7 +422,7 @@ it("clears assignments when a later season read loses permission", async () => {
   let denied = false;
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/auth/me") return session;
-    if (path === "/seasons") {
+    if (path === "/me/strikes" ? emptyStrikeStatus : path === "/seasons") {
       if (denied) throw new ApiError("Access changed", 403);
       return {
         seasons: [season],
@@ -480,11 +493,13 @@ it("runs Home initial account/context loading while hidden, but skips its hidden
     link_instruction: "",
   });
   mocks.api.mockImplementation(async (path: string) =>
-    path === "/seasons"
-      ? { seasons: [season] }
-      : path.includes("my-assignments")
-        ? assignment
-        : { signups: [] },
+    path === "/me/strikes"
+      ? emptyStrikeStatus
+      : path === "/seasons"
+        ? { seasons: [season] }
+        : path.includes("my-assignments")
+          ? assignment
+          : { signups: [] },
   );
   await render(
     <DashboardHome
@@ -513,11 +528,13 @@ it("refreshes App seasons once on visibilitychange without Home masking a missin
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
-        : path.includes("signups")
-          ? { signups: [] }
-          : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
+          : path.includes("signups")
+            ? { signups: [] }
+            : { dev_fixture: false },
   );
   mocks.accounts.mockResolvedValue({
     accounts: [],
@@ -527,7 +544,9 @@ it("refreshes App seasons once on visibilitychange without Home masking a missin
   });
   await render(<App />);
   const reads = () =>
-    mocks.api.mock.calls.filter(([path]) => path === "/seasons").length;
+    mocks.api.mock.calls.filter(([path]) =>
+      path === "/me/strikes" ? emptyStrikeStatus : path === "/seasons",
+    ).length;
   const before = reads();
   expect(before).toBe(1);
   Object.defineProperty(document, "hidden", {
@@ -547,13 +566,15 @@ it("never renders assignments before seasons are known", async () => {
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? new Promise((r) => {
-            resolve = r;
-          })
-        : path.includes("my-assignments")
-          ? assignment
-          : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? new Promise((r) => {
+              resolve = r;
+            })
+          : path.includes("my-assignments")
+            ? assignment
+            : { dev_fixture: false },
   );
   await render(<App />);
   expect(host.textContent).toContain("Loading seasons");
@@ -575,11 +596,13 @@ it("does not flash link help before a completed account read for a linked member
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
-        : path.includes("signups")
-          ? { signups: [] }
-          : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
+          : path.includes("signups")
+            ? { signups: [] }
+            : { dev_fixture: false },
   );
   mocks.accounts.mockImplementation(
     () =>
@@ -620,11 +643,13 @@ it("shows link help only once after an empty read and hides it during an explici
   mocks.api.mockImplementation(async (path: string) =>
     path === "/auth/me"
       ? session
-      : path === "/seasons"
-        ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
-        : path.includes("signups")
-          ? { signups: [] }
-          : { dev_fixture: false },
+      : path === "/me/strikes"
+        ? emptyStrikeStatus
+        : path === "/seasons"
+          ? { seasons: [season], member_season: { season_id: 1, revision: 0 } }
+          : path.includes("signups")
+            ? { signups: [] }
+            : { dev_fixture: false },
   );
   mocks.accounts
     .mockResolvedValueOnce({
@@ -701,7 +726,7 @@ it("keeps a known signup season warning small while an explicit stale signup rem
   let seasonReadFails = false;
   mocks.api.mockImplementation(async (path: string, method?: string) => {
     if (path === "/auth/me") return session;
-    if (path === "/seasons") {
+    if (path === "/me/strikes" ? emptyStrikeStatus : path === "/seasons") {
       if (seasonReadFails) throw new Error("private season failure");
       return {
         seasons: [season],

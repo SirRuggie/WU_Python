@@ -102,6 +102,77 @@ describe("My strikes card", () => {
     );
   });
 
+  const account = {
+    tag: "#OWNED",
+    name: "Owned account",
+    link_status: "linked",
+    active_strikes: 0,
+    active: [],
+    streak: { wars_played: 0, next_milestone: 2, wars_remaining: 2 },
+  };
+
+  it.each([
+    null,
+    {},
+    { accounts: [], links_partial: false },
+    { accounts: {}, disputed_accounts: [], links_partial: false },
+    { accounts: [null], disputed_accounts: [], links_partial: false },
+    {
+      accounts: [{ tag: "#OWNED", name: "Incomplete", active_strikes: 0 }],
+      disputed_accounts: [],
+      links_partial: false,
+    },
+    {
+      accounts: [{ ...account, active_strikes: 1, active: [null] }],
+      disputed_accounts: [],
+      links_partial: false,
+    },
+    {
+      accounts: [{ ...account, streak: null }],
+      disputed_accounts: [],
+      links_partial: false,
+    },
+    {
+      accounts: [
+        { ...account, streak: { ...account.streak, wars_played: "0" } },
+      ],
+      disputed_accounts: [],
+      links_partial: false,
+    },
+    {
+      accounts: [],
+      disputed_accounts: [{ tag: "#PRIVATE", link_status: "linked" }],
+      links_partial: false,
+    },
+  ])("contains malformed responses within the card (%j)", async (response) => {
+    await renderResult(response);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Your strike status could not be checked",
+    );
+    expect(host.textContent).toContain("Retry My strikes");
+    expect(host.textContent).not.toContain("No linked Clash accounts");
+    expect(host.textContent).not.toContain("No active strikes");
+    expect(host.textContent).not.toContain("0 active strikes");
+  });
+
+  it("recovers a failed strike read through its own retry action", async () => {
+    apiMock.mockRejectedValueOnce(new Error("Unavailable"));
+    await act(async () =>
+      root.render(<MyStrikesCard userKey="member:session" />),
+    );
+    apiMock.mockResolvedValue({
+      accounts: [account],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Owned account");
+    expect(apiMock.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+  });
+
   it("shows an unavailable error instead of a false zero", async () => {
     apiMock.mockRejectedValue(new Error("Unavailable"));
     await act(async () => {
@@ -109,7 +180,7 @@ describe("My strikes card", () => {
     });
     await act(async () => Promise.resolve());
     expect(host.textContent).toContain("could not be checked");
-    expect(host.textContent).toContain("Try again");
+    expect(host.textContent).toContain("Retry My strikes");
     expect(host.textContent).not.toContain("0 active strikes");
   });
 });

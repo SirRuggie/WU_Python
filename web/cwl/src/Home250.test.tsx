@@ -8,6 +8,11 @@ import { clearJourneyState } from "./journeyState";
 import { clearSnapshots } from "./snapshotCache";
 import { ApiError, type Account, type Session, type Season } from "./api";
 const mocks = vi.hoisted(() => ({ api: vi.fn(), accounts: vi.fn() }));
+const emptyStrikeStatus = {
+  accounts: [],
+  disputed_accounts: [],
+  links_partial: false,
+};
 vi.mock("./api", async (original) => ({
   ...(await original<object>()),
   api: mocks.api,
@@ -99,18 +104,20 @@ it.each([3, 10, 47])(
     mocks.api.mockImplementation(async (path: string) =>
       path === "/approved-clans"
         ? { clans: [] }
-        : path === "/seasons"
-          ? { seasons: [season] }
-          : path.endsWith("/signups")
-            ? { signups: [] }
-            : path.endsWith("/my-assignments")
-              ? {
-                  accounts: [],
-                  published: null,
-                  visibility: "current",
-                  draft_changed: false,
-                }
-              : Promise.reject(new Error("Unexpected fixture path " + path)),
+        : path === "/me/strikes"
+          ? emptyStrikeStatus
+          : path === "/seasons"
+            ? { seasons: [season] }
+            : path.endsWith("/signups")
+              ? { signups: [] }
+              : path.endsWith("/my-assignments")
+                ? {
+                    accounts: [],
+                    published: null,
+                    visibility: "current",
+                    draft_changed: false,
+                  }
+                : Promise.reject(new Error("Unexpected fixture path " + path)),
     );
     await act(async () =>
       root.render(
@@ -145,7 +152,11 @@ it("does not renderstaffshortcuts forordinarymembers", async () => {
     updating: false,
   });
   mocks.api.mockImplementation(async (path: string) =>
-    path === "/seasons" ? { seasons: [] } : { accounts: [], published: null },
+    path === "/me/strikes"
+      ? emptyStrikeStatus
+      : path === "/seasons"
+        ? { seasons: [] }
+        : { accounts: [], published: null },
   );
   await act(async () =>
     root.render(
@@ -195,13 +206,15 @@ it("loads the editor directory once and matches a clan absent from linked accoun
   vi.useFakeTimers();
   mocks.accounts.mockResolvedValue(normalAccounts());
   mocks.api.mockImplementation(async (path: string) =>
-    path === "/seasons"
-      ? { seasons: [] }
-      : path === "/approved-clans"
-        ? { clans: [{ tag: "#C2Y", name: "Unlinked approved clan" }] }
-        : path.startsWith("/search?")
-          ? { results: [] }
-          : Promise.reject(new Error(path)),
+    path === "/me/strikes"
+      ? emptyStrikeStatus
+      : path === "/seasons"
+        ? { seasons: [] }
+        : path === "/approved-clans"
+          ? { clans: [{ tag: "#C2Y", name: "Unlinked approved clan" }] }
+          : path.startsWith("/search?")
+            ? { results: [] }
+            : Promise.reject(new Error(path)),
   );
   await act(async () => root.render(home({ ...session, can_edit: true })));
   await act(async () => searchInput("Unlinked"));
@@ -219,9 +232,11 @@ it("loads the editor directory once and matches a clan absent from linked accoun
 it("keeps Home usable when the authorized directory is unavailable", async () => {
   mocks.accounts.mockResolvedValue(normalAccounts());
   mocks.api.mockImplementation(async (path: string) =>
-    path === "/seasons"
-      ? { seasons: [] }
-      : Promise.reject(new Error("Directory unavailable")),
+    path === "/me/strikes"
+      ? emptyStrikeStatus
+      : path === "/seasons"
+        ? { seasons: [] }
+        : Promise.reject(new Error("Directory unavailable")),
   );
   await act(async () => root.render(home({ ...session, can_edit: true })));
   expect(host.querySelector(".game-search")!.textContent).toContain(
@@ -263,7 +278,11 @@ it("does not publish the previous session directory after an authorization chang
           finishOld = resolve;
         })
       : Promise.resolve(
-          path === "/seasons" ? { seasons: [] } : { results: [] },
+          path === "/me/strikes"
+            ? emptyStrikeStatus
+            : path === "/seasons"
+              ? { seasons: [] }
+              : { results: [] },
         ),
   );
   await act(async () => root.render(home({ ...session, can_edit: true })));
