@@ -13,6 +13,7 @@ from aiohttp import web
 from pymongo.errors import DuplicateKeyError
 
 from cwl_web import strikes as api
+from utils.constants import FWA_REP_ROLE_ID
 from utils.strike_store import StrikeConflict, StrikeService, status_of
 
 NOW = datetime.now(timezone.utc)
@@ -540,7 +541,9 @@ def test_role_metadata_in_server_order_and_existing_unavailable_exemption_visibl
             result = json.loads((await api.settings(request)).text)
         assert [row['position'] for row in result['roles']] == [5, 2]
         assert result['roles'][0]['managed'] is True and result['roles'][1]['color'] == 123
-        assert result['excluded_roles'] == []
+        assert result['excluded_roles'] == [{
+            'id': str(FWA_REP_ROLE_ID), 'name': f'Role {FWA_REP_ROLE_ID}',
+        }]
         assert result['strike_limit'] == 4 and result['revision'] == 0
     run(scenario())
 
