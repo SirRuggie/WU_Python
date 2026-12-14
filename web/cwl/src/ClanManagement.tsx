@@ -264,6 +264,8 @@ export default function ClanManagement({
   const [directoryUpdatedAt, setDirectoryUpdatedAt] = useState<number | null>(
     null,
   );
+  const [historyRefreshControl, setHistoryRefreshControl] =
+    useState<RefreshControlProps | null>(null);
   const [logsRefreshControl, setLogsRefreshControl] =
     useState<RefreshControlProps | null>(null);
   async function load(refresh = false) {
@@ -783,6 +785,8 @@ export default function ClanManagement({
         </button>
         {view === "logs" ? (
           logsRefreshControl && <RefreshControl {...logsRefreshControl} />
+        ) : view === "history" ? (
+          historyRefreshControl && <RefreshControl {...historyRefreshControl} />
         ) : view === "clans" ? (
           <RefreshControl
             updatedAt={directoryUpdatedAt}
@@ -848,7 +852,10 @@ export default function ClanManagement({
         view === "feed" ||
         view === "upgrades" ||
         view === "logs" ? null : view === "history" ? (
-          <ClanHistory onRestored={() => void load()} />
+          <ClanHistory
+            onRestored={() => void load()}
+            onRefreshControl={setHistoryRefreshControl}
+          />
         ) : (
           <>
             <LoadError message={error} />

@@ -1,5 +1,8 @@
 import ListToolbar from "./rosterUi/ListToolbar";
-import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import RefreshControl, {
+  type RefreshControlProps,
+  useRefreshTime,
+} from "./RefreshControl";
 import HelpButton from "./HelpButton";
 import { formatDate } from "./format";
 import { identifierInputProps, searchInputProps } from "./inputProps";
@@ -45,8 +48,10 @@ function day(at: string | null) {
 }
 export default function ClanHistory({
   onRestored,
+  onRefreshControl,
 }: {
   onRestored: () => void;
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
 }) {
   const [query, setQuery] = useState(""),
     [kind, setKind] = useState("all"),
@@ -85,6 +90,16 @@ export default function ClanHistory({
       clearTimeout(timer);
     };
   }, [query, kind, page, refresh]);
+  useEffect(() => {
+    onRefreshControl?.({
+      updatedAt,
+      busy: loading,
+      disabled: busy,
+      onRefresh: () => setRefresh((v) => v + 1),
+      showRefresh: !error,
+    });
+  }, [onRefreshControl, updatedAt, loading, busy, error]);
+  useEffect(() => () => onRefreshControl?.(null), [onRefreshControl]);
   async function restore(event: Event) {
     setBusy(true);
     setError("");
@@ -124,13 +139,15 @@ export default function ClanHistory({
         title={<h2>History</h2>}
         description="Review earlier clan settings or restore a removed clan."
       >
-        <RefreshControl
-          updatedAt={updatedAt}
-          busy={loading}
-          disabled={busy}
-          onRefresh={() => setRefresh((v) => v + 1)}
-          showRefresh={!error}
-        />
+        {!onRefreshControl && (
+          <RefreshControl
+            updatedAt={updatedAt}
+            busy={loading}
+            disabled={busy}
+            onRefresh={() => setRefresh((v) => v + 1)}
+            showRefresh={!error}
+          />
+        )}
       </CwlPageHeader>
       <ListToolbar
         className="clan-history-filters"

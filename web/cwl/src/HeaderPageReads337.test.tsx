@@ -221,6 +221,14 @@ it.each(cases)(
         '.cwl-page-header [aria-label="Refresh"]',
       )!;
       expect(refresh, item.name).toBeTruthy();
+      if (item.name === "Family clan history") {
+        expect(
+          refresh.closest(".cwl-page-header")?.querySelector("h1")?.textContent,
+        ).toBe("Family clans");
+        expect(
+          host.querySelector(".clan-history .refresh-icon-button"),
+        ).toBeNull();
+      }
       if (["Family clan history", "Events"].includes(item.name))
         expect(
           host.querySelectorAll('.cwl-page-header [aria-label="Refresh"]'),
