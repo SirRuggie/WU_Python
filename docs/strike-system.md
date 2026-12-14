@@ -18,7 +18,7 @@ bound pending private/deferred-clan staff retries and consume removed-clan retri
 - Regular two-attack wars: both attacks missed = 1 strike; one missed = history only.
 - FWA clans: only a war with a confirmed win plan gives strikes. Mismatch, lose, blacklisted and missing/unclear plans are neutral (no strike, no streak change).
 - CWL-type (Lazy) clans never give strikes. CWL league wars are history only.
-- Only the account on the FWA Rep account list is exempt. The FWA Rep role no longer exempts.
+- The FWA Rep role exempts only in FWA clans. In other clans a double miss is a strike. The FWA Rep account list is for bonuses only.
 - Active strikes expire 60 days after the war ended or a manual strike was added.
 
 ## Strike rules 2026-12-14
@@ -31,24 +31,23 @@ D3 makes regular wars for registered CWL-type clans neutral with reason
 `lazy_clan`. Neutral wars neither build nor break streaks and do not block later
 eligible captures.
 
-D4 reads the FWA Rep account list once per war through shared SQLite code opened
-with `mode=ro`. A failed read defers every account as “FWA Rep list unavailable”.
-Only listed tags receive `exemption: fwa_rep`. The retired FWA Rep role is
-ignored in saved settings and excluded from defaults. Other configured exempt
-roles retain their behavior. This release performs no migration or backfill and
-does not rewrite existing settings or strike rows. Before the release switch, verify that each service account can read the existing
-`CWL_WEB_DB_PATH` Rep table with `mode=ro`. Record availability and account count
-only. An unavailable list defers regular wars. No additional collection or index
-is introduced. Explicit historical staff imports use the new D2–D4 rules
-for rows they insert, as authorized in Shaka1649. Preview and apply retain
-revision and deterministic duplicate safeguards; an unavailable Rep list is
-reported as deferred, never as permission to add strikes. A changed neutral
-classification or neutral reason requires a fresh preview. Existing ledger rows
-are never rewritten.
-New official captures freeze the clan type, plan decision and roster-intersected
-Rep tags in the existing tracking snapshot before ledger insertion. Partial
-legacy captures without that context retain the pre-334 classification for
-remaining accounts. Retries reuse the frozen decision; no new index is required.
+D4 scopes the default FWA Rep Discord role to FWA clans only, including when a
+saved settings document lists it. The FWA Rep role exempts only in FWA clans.
+In other clans a double miss is a strike. The FWA Rep account list is for bonuses
+only. Staff can add or remove the role in Exempt roles. Other configured roles
+retain their exemption in every clan. Unknown Discord roles defer processing.
+Strike classification does not read the FWA Rep account list or SQLite. This release
+performs no migration or backfill and does not rewrite existing settings or
+strike rows. No additional collection or index is introduced.
+
+Explicit historical staff imports use the new D2–D4 rules for rows they insert,
+as authorized in Shaka1649 and revised by Shaka1652. Preview and apply retain
+revision and deterministic duplicate safeguards. A changed neutral classification
+or neutral reason requires a fresh preview. Existing ledger rows are never rewritten.
+New official captures freeze clan type and plan decision in the existing tracking
+snapshot before ledger insertion. Partial legacy captures without that context
+retain the pre-334 classification for remaining accounts. Retries reuse the frozen
+decision; no new index is required.
 
 D5 adds the immediate All / Main / FWA Clan type filter, URL state and a removable
 chip. Main includes every non-FWA clan and combines with the clan filter.
@@ -207,7 +206,7 @@ navigation because this origin memory is not persisted.
 
 Leave starts when approved and resumes tracking at **00:00 UTC on the selected date**. All currently linked accounts are selected initially; staff can uncheck individual accounts.
 
-The FWA Rep role `769130325460254740` is replaced by the FWA Rep account list. Staff can configure other roles in Exempt roles. Current role membership is used for imports; historical role membership cannot be reconstructed. Missed attacks for exempt accounts are recorded without adding a strike. Unknown roles or conflicting/unavailable links defer processing.
+The FWA Rep role `769130325460254740` exempts only in FWA clans. In other clans a double miss is a strike. The FWA Rep account list is for bonuses only. Staff can configure exempt roles in Exempt roles. Current role membership is used for imports; historical role membership cannot be reconstructed. Missed attacks for exempt accounts are recorded without adding a strike. Unknown roles or conflicting/unavailable links defer processing.
 
 Discord commands use Components V2 responses: `/strikes view`, `/strikes add`,
 `/strikes remove`, and `/strikes replacements [member]`. The replacements reply

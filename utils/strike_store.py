@@ -19,7 +19,7 @@ from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
 from utils.ints import strict_int
 
-DEFAULT_EXEMPT_ROLES = ()
+DEFAULT_EXEMPT_ROLES = (FWA_REP_ROLE_ID,)
 NEUTRAL_KINDS = ('no_attack', 'mismatch', 'plan_neutral')
 STRIKE_LIMIT = 4
 REPLACEMENT_GRACE = timedelta(hours=48)
@@ -146,14 +146,12 @@ def cwl_war_key(war: dict) -> str:
 
 
 class StrikeService:
-    def __init__(self, mongo, *, link_resolver=None, role_resolver=None, rep_resolver=None):
+    def __init__(self, mongo, *, link_resolver=None, role_resolver=None):
         self.mongo = mongo
         self.link_resolver = link_resolver or recruit_links.resolve_players
         # role_resolver(guild_id, member_id) -> iterable of role IDs or None.
         # Unknown roles defer automatic strikes rather than bypass exclusions.
         self.role_resolver = role_resolver
-        from utils.fwa_rep_accounts import read_rep_tags
-        self.rep_resolver = rep_resolver or read_rep_tags
 
     async def ensure_indexes(self):
         with pymongo.timeout(30):
@@ -228,9 +226,6 @@ class StrikeService:
             raise ValueError('Strike limit must be from 1 to 20.')
         key = str(int(guild_id))
         previous = await self.mongo.strike_settings.find_one({'_id': key})
-        previous_roles = {int(role) for role in (previous or {}).get('exempt_role_ids', [])}
-        if FWA_REP_ROLE_ID in roles and FWA_REP_ROLE_ID not in previous_roles:
-            raise ValueError('FWA Rep role: replaced by the FWA Rep account list')
         changes = {'guild_id': int(guild_id), 'exempt_role_ids': roles,
                    'updated_at': datetime.now(timezone.utc), 'updated_by': int(actor_id)}
         if strike_limit is not None:
@@ -1150,7 +1145,8 @@ class StrikeService:
         return rows if limit is None else rows[:max(1, min(5000, int(limit)))]
 
     async def _exemption(self, guild_id: int, player: str, member_id: int | None,
-                         occurred_at: datetime, roles: set[int], *, leave_cache=None) -> str | None:
+                         occurred_at: datetime, roles: set[int], *, leave_cache=None,
+                         fwa_rep_allowed=True) -> str | None:
         if member_id is None:
             return None
         if roles:
@@ -1162,7 +1158,10 @@ class StrikeService:
                 return 'pending_role_check'
             if found is None:
                 return 'pending_role_check'
-            if {int(item) for item in found} & roles:
+            matched = {int(item) for item in found} & roles
+            if not fwa_rep_allowed:
+                matched.discard(FWA_REP_ROLE_ID)
+            if matched:
                 return 'role'
         if leave_cache is not None:
             if member_id not in leave_cache:
@@ -1318,23 +1317,6 @@ class StrikeService:
         settings = await self.settings(guild_id)
         members = war['members']
         tags = [tag(member['tag']) for member in members]
-        try:
-            rep_tags = (set(rule_context['rep_tags']) if rule_context is not None else
-                        set(self.rep_resolver()) if rules334 else set())
-        except Exception:
-            if deferred is None:
-                raise RuntimeError('FWA Rep list unavailable')
-            ended = stamp(war['end_time'])
-            key = war_key(war)
-            deferred.extend({
-                'row_id': f'war:{int(guild_id)}:{key}:{tag(member["tag"])}',
-                'player_tag': tag(member['tag']),
-                'player_name': member.get('name') or tag(member['tag']),
-                'clan_tag': clan, 'clan_name': war.get('clan_name'),
-                'war_end': ended, 'missed_attacks': 2 - member['attacks'],
-                'reason': 'FWA Rep list unavailable',
-            } for member in members)
-            return []
         if owner_cache is None:
             owners, conflicts = await self._resolve_members(tags)
         else:
@@ -1347,10 +1329,6 @@ class StrikeService:
             conflicts = {player for player in tags if owner_cache[player][1]}
 
         exempt_roles = {int(item) for item in settings['exempt_role_ids']}
-        if rules334:
-            exempt_roles.discard(FWA_REP_ROLE_ID)
-        elif '_id' not in settings:
-            exempt_roles = {FWA_REP_ROLE_ID}
         ended = stamp(war['end_time'])
         key = war_key(war)
         rows = []
@@ -1364,8 +1342,9 @@ class StrikeService:
                 continue
             exemption = None
             if not neutral and (missed or check_all) and reason is None:
-                exemption = ('fwa_rep' if player in rep_tags else
-                             await self._exemption(guild_id, player, owner, ended, exempt_roles, leave_cache=leave_cache))
+                exemption = await self._exemption(
+                    guild_id, player, owner, ended, exempt_roles, leave_cache=leave_cache,
+                    fwa_rep_allowed=not rules334 or registered.get('type') == 'FWA')
                 if exemption == 'pending_role_check':
                     reason = 'Discord roles unavailable'
             if reason is not None:
@@ -1586,27 +1565,18 @@ class StrikeService:
                     {'guild_id': int(guild_id), 'war_key': war_key(war), 'source': 'war',
                      'capture_source': 'clash_api', 'import_id': {'$exists': False}})
                 legacy = prior_row is not None
-                try:
-                    rep_tags = set() if legacy else set(self.rep_resolver())
-                except Exception:
-                    rep_tags = None
-                    rule_context = {'clan_type': clan.get('type'), 'outcome': outcome,
-                                    'plan_reason': plan_reason, 'rep_tags': None}
-                if rep_tags is not None:
-                    roster = {tag(member['tag']) for member in war['members']}
-                    candidate = {'clan_type': clan.get('type'), 'outcome': outcome,
-                                 'plan_reason': plan_reason,
-                                 'rep_tags': sorted(roster.intersection(rep_tags)), 'legacy': legacy}
-                    await self.mongo.strike_war_snapshots.update_one(
-                        {'_id': snapshot['_id'], 'status': 'observing', 'seen_active': True,
-                         'strike_rule_context': {'$exists': False}},
-                        {'$set': {'strike_rule_context': candidate}})
-                    saved_snapshot = await self.mongo.strike_war_snapshots.find_one({'_id': snapshot['_id']})
-                    if saved_snapshot.get('status') != 'observing' or not saved_snapshot.get('seen_active'):
-                        return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
-                    rule_context = saved_snapshot.get('strike_rule_context')
-                    if rule_context is None:
-                        raise RuntimeError('Strike rule context unavailable; war scan deferred.')
+                candidate = {'clan_type': clan.get('type'), 'outcome': outcome,
+                             'plan_reason': plan_reason, 'legacy': legacy}
+                await self.mongo.strike_war_snapshots.update_one(
+                    {'_id': snapshot['_id'], 'status': 'observing', 'seen_active': True,
+                     'strike_rule_context': {'$exists': False}},
+                    {'$set': {'strike_rule_context': candidate}})
+                saved_snapshot = await self.mongo.strike_war_snapshots.find_one({'_id': snapshot['_id']})
+                if saved_snapshot.get('status') != 'observing' or not saved_snapshot.get('seen_active'):
+                    return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
+                rule_context = saved_snapshot.get('strike_rule_context')
+                if rule_context is None:
+                    raise RuntimeError('Strike rule context unavailable; war scan deferred.')
         rows = await self._war_rows(guild_id, war, deferred=deferred,
                                     check_all=official_capture, rule_context=rule_context,
                                     rules334=not (rule_context or {}).get('legacy', False))

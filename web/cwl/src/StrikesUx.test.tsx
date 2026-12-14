@@ -182,16 +182,15 @@ it("uses its successful revision receipt for the next save without a racing sett
   expect(transport.mock.calls[1][2].revision).toBe(9);
   expect(transport.mock.calls).toHaveLength(2);
 });
-it("keeps the retired FWA role hidden but preserves its saved ID on another settings save", async () => {
-  const legacy: StrikeSettings = {
+it("shows the FWA-only role hint and lets staff remove and add the saved role", async () => {
+  const rep = { id: "769130325460254740", name: "FWA Rep", managed: false };
+  const initial: StrikeSettings = {
     ...settings,
-    excluded_roles: [
-      ...settings.excluded_roles,
-      { id: "769130325460254740", name: "Former FWA Rep", managed: false },
-    ],
+    excluded_roles: [...settings.excluded_roles, rep],
+    roles: [...settings.roles, rep],
   };
-  function LegacySettingsFixture() {
-    const [value, setValue] = useState(legacy);
+  function RepSettingsFixture() {
+    const [value, setValue] = useState(initial);
     return (
       <StrikeSettingsEditor
         settings={value}
@@ -201,23 +200,37 @@ it("keeps the retired FWA role hidden but preserves its saved ID on another sett
       />
     );
   }
-  transport.mockResolvedValueOnce({ revision: 9, strike_limit: 8 });
-  await render(<LegacySettingsFixture />);
-  expect(host.textContent).toContain(
-    "FWA Rep role: replaced by the FWA Rep account list",
+  transport.mockResolvedValueOnce({ revision: 9, strike_limit: 7 });
+  await render(<RepSettingsFixture />);
+  expect(host.textContent).toContain("FWA Rep: FWA clans only.");
+  expect(host.textContent).not.toContain(
+    "replaced by the FWA Rep account list",
   );
-  expect(host.textContent).not.toContain("Former FWA Rep");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove FWA Rep"]')!
+      .click(),
+  );
+  await click("Save settings");
+  expect(transport).toHaveBeenLastCalledWith("/strikes/settings/roles", "PUT", {
+    revision: 8,
+    role_ids: ["9"],
+    strike_limit: 7,
+  });
   const picker = pickerByLabel(host, "Find exempt role");
   await openPicker(picker);
-  expect(optionTexts(picker)).not.toContain("Former FWA Rep");
-  await input('input[type="number"]', "8");
+  await typeInPicker(picker, "FWA Rep");
+  expect(optionTexts(picker)).toEqual(["FWA Rep"]);
+  await clickOption(picker, "FWA Rep");
+  transport.mockResolvedValueOnce({ revision: 10, strike_limit: 7 });
   await click("Save settings");
-  expect(transport).toHaveBeenCalledWith("/strikes/settings/roles", "PUT", {
-    revision: 8,
-    role_ids: ["9", "769130325460254740"],
-    strike_limit: 8,
+  expect(transport).toHaveBeenLastCalledWith("/strikes/settings/roles", "PUT", {
+    revision: 9,
+    role_ids: ["9", rep.id],
+    strike_limit: 7,
   });
 });
+
 it("loads the family once, filters locally and clears protected data on authorization loss", async () => {
   transport.mockResolvedValue({
     clans: [],
