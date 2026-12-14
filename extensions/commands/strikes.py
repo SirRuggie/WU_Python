@@ -824,8 +824,8 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None):
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice preparation unavailable')
-        await tracking.finalized(guild_id, war, notice_enrolled=True)
-        if notices is not None:
+        won_finalization = await tracking.finalized(guild_id, war, notice_enrolled=True)
+        if notices is not None and won_finalization is not False:
             try:
                 await notices.after_finalized(tracking, guild_id, war, strikes=store)
             except asyncio.CancelledError:

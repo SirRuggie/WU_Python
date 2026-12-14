@@ -54,6 +54,8 @@ def health(config, status, delivery, now):
         return 'attention', 'Needs review', delivery.get('detail') or 'Notice eligibility could not be established.'
     if delivery and delivery.get('state') == 'failed':
         return 'attention', 'Delivery failed', 'The notice could not be posted. Check the destination.'
+    if (status or {}).get('delivery_problem'):
+        return 'attention', 'Needs review', status['delivery_problem']
     if not (config or {}).get('channel_id'):
         return 'not_configured', 'Not set up', 'Select a strike notice channel.'
     if not config.get('enabled'):
@@ -117,9 +119,36 @@ class StrikeNoticeStore:
         await self.settings.update_one({'_id': tag(clan_tag)}, {'$set': {
             'checked_at': now or datetime.now(timezone.utc), 'detail': detail, 'error': error}}, upsert=True)
 
+    @staticmethod
+    def problem_key(event_key):
+        return hashlib.sha256(str(event_key or 'channel').encode()).hexdigest()[:24]
+
+    async def record_delivery_problem(self, clan_tag, event_key=None, *, preparation=False, attempt_unknown=False):
+        detail = ('Notice recovery was not confirmed. Check delivery history and the channel before any manual post.'
+                  if attempt_unknown else 'Notice delivery preparation is unavailable. No message was attempted.'
+                  if preparation else 'Notice channel check failed. No message was attempted.')
+        await self.settings.update_one({'_id': tag(clan_tag)}, {'$set': {
+            'delivery_problems.' + self.problem_key(event_key): detail,
+            'delivery_problem_at': datetime.now(timezone.utc)}}, upsert=True)
+
+    async def clear_delivery_problem(self, clan_tag, event_key=None):
+        await self.settings.update_one({'_id': tag(clan_tag)}, {'$unset': {
+            'delivery_problems.' + self.problem_key(event_key): ''}})
+
     async def get_status(self, clan_tag):
         row = await self.get_settings(clan_tag) or {}
-        return {key: row.get(key) for key in ('checked_at', 'detail', 'error', 'last_posted_at')}
+        result = {key: row.get(key) for key in ('checked_at', 'detail', 'error', 'last_posted_at')}
+        problems = row.get('delivery_problems') or {}
+        result['delivery_problem'] = next(iter(problems.values()), row.get('delivery_problem'))
+        return result
+
+    async def get_recovery_cursor(self, clan_tag):
+        value = (await self.get_settings(clan_tag) or {}).get('recovery_cursor')
+        return value if isinstance(value, str) and len(value) <= 400 else None
+
+    async def set_recovery_cursor(self, clan_tag, value):
+        await self.settings.update_one({'_id': tag(clan_tag)},
+            {'$set': {'recovery_cursor': value}}, upsert=True)
 
     async def recent_deliveries(self, clan_tag, limit=15, *, test=False):
         return await self.deliveries.find({'clan_tag': tag(clan_tag), 'test': bool(test)}).sort(
@@ -154,7 +183,10 @@ class StrikeNoticeStore:
             ], maxTimeMS=10000)
             for row in await cursor.to_list(length=None):
                 latest[row['_id']] = row['latest']
-        return [(clan, configs.get(clan['tag']), configs.get(clan['tag']), latest.get(clan['tag'])) for clan in clans]
+        return [(clan, configs.get(clan['tag']), {**(configs.get(clan['tag']) or {}),
+                 'delivery_problem': next(iter(((configs.get(clan['tag']) or {}).get('delivery_problems') or {}).values()),
+                                          (configs.get(clan['tag']) or {}).get('delivery_problem'))},
+                 latest.get(clan['tag'])) for clan in clans]
 
     @staticmethod
     def key(guild_id, war_key):

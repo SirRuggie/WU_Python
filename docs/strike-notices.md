@@ -48,7 +48,10 @@ review** receipt without posting. Ordinary changes known to occur after finaliza
 skip an old envelope. Ordinary channel saves preserve the enable epoch; turning
 off and on creates a new one. Transport rechecks the frozen version, channel and
 epoch before each part. These ordering bounds use the existing shared-host UTC
-clock assumption; reversed or missing bounds are treated as unknown.
+clock assumption. Comparisons are normalized to BSON milliseconds: equal actor
+boundaries prove no order and require review. Short, bounded real scheduling
+fences separate acknowledged operations from fresh finalization bounds; they
+never fabricate a timestamp. Frozen/reversed/missing clock bounds remain unknown.
 
 ### Intake metadata and retained-history boundary
 
@@ -114,10 +117,29 @@ and explicit `enforce_nonce`, bypassing GatewayBot REST retries. A confirmed rej
 is `failed`. There is no edit/delete/repost workflow. Check the channel after an
 unconfirmed attempt.
 
-Claims do not expire and no startup TTL/index creation is performed. Existing
-tracking-snapshot retention remains unchanged; its pending envelopes are not a
-second delivery receipt. Unresolved deliveries remain visible in Clan logs even
+Claims do not expire and no startup TTL/index creation is performed. Explicitly
+enrolled snapshots retain at least the existing 30-day recovery window from
+finalization (the later of the existing end-based expiry and finalized time plus
+30 days), so an older deferred war cannot immediately lose its marker. Historical
+non-enrolled retention remains unchanged; this scoped extension needs release
+review. Pending envelopes are not a second delivery receipt. If a very late final
+outlives the retained ledger cohort, recovery records Needs review rather than
+misreporting missing rows as zero strikes. Unresolved deliveries remain visible in Clan logs even
 if a later war posts successfully.
+
+Pre-claim renderer, destination and claim-preparation failures keep a safe,
+per-event problem in settings, without creating a Discord attempt. A healthy scan
+or a later successful event cannot erase an older unresolved event's problem.
+A valid preflight/claim clears only its own problem. Settings saves preserve unresolved per-event problems. Each occurrence clears
+its own problem only when handled or explicitly skipped; durable uncertain
+receipts remain independently actionable.
+Recovery isolates event failures and propagates cancellation. Each clan pass
+processes at most 20 events with a five-second work budget (plus bounded status/
+cursor writes). A durable stable-ID continuation cursor rotates beyond failed
+entries across scans; reaching the end resets it for the next cycle. Thus old
+problems cannot starve later enrolled events or indefinitely delay fresh monitoring. A timeout
+that may interrupt a POST is described as unknown and retains the permanent claim;
+it never claims that no message was attempted.
 
 ## Send test and storage
 

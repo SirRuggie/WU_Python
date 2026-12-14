@@ -35,17 +35,42 @@ async def _current(store, event, test):
 
 async def send_notice(store, rest, event, rows, *, test=False, request_id=None, actor_id=None):
     """Claim before REST; persist each accepted part and permanently stop on ambiguity."""
-    parts = render_notice(event, rows, test=test)
-    if not parts:
-        return None
-    footer = (Path(__file__).resolve().parents[1] / FOOTER).read_bytes()
-    await _destination(rest, event['channel_id'])
-    if not await _current(store, event, test):
-        return None
-    receipt = await store.claim(event, rows, test=test, request_id=request_id, actor_id=actor_id)
-    if receipt is None:
-        key = 'test:' + str(UUID(str(request_id))) if test else store.key(event['guild_id'], event['war_key'])
-        return await store.get_delivery(key)
+    event_key = store.key(event['guild_id'], event['war_key'])
+    phase = 'preparation'
+    try:
+        parts = render_notice(event, rows, test=test)
+        if not parts:
+            return None
+        footer = (Path(__file__).resolve().parents[1] / FOOTER).read_bytes()
+        phase = 'channel'
+        await _destination(rest, event['channel_id'])
+        phase = 'preparation'
+        if not await _current(store, event, test):
+            return None
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        if not test:
+            await store.record_delivery_problem(event['clan_tag'], event_key, preparation=phase != 'channel')
+        raise
+    try:
+        receipt = await store.claim(event, rows, test=test, request_id=request_id, actor_id=actor_id)
+        if receipt is None:
+            key = 'test:' + str(UUID(str(request_id))) if test else store.key(event['guild_id'], event['war_key'])
+            receipt = await store.get_delivery(key)
+            if not test:
+                await store.clear_delivery_problem(event['clan_tag'], event_key)
+            return receipt
+        if not test:
+            await store.clear_delivery_problem(event['clan_tag'], event_key)
+    except asyncio.CancelledError:
+        if not test:
+            await asyncio.shield(store.record_delivery_problem(event['clan_tag'], event_key, preparation=True))
+        raise
+    except Exception:
+        if not test:
+            await store.record_delivery_problem(event['clan_tag'], event_key, preparation=True)
+        raise
     key, ids, mentioned = receipt['_id'], [], set()
     try:
         for index, part in enumerate(parts):

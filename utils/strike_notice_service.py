@@ -1,7 +1,16 @@
 """Official-finalization handoff, independent of Discord transport and imports."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import asyncio
+import logging
 
-from utils.strike_store import utc, war_key, StrikeNoticeTotalsUnavailable
+from utils.strike_store import utc, war_key, StrikeNoticeTotalsUnavailable, notice_instant
+
+
+from utils.strike_retention_policy import RECORD_DAYS
+
+NOTICE_RECOVERY_TIMEOUT = 10.0
+NOTICE_RECOVERY_PASS_TIMEOUT = 5.0
+NOTICE_RECOVERY_BATCH = 20
 
 
 class StrikeNoticeService:
@@ -37,13 +46,14 @@ class StrikeNoticeService:
         await self.store.needs_review(event, rows, detail)
         await self.store.record_check(event['clan_tag'], error=detail, detail='Needs review')
         await tracking.notice_done(snapshot['_id'])
+        await self.store.clear_delivery_problem(event['clan_tag'], self.store.key(event['guild_id'], event['war_key']))
 
     async def _recover_prepare(self, tracking, strikes, snapshot):
         """Reconstruct only an enrolled event, with proven settings and honest totals."""
         war, finalized = snapshot['war'], snapshot.get('finalized_at')
         confirmed_final = snapshot.get('finalization_confirmed_at')
         if (not isinstance(finalized, datetime) or not isinstance(confirmed_final, datetime)
-                or utc(confirmed_final) < utc(finalized)):
+                or notice_instant(confirmed_final) <= notice_instant(finalized)):
             await self._review(tracking, snapshot, {}, [], 'Finalization time is unavailable; check the channel.')
             return
         try:
@@ -54,19 +64,27 @@ class StrikeNoticeService:
                 'Original active strike totals could not be established. Check before posting manually.')
             return
         if not rows:
+            ended = war.get('end_time')
+            if (not isinstance(ended, datetime) or
+                    utc(ended) + timedelta(days=RECORD_DAYS) <= datetime.now(timezone.utc)):
+                await self._review(tracking, snapshot, {}, [],
+                    'The original strike cohort is outside retained history. Check before posting manually.')
+                return
             await self.store.record_check(war['clan_tag'], detail='No new strikes to post.')
             await tracking.notice_done(snapshot['_id'])
+            await self.store.clear_delivery_problem(war['clan_tag'], self.store.key(snapshot['guild_id'], war_key(war)))
             return
         config = await self.store.get_settings(war['clan_tag']) or {}
         epoch = config.get('enabled_since')
         if (not config.get('enabled') or not config.get('channel_id') or
-                (isinstance(epoch, datetime) and utc(epoch) > utc(confirmed_final))):
+                (isinstance(epoch, datetime) and notice_instant(epoch) > notice_instant(confirmed_final))):
             await self.store.record_check(war['clan_tag'], detail='Not enabled for this finalization; notice skipped.')
             await tracking.notice_done(snapshot['_id'])
+            await self.store.clear_delivery_problem(war['clan_tag'], self.store.key(snapshot['guild_id'], war_key(war)))
             return
         confirmed = config.get('confirmed_at')
         if (not isinstance(epoch, datetime) or not isinstance(confirmed, datetime) or
-                utc(confirmed) > utc(finalized)):
+                notice_instant(confirmed) >= notice_instant(finalized)):
             await self._review(tracking, snapshot, config, rows,
                 'Settings effective at finalization could not be established. Check before posting manually.')
             return
@@ -95,22 +113,27 @@ class StrikeNoticeService:
             await self._review(tracking, snapshot, config, notice['rows'],
                 'Notice eligibility timestamps are unavailable. Check before posting manually.')
             return
+        if notice_instant(event['enabled_since']) >= notice_instant(snapshot['finalized_at']):
+            await self._review(tracking, snapshot, config, notice['rows'],
+                'Enable timing overlaps finalization at database precision. Check before posting manually.')
+            return
         changed = (config.get('version', 0) != event.get('settings_version') or
                    config.get('channel_id') != event['channel_id'] or not config.get('enabled') or
                    config.get('enabled_since') != event.get('enabled_since'))
         final_upper, config_confirmed = snapshot.get('finalization_confirmed_at'), config.get('confirmed_at')
         if changed and (not isinstance(final_upper, datetime) or not isinstance(config_confirmed, datetime) or
-                utc(snapshot['finalized_at']) < utc(config_confirmed) <= utc(final_upper)):
+                notice_instant(snapshot['finalized_at']) <= notice_instant(config_confirmed) <= notice_instant(final_upper)):
             await self._review(tracking, snapshot, config, notice['rows'],
                 'Settings changed during finalization. Check before posting manually.')
             return
         eligible = (config.get('enabled') and config.get('channel_id') == event['channel_id'] and
                     config.get('version', 0) == event.get('settings_version') and
                     config.get('enabled_since') and utc(config['enabled_since']) == utc(event['enabled_since']) and
-                    snapshot.get('finalized_at') and utc(snapshot['finalized_at']) >= utc(event['enabled_since']))
+                    snapshot.get('finalized_at') and notice_instant(snapshot['finalized_at']) > notice_instant(event['enabled_since']))
         if not eligible:
             await self.store.record_check(event['clan_tag'], detail='Settings changed; the notice was skipped.')
             await tracking.notice_done(snapshot['_id'])
+            await self.store.clear_delivery_problem(event['clan_tag'], self.store.key(event['guild_id'], event['war_key']))
             return
         if not snapshot.get('strike_notice_confirmed'):
             if strikes is None:
@@ -147,5 +170,62 @@ class StrikeNoticeService:
         await self.deliver_snapshot(tracking, await tracking.snapshot(guild_id, war) or {}, strikes=strikes)
 
     async def recover(self, tracking, guild_id, clan_tag, *, strikes=None):
-        for snapshot in await tracking.pending_notices(guild_id, clan_tag):
-            await self.deliver_snapshot(tracking, snapshot, strikes=strikes)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + NOTICE_RECOVERY_PASS_TIMEOUT
+        try:
+            async with asyncio.timeout(NOTICE_RECOVERY_PASS_TIMEOUT):
+                after_key = await self.store.get_recovery_cursor(clan_tag)
+                page = await tracking.pending_notices(guild_id, clan_tag,
+                    after_key=after_key, limit=NOTICE_RECOVERY_BATCH)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            try:
+                async with asyncio.timeout(1):
+                    await self.store.record_delivery_problem(clan_tag, 'recovery', attempt_unknown=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice recovery status unavailable')
+            return
+        for snapshot in page:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return
+            try:
+                async with asyncio.timeout(min(NOTICE_RECOVERY_TIMEOUT, remaining)):
+                    await self.deliver_snapshot(tracking, snapshot, strikes=strikes)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                try:
+                    async with asyncio.timeout(1):
+                        await self.store.record_delivery_problem(clan_tag,
+                            self.store.key(guild_id, snapshot.get('war_key') or str(snapshot['_id'])),
+                            attempt_unknown=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logging.getLogger(__name__).warning('Strike notice problem status unavailable')
+            # Advance even after a failure. A bounded later scan continues beyond
+            # the poison entry; cancellation leaves its existing claim untouched.
+            last = snapshot['_id']
+            if not isinstance(last, str) or len(last) > 400:
+                return
+            try:
+                async with asyncio.timeout(1):
+                    await self.store.set_recovery_cursor(clan_tag, last)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice recovery cursor unavailable')
+                return
+        if len(page) < NOTICE_RECOVERY_BATCH:
+            try:
+                async with asyncio.timeout(1):
+                    await self.store.set_recovery_cursor(clan_tag, None)
+                    await self.store.clear_delivery_problem(clan_tag, 'recovery')
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice recovery cursor unavailable')

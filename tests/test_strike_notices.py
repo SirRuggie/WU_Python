@@ -34,6 +34,15 @@ class Collection(BaseCollection):
             row = self.rows[query['_id']]
             for key, amount in update.get('$inc', {}).items():
                 row[key] = row.get(key, 0) + amount
+            for key, value in update.get('$set', {}).items():
+                if '.' in key:
+                    row.pop(key, None)
+                    parent, leaf = key.split('.', 1)
+                    row.setdefault(parent, {})[leaf] = deepcopy(value)
+            for key in update.get('$unset', {}):
+                if '.' in key:
+                    parent, leaf = key.split('.', 1)
+                    row.get(parent, {}).pop(leaf, None)
         return result
 
 
@@ -768,4 +777,383 @@ def test_optional_timing_writes_are_bounded_and_leave_conservative_unknown(monke
         send.assert_not_awaited()
         assert (await store.latest_delivery(CLAN))['review_required']
         assert len(stalled_calls) == 1
+    asyncio.run(run())
+
+
+# Exercise the actual storage precision; ordinary fixtures intentionally retain
+# Python datetimes, so they cannot prove millisecond boundary behavior alone.
+def bson_copy(value):
+    from bson import BSON
+    from bson.codec_options import CodecOptions
+    return BSON.encode({'value': value}).decode(CodecOptions(tz_aware=True, tzinfo=timezone.utc))['value']
+
+
+class BsonCollection(Collection):
+    async def insert_one(self, row):
+        return await super().insert_one(bson_copy(row))
+    async def update_one(self, query, values, **options):
+        return await super().update_one(bson_copy(query), bson_copy(values), **options)
+    async def find_one(self, query, projection=None):
+        return await super().find_one(bson_copy(query), projection)
+    def find(self, query, projection=None):
+        return super().find(bson_copy(query), projection)
+
+
+def bson_fixture():
+    db, strikes, store = fixture()
+    db.strike_records = BsonCollection()
+    db.strike_war_snapshots = BsonCollection()
+    store.settings = BsonCollection()
+    store.deliveries = BsonCollection()
+    return db, strikes, store
+
+
+async def bson_capture(db, strikes, index, attacks=2, *, apply=False):
+    # Official game war times have second precision. Canonicalize the synthetic
+    # fixture before deriving its durable string key, as a real API capture does.
+    from utils.strike_store import war_key
+    item = bson_copy(war(index, attacks))
+    key = f'{GUILD}:{war_key(item)}'
+    db.strike_war_snapshots.rows[key] = bson_copy({'_id': key, 'guild_id': GUILD,
+        'clan_tag': CLAN, 'status': 'observing', 'seen_active': True,
+        'war_key': war_key(item), 'end_time': item['end_time'], 'war': item})
+    if apply:
+        return await strikes.process_war(GUILD, item, official_capture=True)
+    return item
+
+
+@pytest.mark.parametrize('interrupted', [False, True])
+def test_real_bson_fast_and_interrupted_paths_preserve_known_causal_order(interrupted):
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        send = AsyncMock(return_value={'state': 'sent'})
+        notices = StrikeNoticeService(store, send)
+        if interrupted:
+            notices.prepare = AsyncMock(side_effect=RuntimeError('fixture interruption'))
+            notices.after_finalized = AsyncMock()  # restart immediately after atomic finalization
+        await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
+        if interrupted:
+            await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert send.await_count == 1
+        snapshot = await tracking.snapshot(GUILD, item)
+        assert snapshot['finalization_confirmed_at'] > snapshot['finalized_at']
+        assert snapshot['finalized_at'].microsecond % 1000 == 0
+        assert (await store.get_settings(CLAN))['confirmed_at'] < snapshot['finalized_at']
+        assert send.await_args.args[2][0]['active_strikes'] == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('phase,edge', [('settings', 0), ('settings', 2), ('intake', 0), ('intake', 2),
+                                      ('removal', 0), ('removal', 2), ('finalization', 0)])
+def test_real_bson_equal_actor_boundaries_are_review_not_proof(phase, edge):
+    async def run():
+        db, strikes, store = bson_fixture()
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        # Settings is deliberately enabled after finalization for the settings
+        # cases. Serialized equal values represent sub-ms register-after-finalize.
+        if phase != 'settings': await enable(store)
+        await strikes.process_war(GUILD, item, official_capture=True)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        if phase == 'settings': await enable(store)
+        if phase == 'intake':
+            later = await strikes.add_manual(GUILD, PLAYER, 'after finalization', 9)
+        if phase == 'removal':
+            identity = next(iter(db.strike_records.rows))
+            await strikes.revoke(GUILD, identity, 9, 'after finalization')
+        from utils.strike_store import notice_instant
+        instant = notice_instant(datetime.now(timezone.utc))
+        snapshot = next(iter(db.strike_war_snapshots.rows.values()))
+        snapshot.update(bson_copy({'finalized_at': instant,
+            'finalization_confirmed_at': instant if phase == 'finalization' else instant + timedelta(milliseconds=2)}))
+        config = store.settings.rows[CLAN]
+        config.update(bson_copy({'enabled_since': instant - timedelta(milliseconds=20),
+                                 'confirmed_at': instant - timedelta(milliseconds=10)}))
+        original = next(row for row in db.strike_records.rows.values() if row.get('official_capture_token'))
+        original.update(bson_copy({'recording_started_at': instant - timedelta(milliseconds=6),
+                                  'recorded_at': instant - timedelta(milliseconds=5)}))
+        tie = instant + timedelta(milliseconds=edge)
+        if phase == 'settings':
+            config.update(bson_copy({'enabled_since': tie, 'confirmed_at': tie}))
+        elif phase == 'intake':
+            db.strike_records.rows[later['_id']].update(bson_copy({
+                'occurred_at': instant - timedelta(days=1), 'recording_started_at': tie, 'recorded_at': tie}))
+        elif phase == 'removal':
+            original.update(bson_copy({'revoked_at': tie, 'revocation_started_at': tie, 'revocation_recorded_at': tie}))
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+    asyncio.run(run())
+
+
+def test_frozen_clock_does_not_make_causal_fences_fabricate_order(monkeypatch):
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        frozen = datetime.now(timezone.utc)
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None): return frozen
+        monkeypatch.setattr('utils.strike_tracking.datetime', Frozen)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        snapshot = await tracking.snapshot(GUILD, item)
+        assert snapshot['finalized_at'] == snapshot['finalization_confirmed_at']
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+    asyncio.run(run())
+
+
+def test_enrolled_deferred_31_day_war_has_recovery_window_from_finalization():
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = bson_copy(war(1, attacks=0) | {'end_time': datetime.now(timezone.utc) - timedelta(days=31)})
+        from utils.strike_store import war_key
+        key = f'{GUILD}:{war_key(item)}'
+        db.strike_war_snapshots.rows[key] = bson_copy({'_id': key, 'guild_id': GUILD, 'clan_tag': CLAN,
+            'war_key': war_key(item), 'status': 'observing', 'seen_active': True,
+            'end_time': item['end_time'], 'war': item})
+        send = AsyncMock(return_value={'state': 'sent'})
+        notices = StrikeNoticeService(store, send)
+        notices.prepare = AsyncMock(side_effect=RuntimeError('outage'))
+        notices.after_finalized = AsyncMock()
+        await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
+        snapshot = await tracking.snapshot(GUILD, item)
+        assert snapshot['purge_after'] >= snapshot['finalized_at'] + timedelta(days=30)
+        assert snapshot['purge_after'] > datetime.now(timezone.utc)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert send.await_count == 1
+        # Existing non-enrolled retention stays anchored to war end.
+        other = item | {'opponent_tag': '#8GG9'}
+        other_key = f'{GUILD}:{war_key(other)}'
+        db.strike_war_snapshots.rows[other_key] = bson_copy({'_id': other_key, 'status': 'observing', 'war': other})
+        await tracking.finalized(GUILD, other)
+        assert (await tracking.snapshot(GUILD, other))['purge_after'] == bson_copy(item['end_time'] + timedelta(days=30))
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failure', [403, 404, 'timeout'])
+def test_preclaim_destination_problem_stays_visible_and_can_recover(failure):
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        discord = rest()
+        class Refused(RuntimeError):
+            status = failure
+        discord.fetch_channel.side_effect = TimeoutError('fixture') if failure == 'timeout' else Refused('fixture')
+        async def send(owner, event, cohort): return await send_notice(owner, discord, event, cohort)
+        notices = StrikeNoticeService(store, send)
+        await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
+        assert (await tracking.snapshot(GUILD, item))['status'] == 'finalized'
+        assert not store.deliveries.rows
+        await store.record_check(CLAN, error=None)  # end-of-scan success must not erase the problem
+        assert health(await store.get_settings(CLAN), await store.get_status(CLAN), None, datetime.now(timezone.utc))[1] == 'Needs review'
+        discord.create_message.assert_not_awaited()
+        discord.fetch_channel.side_effect = None
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert discord.create_message.await_count == 1
+        assert not (await store.get_status(CLAN))['delivery_problem']
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('accepted', [False, True])
+def test_pre_post_claim_timeout_is_visible_and_never_reclaims_existing_claim(accepted):
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0)
+        discord = rest()
+        original = store.claim
+        async def fail(*args, **kwargs):
+            if accepted: await original(*args, **kwargs)
+            raise TimeoutError('fixture claim acknowledgement unknown')
+        store.claim = fail
+        async def send(owner, event, cohort): return await send_notice(owner, discord, event, cohort)
+        notices = StrikeNoticeService(store, send)
+        await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
+        discord.create_message.assert_not_awaited()
+        await store.record_check(CLAN, error=None)
+        assert (await store.get_status(CLAN))['delivery_problem']
+        store.claim = original
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert discord.create_message.await_count == (0 if accepted else 1)
+        receipt = await store.latest_delivery(CLAN)
+        assert receipt['state'] == ('claimed' if accepted else 'sent')
+    asyncio.run(run())
+
+
+def test_failed_oldest_recovery_does_not_starve_later_event_or_lose_its_problem():
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        items = []
+        for index in (1, 2):
+            item = await bson_capture(db, strikes, index, attacks=0)
+            await strikes.process_war(GUILD, item, official_capture=True)
+            await tracking.finalized(GUILD, item, notice_enrolled=True)
+            items.append(item)
+        from utils.strike_store import war_key
+        first = war_key(items[0])
+        calls = []
+        async def send(owner, event, cohort):
+            calls.append(event['war_key'])
+            if event['war_key'] == first:
+                raise RuntimeError('fixture renderer/destination outage')
+            await owner.clear_delivery_problem(CLAN, owner.key(GUILD, event['war_key']))
+            return {'state': 'sent'}
+        notices = StrikeNoticeService(store, send)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert calls == [first, war_key(items[1])]
+        assert not (await tracking.snapshot(GUILD, items[0]))['strike_notice_done']
+        assert (await tracking.snapshot(GUILD, items[1]))['strike_notice_done']
+        await store.record_check(CLAN, error=None)
+        assert (await store.get_status(CLAN))['delivery_problem']
+        calls.clear()
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert calls == [first]
+    asyncio.run(run())
+
+
+def test_recovery_cancellation_propagates_instead_of_recording_a_healthy_scan():
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0)
+        await strikes.process_war(GUILD, item, official_capture=True)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        send = AsyncMock(side_effect=asyncio.CancelledError)
+        with pytest.raises(asyncio.CancelledError):
+            await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+    asyncio.run(run())
+
+
+def test_recovery_pages_past_one_hundred_failed_events():
+    async def run():
+        db, _, store = bson_fixture()
+        tracking = StrikeTracking(db)
+        for index in range(101):
+            identity = f'pending-{index:03d}'
+            db.strike_war_snapshots.rows[identity] = {'_id': identity, 'guild_id': GUILD,
+                'clan_tag': CLAN, 'status': 'finalized', 'strike_notice_enrolled': True,
+                'strike_notice_done': False, 'war_key': identity, 'finalized_at': NOW}
+        notices = StrikeNoticeService(store, AsyncMock())
+        handled = []
+        async def deliver(_, snapshot, **options):
+            handled.append(snapshot['_id'])
+            if snapshot['_id'] != 'pending-100': raise RuntimeError('fixture oldest event unavailable')
+            await tracking.notice_done(snapshot['_id'])
+        notices.deliver_snapshot = deliver
+        for _ in range(6):
+            before_count = len(handled)
+            await notices.recover(tracking, GUILD, CLAN)
+            assert len(handled) - before_count <= 20
+        assert handled == [f'pending-{index:03d}' for index in range(101)]
+        assert db.strike_war_snapshots.rows['pending-100']['strike_notice_done']
+    asyncio.run(run())
+
+
+def test_recovery_timeout_after_post_begins_never_claims_no_message_was_attempted(monkeypatch):
+    async def run():
+        db, strikes, store = bson_fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await bson_capture(db, strikes, 1, attacks=0)
+        await strikes.process_war(GUILD, item, official_capture=True)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        discord = rest()
+        async def stalled_post(*args, **kwargs): await asyncio.Event().wait()
+        discord.create_message.side_effect = stalled_post
+        async def send(owner, event, cohort): return await send_notice(owner, discord, event, cohort)
+        notices = StrikeNoticeService(store, send)
+        monkeypatch.setattr('utils.strike_notice_service.NOTICE_RECOVERY_TIMEOUT', 0.02)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        receipt = await store.latest_delivery(CLAN)
+        assert receipt['state'] == 'uncertain'
+        problem = (await store.get_status(CLAN))['delivery_problem']
+        assert problem and 'No message was attempted' not in problem
+        assert 'Check delivery history' in problem
+        assert discord.create_message.await_count == 1
+        discord.create_message.side_effect = None
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert discord.create_message.await_count == 1
+    asyncio.run(run())
+
+
+def test_retained_marker_does_not_misreport_purged_old_cohort_as_zero_strikes():
+    async def run():
+        db, strikes, store = bson_fixture()
+        tracking = StrikeTracking(db)
+        item = bson_copy(war(1, attacks=0) | {'end_time': datetime.now(timezone.utc) - timedelta(days=91)})
+        from utils.strike_store import war_key
+        lower = bson_copy(datetime.now(timezone.utc) - timedelta(days=2))
+        identity = f'{GUILD}:{war_key(item)}'
+        db.strike_war_snapshots.rows[identity] = bson_copy({'_id': identity, 'guild_id': GUILD,
+            'clan_tag': CLAN, 'war_key': war_key(item), 'war': item, 'status': 'finalized',
+            'strike_notice_enrolled': True, 'strike_notice_done': False, 'finalized_at': lower,
+            'finalization_confirmed_at': lower + timedelta(milliseconds=2),
+            'purge_after': lower + timedelta(days=30)})
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+    asyncio.run(run())
+
+
+def test_slow_recovery_is_time_bounded_and_rotates_across_scans(monkeypatch):
+    async def run():
+        db, _, store = bson_fixture()
+        tracking = StrikeTracking(db)
+        for index in range(4):
+            identity = f'slow-{index:03d}'
+            db.strike_war_snapshots.rows[identity] = {'_id': identity, 'guild_id': GUILD,
+                'clan_tag': CLAN, 'status': 'finalized', 'strike_notice_enrolled': True,
+                'strike_notice_done': False, 'war_key': identity, 'finalized_at': NOW}
+        notices = StrikeNoticeService(store, AsyncMock())
+        handled = []
+        async def slow(_, snapshot, **options):
+            handled.append(snapshot['_id'])
+            await asyncio.Event().wait()
+        notices.deliver_snapshot = slow
+        monkeypatch.setattr('utils.strike_notice_service.NOTICE_RECOVERY_PASS_TIMEOUT', 0.01)
+        for _ in range(4):
+            await asyncio.wait_for(notices.recover(tracking, GUILD, CLAN), 0.5)
+        assert handled == [f'slow-{index:03d}' for index in range(4)]
+        assert (await store.get_settings(CLAN))['recovery_cursor'] is None  # the completed rotation restarts next pass
+        assert (await store.get_status(CLAN))['delivery_problem']
+    asyncio.run(run())
+
+
+def test_settings_save_preserves_unresolved_per_event_problem_until_it_is_handled():
+    async def run():
+        _, _, store = bson_fixture()
+        await enable(store)
+        key = store.key(GUILD, 'older-pending-event')
+        await store.record_delivery_problem(CLAN, key, preparation=True)
+        before = await store.get_settings(CLAN)
+        problems = deepcopy(before['delivery_problems'])
+        await store.save_settings(CLAN, before, {'enabled': True, 'channel_id': CHANNEL}, 9)
+        saved = await store.get_settings(CLAN)
+        assert saved['delivery_problems'] == problems
+        assert health(saved, await store.get_status(CLAN), None, datetime.now(timezone.utc))[1] == 'Needs review'
+        await store.clear_delivery_problem(CLAN, key)
+        assert not (await store.get_status(CLAN))['delivery_problem']
     asyncio.run(run())

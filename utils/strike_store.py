@@ -148,6 +148,17 @@ def cwl_war_key(war: dict) -> str:
     return f"cwl:{tag(war['clan_tag'])}:{tag(war['war_tag'])}:{stamp(war['end_time']).isoformat()}"
 
 
+def notice_instant(value):
+    """Ordering proof uses BSON's actual millisecond precision, including fixtures."""
+    value = utc(value)
+    return value.replace(microsecond=value.microsecond // 1000 * 1000)
+
+
+async def notice_causal_fence():
+    """Bounded real scheduling gap; never fabricate a future timestamp or loop."""
+    await asyncio.sleep(0.002)
+
+
 class StrikeNoticeTotalsUnavailable(RuntimeError):
     """Retained intake history cannot establish an exact finalization-time total."""
 
@@ -1652,6 +1663,8 @@ class StrikeService:
 
     async def official_strike_cohort(self, guild_id, war, *, as_of=None, through=None, include_totals=True):
         """Only rows first inserted by this official capture, across partial retries."""
+        if as_of is None and include_totals:
+            await notice_causal_fence()
         rows = await self.mongo.strike_records.find({
             'guild_id': int(guild_id), 'war_key': war_key(war), 'kind': 'strike',
             'source': 'war', 'capture_source': 'clash_api', 'import_id': {'$exists': False},
@@ -1667,9 +1680,9 @@ class StrikeService:
         return result
 
     async def _notice_active_total(self, guild_id, player, as_of, *, through=None):
-        cutoff = utc(as_of)
-        upper = utc(through or as_of)
-        if upper < cutoff:
+        cutoff = notice_instant(as_of)
+        upper = notice_instant(through or as_of)
+        if (through is not None and upper <= cutoff) or upper < cutoff:
             raise StrikeNoticeTotalsUnavailable('Finalization timing is unavailable.')
         if datetime.now(timezone.utc) - cutoff > timedelta(days=30):
             raise StrikeNoticeTotalsUnavailable('Retained strike history is too old to reconstruct.')
@@ -1681,9 +1694,9 @@ class StrikeService:
             occurred, expires = row.get('occurred_at'), row.get('expires_at')
             if not isinstance(occurred, datetime) or not isinstance(expires, datetime):
                 raise StrikeNoticeTotalsUnavailable('A strike timestamp is unavailable.')
-            if utc(occurred) > upper or utc(expires) <= cutoff:
+            if notice_instant(occurred) > upper or notice_instant(expires) < cutoff:
                 continue
-            if utc(occurred) > cutoff or utc(expires) <= upper:
+            if notice_instant(occurred) >= cutoff or notice_instant(expires) <= upper:
                 raise StrikeNoticeTotalsUnavailable('A strike changed during finalization.')
             revoked = row.get('revoked_at')
             if revoked:
@@ -1692,24 +1705,25 @@ class StrikeService:
                 if 'revocation_version' in row:
                     began, ended = row.get('revocation_started_at'), row.get('revocation_recorded_at')
                     if (not strict_int(row['revocation_version']) or row['revocation_version'] != 1 or
-                            not isinstance(began, datetime) or not isinstance(ended, datetime) or utc(ended) < utc(began)):
+                            not isinstance(began, datetime) or not isinstance(ended, datetime) or notice_instant(ended) < notice_instant(began)):
                         raise StrikeNoticeTotalsUnavailable('Removal acknowledgement timing is unavailable.')
-                    if utc(ended) <= cutoff:
+                    if notice_instant(ended) < cutoff:
                         continue
-                    if utc(began) <= upper:
+                    if notice_instant(began) <= upper:
                         raise StrikeNoticeTotalsUnavailable('A removal crossed finalization.')
                 else:
-                    if utc(revoked) <= cutoff:
+                    if notice_instant(revoked) < cutoff:
                         continue
-                    if utc(revoked) <= upper:
+                    if notice_instant(revoked) <= upper:
                         raise StrikeNoticeTotalsUnavailable('A removal crossed finalization.')
             if 'recorded_version' in row:
                 started, recorded = row.get('recording_started_at'), row.get('recorded_at')
                 if not strict_int(row['recorded_version']) or row['recorded_version'] != 1 or not isinstance(started, datetime):
                     raise StrikeNoticeTotalsUnavailable('Strike intake timing is unavailable.')
-                if utc(started) > upper:
+                if notice_instant(started) > upper:
                     continue
-                if not isinstance(recorded, datetime) or utc(recorded) > cutoff:
+                if (not isinstance(recorded, datetime) or notice_instant(recorded) < notice_instant(started) or
+                        notice_instant(recorded) >= cutoff):
                     raise StrikeNoticeTotalsUnavailable('Strike intake crossed the finalization boundary.')
             elif row.get('official_capture_token') or 'recorded_at' in row:
                 raise StrikeNoticeTotalsUnavailable('Strike intake metadata is incomplete.')
