@@ -862,11 +862,9 @@ it("keeps Sort, Filters and the actions menu reachable while a query is set", as
   expect(
     toolbar.querySelector('[aria-label="Actions for Activity"]'),
   ).not.toBeNull();
-  expect(
-    toolbar.querySelector(".strike-activity-search-button"),
-  ).not.toBeNull();
+  expect(toolbar.querySelector(".strike-activity-search-button")).toBeNull();
   const search = host.querySelector(".strike-activity-search")!;
-  expect(toolbar.contains(search)).toBe(false);
+  expect(toolbar.contains(search)).toBe(true);
   expect(search.querySelector("input")!.value).toBe("Risk");
 });
 
@@ -911,4 +909,75 @@ it("a late activity read cannot republish its header control after unmount", asy
   );
   expect(publish.mock.calls.length).toBe(publications);
   expect(publish).toHaveBeenLastCalledWith(null);
+});
+
+it("keeps visible search and Clan type before Filters, Sort and the menu", async () => {
+  history.replaceState(
+    {},
+    "",
+    "/strikes?activity_view=all&clan_type=fwa&clans=%23PQQ",
+  );
+  vi.mocked(fetch).mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        accounts: [
+          { ...row, is_fwa: true },
+          { ...row, player_tag: "#Q2Y", is_fwa: false },
+        ],
+        clans: [{ tag: "#PQQ", name: "Family" }],
+      }),
+    ),
+  );
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  const toolbar = host.querySelector(".strike-activity-toolbar")!;
+  const children = [...toolbar.children];
+  expect(children[0].querySelector('input[type="search"]')).not.toBeNull();
+  expect(children[1].getAttribute("aria-label")).toBe("Clan type");
+  expect(children[2].classList.contains("strike-activity-filters-button")).toBe(
+    true,
+  );
+  expect(children[3].querySelector(".roster-sort-trigger")).not.toBeNull();
+  expect(
+    children[4].querySelector('[aria-label="Actions for Activity"]'),
+  ).not.toBeNull();
+  const summary = host.querySelector(".strike-activity-status")!;
+  const views = host.querySelector('[aria-label="Account views"]')!;
+  expect(
+    summary.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    views.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(host.querySelector('select[aria-label="View"]')).toBeNull();
+  const scope = toolbar.querySelector('[aria-label="Clan type"]')!;
+  expect(scope.querySelector('[aria-pressed="true"]')?.textContent).toBe("FWA");
+  expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
+  expect(host.textContent).not.toContain("Clan type: FWA");
+  expect(children[2].textContent).toBe("Filters · 1");
+  await act(async () =>
+    (scope.querySelector("button") as HTMLButtonElement).click(),
+  );
+  expect(new URLSearchParams(location.search).has("clan_type")).toBe(false);
+  const search = toolbar.querySelector<HTMLInputElement>(
+    'input[type="search"]',
+  )!;
+  expect(search.placeholder).toBe("Name, player tag or Discord ID");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(search, "Fixture");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(new URLSearchParams(location.search).get("q")).toBe("Fixture");
+  await act(async () =>
+    toolbar
+      .querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!
+      .click(),
+  );
+  expect(search.value).toBe("");
+  expect(document.activeElement).toBe(search);
+  expect(new URLSearchParams(location.search).has("q")).toBe(false);
 });

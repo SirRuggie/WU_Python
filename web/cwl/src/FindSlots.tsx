@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import StrikeSharedFilters from "./StrikeSharedFilters";
 import StrikeRecruitSelect from "./StrikeRecruitSelect";
 import SlotResults, {
   checkedSlotResponse,
@@ -209,22 +208,6 @@ export default function FindSlots({
     (!data || (!data.slots.length && !!data.member_notice));
   return (
     <section className="strike-find-slots" aria-labelledby={`${id}-heading`}>
-      <div
-        className="strike-slot-list-filters"
-        role="group"
-        aria-label="List filters"
-      >
-        <StrikeSharedFilters
-          accounts={accounts}
-          clans={clans}
-          selectedClans={draft.clans}
-          townHalls={draft.townHalls}
-          disabled={disabled}
-          onChange={(next) =>
-            apply({ ...draftRef.current, ...next, slotExpanded: {} })
-          }
-        />
-      </div>
       <h2 id={`${id}-heading`}>Find slots</h2>
       {draft.clans.some((tag) => !fwa.some((clan) => clan.tag === tag)) && (
         <p className="strike-slot-note">

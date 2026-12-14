@@ -56,11 +56,6 @@ async function mount(url: string) {
 }
 const select = (label: string) =>
   document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
-const choose = async (node: HTMLSelectElement, value: string) =>
-  act(async () => {
-    node.value = value;
-    node.dispatchEvent(new Event("change", { bubbles: true }));
-  });
 const params = () => new URLSearchParams(location.search);
 const searchButton = () =>
   host.querySelector<HTMLButtonElement>(
@@ -98,24 +93,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("phones: one View select with counts replaces the pills and writes activity_view", async () => {
+it("phones use the underline view group with counts and retain the view URL", async () => {
   await mount("/strikes?activity_view=all");
-  expect(host.querySelector(".strike-activity-tabs")).toBeNull();
-  const view = select("View");
-  expect([...view.options].map((option) => option.textContent)).toEqual([
-    "Not attacking (3)",
-    "Inactive (3)",
-    "Replacements (3)",
-    "All (3)",
+  expect(select("View")).toBeNull();
+  const group = host.querySelector('[aria-label="Account views"]')!;
+  expect(group.getAttribute("role")).toBe("group");
+  const views = [...group.querySelectorAll<HTMLButtonElement>("button")];
+  expect(views.map((button) => button.textContent)).toEqual([
+    "Not attacking 3",
+    "Inactive 3",
+    "Replacements 3",
+    "All 3",
   ]);
-  expect(view.value).toBe("all");
-  await choose(view, "inactive");
+  expect(views[3].getAttribute("aria-pressed")).toBe("true");
+  await act(async () => views[1].click());
   expect(params().get("activity_view")).toBe("inactive");
-  expect(select("View").value).toBe("inactive");
+  expect(views[1].getAttribute("aria-pressed")).toBe("true");
   expect(params().get("quiet")).toBe("14");
 });
 
-it("desktop: the four pills are unchanged and there is no View select", async () => {
+it("desktop uses the same four underline choices without a View select", async () => {
   viewport.compact = false;
   await mount("/strikes?activity_view=all");
   expect(select("View")).toBeNull();
@@ -135,13 +132,10 @@ it("shows … for view counts while activity loads and never a 0", async () => {
   );
   await mount("/strikes?activity_view=all");
   expect(
-    [...select("View").options].map((option) => option.textContent),
-  ).toEqual([
-    "Not attacking (…)",
-    "Inactive (…)",
-    "Replacements (…)",
-    "All (…)",
-  ]);
+    [...host.querySelectorAll(".strike-activity-tabs button")].map(
+      (button) => button.textContent,
+    ),
+  ).toEqual(["Not attacking …", "Inactive …", "Replacements …", "All …"]);
   viewport.compact = false;
   await act(async () =>
     root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
@@ -169,24 +163,24 @@ it("a failed activity load shows the error and a dash, never a 0", async () => {
   expect(host.querySelector('[role="alert"]')!.textContent).toContain(
     "Upstream failed",
   );
-  const text = [...select("View").options].map((option) => option.textContent);
+  const text = [...host.querySelectorAll(".strike-activity-tabs button")].map(
+    (button) => button.textContent,
+  );
   expect(text).toEqual([
-    "Not attacking (–)",
-    "Inactive (–)",
-    "Replacements (–)",
-    "All (–)",
+    "Not attacking –",
+    "Inactive –",
+    "Replacements –",
+    "All –",
   ]);
 });
 
-it("search sits behind an icon: it opens and focuses the field, × clears and closes", async () => {
+it("search is visible immediately and Clear retains the field", async () => {
   await mount("/strikes?activity_view=all");
-  expect(searchField()).toBeNull();
-  expect(searchButton()!.getAttribute("aria-expanded")).toBe("false");
-  await act(async () => searchButton()!.click());
   expect(searchField()).not.toBeNull();
-  expect(document.activeElement).toBe(searchField());
-  // The field is its own row; the toolbar stays.
-  expect(searchButton()!.getAttribute("aria-expanded")).toBe("true");
+  expect(searchButton()).toBeNull();
+  expect(
+    host.querySelector(".strike-activity-toolbar")!.contains(searchField()),
+  ).toBe(true);
   expect(host.querySelector(".strike-activity-sort")).not.toBeNull();
   const calls = vi.mocked(fetch).mock.calls.length;
   await act(async () => {
@@ -204,16 +198,16 @@ it("search sits behind an icon: it opens and focuses the field, × clears and cl
       .querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')!
       .click(),
   );
-  expect(searchField()).toBeNull();
+  expect(searchField()!.value).toBe("");
   expect(params().get("q")).toBeNull();
   expect(host.querySelector(".strike-activity-sort")).not.toBeNull();
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(3);
 });
 
-it("a query in the URL keeps the search field open", async () => {
+it("restores the visible search field from the URL", async () => {
   await mount("/strikes?activity_view=all&q=alp");
   expect(searchField()!.value).toBe("alp");
-  expect(searchButton()!.getAttribute("aria-expanded")).toBe("true");
+  expect(searchButton()).toBeNull();
 });
 
 const sharedCheckbox = (label: string) =>
@@ -277,7 +271,7 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
     [...more.querySelectorAll(".strike-filter-scope select")].map((node) =>
       node.getAttribute("aria-label"),
     ),
-  ).toEqual(["Membership", "Clan type"]);
+  ).toEqual(["Membership"]);
   expect(select("Membership").value).toBe("current");
   const scope = more.querySelector(".strike-filter-scope")!;
   expect(
@@ -288,7 +282,7 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
           ? "Clan and Town Hall"
           : node.textContent,
     ),
-  ).toEqual(["Accounts", "Membership", "Clan and Town Hall", "Clan type"]);
+  ).toEqual(["Accounts", "Membership", "Clan and Town Hall"]);
   const heading = (node: Element) =>
     node.matches(".strike-filter-scope")
       ? "Accounts"

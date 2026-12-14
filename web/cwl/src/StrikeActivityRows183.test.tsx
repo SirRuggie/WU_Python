@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 vi.mock("./townHallRegistry", async () => {
-  const { townHallRegistryTestFixture } = await import(
-    "./townHallRegistryTestFixture"
-  );
+  const { townHallRegistryTestFixture } =
+    await import("./townHallRegistryTestFixture");
   return townHallRegistryTestFixture();
 });
 import { act } from "react";
@@ -279,11 +278,10 @@ it("omits absent optional detail/status while preserving the existing supplied s
   );
 });
 
-it("shows the chip fade only while local row content remains to the right", async () => {
+it("shows the shared view-rail fade only while local content remains to the right", async () => {
   let contentWidth = 500;
-  const { default: StrikeActivityRoster } = await import(
-    "./StrikeActivityRoster"
-  );
+  const { default: StrikeActivityRoster } =
+    await import("./StrikeActivityRoster");
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
     function (this: HTMLElement) {
       return this.classList.contains("strike-activity-tabs") ? 200 : 0;
@@ -312,18 +310,17 @@ it("shows the chip fade only while local row content remains to the right", asyn
     root.render(<StrikeActivityRoster state="?view=all" onChoose={choose} />),
   );
   const row = host.querySelector<HTMLElement>(".strike-activity-tabs")!;
-  const wrapper = host.querySelector(".strike-activity-chips")!;
-  expect(wrapper.classList.contains("has-more")).toBe(true);
+  expect(row.dataset.fadeRight).toBe("true");
   row.scrollLeft = 300;
   await act(async () => {
     row.dispatchEvent(new Event("scroll"));
   });
-  expect(wrapper.classList.contains("has-more")).toBe(false);
+  expect(row.dataset.fadeRight).toBe("false");
   row.scrollLeft = 20;
   await act(async () => {
     row.dispatchEvent(new Event("scroll"));
   });
-  expect(wrapper.classList.contains("has-more")).toBe(true);
+  expect(row.dataset.fadeRight).toBe("true");
   const lines = host.querySelectorAll(
     ".strike-activity-rule-line, .strike-activity-freshness",
   );
@@ -344,6 +341,7 @@ it("shows the chip fade only while local row content remains to the right", asyn
       <StrikeActivityRoster state="?view=all&q=unmatched" onChoose={choose} />,
     ),
   );
-  expect(wrapper.classList.contains("has-more")).toBe(false);
+  await act(async () => row.dispatchEvent(new Event("scroll")));
+  expect(row.dataset.fadeRight).toBe("false");
   expect(fetch).toHaveBeenCalledTimes(1);
 });

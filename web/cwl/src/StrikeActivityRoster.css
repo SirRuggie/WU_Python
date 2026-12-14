@@ -5,16 +5,11 @@
   min-width: 0;
 }
 .strike-activity-toolbar {
-  display: grid;
-  align-items: end;
-  grid-template-columns: 44px minmax(0, 240px) 96px 44px;
-  justify-content: start;
-  position: sticky;
-  top: var(--wu-topbar-h, 0px);
-  z-index: 2;
-  background: var(--wu-surface);
-  padding: var(--wu-space-1) 0;
-  gap: var(--wu-space-2);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
 }
 .strike-activity-roster label {
   display: flex;
@@ -170,9 +165,6 @@
   font-size: var(--wu-text-sm);
 }
 @media (max-width: 650px) {
-  .strike-activity-toolbar {
-    gap: var(--wu-space-2);
-  }
   .strike-activity-count {
     font-size: var(--wu-text-xs);
     padding-top: var(--wu-space-1);
@@ -255,34 +247,33 @@
   overflow-wrap: anywhere;
 }
 
-.strike-activity-search {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
-  gap: var(--wu-space-2);
+.strike-activity-search .roster-ui-input-control {
+  position: relative;
 }
-.strike-activity-search > input {
+.strike-activity-search input {
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding-inline: var(--wu-space-1);
+  height: 44px;
+  padding-right: 44px;
+  margin: 0;
+}
+.strike-activity-search-clear {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .strike-activity-toolbar > .roster-player-menu {
-  align-self: end;
+  flex: 0 0 44px;
 }
-/* Match the toolbar's square buttons (Search, Sort, Filters). */
 .strike-activity-toolbar > .roster-player-menu .roster-action-trigger {
   width: 44px;
   height: 44px;
-  border-color: var(--wu-border-subtle);
-  border-radius: var(--wu-radius-md);
-  background: var(--wu-surface);
 }
-.strike-activity-toolbar > button.strike-activity-search-button,
-.strike-activity-search > button.strike-activity-search-close {
-  justify-content: center;
-  width: 44px;
-  padding: 0;
-}
-.strike-activity-view-select,
 .strike-filter-scope select {
   width: 100%;
   min-width: 0;
@@ -324,9 +315,6 @@
   text-overflow: ellipsis;
   min-width: 0;
 }
-.strike-activity-toolbar {
-  gap: var(--wu-space-1);
-}
 
 .strike-activity-table {
   width: 100%;
@@ -344,7 +332,7 @@
 }
 .strike-activity-table th {
   position: sticky;
-  top: calc(var(--wu-topbar-h, 0px) + var(--strike-activity-toolbar-h, 52px));
+  top: var(--wu-topbar-h, 0px);
   z-index: 1;
   background: var(--wu-surface);
   text-align: left;
@@ -415,12 +403,6 @@
   color: var(--wu-text-muted);
   font-size: var(--wu-text-sm);
 }
-@media (max-width: 900px) {
-  .shell .strike-activity-toolbar {
-    top: 70px;
-    z-index: 2;
-  }
-}
 
 .strike-copy-toast {
   position: fixed;
@@ -446,22 +428,6 @@
   scroll-margin-block: 140px 140px;
 }
 
-@media (min-width: 1000px) {
-  .strike-activity-roster {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--wu-space-1) var(--wu-space-3);
-  }
-  .strike-activity-roster
-    > :not(.strike-activity-chips):not(.strike-activity-toolbar):not(
-      .strike-activity-applied
-    ):not(.strike-activity-summary) {
-    grid-column: 1 / -1;
-  }
-  .strike-activity-toolbar {
-    top: 0;
-    grid-column: 1 / -1;
-  }
-}
 .strike-activity-roster .sr-only,
 .strike-instant-filters .sr-only,
 .strike-slot-live.sr-only {
@@ -478,18 +444,12 @@
   .strike-activity-roster {
     row-gap: 0;
   }
-  .strike-activity-toolbar {
-    padding-block: 0;
-  }
 }
 @media (min-width: 1000px) {
   .strike-activity-toolbar :is(button, input, select, summary),
   .strike-activity-tabs button {
     box-sizing: border-box;
     height: 44px;
-  }
-  .strike-activity-table th {
-    top: 44px;
   }
 }
 @media (min-width: 1000px) {
@@ -499,7 +459,10 @@
 }
 
 .strike-activity-status-line {
-  display: grid;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wu-space-1) var(--wu-space-2);
   min-width: 0;
   color: var(--wu-text-muted);
 }
@@ -512,7 +475,8 @@
   min-width: 0;
   color: var(--wu-text-muted);
 }
-.strike-activity-status-line .strike-activity-applied {
+.strike-activity-rule-line,
+.strike-activity-freshness {
   display: contents;
 }
 .strike-activity-as-of {
@@ -570,24 +534,6 @@
   }
 }
 
-/* Accounts layout: chip overflow stays local, with an end-of-row affordance. */
-.strike-activity-chips {
-  position: relative;
-  min-width: 0;
-}
-@media (max-width: 650px) {
-  .strike-activity-chips.has-more::after {
-    content: "";
-    position: absolute;
-    inset: 0 0 0 auto;
-    width: 20px;
-    pointer-events: none;
-    background: linear-gradient(to right, transparent, var(--wu-bg));
-  }
-  .strike-activity-toolbar {
-    grid-template-columns: 44px minmax(0, 1fr) 88px 44px;
-  }
-}
 .strike-activity-table .strike-activity-heading-name {
   width: 200px;
 }
@@ -1007,11 +953,6 @@
 }
 
 /* Shared list filters stay compact until opened; the checkbox list is reused. */
-.strike-slot-list-filters {
-  display: grid;
-  gap: var(--wu-space-1);
-  min-width: 0;
-}
 .strike-shared-filters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1085,5 +1026,47 @@
 @media (max-width: 400px) {
   .strike-instant-filters .action-panel-footer .strike-filter-count {
     flex-basis: 100%;
+  }
+}
+
+.strike-activity-tabs {
+  display: flex;
+  width: 100%;
+}
+.strike-activity-toolbar > .strike-clan-type {
+  flex: 0 0 auto;
+}
+@media (max-width: 650px) {
+  .strike-activity-toolbar {
+    gap: 4px;
+  }
+  .strike-activity-toolbar > .strike-activity-search {
+    flex: 1 0 100%;
+  }
+  .roster-ui.strike-activity-toolbar > .strike-clan-type {
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 0;
+  }
+  .roster-ui.strike-activity-toolbar > .strike-clan-type > button {
+    flex: 1 1 0;
+    min-width: 44px;
+    padding-inline: 0;
+    font-size: 12px;
+  }
+  .strike-activity-toolbar .strike-activity-filters-button,
+  .strike-activity-toolbar .roster-sort-trigger {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+  .strike-activity-toolbar .strike-activity-filters-button > span,
+  .strike-activity-toolbar .roster-sort-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

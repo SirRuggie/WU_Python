@@ -121,6 +121,11 @@ describe("My strikes card", () => {
         disputed_accounts: [],
         links_partial: false,
       });
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
+          .click(),
+      );
       expect(host.textContent).toContain(
         `${wars}${wars === 1 ? "war" : "wars"} in a row`,
       );
@@ -185,8 +190,62 @@ describe("My strikes card", () => {
       host.querySelector<HTMLButtonElement>("button")!.click(),
     );
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.textContent).toContain("Owned account");
+    expect(host.textContent).toContain("No strikes.");
+    expect(host.textContent).not.toContain("Owned account");
     expect(apiMock.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+  });
+
+  it("orders active strikes first and discloses zero-strike accounts", async () => {
+    const struck = (tag: string, name: string, count: number) => ({
+      ...account,
+      tag,
+      name,
+      active_strikes: count,
+      active: Array.from({ length: count }, () => ({
+        occurred_at: null,
+        clan_tag: null,
+        clan_name: null,
+        reason: null,
+        expires_at: null,
+      })),
+    });
+    await renderResult({
+      accounts: [
+        account,
+        struck("#B", "Beta", 1),
+        struck("#C", "Charlie", 3),
+        struck("#A", "Alpha", 3),
+      ],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    const names = () =>
+      [...host.querySelectorAll("h3")].map((node) => node.textContent);
+    expect(names()).toEqual(["Alpha", "Charlie", "Beta"]);
+    expect(host.querySelector(".my-strikes-eyebrow")).toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>("[aria-expanded]")!;
+    expect(toggle.textContent).toBe("Show");
+    expect(host.textContent).toContain("1 accounts with no strikes");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(names()).toEqual(["Alpha", "Charlie", "Beta", "Owned account"]);
+    expect(host.querySelector(".my-strikes-zero")?.textContent).toBe("0");
+    await act(async () => toggle.click());
+    expect(names()).toEqual(["Alpha", "Charlie", "Beta"]);
+  });
+
+  it("shows No strikes above the collapsed all-zero disclosure", async () => {
+    await renderResult({
+      accounts: [account],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    expect(host.textContent).toContain("No strikes.");
+    expect(host.querySelector("h3")).toBeNull();
+    expect(host.querySelector('[aria-expanded="false"]')?.textContent).toBe(
+      "Show",
+    );
+    expect(apiMock).toHaveBeenCalledTimes(1);
   });
 
   it("shows an unavailable error instead of a false zero", async () => {

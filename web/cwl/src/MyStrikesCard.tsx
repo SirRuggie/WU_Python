@@ -109,11 +109,13 @@ export default function MyStrikesCard({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
+  const [showClearAccounts, setShowClearAccounts] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
     setResult(null);
+    setShowClearAccounts(false);
     setError("");
     setLoading(true);
     void api<unknown>("/me/strikes", "GET", undefined, {
@@ -143,11 +145,80 @@ export default function MyStrikesCard({
     };
   }, [userKey, retry]);
 
+  const struckAccounts = (result?.accounts || [])
+    .filter((account) => account.active_strikes > 0)
+    .sort(
+      (a, b) =>
+        b.active_strikes - a.active_strikes || a.name.localeCompare(b.name),
+    );
+  const clearAccounts = (result?.accounts || []).filter(
+    (account) => account.active_strikes === 0,
+  );
+  const accountCard = (account: AccountSummary) => (
+    <article className="my-strikes-account" key={account.tag}>
+      <div className="my-strikes-account-heading">
+        <div>
+          <h3>{account.name}</h3>
+          <p>
+            {account.tag}
+            {account.town_hall ? ` · TH${account.town_hall}` : ""}
+            {account.current_clan_name ? ` · ${account.current_clan_name}` : ""}
+          </p>
+        </div>
+        {account.link_status === "partial" && (
+          <span className="my-strikes-status">Partially checked</span>
+        )}
+      </div>
+
+      <div className="my-strikes-metrics">
+        <div>
+          <strong
+            className={
+              account.active_strikes === 0 ? "my-strikes-zero" : undefined
+            }
+          >
+            {account.active_strikes}
+          </strong>
+          <span>
+            active strike
+            {account.active_strikes === 1 ? "" : "s"}
+          </span>
+        </div>
+        <div>
+          <strong>{account.streak.wars_played}</strong>
+          <span>
+            {countNoun(account.streak.wars_played, "war")} in a row ·{" "}
+            {account.streak.wars_remaining} to next milestone
+          </span>
+        </div>
+      </div>
+
+      {account.active.length > 0 && (
+        <ul className="my-strikes-ledger">
+          {account.active.map((strike, index) => (
+            <li key={`${strike.occurred_at || "unknown"}:${index}`}>
+              <span>
+                {strike.clan_name || strike.clan_tag || "Clan unavailable"}
+                {strike.reason ? ` · ${strike.reason}` : ""}
+              </span>
+              <span>
+                {safeDate(strike.occurred_at)} · expires{" "}
+                {safeDate(strike.expires_at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {account.active_strikes === 0 && account.active.length === 0 && (
+        <p className="my-strikes-clear">No active strikes.</p>
+      )}
+    </article>
+  );
+
   return (
     <section className="my-strikes-card" aria-labelledby="my-strikes-title">
       <div className="my-strikes-heading">
         <div>
-          <p className="my-strikes-eyebrow">Strike status</p>
           <h2 id="my-strikes-title" ref={heading} tabIndex={-1}>
             My strikes
           </h2>
@@ -194,67 +265,23 @@ export default function MyStrikesCard({
             </p>
           ) : (
             <div className="my-strikes-accounts">
-              {result.accounts.map((account) => (
-                <article className="my-strikes-account" key={account.tag}>
-                  <div className="my-strikes-account-heading">
-                    <div>
-                      <h3>{account.name}</h3>
-                      <p>
-                        {account.tag}
-                        {account.town_hall ? ` · TH${account.town_hall}` : ""}
-                        {account.current_clan_name
-                          ? ` · ${account.current_clan_name}`
-                          : ""}
-                      </p>
-                    </div>
-                    {account.link_status === "partial" && (
-                      <span className="my-strikes-status">
-                        Partially checked
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="my-strikes-metrics">
-                    <div>
-                      <strong>{account.active_strikes}</strong>
-                      <span>
-                        active strike
-                        {account.active_strikes === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    <div>
-                      <strong>{account.streak.wars_played}</strong>
-                      <span>
-                        {countNoun(account.streak.wars_played, "war")} in a row
-                        · {account.streak.wars_remaining} to next milestone
-                      </span>
-                    </div>
-                  </div>
-
-                  {account.active.length > 0 && (
-                    <ul className="my-strikes-ledger">
-                      {account.active.map((strike, index) => (
-                        <li key={`${strike.occurred_at || "unknown"}:${index}`}>
-                          <span>
-                            {strike.clan_name ||
-                              strike.clan_tag ||
-                              "Clan unavailable"}
-                            {strike.reason ? ` · ${strike.reason}` : ""}
-                          </span>
-                          <span>
-                            {safeDate(strike.occurred_at)} · expires{" "}
-                            {safeDate(strike.expires_at)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {account.active_strikes === 0 &&
-                    account.active.length === 0 && (
-                      <p className="my-strikes-clear">No active strikes.</p>
-                    )}
-                </article>
-              ))}
+              {struckAccounts.length === 0 && clearAccounts.length > 0 && (
+                <p className="my-strikes-clear">No strikes.</p>
+              )}
+              {struckAccounts.map(accountCard)}
+              {clearAccounts.length > 0 && (
+                <div className="my-strikes-clear-disclosure">
+                  <span>{clearAccounts.length} accounts with no strikes</span>
+                  <button
+                    type="button"
+                    aria-expanded={showClearAccounts}
+                    onClick={() => setShowClearAccounts((value) => !value)}
+                  >
+                    {showClearAccounts ? "Hide" : "Show"}
+                  </button>
+                </div>
+              )}
+              {showClearAccounts && clearAccounts.map(accountCard)}
             </div>
           )}
           <div className="notice my-strikes-reminder-note" role="note">

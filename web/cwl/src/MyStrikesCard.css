@@ -24,15 +24,6 @@
   font-size: var(--wu-text-xl);
 }
 
-.my-strikes-eyebrow {
-  margin: 0 0 var(--wu-space-1);
-  color: var(--wu-text-muted);
-  font-size: var(--wu-text-xs);
-  font-weight: var(--wu-weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .my-strikes-account-count,
 .my-strikes-status {
   color: var(--wu-text-muted);
@@ -150,4 +141,21 @@
   .my-strikes-metrics > div {
     flex-wrap: wrap;
   }
+}
+
+.my-strikes-metrics strong.my-strikes-zero {
+  color: var(--wu-text-muted);
+}
+.my-strikes-clear-disclosure {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--wu-space-3);
+  margin-top: var(--wu-space-3);
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+}
+.my-strikes-clear-disclosure button {
+  min-width: 44px;
+  min-height: 44px;
 }

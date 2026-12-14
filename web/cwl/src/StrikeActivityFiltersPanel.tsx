@@ -169,22 +169,6 @@ export default function StrikeActivityFiltersPanel({
             clansDisabled={historyOnly}
             onChange={patch}
           />
-          <label>
-            Clan type
-            <select
-              aria-label="Clan type"
-              value={draft.clanType}
-              onChange={(event) =>
-                patch({
-                  clanType: event.target.value as ActivityFilters["clanType"],
-                })
-              }
-            >
-              <option value="all">All</option>
-              <option value="main">Main</option>
-              <option value="fwa">FWA</option>
-            </select>
-          </label>
         </fieldset>
         <fieldset className="strike-filter-priority">
           <legend>Priority</legend>

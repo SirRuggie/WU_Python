@@ -1,3 +1,16 @@
+## Strikes and My strikes layout, December 14, 2026
+
+Status: implemented for review in batch 336, pending isolated layout review and exact-head approval. Merge and frontend release remain held until Ruggie says “release 336”. Later: cross-page layout rules are a separate prompt.
+
+- D1. Replace the four activity view pills and phone select with underline buttons, preserving counts and the existing view URL key.
+- D2. Order the unfilled toolbar as search, Clan type scope, Filters, Sort and the actions menu.
+- D3. Keep the full search field visible with query, clear and input behavior, and put Refresh in the page header.
+- D4. Place the existing status summary directly below section tabs, then view tabs, toolbar and removable filter chips.
+- D5. Put Clan and Town Hall controls in Replacements Filters and keep automatic Find slots below the toolbar.
+- D6. Use All/Main/FWA segmented scope, retain clan_type URL and clan combinations, and omit its filter count and chip.
+- D7. Remove the My strikes eyebrow while retaining its title and gold help banner.
+- D8. Show active-strike accounts first by count and name, collapse zero accounts behind one Show/Hide control, use muted zero counts, and preserve unavailable errors.
+
 ## Manual overfill and leader Auto-place, December 1, 2026
 
 Manual Assign, Details, Swap and Undo allow overfill with a red count warning.

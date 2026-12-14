@@ -6,7 +6,7 @@ import RefreshControl, {
 } from "./RefreshControl";
 import EmptyState from "./EmptyState";
 import { Search, X } from "lucide-react";
-import FilterChips from "./FilterChips";
+import SectionTabs from "./SectionTabs";
 import LoadError from "./LoadError";
 import ActionMenu, { type ActionMenuItem } from "./rosterUi/ActionMenu";
 import StrikeActivityRows from "./StrikeActivityRows";
@@ -16,7 +16,6 @@ import ListToolbar from "./rosterUi/ListToolbar";
 import FiltersTrigger from "./rosterUi/FiltersTrigger";
 import StrikeGroupHeading from "./StrikeGroupHeading";
 import StrikeSortPanel from "./StrikeSortPanel";
-import useCompactPreview from "./useCompactPreview";
 import useDiscordIdentities from "./useDiscordIdentities";
 import { activityPages } from "./strikeActivityGroups";
 import useActivityIdentityRefresh, {
@@ -114,32 +113,8 @@ export default function StrikeActivityRoster({
   onDenied?: () => void;
 }) {
   const rosterRef = useRef<HTMLElement>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const [data, setData] = useState<Response>({ accounts: [], clans: [] });
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current;
-    const root = rosterRef.current;
-    if (!toolbar || !root) return;
-    const measure = () =>
-      root.style.setProperty(
-        "--strike-activity-toolbar-h",
-        `${toolbar.getBoundingClientRect().height}px`,
-      );
-    measure();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(measure);
-    observer?.observe(toolbar);
-    return () => observer?.disconnect();
-  }, [data]);
-  const chipsRef = useRef<HTMLDivElement>(null);
-  const [moreChips, setMoreChips] = useState(false);
-  const phone = useCompactPreview(760);
   const searchInput = useRef<HTMLInputElement>(null);
-  const searchButton = useRef<HTMLButtonElement>(null);
-  const searchFocus = useRef<"field" | "button" | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [data, setData] = useState<Response>({ accounts: [], clans: [] });
   const scrolledView = useRef<string | null>(null);
   const [local, setLocal] = useState(() =>
     parseActivityFilters(state ?? window.location.search, markedDefault),
@@ -191,18 +166,6 @@ export default function StrikeActivityRoster({
         : "smooth",
     });
   }, [filters.view, loading]);
-  const searching = searchOpen || filters.query !== "";
-  useEffect(() => {
-    const target =
-      searchFocus.current === "field"
-        ? searchInput.current
-        : searchFocus.current === "button"
-          ? searchButton.current
-          : null;
-    if (!target) return;
-    searchFocus.current = null;
-    target.focus();
-  }, [searching]);
   const [filterTrigger, setFilterTrigger] = useState<HTMLElement | null>(null);
   const [sortTrigger, setSortTrigger] = useState<HTMLElement | null>(null);
   const copyIdentity = useRef(filterIdentity);
@@ -554,25 +517,6 @@ export default function StrikeActivityRoster({
             : 1),
     0,
   );
-  useEffect(() => {
-    const row = chipsRef.current?.querySelector<HTMLElement>(
-      ".strike-activity-tabs",
-    );
-    if (!row) return;
-    const measure = () =>
-      setMoreChips(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
-    measure();
-    row.addEventListener("scroll", measure, { passive: true });
-    window.addEventListener("resize", measure);
-    const observer =
-      typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(row);
-    return () => {
-      row.removeEventListener("scroll", measure);
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, [loading, data.accounts, filterIdentity, phone]);
   const countsPending = loading || !!data.activity_updating;
   const countText = (view: (typeof activityViews)[number]) =>
     historyOnly
@@ -609,82 +553,117 @@ export default function StrikeActivityRoster({
   return (
     <section
       ref={rosterRef}
-      className={`strike-activity-roster${findSlots ? " has-find-slots" : ""}`}
+      className="strike-activity-roster"
       aria-label="Family activity overview"
     >
-      <div
-        ref={chipsRef}
-        className={`strike-activity-chips${moreChips ? " has-more" : ""}`}
-      >
-        {phone ? (
-          <select
-            className="strike-activity-view-select"
-            aria-label="View"
-            value={filters.view}
-            disabled={bulkBusy}
-            onChange={(event) =>
-              change(
-                activityViewPreset(
-                  filters,
-                  event.target.value as (typeof activityViews)[number],
-                ),
-              )
-            }
-          >
-            {activityViews.map((view) => (
-              <option key={view} value={view}>
-                {viewLabels[view]} ({countText(view)})
-              </option>
-            ))}
-          </select>
-        ) : (
-          <FilterChips
-            variant="pill"
-            className="strike-activity-tabs"
-            label="Account views"
-            value={filters.view}
-            disabled={bulkBusy}
-            options={activityViews.map((view) => ({
-              value: view,
-              label: viewLabels[view],
-              count: countText(view),
-            }))}
-            onChange={(view) => change(activityViewPreset(filters, view))}
-          />
-        )}
-      </div>
-      {findSlots}
-      {detailSlot}
-      <ListToolbar
-        rootRef={toolbarRef}
-        className="strike-activity-toolbar"
-        sortBeforeFilters
-        search={
-          <>
-            {!onRefreshControl && (
-              <RefreshControl
-                updatedAt={refreshUpdatedAt}
-                busy={loading}
-                disabled={bulkBusy}
-                onRefresh={read}
-                showRefresh={!error}
-              />
-            )}
-            <button
-              ref={searchButton}
-              type="button"
-              className="strike-activity-search-button"
-              aria-label="Find account or member"
-              aria-expanded={searching}
-              onClick={() => {
-                searchFocus.current = "field";
-                setSearchOpen(true);
-                searchInput.current?.focus();
-              }}
+      {!onRefreshControl && (
+        <RefreshControl
+          updatedAt={refreshUpdatedAt}
+          busy={loading}
+          disabled={bulkBusy}
+          onRefresh={read}
+          showRefresh={!error}
+        />
+      )}
+      <div className="strike-activity-status">
+        <div className="strike-activity-status-line">
+          <div className="strike-activity-rule-line">
+            <p className="strike-activity-rule">
+              {activityRuleText(filters, memberLabel)}
+            </p>
+            <p
+              className="strike-activity-summary"
+              title={loadedAt ? `Updated ${loadedAt}` : undefined}
             >
-              <Search size={18} aria-hidden="true" />
-            </button>
-          </>
+              {(error
+                ? "Activity unavailable"
+                : loading && !data.accounts.length
+                  ? "Loading accounts…"
+                  : "") ||
+                `Showing ${visible.length} of ${data.accounts.length}`}
+            </p>
+          </div>
+          <div className="strike-activity-freshness">
+            {data.activity_updating ? (
+              <p className="strike-activity-as-of">Loading activity…</p>
+            ) : data.activity_as_of ? (
+              <p className="strike-activity-as-of">{data.activity_as_of}</p>
+            ) : null}
+            <div
+              className="strike-activity-tracking-slot"
+              ref={trackingSlotRef}
+            />
+          </div>
+        </div>
+      </div>
+      <SectionTabs
+        mode="segmented"
+        className="strike-activity-tabs section-tabs--flow"
+        label="Account views"
+        value={filters.view}
+        disabled={bulkBusy}
+        items={activityViews.map((view) => ({
+          id: view,
+          label: (
+            <>
+              {viewLabels[view]} <small>{countText(view)}</small>
+            </>
+          ),
+        }))}
+        onChange={(view) => change(activityViewPreset(filters, view))}
+      />
+      <ListToolbar
+        className="strike-activity-toolbar"
+        search={
+          <div className="roster-ui roster-ui-input strike-activity-search">
+            <div className="roster-ui-input-control has-icon">
+              <Search className="roster-ui-input-icon" aria-hidden="true" />
+              <input
+                {...searchInputProps}
+                ref={searchInput}
+                aria-label="Find account or member"
+                type="search"
+                value={filters.query}
+                maxLength={80}
+                placeholder="Name, player tag or Discord ID"
+                disabled={bulkBusy}
+                onChange={(event) =>
+                  change({ query: event.target.value }, false)
+                }
+              />
+              {filters.query && (
+                <button
+                  type="button"
+                  className="strike-activity-search-clear"
+                  aria-label="Clear search"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    change({ query: "" }, false);
+                    searchInput.current?.focus();
+                  }}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        }
+        scope={
+          <SectionTabs
+            mode="segmented"
+            className="strike-clan-type section-tabs--flow"
+            label="Clan type"
+            value={filters.clanType}
+            disabled={bulkBusy}
+            items={
+              [
+                { id: "all", label: "All" },
+                { id: "main", label: "Main" },
+                { id: "fwa", label: "FWA" },
+              ] as const
+            }
+            onChange={(clanType) => change({ clanType })}
+          />
         }
         sort={
           <div className="roster-ui strike-activity-sort">
@@ -736,32 +715,36 @@ export default function StrikeActivityRoster({
           />
         }
       />
-      {searching && (
-        <div className="strike-activity-search">
-          <input
-            {...searchInputProps}
-            ref={searchInput}
-            aria-label="Find account or member"
-            type="search"
-            value={filters.query}
-            maxLength={80}
-            placeholder="Name, tag or member"
-            onChange={(event) => change({ query: event.target.value }, false)}
-          />
-          <button
-            type="button"
-            className="strike-activity-search-close"
-            aria-label="Clear search"
-            onClick={() => {
-              searchFocus.current = "button";
-              setSearchOpen(false);
-              change({ query: "" }, false);
-            }}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+      {hasExtraFilters && (
+        <div className="strike-activity-applied">
+          {appliedFilters.map((filter) => {
+            const next = normalizeActivityView({
+              ...filters,
+              ...filter.clear,
+            });
+            // A rule the tab always applies is the rule line above, not a chip.
+            if (
+              Object.keys(filter.clear).every(
+                (key) =>
+                  next[key as keyof ActivityFilters] ===
+                  filters[key as keyof ActivityFilters],
+              )
+            )
+              return null;
+            return (
+              <button
+                key={filter.key}
+                aria-label={`Remove ${filter.label}`}
+                onClick={() => change(filter.clear)}
+              >
+                {filter.label} ×
+              </button>
+            );
+          })}
         </div>
       )}
+      {findSlots}
+      {detailSlot}
       {sortTrigger && (
         <StrikeSortPanel
           filters={filters}
@@ -794,63 +777,6 @@ export default function StrikeActivityRoster({
           {resultAnnouncement}
         </span>
       )}
-      <div className="strike-activity-status">
-        <div className="strike-activity-status-line">
-          <div className="strike-activity-rule-line">
-            <p className="strike-activity-rule">
-              {activityRuleText(filters, memberLabel)}
-            </p>
-            <div className="strike-activity-applied">
-              {appliedFilters.map((filter) => {
-                const next = normalizeActivityView({
-                  ...filters,
-                  ...filter.clear,
-                });
-                // A rule the tab always applies is the rule line above, not a chip.
-                if (
-                  Object.keys(filter.clear).every(
-                    (key) =>
-                      next[key as keyof ActivityFilters] ===
-                      filters[key as keyof ActivityFilters],
-                  )
-                )
-                  return null;
-                return (
-                  <button
-                    key={filter.key}
-                    aria-label={`Remove ${filter.label}`}
-                    onClick={() => change(filter.clear)}
-                  >
-                    {filter.label} ×
-                  </button>
-                );
-              })}
-            </div>
-            <p
-              className="strike-activity-summary"
-              title={loadedAt ? `Updated ${loadedAt}` : undefined}
-            >
-              {(error
-                ? "Activity unavailable"
-                : loading && !data.accounts.length
-                  ? "Loading accounts…"
-                  : "") ||
-                `Showing ${visible.length} of ${data.accounts.length}`}
-            </p>
-          </div>
-          <div className="strike-activity-freshness">
-            {data.activity_updating ? (
-              <p className="strike-activity-as-of">Loading activity…</p>
-            ) : data.activity_as_of ? (
-              <p className="strike-activity-as-of">{data.activity_as_of}</p>
-            ) : null}
-            <div
-              className="strike-activity-tracking-slot"
-              ref={trackingSlotRef}
-            />
-          </div>
-        </div>
-      </div>
       {selectionNotice && <p className="muted">{selectionNotice}</p>}
       {copied && (
         <div className="strike-copy-toast" role="status">

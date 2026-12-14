@@ -653,10 +653,6 @@ export function appliedActivityFilters(
         .join(", "),
       { clans: [] },
     );
-  if (f.clanType !== "all")
-    add("clan_type", `Clan type: ${f.clanType === "fwa" ? "FWA" : "Main"}`, {
-      clanType: "all",
-    });
   if (f.left !== "current")
     add(
       "left",

@@ -11,7 +11,6 @@ type Props = {
   actions?: ReactNode;
   className?: string;
   rootRef?: Ref<HTMLDivElement>;
-  sortBeforeFilters?: boolean;
 };
 
 /** List controls retain DOM order and wrap together; panels stay with their owner. */
@@ -23,7 +22,6 @@ export default function ListToolbar({
   actions,
   className = "",
   rootRef,
-  sortBeforeFilters = false,
 }: Props) {
   return (
     <div
@@ -32,8 +30,8 @@ export default function ListToolbar({
     >
       {search}
       {scope}
-      {sortBeforeFilters ? sort : filters}
-      {sortBeforeFilters ? filters : sort}
+      {filters}
+      {sort}
       {actions}
     </div>
   );
