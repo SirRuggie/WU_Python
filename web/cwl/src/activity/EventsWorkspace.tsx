@@ -54,6 +54,15 @@ export default function EventsWorkspace({
           <>What’s live and what’s next. Times shown in {zoneName}.</>
         }
       >
+        <RefreshControl
+          updatedAt={data?.checked_at || null}
+          busy={busy}
+          onRefresh={refresh}
+          intervalSeconds={60}
+          paused={paused}
+          onPauseChange={onPauseChange}
+          showRefresh={!error}
+        />
         <label className="activity-timezone">
           <input
             type="checkbox"
@@ -204,15 +213,6 @@ export default function EventsWorkspace({
               </select>
             </label>
           )}
-          <RefreshControl
-            updatedAt={data?.checked_at || null}
-            busy={busy}
-            onRefresh={refresh}
-            intervalSeconds={60}
-            paused={paused}
-            onPauseChange={onPauseChange}
-            showRefresh={!error}
-          />
         </CwlPageHeader>
         <ClanActivityStatus
           error={error}

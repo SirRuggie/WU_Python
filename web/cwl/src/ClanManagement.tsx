@@ -783,7 +783,7 @@ export default function ClanManagement({
         </button>
         {view === "logs" ? (
           logsRefreshControl && <RefreshControl {...logsRefreshControl} />
-        ) : (
+        ) : view === "clans" ? (
           <RefreshControl
             updatedAt={directoryUpdatedAt}
             busy={directoryLoading}
@@ -800,7 +800,7 @@ export default function ClanManagement({
             }}
             showRefresh={!directoryError}
           />
-        )}
+        ) : null}
       </CwlPageHeader>
       <SectionTabs
         id="family-clan-views"

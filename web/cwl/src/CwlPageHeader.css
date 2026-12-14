@@ -14,27 +14,29 @@
 .cwl-page-header-title {
   flex: 1;
   min-width: 0;
-  /* Explicit rows keep the text measure from pulling subtitles beside titles. */
+}
+.cwl-page-header-heading {
+  /* Only the title and help size these columns; descriptions cannot widen them. */
   display: grid;
+  min-width: 0;
   grid-template-columns: minmax(0, max-content) auto;
   align-items: center;
   column-gap: var(--roster-space-1);
 }
-.cwl-page-header-title > :is(h1, h2) {
+.cwl-page-header-heading > :is(h1, h2) {
   flex: 0 1 auto;
   min-width: 0;
 }
-.cwl-page-header-title > .page-help-trigger {
+.cwl-page-header-heading > .page-help-trigger {
   justify-self: start;
 }
-.cwl-page-header-title > h2 {
+.cwl-page-header-heading > h2 {
   margin: 0;
 }
-.cwl-page-header-title > .page-help-slot {
+.cwl-page-header-heading > .page-help-slot {
   display: contents;
 }
 .cwl-page-header-description {
-  grid-column: 1 / -1;
   max-width: 700px;
   /* Clears the red title mark under the heading. */
   margin: var(--roster-space-3) 0 0;
@@ -52,8 +54,8 @@
   justify-content: flex-end;
   gap: var(--roster-space-2);
 }
-.cwl-page-header .cwl-page-header-title > h1,
-.shell .cwl-page-header .cwl-page-header-title > h1 {
+.cwl-page-header .cwl-page-header-heading > h1,
+.shell .cwl-page-header .cwl-page-header-heading > h1 {
   margin: 0;
   font-size: var(--wu-text-2xl);
   line-height: 1.15;
@@ -108,7 +110,7 @@
   .cwl-page-header > .cwl-page-header-title {
     flex: 1 0 100%;
   }
-  .shell .cwl-page-header .cwl-page-header-title > h1 {
+  .shell .cwl-page-header .cwl-page-header-heading > h1 {
     font-size: var(--wu-text-2xl);
     font-weight: var(--wu-weight-bold);
     line-height: 1.15;
@@ -135,8 +137,8 @@
   .cwl-page-header-title {
     padding-block: 8px;
   }
-  .cwl-page-header .cwl-page-header-title > h1,
-  .shell .cwl-page-header .cwl-page-header-title > h1 {
+  .cwl-page-header .cwl-page-header-heading > h1,
+  .shell .cwl-page-header .cwl-page-header-heading > h1 {
     font-size: var(--wu-text-xl);
   }
 }

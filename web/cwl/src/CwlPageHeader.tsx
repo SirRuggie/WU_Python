@@ -24,8 +24,10 @@ export default function CwlPageHeader({
   return (
     <div className={`cwl-page-header roster-ui ${className}`}>
       <div className="cwl-page-header-title">
-        {title}
-        {help}
+        <div className="cwl-page-header-heading">
+          {title}
+          {help}
+        </div>
         {description && (
           <p className="cwl-page-header-description">{description}</p>
         )}

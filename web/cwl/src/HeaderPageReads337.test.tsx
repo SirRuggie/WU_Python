@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import EventsWorkspace from "./activity/EventsWorkspace";
 import AccessSettings from "./AccessSettings";
 import BaseBank from "./BaseBank";
 import ClanHistory from "./ClanHistory";
@@ -46,6 +47,17 @@ type Case = {
 };
 const cases: Case[] = [
   {
+    name: "Events",
+    page: <EventsWorkspace canEdit onWars={noop} />,
+    path: "/clan-activity?kind=raid&scope=mine",
+    value: {
+      scope: "mine",
+      clans: [],
+      warnings: [],
+      checked_at: "2026-12-14T12:00:00Z",
+    },
+  },
+  {
     name: "Base bank",
     page: <BaseBank townHalls={[18]} />,
     path: "/bases",
@@ -60,6 +72,13 @@ const cases: Case[] = [
   {
     name: "Clan history",
     page: <ClanHistory onRestored={noop} />,
+    path: "/manage/clan-history",
+    value: { events: [], more: false },
+    delay: true,
+  },
+  {
+    name: "Family clan history",
+    page: <ClanManagement onDirty={noop} initialRoute={{ tab: "history" }} />,
     path: "/manage/clan-history",
     value: { events: [], more: false },
     delay: true,
@@ -202,6 +221,10 @@ it.each(cases)(
         '.cwl-page-header [aria-label="Refresh"]',
       )!;
       expect(refresh, item.name).toBeTruthy();
+      if (["Family clan history", "Events"].includes(item.name))
+        expect(
+          host.querySelectorAll('.cwl-page-header [aria-label="Refresh"]'),
+        ).toHaveLength(1);
       expect(
         host.querySelector(".overview-tools .refresh-icon-button"),
       ).toBeNull();

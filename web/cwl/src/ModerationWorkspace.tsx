@@ -31,6 +31,10 @@ export default function ModerationWorkspace({
   const [activityRefresh, setActivityRefresh] =
     useState<RefreshControlProps | null>(null);
 
+  const [timelineRefresh, setTimelineRefresh] =
+    useState<RefreshControlProps | null>(null);
+  const activeRefresh = timeline ? timelineRefresh : activityRefresh;
+
   // Invites and Log channels share one settings load and draft; each tab
   // saves only its own fields.
   const showSettings = (next: "invites" | "channels") => {
@@ -69,8 +73,8 @@ export default function ModerationWorkspace({
         title={<h1 id="moderation-title">Moderation</h1>}
         description="Review member events and configure where notices are posted."
       >
-        {section === "history" && !timeline && activityRefresh && (
-          <RefreshControl {...activityRefresh} />
+        {section === "history" && activeRefresh && (
+          <RefreshControl {...activeRefresh} />
         )}
       </CwlPageHeader>
       <SectionTabs
@@ -99,6 +103,7 @@ export default function ModerationWorkspace({
           <MemberTimeline
             key={memberId}
             userId={memberId}
+            onRefreshControl={setTimelineRefresh}
             onBack={() => onMemberRoute?.("")}
           />
         )}

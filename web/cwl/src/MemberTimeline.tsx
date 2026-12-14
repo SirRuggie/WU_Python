@@ -1,3 +1,4 @@
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import DiscordIdentity, { discordIdentityName } from "./DiscordIdentity";
@@ -19,9 +20,11 @@ type Response = {
 export default function MemberTimeline({
   userId,
   onBack,
+  onRefreshControl,
 }: {
   userId: string;
   onBack: () => void;
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
 }) {
   const [member, setMember] = useState<Member | null>(null);
   const [rows, setRows] = useState<MemberEvent[]>([]);
@@ -30,6 +33,7 @@ export default function MemberTimeline({
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
   const load = useCallback(
     async (before: string | null) => {
@@ -44,6 +48,7 @@ export default function MemberTimeline({
         );
         if (request.current !== id) return;
         setMissing(false);
+        setUpdatedAt(Date.now());
         setMember(result.member);
         setRows((current) =>
           before ? [...current, ...result.events] : result.events,
@@ -91,6 +96,16 @@ export default function MemberTimeline({
     };
   }, [load]);
 
+  useEffect(() => {
+    onRefreshControl?.({
+      updatedAt,
+      busy: loading,
+      onRefresh: () => load(null),
+      showRefresh: !error,
+    });
+  }, [onRefreshControl, updatedAt, loading, load, error]);
+  useEffect(() => () => onRefreshControl?.(null), [onRefreshControl]);
+
   const name = member
     ? discordIdentityName(member.user_id, {
         id: member.user_id,
@@ -114,6 +129,14 @@ export default function MemberTimeline({
         <div>
           <h2 id="member-timeline-title">Member history</h2>
         </div>
+        {!onRefreshControl && (
+          <RefreshControl
+            updatedAt={updatedAt}
+            busy={loading}
+            onRefresh={() => load(null)}
+            showRefresh={!error}
+          />
+        )}
         <button type="button" onClick={onBack}>
           Activity history
         </button>

@@ -35,27 +35,35 @@ function SignupReminderPage() {
   );
 }
 
-it.each(["moderation", "signup reminders"] as const)(
+it.each(["moderation", "member timeline", "signup reminders"] as const)(
   "%s owns one header Refresh that rereads once and blocks duplicate requests",
   async (kind) => {
     const path =
       kind === "moderation"
         ? "/manage/member-events?limit=50"
-        : "/seasons/42/manage-reminders";
+        : kind === "member timeline"
+          ? "/manage/member-events/members/123?limit=50"
+          : "/seasons/42/manage-reminders";
     const value =
       kind === "moderation"
         ? { events: [], next_cursor: null }
-        : {
-            cycle: "2026-11",
-            generation: "1:0",
-            activated: true,
-            worker_ready: true,
-            schedule_synced: true,
-            campaign: structuredClone(reminderFixture),
-            schedule: [],
-            history: [],
-            signup_open: true,
-          };
+        : kind === "member timeline"
+          ? {
+              member: { user_id: "123", username: "Fixture" },
+              events: [],
+              next_before: null,
+            }
+          : {
+              cycle: "2026-11",
+              generation: "1:0",
+              activated: true,
+              worker_ready: true,
+              schedule_synced: true,
+              campaign: structuredClone(reminderFixture),
+              schedule: [],
+              history: [],
+              signup_open: true,
+            };
     let pending = false;
     let complete: (() => void) | undefined;
     vi.mocked(api).mockImplementation(async (request) => {
@@ -78,12 +86,15 @@ it.each(["moderation", "signup reminders"] as const)(
         root.render(
           kind === "moderation" ? (
             <ModerationWorkspace />
+          ) : kind === "member timeline" ? (
+            <ModerationWorkspace memberId="123" />
           ) : (
             <SignupReminderPage />
           ),
         ),
       );
-      const name = kind === "moderation" ? "Refresh" : "Refresh reminders";
+      const name =
+        kind === "signup reminders" ? "Refresh reminders" : "Refresh";
       const refresh = host.querySelector<HTMLButtonElement>(
         `.cwl-page-header [aria-label="${name}"]`,
       )!;
