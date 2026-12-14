@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "./api";
 import { formatDateTime } from "./format";
+import { countNoun } from "./countLabel";
 import { strikeMemberReminders } from "./strikeHelp";
 import "./MyStrikesCard.css";
 
@@ -216,8 +217,8 @@ export default function MyStrikesCard({
                     <div>
                       <strong>{account.streak.wars_played}</strong>
                       <span>
-                        wars in a row · {account.streak.wars_remaining} to next
-                        milestone
+                        {countNoun(account.streak.wars_played, "war")} in a row
+                        · {account.streak.wars_remaining} to next milestone
                       </span>
                     </div>
                   </div>

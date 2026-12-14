@@ -111,6 +111,22 @@ describe("My strikes card", () => {
     streak: { wars_played: 0, next_milestone: 2, wars_remaining: 2 },
   };
 
+  it.each([0, 1, 2])(
+    "uses the correct war noun for a streak of %i",
+    async (wars) => {
+      await renderResult({
+        accounts: [
+          { ...account, streak: { ...account.streak, wars_played: wars } },
+        ],
+        disputed_accounts: [],
+        links_partial: false,
+      });
+      expect(host.textContent).toContain(
+        `${wars}${wars === 1 ? "war" : "wars"} in a row`,
+      );
+    },
+  );
+
   it.each([
     null,
     {},
