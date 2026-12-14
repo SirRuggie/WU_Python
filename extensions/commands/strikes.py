@@ -788,7 +788,7 @@ async def _warm_weight_cache(mongo):
         pass
 
 
-async def _finish_official_war(tracking, store, guild_id, war):
+async def _finish_official_war(tracking, store, guild_id, war, *, notices=None):
     """Only a previously observed, complete official final may write records."""
     if war.get('state') != 'warEnded':
         return 0, 0, 0, 0
@@ -816,7 +816,22 @@ async def _finish_official_war(tracking, store, guild_id, war):
         deferred = result.get('deferred_count', 0)
         if deferred:
             return 0, 0, deferred, 0
-        await tracking.finalized(guild_id, war)
+        if notices is not None:
+            try:
+                async with asyncio.timeout(10):
+                    await notices.prepare(tracking, store, guild_id, war)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice preparation unavailable')
+        won_finalization = await tracking.finalized(guild_id, war, notice_enrolled=True)
+        if notices is not None and won_finalization is not False:
+            try:
+                await notices.after_finalized(tracking, guild_id, war, strikes=store)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice delivery unavailable')
         return 1, 0, 0, 0
     if war['type'] == 'cwl' and war['attacks_per_member'] == 1:
         await store.process_cwl_war(guild_id, war)
@@ -890,6 +905,16 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         ended_cache['__client__'] = coc_client
     store = service(mongo, bot)
     tracking = StrikeTracking(mongo)
+    notices = None
+    try:
+        from utils.strike_notice_store import StrikeNoticeStore
+        from utils.strike_notice_service import StrikeNoticeService
+        from extensions.strike_notice_delivery import send_notice, BotNoticeRest
+        async def send(notice_store, event, rows):
+            return await send_notice(notice_store, BotNoticeRest(), event, rows)
+        notices = StrikeNoticeService(StrikeNoticeStore(mongo), send)
+    except Exception:
+        logging.getLogger(__name__).warning('Strike notice storage unavailable')
     await store.ensure_indexes()
     await tracking.ensure_indexes()
     with pymongo.timeout(30):
@@ -905,6 +930,13 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         clan_tag = tag(clan['tag'])
         if clan_tags is not None and clan_tag not in clan_tags:
             continue
+        if notices is not None:
+            try:
+                await notices.recover(tracking, WARRIORS_UNITED_GUILD_ID, clan_tag, strikes=store)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike notice recovery unavailable')
         started = None
         attempted_at = datetime.now(timezone.utc)
         attempt_token = uuid.uuid4().hex
@@ -943,7 +975,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if observed['state'] == 'warEnded':
                         attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                         r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed)
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices)
                         regular_count += r
                         cwl_count += c
                         deferred_count += d
@@ -973,7 +1005,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if observed['state'] == 'warEnded':
                         attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                         r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed)
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices)
                         regular_count += r
                         cwl_count += c
                         deferred_count += d
@@ -999,7 +1031,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     continue
                 try:
                     r, c, d, s = await _finish_official_war(
-                        tracking, store, WARRIORS_UNITED_GUILD_ID, saved['war'])
+                        tracking, store, WARRIORS_UNITED_GUILD_ID, saved['war'], notices=notices)
                     regular_count += r
                     cwl_count += c
                     deferred_count += d
@@ -1016,6 +1048,14 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                                   deferred_accounts=deferred_count, skipped_wars=skipped_count,
                                   error=problem, current_war_state=current_state,
                                   private=private)
+            if notices is not None:
+                try:
+                    await notices.store.record_check(clan_tag, error=(problem or
+                        ('Unresolved accounts' if deferred_count else 'War log private' if private else None)))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logging.getLogger(__name__).warning('Strike notice status unavailable')
             if not problem and not deferred_count and not private:
                 successful.add(clan_tag)
             checked += 1

@@ -322,3 +322,32 @@ it("keeps the saved FWA failure visible with a missing-channel fix link", async 
     ),
   ).toBeTruthy();
 });
+
+it("keeps an unresolved strike notice visible after its channel is removed", async () => {
+  await act(async () =>
+    root.render(
+      <ClanLogsContent
+        rows={[
+          {
+            ...row,
+            id: "strike-notices",
+            name: "Strike notices",
+            enabled: false,
+            channelId: null,
+            health: {
+              category: "attention",
+              label: "Needs review",
+              detail: "Check the prior channel before acting.",
+            },
+          },
+        ]}
+        channels={channels}
+        channelsReady
+        clanTag={clan.tag}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Needs review");
+  expect(host.textContent).toContain("Check the prior channel");
+  expect(host.textContent).toContain("Off");
+});

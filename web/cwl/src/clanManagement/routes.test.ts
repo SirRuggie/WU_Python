@@ -71,3 +71,15 @@ it.each([
 ])("rejects invalid directory origin %s", (value) => {
   expect(validClanOrigin(value)).toBeUndefined();
 });
+
+it("round trips the Strike notices log and editor routes", () => {
+  expect(
+    clanLogsPath(parseClanLogsState("?type=strike-notices&status=attention")),
+  ).toBe("/clans/logs?type=strike-notices&status=attention");
+  expect(clanLogsOriginLabel("/clans/logs?type=strike-notices")).toBe(
+    "Strike notices",
+  );
+  expect(
+    clanPath({ tab: "clans", tag: "#ABC", section: "Strike notices" }),
+  ).toBe("/clans/%23ABC/strike-notices");
+});

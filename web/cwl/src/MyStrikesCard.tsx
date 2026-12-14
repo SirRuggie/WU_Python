@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { formatDateTime } from "./format";
 import { countNoun } from "./countLabel";
@@ -99,6 +99,12 @@ export default function MyStrikesCard({
   /** Remount when the authenticated identity or session changes. */
   userKey: string;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (location.hash !== "#my-strikes-title") return;
+    heading.current?.scrollIntoView({ block: "start", behavior: "auto" });
+    heading.current?.focus({ preventScroll: true });
+  }, [userKey]);
   const [result, setResult] = useState<MyStrikesResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -142,7 +148,9 @@ export default function MyStrikesCard({
       <div className="my-strikes-heading">
         <div>
           <p className="my-strikes-eyebrow">Strike status</p>
-          <h2 id="my-strikes-title">My strikes</h2>
+          <h2 id="my-strikes-title" ref={heading} tabIndex={-1}>
+            My strikes
+          </h2>
         </div>
         {result && !error && (
           <span className="my-strikes-account-count">

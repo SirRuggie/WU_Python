@@ -152,7 +152,7 @@ afterEach(() => {
 it("defaults to Clans, exposes collapsible sections and one save for both revisions", async () => {
   await open();
   expect(button("Clans").getAttribute("aria-selected")).toBe("true");
-  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(8);
+  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(9);
   await editBoth();
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
     "2 unsaved changes",

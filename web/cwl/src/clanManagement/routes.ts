@@ -5,6 +5,7 @@ export const clanSections = [
   "Artwork",
   "War reminders",
   "War feed",
+  "Strike notices",
   "Logs",
   "TH upgrades",
 ] as const;
@@ -24,6 +25,7 @@ const slugs = [
   "artwork",
   "war-reminders",
   "war-feed",
+  "strike-notices",
   "logs",
   "th-upgrades",
 ];
@@ -78,6 +80,7 @@ export function clanPath(route: ClanRoute): string {
 export const clanLogTypes = [
   "war-reminders",
   "war-feed",
+  "strike-notices",
   "fwa-war-plans",
   "th-upgrades",
 ] as const;
@@ -177,6 +180,7 @@ export function clanLogsOriginLabel(origin?: string): string {
     {
       "war-reminders": "War reminders",
       "war-feed": "War feed",
+      "strike-notices": "Strike notices",
       "fwa-war-plans": "FWA war plans",
       "th-upgrades": "TH upgrades",
     }[type] || "Clan logs"

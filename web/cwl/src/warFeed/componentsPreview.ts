@@ -1,14 +1,17 @@
 import type { PreviewPart } from "../DiscordPreview";
-export function componentsPreview(value: unknown): PreviewPart[] {
+export function componentsPreview(
+  value: unknown,
+  formatText: (text: string) => string = (text) => text,
+): PreviewPart[] {
   if (value && typeof value === "object" && "components" in value)
-    return componentsPreview(value.components);
+    return componentsPreview(value.components, formatText);
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw): PreviewPart[] => {
     if (!raw || typeof raw !== "object") return [];
     const part = raw as Record<string, unknown>;
-    const children = componentsPreview(part.components);
+    const children = componentsPreview(part.components, formatText);
     if (part.type === 10 && typeof part.content === "string")
-      return [{ type: "text", text: part.content }];
+      return [{ type: "text", text: formatText(part.content) }];
     if (part.type === 17)
       return [
         {

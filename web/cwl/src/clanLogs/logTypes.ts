@@ -47,7 +47,12 @@ export type LogType = {
     noun: string;
     readOnly: boolean;
     settingsEndpoint?: string;
-    section: "War reminders" | "War feed" | "Channels" | "TH upgrades";
+    section:
+      | "War reminders"
+      | "War feed"
+      | "Strike notices"
+      | "Channels"
+      | "TH upgrades";
   };
   applies: (clan: Clan) => boolean;
   load: (response: unknown, context: LogContext) => LogRow[];
@@ -139,6 +144,43 @@ export const logTypes: readonly LogType[] = [
         "War feed",
         () => "One board for each war",
       ),
+  },
+  {
+    id: "strike-notices",
+    overview: {
+      label: "Strike notices",
+      noun: "strike notices",
+      readOnly: false,
+      section: "Strike notices",
+    },
+    name: "Strike notices",
+    group: "War",
+    applies: everyClan,
+    endpoint: "/manage/strike-notices/overview",
+    load: (value) => {
+      const data = value as SummaryData;
+      return data.clans.map((row) => ({
+        id: "strike-notices",
+        name: "Strike notices",
+        group: "War",
+        clan: row.clan,
+        enabled: row.settings.enabled,
+        enabledKnown: typeof row.settings.enabled === "boolean",
+        revision: row.revision,
+        cadence: "After each war with new strikes",
+        channelId: row.settings.channel_id || null,
+        needsChannel: true,
+        postedAt:
+          (row as SummaryRow & { last_posted_at?: string }).last_posted_at ||
+          null,
+        health: row.health,
+        editor: clanPath({
+          tab: "clans",
+          tag: row.clan.tag,
+          section: "Strike notices",
+        }),
+      }));
+    },
   },
   {
     id: "fwa-war-plans",
@@ -301,6 +343,12 @@ export function logProblem(
 ): LogProblem | null {
   if (row.id === "fwa-war-plans" && row.problem?.cause === "fwa-plan-failed")
     return row.problem;
+  if (row.id === "strike-notices" && row.health?.category === "attention")
+    return {
+      label: row.health.label,
+      fix: row.health.detail,
+      cause: "strike-notice-delivery",
+    };
   if (!row.enabled) return null;
   if (row.problem) return row.problem;
   if (row.needsChannel && !row.channelId)
