@@ -6,7 +6,7 @@ from utils.player_activity_signals import activity_signals
 from utils.strike_store import REPLACEMENT_GRACE, status_of, stamp
 
 
-def family_activity_rows(activity, profiles, records, clans, *, replacements=None, strike_limit=3, now=None, record_totals=None, include_unknown_clans=False, left_history=False, membership_headers=None):
+def family_activity_rows(activity, profiles, records, clans, *, replacements=None, strike_limit=3, now=None, record_totals=None, include_unknown_clans=False, left_history=False, membership_headers=None, all_clan_types=None):
     now = now or datetime.now(timezone.utc)
     updated = [stamp(row['updated_at']) for row in activity if row.get('updated_at')]
     tracking_fresh = bool(updated and now-timedelta(hours=36) <= max(updated) <= now+timedelta(minutes=5))
@@ -106,6 +106,7 @@ def activity_view_context(core, activity, records, *, now=None):
         raise ValueError('Invalid strike profile identity')
     return {'profiles': profiles, 'records': records or [],
             'clans': core['clans'], 'record_totals': core['record_totals'],
+            'all_clan_types': core.get('all_clan_types', {}),
             'replacements': core['replacements'], 'strike_limit': core['strike_limit'],
             'include_unknown_clans': False,
             'membership_headers': core.get('activity_headers', []) if missing_optional else None}

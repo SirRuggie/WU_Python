@@ -118,11 +118,14 @@ async def _backfill(mongo, fetch, now):
                             continue
                         outcome = None
                         if clan.get("type") == "FWA":
-                            outcome, _ = await plans.outcome(WARRIORS_UNITED_GUILD_ID, war)
+                            try:
+                                outcome, _ = await plans.outcome(WARRIORS_UNITED_GUILD_ID, war)
+                            except Exception:
+                                outcome = None
                         cached[war_key(war)] = {
                             "war_key": war_key(war),
                             "occurred_at": stamp(war["end_time"]),
-                            "neutral": outcome == "mismatch",
+                            "neutral": clan.get("type") == "CWL" or (clan.get("type") == "FWA" and outcome != "win"),
                             "members": [
                                 {"tag": tag(m["tag"]), "attacks_used": m["attacks"]}
                                 for m in war["members"]

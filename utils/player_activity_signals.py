@@ -55,7 +55,7 @@ def activity_signals(
     for row in records:
         if row.get("source") == "war" and (
             row.get("revoked_at")
-            or row.get("kind") in ("mismatch", "exempt", "no_attack")
+            or row.get("kind") in ("mismatch", "exempt", "no_attack", "plan_neutral")
             or row.get("exemption")
         ):
             neutral_wars.add(row.get("war_key"))
@@ -78,7 +78,7 @@ def activity_signals(
     eligible = [
         row
         for row in regular.values()
-        if row.get("kind") not in ("mismatch", "exempt", "no_attack", "cwl")
+        if row.get("kind") not in ("mismatch", "exempt", "no_attack", "plan_neutral", "cwl")
         and not row.get("exemption")
         and not row.get("neutral")
         and (

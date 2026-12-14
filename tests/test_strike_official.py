@@ -12,7 +12,8 @@ from extensions.commands.strikes import _finish_official_war, _league_observatio
 from utils.strike_official import normalize
 from utils.strike_tracking import StrikeTracking
 from utils.recruit_links import PlayerOwners
-from utils.strike_store import StrikeService, DEFAULT_EXEMPT_ROLE
+from utils.strike_store import StrikeService
+DEFAULT_EXEMPT_ROLE = 778899
 from test_strike_review import Mongo
 
 GUILD = 123
@@ -346,6 +347,7 @@ def test_official_final_honors_one_miss_role_and_leave():
             active = normalize(real_war('inWar', end=final['end_time'],
                                         hits=1 if case == 'one_miss' else 0), CLAN)
             await owner.observe(GUILD, active, now=final['end_time'] - timedelta(hours=2))
+            mongo.strike_settings.rows[str(GUILD)] = {'_id': str(GUILD), 'exempt_role_ids': [DEFAULT_EXEMPT_ROLE]}
             service = StrikeService(mongo, link_resolver=links, role_resolver=roles)
             assert await _finish_official_war(owner, service, GUILD, final) == (1, 0, 0, 0)
             rows = list(mongo.strike_records.rows.values())

@@ -19,7 +19,8 @@ from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
 from utils.ints import strict_int
 
-DEFAULT_EXEMPT_ROLE = FWA_REP_ROLE_ID
+DEFAULT_EXEMPT_ROLES = ()
+NEUTRAL_KINDS = ('no_attack', 'mismatch', 'plan_neutral')
 STRIKE_LIMIT = 4
 REPLACEMENT_GRACE = timedelta(hours=48)
 REPLACEMENT_PROFILE_FIELDS = {name: 1 for name in (
@@ -65,7 +66,7 @@ def stamp(value: datetime | str) -> datetime:
 def status_of(row: dict, now: datetime | None = None) -> str:
     if row.get('revoked_at'):
         return 'removed'
-    if row.get('kind') in ('no_attack', 'mismatch'):
+    if row.get('kind') in NEUTRAL_KINDS:
         return row['kind']
     if row.get('kind') == 'cwl':
         return 'recorded'
@@ -145,12 +146,14 @@ def cwl_war_key(war: dict) -> str:
 
 
 class StrikeService:
-    def __init__(self, mongo, *, link_resolver=None, role_resolver=None):
+    def __init__(self, mongo, *, link_resolver=None, role_resolver=None, rep_resolver=None):
         self.mongo = mongo
         self.link_resolver = link_resolver or recruit_links.resolve_players
         # role_resolver(guild_id, member_id) -> iterable of role IDs or None.
         # Unknown roles defer automatic strikes rather than bypass exclusions.
         self.role_resolver = role_resolver
+        from utils.fwa_rep_accounts import read_rep_tags
+        self.rep_resolver = rep_resolver or read_rep_tags
 
     async def ensure_indexes(self):
         with pymongo.timeout(30):
@@ -179,7 +182,7 @@ class StrikeService:
     async def settings(self, guild_id: int) -> dict:
         saved = await self.mongo.strike_settings.find_one({'_id': str(int(guild_id))})
         saved = {key: value for key, value in (saved or {}).items() if key != 'no_attack_opponents'}
-        return {'guild_id': int(guild_id), 'exempt_role_ids': [DEFAULT_EXEMPT_ROLE],
+        return {'guild_id': int(guild_id), 'exempt_role_ids': list(DEFAULT_EXEMPT_ROLES),
                 'strike_limit': STRIKE_LIMIT, 'revision': 0,
                 **(saved or {}), 'retention_days': STRIKE_DAYS}
 
@@ -189,7 +192,7 @@ class StrikeService:
         now = datetime.now(timezone.utc)
         await self.mongo.strike_settings.update_one({'_id': key},
             {'$setOnInsert': {'guild_id': int(guild_id),
-                              'exempt_role_ids': [DEFAULT_EXEMPT_ROLE]}}, upsert=True)
+                              'exempt_role_ids': list(DEFAULT_EXEMPT_ROLES)}}, upsert=True)
         await self.mongo.strike_settings.update_one(
             {'_id': key, 'monitoring_started_at': {'$exists': False}},
             {'$set': {'monitoring_started_at': now}})
@@ -225,6 +228,9 @@ class StrikeService:
             raise ValueError('Strike limit must be from 1 to 20.')
         key = str(int(guild_id))
         previous = await self.mongo.strike_settings.find_one({'_id': key})
+        previous_roles = {int(role) for role in (previous or {}).get('exempt_role_ids', [])}
+        if FWA_REP_ROLE_ID in roles and FWA_REP_ROLE_ID not in previous_roles:
+            raise ValueError('FWA Rep role: replaced by the FWA Rep account list')
         changes = {'guild_id': int(guild_id), 'exempt_role_ids': roles,
                    'updated_at': datetime.now(timezone.utc), 'updated_by': int(actor_id)}
         if strike_limit is not None:
@@ -235,7 +241,7 @@ class StrikeService:
                                           changes, expected_revision)
         # Return this successful write's receipt, not a later editor's revision.
         # Otherwise the caller could pair its old draft with that newer revision.
-        return {'_id': key, 'guild_id': int(guild_id), 'exempt_role_ids': [DEFAULT_EXEMPT_ROLE],
+        return {'_id': key, 'guild_id': int(guild_id), 'exempt_role_ids': list(DEFAULT_EXEMPT_ROLES),
                 'strike_limit': STRIKE_LIMIT,
                 **(previous or {}), **saved,
                 'retention_days': STRIKE_DAYS}
@@ -530,7 +536,7 @@ class StrikeService:
             query.update(unrevoked)
             query.update(kind='strike', expires_at={
                 '$gt' if status == 'active' else '$lte': utc(now or datetime.now(timezone.utc))})
-        elif status in ('cwl', 'missed', 'exempt', 'completed', 'no_attack', 'mismatch'):
+        elif status in ('cwl', 'missed', 'exempt', 'completed', 'no_attack', 'mismatch', 'plan_neutral'):
             query.update(unrevoked)
             query['kind'] = status
         else:
@@ -607,7 +613,7 @@ class StrikeService:
         excluded = {}
         for row in rows:
             if row.get("war_key") and (
-                row.get("kind") in ("mismatch", "exempt", "no_attack")
+                row.get("kind") in ("mismatch", "exempt", "no_attack", "plan_neutral")
                 or row.get("exemption")
                 or row.get("revoked_at")
             ):
@@ -682,6 +688,7 @@ class StrikeService:
             now=now, limit=None)
         return {'profiles': profiles, 'record_totals': totals,
                 'clans': [row for row in clan_rows if active_clan(row) and row.get('tag')],
+                'all_clan_types': {row['tag']: row.get('type') for row in clan_rows if row.get('tag')},
                 'replacements': replacements, 'strike_limit': settings['strike_limit'],
                 'clan_warning': clan_warning, 'read_at': now,
                 'activity_headers': headers}
@@ -700,7 +707,7 @@ class StrikeService:
         if len(search) > 80:
             raise ValueError('Use a shorter account search.')
         match: dict[str, Any] = {'guild_id': int(guild_id),
-            'kind': 'strike' if status == 'active' else {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch']}}
+            'kind': 'strike' if status == 'active' else {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch', 'plan_neutral']}}
         searched_member = None
         if search.startswith('#'):
             match['player_tag'] = tag(search)
@@ -805,7 +812,7 @@ class StrikeService:
         """Group saved missed-attack incidents by exact war, without API rescans."""
         match = {'guild_id': int(guild_id), 'source': {'$in': ['war', 'cwl']},
                  'war_key': {'$exists': True},
-                 'kind': {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch']}}
+                 'kind': {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch', 'plan_neutral']}}
         if clan_tag:
             match['clan_tag'] = tag(clan_tag)
         pipeline = [
@@ -822,6 +829,8 @@ class StrikeService:
                 'capture_source': {'$first': '$capture_source'},
                 'import_id': {'$first': '$import_id'},
                 'war_plan_reason': {'$first': '$war_plan_reason'},
+                'neutral_reasons': {'$addToSet': '$neutral_reason'},
+                'plan_neutral': {'$max': {'$cond': [{'$eq': ['$kind', 'plan_neutral']}, 1, 0]}},
                 'mismatch': {'$max': {'$cond': [{'$eq': ['$kind', 'mismatch']}, 1, 0]}},
                 'no_attack': {'$max': {'$cond': [{'$eq': ['$kind', 'no_attack']}, 1, 0]}},
                 'missed_accounts': {'$sum': {'$cond': [{'$gt': ['$missed_attacks', 0]}, 1, 0]}},
@@ -837,7 +846,9 @@ class StrikeService:
 
     @staticmethod
     def _war_entry(row):
+        reasons = sorted(reason for reason in (row.get('neutral_reasons') or []) if reason)
         return {'war_key': row['_id'], **{key: value for key, value in row.items() if key != '_id'},
+                'neutral_reason': reasons[0] if len(reasons) == 1 else None,
                 'war_type': row.get('war_type') or 'regular',
                 'source_label': ('Clash API' if row.get('capture_source') == 'clash_api' else
                                  'ClashKing (import)' if row.get('import_id') or
@@ -908,7 +919,7 @@ class StrikeService:
                 saved = await self.mongo.strike_records.find_one({
                     'guild_id': int(guild_id), 'war_key': snapshot['war_key'],
                     'source': {'$in': ['war', 'cwl']},
-                    'kind': {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch']}}, {'_id': 1})
+                    'kind': {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch', 'plan_neutral']}}, {'_id': 1})
                 if saved:
                     continue
                 war = snapshot['war']
@@ -1209,7 +1220,7 @@ class StrikeService:
                 if stamp(war['end_time']) < now - timedelta(days=IMPORT_DAYS):
                     raise ValueError('Outside the 60-day import window.')
                 rows = await self._war_rows(guild_id, war, owner_cache=owner_cache,
-                                            leave_cache=leave_cache, deferred=report['deferred_accounts'])
+                                            leave_cache=leave_cache, deferred=report['deferred_accounts'], rules334=False)
                 for row in rows:
                     row['capture_source'] = 'clashking_import'
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
@@ -1277,7 +1288,7 @@ class StrikeService:
                             'history_only': len(report['items']) - report['strikes']}}
 
     async def _war_rows(self, guild_id: int, war: dict, *, owner_cache=None, leave_cache=None,
-                        deferred=None, check_all=False) -> list[dict]:
+                        deferred=None, check_all=False, rules334=True, rule_context=None) -> list[dict]:
         validate_war(war)
         if stamp(war['end_time']) < datetime.now(timezone.utc) - timedelta(days=RECORD_DAYS):
             raise ValueError('War is outside the retention window.')
@@ -1285,16 +1296,44 @@ class StrikeService:
         registered = await self.mongo.clans.find_one({'tag': clan}, {'_id': 1, 'type': 1})
         if not registered:
             raise ValueError('Clan is not registered.')
+        if rule_context is not None:
+            registered = {**registered, 'type': rule_context['clan_type']}
         outcome, plan_reason = None, None
-        if registered.get('type') == 'FWA':
+        if rule_context is not None:
+            outcome, plan_reason = rule_context['outcome'], rule_context['plan_reason']
+        elif registered.get('type') == 'FWA':
             try:
                 outcome, plan_reason = await WarPlanStore(self.mongo).outcome(guild_id, war)
             except Exception:
                 plan_reason = 'War plan check failed'
         mismatch = outcome == 'mismatch'
+        neutral_reason = ('lazy_clan' if registered.get('type') == 'CWL' else
+                          (outcome if outcome in ('lose', 'blacklisted') else 'no_plan')
+                          if registered.get('type') == 'FWA' and outcome not in ('win', 'mismatch')
+                          else None)
+        if not rules334:
+            neutral_reason = None
+        neutral = mismatch or neutral_reason is not None
         settings = await self.settings(guild_id)
         members = war['members']
         tags = [tag(member['tag']) for member in members]
+        try:
+            rep_tags = (set(rule_context['rep_tags']) if rule_context is not None else
+                        set(self.rep_resolver()) if rules334 else set())
+        except Exception:
+            if deferred is None:
+                raise RuntimeError('FWA Rep list unavailable')
+            ended = stamp(war['end_time'])
+            key = war_key(war)
+            deferred.extend({
+                'row_id': f'war:{int(guild_id)}:{key}:{tag(member["tag"])}',
+                'player_tag': tag(member['tag']),
+                'player_name': member.get('name') or tag(member['tag']),
+                'clan_tag': clan, 'clan_name': war.get('clan_name'),
+                'war_end': ended, 'missed_attacks': 2 - member['attacks'],
+                'reason': 'FWA Rep list unavailable',
+            } for member in members)
+            return []
         if owner_cache is None:
             owners, conflicts = await self._resolve_members(tags)
         else:
@@ -1307,6 +1346,10 @@ class StrikeService:
             conflicts = {player for player in tags if owner_cache[player][1]}
 
         exempt_roles = {int(item) for item in settings['exempt_role_ids']}
+        if rules334:
+            exempt_roles.discard(FWA_REP_ROLE_ID)
+        elif '_id' not in settings:
+            exempt_roles = {FWA_REP_ROLE_ID}
         ended = stamp(war['end_time'])
         key = war_key(war)
         rows = []
@@ -1314,13 +1357,14 @@ class StrikeService:
             player = tag(member['tag'])
             missed = 2 - member['attacks']
             row_id = f'war:{int(guild_id)}:{key}:{player}'
-            reason = 'Account owner conflict' if not mismatch and player in conflicts and (missed or check_all) else None
+            reason = 'Account owner conflict' if not neutral and player in conflicts and (missed or check_all) else None
             owner = owners.get(player)
-            if not mismatch and player in conflicts and not missed and not check_all:
+            if not neutral and player in conflicts and not missed and not check_all:
                 continue
             exemption = None
-            if not mismatch and (missed or check_all) and reason is None:
-                exemption = await self._exemption(guild_id, player, owner, ended, exempt_roles, leave_cache=leave_cache)
+            if not neutral and (missed or check_all) and reason is None:
+                exemption = ('fwa_rep' if player in rep_tags else
+                             await self._exemption(guild_id, player, owner, ended, exempt_roles, leave_cache=leave_cache))
                 if exemption == 'pending_role_check':
                     reason = 'Discord roles unavailable'
             if reason is not None:
@@ -1334,6 +1378,8 @@ class StrikeService:
             kind = 'exempt' if missed and exemption else ('strike' if missed == 2 else ('missed' if missed == 1 else 'completed'))
             if mismatch:
                 kind = 'mismatch'
+            elif neutral_reason:
+                kind = 'plan_neutral'
             rows.append({'_id': row_id,
                          'guild_id': int(guild_id), 'player_tag': player,
                          'member_id': owner, 'link_status': 'linked' if owner is not None else 'unlinked',
@@ -1341,7 +1387,7 @@ class StrikeService:
                          'clan_tag': clan, 'clan_name': war.get('clan_name'),
                          'opponent_tag': tag(war['opponent_tag']),
                          'opponent_name': war.get('opponent_name'),
-                         'war_plan_reason': plan_reason,
+                         'war_plan_reason': plan_reason, 'neutral_reason': neutral_reason,
                          'war_key': key, 'kind': kind, 'source': 'war',
                          'capture_source': 'clash_api',
                          'reason': ('Both attacks missed' if missed == 2 else ('One attack missed' if missed else 'Both attacks used')),
@@ -1450,6 +1496,8 @@ class StrikeService:
         or another worker may safely finish it. Completed event receipts stay on
         the retained war ledger; the permanent profile watermark rejects old replays.
         """
+        if row.get('kind') in NEUTRAL_KINDS:
+            return True
         guild_id, player = row['guild_id'], row['player_tag']
         profile_id = f'{guild_id}:{player}'
         order = utc(row['occurred_at']).isoformat() + ':' + row['war_key']
@@ -1465,7 +1513,7 @@ class StrikeService:
                     and any(tag(m['tag']) == player for m in other.get('members', []))):
                 older = await self.mongo.strike_records.find_one(
                     {'_id': f'war:{guild_id}:{snapshot["war_key"]}:{player}'})
-                if older and older.get('kind') in ('no_attack', 'mismatch'):
+                if older and older.get('kind') in NEUTRAL_KINDS:
                     continue
                 if not older or not older.get('streak_receipt'):
                     return False
@@ -1520,10 +1568,50 @@ class StrikeService:
             if (not snapshot or not snapshot.get('seen_active')
                     or snapshot.get('status') != 'observing' or not war.get('complete')):
                 return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
-        rows = await self._war_rows(guild_id, war, deferred=deferred, check_all=official_capture)
+        rule_context = None
+        if official_capture:
+            rule_context = snapshot.get('strike_rule_context')
+            if rule_context is None:
+                clan = await self.mongo.clans.find_one({'tag': tag(war['clan_tag'])}, {'type': 1})
+                if clan is None:
+                    raise ValueError('Clan is not registered.')
+                outcome, plan_reason = None, None
+                if clan.get('type') == 'FWA':
+                    try:
+                        outcome, plan_reason = await WarPlanStore(self.mongo).outcome(guild_id, war)
+                    except Exception:
+                        plan_reason = 'War plan check failed'
+                prior_row = await self.mongo.strike_records.find_one(
+                    {'guild_id': int(guild_id), 'war_key': war_key(war), 'source': 'war',
+                     'capture_source': 'clash_api', 'import_id': {'$exists': False}})
+                legacy = prior_row is not None
+                try:
+                    rep_tags = set() if legacy else set(self.rep_resolver())
+                except Exception:
+                    rep_tags = None
+                    rule_context = {'clan_type': clan.get('type'), 'outcome': outcome,
+                                    'plan_reason': plan_reason, 'rep_tags': None}
+                if rep_tags is not None:
+                    roster = {tag(member['tag']) for member in war['members']}
+                    candidate = {'clan_type': clan.get('type'), 'outcome': outcome,
+                                 'plan_reason': plan_reason,
+                                 'rep_tags': sorted(roster.intersection(rep_tags)), 'legacy': legacy}
+                    await self.mongo.strike_war_snapshots.update_one(
+                        {'_id': snapshot['_id'], 'status': 'observing', 'seen_active': True,
+                         'strike_rule_context': {'$exists': False}},
+                        {'$set': {'strike_rule_context': candidate}})
+                    saved_snapshot = await self.mongo.strike_war_snapshots.find_one({'_id': snapshot['_id']})
+                    if saved_snapshot.get('status') != 'observing' or not saved_snapshot.get('seen_active'):
+                        return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
+                    rule_context = saved_snapshot.get('strike_rule_context')
+                    if rule_context is None:
+                        raise RuntimeError('Strike rule context unavailable; war scan deferred.')
+        rows = await self._war_rows(guild_id, war, deferred=deferred,
+                                    check_all=official_capture, rule_context=rule_context,
+                                    rules334=not (rule_context or {}).get('legacy', False))
         applied = existing = strikes = 0
         for row in rows:
-            if official_capture and row['kind'] not in ('no_attack', 'mismatch'):
+            if official_capture and row['kind'] not in NEUTRAL_KINDS:
                 row['streak_eligible'] = True
             try:
                 await self.mongo.strike_records.insert_one(row)
@@ -1534,7 +1622,7 @@ class StrikeService:
             if official_capture:
                 saved = await self.mongo.strike_records.find_one({'_id': row['_id']})
                 # Never convert an imported/legacy row into a new streak event.
-                if saved.get('kind') not in ('no_attack', 'mismatch') and saved.get('streak_eligible') is True and saved.get('capture_source') == 'clash_api' and not saved.get('import_id'):
+                if saved.get('kind') not in NEUTRAL_KINDS and saved.get('streak_eligible') is True and saved.get('capture_source') == 'clash_api' and not saved.get('import_id'):
                     if not await self._count_streak(saved):
                         deferred.append({'player_tag': row['player_tag'],
                                          'reason': 'Earlier captured war pending'})
@@ -1567,7 +1655,7 @@ class StrikeService:
                 if stamp(war['end_time']) < cutoff:
                     raise ValueError('Outside the 60-day import window.')
                 rows = await self._war_rows(guild_id, war, owner_cache=owner_cache,
-                                            leave_cache=leave_cache, deferred=results['deferred_accounts'])
+                                            leave_cache=leave_cache, deferred=results['deferred_accounts'], rules334=False)
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
                 results['skipped'].append({'war': str(war.get('clan_tag', '?')), 'reason': str(error)})
                 continue
@@ -1591,7 +1679,7 @@ class StrikeService:
                     continue
                 if row['_id'] in excluded:
                     continue
-                if original == 'mismatch' and row['kind'] != 'mismatch':
+                if original in NEUTRAL_KINDS and row['kind'] != original:
                     results['deferred_accounts'].append({
                         'row_id': row['_id'], 'player_tag': row['player_tag'],
                         'reason': 'War plan changed; create a new preview'})
