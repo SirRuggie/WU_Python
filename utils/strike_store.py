@@ -1220,7 +1220,7 @@ class StrikeService:
                 if stamp(war['end_time']) < now - timedelta(days=IMPORT_DAYS):
                     raise ValueError('Outside the 60-day import window.')
                 rows = await self._war_rows(guild_id, war, owner_cache=owner_cache,
-                                            leave_cache=leave_cache, deferred=report['deferred_accounts'], rules334=False)
+                                            leave_cache=leave_cache, deferred=report['deferred_accounts'])
                 for row in rows:
                     row['capture_source'] = 'clashking_import'
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
@@ -1280,6 +1280,7 @@ class StrikeService:
             'created_at': now, 'expires_at': now + timedelta(hours=24),
             'wars': accepted, 'cwl_wars': accepted_cwl,
             'approved_rows': {item['_id']: item['kind'] for item in report['items']},
+            'approved_neutral_reasons': {item['_id']: item.get('neutral_reason') for item in report['items']},
             'deferred_rows': {item['row_id']: item['reason'] for item in report['deferred_accounts']},
         })
         return {**report, 'deferred_count': len(report['deferred_accounts']), 'preview_id': preview_id,
@@ -1655,7 +1656,7 @@ class StrikeService:
                 if stamp(war['end_time']) < cutoff:
                     raise ValueError('Outside the 60-day import window.')
                 rows = await self._war_rows(guild_id, war, owner_cache=owner_cache,
-                                            leave_cache=leave_cache, deferred=results['deferred_accounts'], rules334=False)
+                                            leave_cache=leave_cache, deferred=results['deferred_accounts'])
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
                 results['skipped'].append({'war': str(war.get('clan_tag', '?')), 'reason': str(error)})
                 continue
@@ -1679,7 +1680,10 @@ class StrikeService:
                     continue
                 if row['_id'] in excluded:
                     continue
-                if original in NEUTRAL_KINDS and row['kind'] != original:
+                neutral_changed = (original == 'plan_neutral' and
+                    row.get('neutral_reason') != preview.get('approved_neutral_reasons', {}).get(row['_id']))
+                if ((original in NEUTRAL_KINDS or row['kind'] in NEUTRAL_KINDS)
+                        and (row['kind'] != original or neutral_changed)):
                     results['deferred_accounts'].append({
                         'row_id': row['_id'], 'player_tag': row['player_tag'],
                         'reason': 'War plan changed; create a new preview'})

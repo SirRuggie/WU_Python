@@ -158,7 +158,7 @@ def test_command_records_only_confirmed_post_and_never_retries(monkeypatch, fail
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('outcome,expected', [('mismatch', 0), ('win', 1), ('lose', 1), ('blacklisted', 1), (None, 1)])
+@pytest.mark.parametrize('outcome,expected', [('mismatch', 0), ('win', 1), ('lose', 0), ('blacklisted', 0), (None, 0)])
 def test_import_uses_receipts_without_rewriting_existing_rows(outcome, expected):
     async def run():
         db, service, store = fixture()

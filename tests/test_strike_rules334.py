@@ -230,3 +230,97 @@ def test_rep_reader_malformed_row_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setenv('CWL_WEB_DB_PATH', str(path))
     with pytest.raises(ValueError, match='FWA Rep list unavailable'):
         read_rep_tags()
+
+
+@pytest.mark.parametrize('clan_type,outcome,listed,roles,kind,exemption', [
+    ('FWA', 'lose', False, [], 'plan_neutral', None),
+    ('FWA', 'blacklisted', False, [], 'plan_neutral', None),
+    ('FWA', None, False, [], 'plan_neutral', None),
+    ('CWL', None, False, [], 'plan_neutral', None),
+    ('Tactical', None, False, [FWA_REP_ROLE_ID], 'strike', None),
+    ('Tactical', None, True, [], 'exempt', 'fwa_rep'),
+])
+def test_import_uses_new_rules_and_preview_apply_parity(monkeypatch, clan_type, outcome, listed, roles, kind, exemption):
+    async def run():
+        db, service = setup()
+        db.clans.rows['clan']['type'] = clan_type
+        db.fwa_war_plans = Collection()
+        db.strike_imports = Collection()
+        db.strike_settings.rows[str(GUILD)]['exempt_role_ids'] = [FWA_REP_ROLE_ID]
+        service.role_resolver = AsyncMock(return_value=roles)
+        service.rep_resolver = lambda: {PLAYER} if listed else set()
+        monkeypatch.setattr(WarPlanStore, 'outcome', AsyncMock(return_value=(outcome, 'import fixture')))
+        item = war(1, attacks=0)
+        preview = await service.preview_import(GUILD, [item], 9)
+        assert preview['deferred_count'] == 0 and len(preview['items']) == 1
+        assert preview['items'][0]['kind'] == kind
+        applied = await service.apply_import(GUILD, preview['preview_id'], 9)
+        assert applied['applied'] == 1 and applied['strikes'] == preview['strikes'] == (kind == 'strike')
+        row = next(iter(db.strike_records.rows.values()))
+        assert row['kind'] == kind and row['exemption'] == exemption
+        assert not row.get('streak_eligible') and not db.strike_profiles.rows
+        before = deepcopy(db.strike_records.rows)
+        await service.apply_import(GUILD, preview['preview_id'], 9)
+        assert db.strike_records.rows == before
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('outage_phase', ['preview', 'apply'])
+def test_import_rep_outage_is_visible_and_never_writes_strikes(outage_phase):
+    async def run():
+        db, service = setup()
+        db.strike_imports = Collection()
+        def fail():
+            raise sqlite3.OperationalError('fixture')
+        service.rep_resolver = fail if outage_phase == 'preview' else lambda: set()
+        preview = await service.preview_import(GUILD, [war(1, attacks=0)], 9)
+        if outage_phase == 'preview':
+            assert preview['deferred_count'] == 1 and preview['summary']['strikes'] == 0
+            assert preview['deferred_accounts'][0]['reason'] == 'FWA Rep list unavailable'
+            service.rep_resolver = lambda: set()
+        else:
+            service.rep_resolver = fail
+        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        assert result['deferred_count'] == 1 and result['strikes'] == 0
+        assert not db.strike_records.rows
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('drift', ['plan', 'clan', 'rep'])
+def test_import_drift_cannot_promote_reviewed_neutral_or_exempt_row(monkeypatch, drift):
+    async def run():
+        db, service = setup()
+        db.strike_imports = Collection()
+        db.fwa_war_plans = Collection()
+        outcome = AsyncMock(return_value=('lose', 'fixture'))
+        monkeypatch.setattr(WarPlanStore, 'outcome', outcome)
+        if drift == 'plan': db.clans.rows['clan']['type'] = 'FWA'
+        if drift == 'clan': db.clans.rows['clan']['type'] = 'CWL'
+        service.rep_resolver = lambda: {PLAYER} if drift == 'rep' else set()
+        preview = await service.preview_import(GUILD, [war(1, attacks=0)], 9)
+        db.clans.rows['clan']['type'] = 'Tactical'
+        outcome.return_value = ('win', 'changed')
+        service.rep_resolver = lambda: set()
+        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        assert result['strikes'] == 0
+        assert not any(row['kind'] == 'strike' for row in db.strike_records.rows.values())
+        assert result['deferred_count'] == (drift != 'rep')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('before,after', [('lose', 'blacklisted'), ('lose', None), ('win', 'lose')])
+def test_import_neutral_reason_or_disposition_drift_requires_fresh_preview(monkeypatch, before, after):
+    async def run():
+        db, service = setup()
+        db.strike_imports = Collection()
+        db.fwa_war_plans = Collection()
+        db.clans.rows['clan']['type'] = 'FWA'
+        outcome = AsyncMock(return_value=(before, 'before'))
+        monkeypatch.setattr(WarPlanStore, 'outcome', outcome)
+        preview = await service.preview_import(GUILD, [war(1, attacks=0)], 9)
+        outcome.return_value = (after, 'after')
+        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        assert result['deferred_count'] == 1 and result['applied'] == 0
+        assert result['deferred_accounts'][0]['reason'] == 'War plan changed; create a new preview'
+        assert not db.strike_records.rows
+    asyncio.run(run())

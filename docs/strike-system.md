@@ -39,9 +39,12 @@ roles retain their behavior. This release performs no migration or backfill and
 does not rewrite existing settings or strike rows. Before the release switch, verify that each service account can read the existing
 `CWL_WEB_DB_PATH` Rep table with `mode=ro`. Record availability and account count
 only. An unavailable list defers regular wars. No additional collection or index
-is introduced. Explicit historical staff imports preserve the pre-334
-classification rules, as confirmed by Shaka1648; their preview, revision and
-deterministic duplicate safeguards remain. Existing ledger rows are never rewritten.
+is introduced. Explicit historical staff imports use the new D2–D4 rules
+for rows they insert, as authorized in Shaka1649. Preview and apply retain
+revision and deterministic duplicate safeguards; an unavailable Rep list is
+reported as deferred, never as permission to add strikes. A changed neutral
+classification or neutral reason requires a fresh preview. Existing ledger rows
+are never rewritten.
 New official captures freeze the clan type, plan decision and roster-intersected
 Rep tags in the existing tracking snapshot before ledger insertion. Partial
 legacy captures without that context retain the pre-334 classification for
