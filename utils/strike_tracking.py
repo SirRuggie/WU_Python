@@ -130,6 +130,23 @@ class StrikeTracking:
                       'next_check_at': None, 'updated_at': now,
                       'purge_after': snapshot_purge_after({'end_time': war['end_time'], 'status': 'finalized'})}})
 
+    async def prepare_notice(self, guild_id, war, notice):
+        """Enroll only an observing fresh final; recovery never enrolls history."""
+        await self.mongo.strike_war_snapshots.update_one({
+            '_id': self.snapshot_key(guild_id, war), 'status': 'observing', 'seen_active': True,
+            'strike_notice': {'$exists': False}},
+            {'$set': {'strike_notice': notice, 'strike_notice_done': False}})
+
+    async def pending_notices(self, guild_id, clan_tag):
+        return await self.mongo.strike_war_snapshots.find({
+            'guild_id': int(guild_id), 'clan_tag': tag(clan_tag), 'status': 'finalized',
+            'strike_notice_done': False, 'strike_notice': {'$exists': True},
+        }).sort('finalized_at', 1).limit(100).to_list(length=100)
+
+    async def notice_done(self, key):
+        await self.mongo.strike_war_snapshots.update_one({'_id': key, 'status': 'finalized'},
+            {'$set': {'strike_notice_done': True}})
+
     async def incomplete(self, guild_id: int, war: dict, reason: str, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
         purge = snapshot_purge_after({'end_time': war['end_time'], 'status': 'incomplete'})

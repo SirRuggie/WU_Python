@@ -1584,6 +1584,10 @@ class StrikeService:
         for row in rows:
             if official_capture and row['kind'] not in NEUTRAL_KINDS:
                 row['streak_eligible'] = True
+            if official_capture and row['kind'] == 'strike':
+                row['official_capture_token'] = f'notice-v1:{int(guild_id)}:{war_key(war)}'
+                row['town_hall'] = next((member.get('town_hall') for member in war['members']
+                                          if tag(member['tag']) == row['player_tag']), None)
             try:
                 await self.mongo.strike_records.insert_one(row)
                 applied += 1
@@ -1600,6 +1604,20 @@ class StrikeService:
         return {'applied': applied, 'existing': existing,
                 'strikes': strikes, 'war_key': war_key(war),
                 'deferred_accounts': deferred, 'deferred_count': len(deferred)}
+
+    async def official_strike_cohort(self, guild_id, war):
+        """Only rows first inserted by this official capture, across partial retries."""
+        rows = await self.mongo.strike_records.find({
+            'guild_id': int(guild_id), 'war_key': war_key(war), 'kind': 'strike',
+            'source': 'war', 'capture_source': 'clash_api', 'import_id': {'$exists': False},
+            'official_capture_token': f'notice-v1:{int(guild_id)}:{war_key(war)}',
+        }).sort('player_tag', 1).to_list(length=None)
+        result = []
+        for row in rows:
+            active = await self.history(guild_id, player_tag=row['player_tag'], status='active', limit=1)
+            result.append({key: row.get(key) for key in ('player_tag', 'player_name', 'member_id', 'town_hall')} |
+                          {'active_strikes': active['total']})
+        return result
 
     async def apply_import(self, guild_id: int, preview_id: str, actor_id: int,
                            excluded_keys=()) -> dict:

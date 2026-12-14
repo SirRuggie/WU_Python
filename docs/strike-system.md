@@ -1,5 +1,7 @@
 # Account strikes
 
+Strike notices: optional per-clan post after each war; see [strike-notices.md](strike-notices.md).
+
 ## No-war-strikes-1 — released October 30, 2026
 
 Tag `no-war-strikes-1` at `73eda11a1e883b711bc40494f023b4d87efd5a6b` is live across
