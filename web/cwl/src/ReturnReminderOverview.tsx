@@ -91,7 +91,7 @@ export default function ReturnReminderOverview({
     clans: ReturnClan[];
     hiddenIds: string[];
   } | null>(null);
-  const [loadedAt, setLoadedAt] = useState("");
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [destinationIds, setDestinationIds] = useState<
     Record<"MAIN" | "FWA", string | null>
   >({ MAIN: null, FWA: null });
@@ -112,7 +112,7 @@ export default function ReturnReminderOverview({
     setChannelNames({});
     setLoading(false);
     setDestinationLoading(false);
-    setLoadedAt("");
+    setLoadedAt(null);
     setDestinationError(message);
     setError(message);
   }, []);
@@ -186,7 +186,7 @@ export default function ReturnReminderOverview({
         throw new Error("Return reminder overview is unavailable.");
       }
       setRecords(result.documents);
-      setLoadedAt(formatTime(new Date()));
+      setLoadedAt(Date.now());
       setSelected((current) =>
         current.filter((id) => result.documents?.some((row) => row.id === id)),
       );
@@ -661,7 +661,8 @@ export default function ReturnReminderOverview({
           </p>
         )}
         <p className="return-health-note">
-          {loadedAt && `Updated ${loadedAt}. `}Times are in your time zone.
+          {loadedAt && `Updated ${formatTime(loadedAt)}. `}Times are in your
+          time zone.
         </p>
         <details className="return-maintenance">
           <summary>Recent actions &amp; list maintenance</summary>
