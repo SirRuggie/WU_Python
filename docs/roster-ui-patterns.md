@@ -352,7 +352,7 @@ right and bottom borders. Primary section-tab underlines retain their existing
 edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
-- Pattern D keeps full-width search above the controls where the page uses a search field. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes keeps its phone View select and existing search-icon row. Optional slots do not introduce a sort where none exists.
+- Pattern D keeps full-width search above the controls where the page uses a search field. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Optional slots do not introduce a sort where none exists.
 - Every tab and chip rail scrolls inside its own strip and fades the edge that hides items (`useChoiceRail`, `has-horizontal-fades`). The page never scrolls sideways at 320, 360 and 390px.
 - Targets are at least 44px high.
 - Groups keep `aria-pressed` buttons in a named group. Only Clan settings uses the full ARIA tab pattern with arrow keys. Do not add `role="tab"` without that keyboard behavior (see `dashboard-interaction-standard.md`).
@@ -1262,3 +1262,16 @@ keeps its existing send-test guards.
 
 B5 CWL end per group remains a later decision because the provider needs to
 retain group-end data when it fetches the group. Coming up omits the CWL end.
+
+### Strikes and My strikes layout (2026-12-14)
+
+Status: implemented for review in batch 336. Isolated narrow/wide evidence is recorded in the review artifact.
+
+- D1. The four activity views use a named underline button group with counts, 44px targets and local scrolling.
+- D2. The unfilled toolbar orders search, Clan type scope, Filters, Sort and the actions menu.
+- D3. Full search is visible on load with its existing query behavior and clear control; Refresh stays in the page header.
+- D4. The existing result, activity and tracking summary precedes the view row; removable filter chips follow the toolbar.
+- D5. Replacements keeps Clan and Town Hall controls in Filters and its automatic Find slots form below the toolbar.
+- D6. All/Main/FWA is a segmented toolbar scope, retaining the existing URL and clan combination behavior and contributing no filter count or chip.
+- D7. My strikes has one title and retains its help banner, with the Strike status eyebrow removed.
+- D8. My strikes lists active accounts by descending strike count and name, with zero-strike accounts behind one Show/Hide disclosure and a muted zero count.

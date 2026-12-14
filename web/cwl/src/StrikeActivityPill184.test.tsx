@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import StrikeActivityRoster from "./StrikeActivityRoster";
 import FilterChips from "./FilterChips";
 
-it("opts only the Strikes Account views group into pills while preserving its labels, counts and selection", async () => {
+it("uses an underline group for Account views while preserving labels, counts and selection", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   history.replaceState({}, "", "/strikes?activity_view=all");
   const host = document.createElement("div");
@@ -34,7 +34,9 @@ it("opts only the Strikes Account views group into pills while preserving its la
     );
     const group = host.querySelector('[aria-label="Account views"]')!;
     expect(group.classList.contains("strike-activity-tabs")).toBe(true);
-    expect(group.classList.contains("filter-chips--pill")).toBe(true);
+    expect(group.classList.contains("section-tabs--flow")).toBe(true);
+    expect(group.getAttribute("role")).toBe("group");
+    expect(group.querySelector('[role="tab"]')).toBeNull();
     const buttons = [...group.querySelectorAll<HTMLButtonElement>("button")];
     expect(buttons.map((button) => button.textContent)).toEqual([
       "Not attacking 0",

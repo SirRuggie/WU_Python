@@ -383,6 +383,7 @@ export function clearActivityFilters(f: ActivityFilters): ActivityFilters {
     sort: f.sort,
     direction: f.direction,
     group: f.group,
+    clanType: f.clanType,
     slotWeights: f.slotWeights,
     slotMember: f.slotMember,
     slotExpanded: f.slotExpanded,
@@ -653,10 +654,6 @@ export function appliedActivityFilters(
         .join(", "),
       { clans: [] },
     );
-  if (f.clanType !== "all")
-    add("clan_type", `Clan type: ${f.clanType === "fwa" ? "FWA" : "Main"}`, {
-      clanType: "all",
-    });
   if (f.left !== "current")
     add(
       "left",

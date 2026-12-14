@@ -219,10 +219,31 @@ it.each(["1,2,3,4,5,6", "501k"])(
     expect(weights().getAttribute("aria-invalid")).toBe("true");
   },
 );
-it("reruns shared clan and multiple Town Hall selections immediately", async () => {
-  await mount({ ...blank, slotWeights: [179000] });
+it("reruns slot results when Filters changes clan and Town Halls", async () => {
+  history.replaceState(
+    {},
+    "",
+    "/strikes?activity_view=replacements&slot_weight=179000",
+  );
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  expect(host.querySelector(".strike-slot-list-filters")).toBeNull();
+  const slotNames = () =>
+    [...host.querySelectorAll(".strike-slot-group li")].map(
+      (item) => item.textContent,
+    );
+  expect(slotNames().some((name) => name?.includes("Slot fixture 2"))).toBe(
+    true,
+  );
+  const toolbar = host.querySelector(".strike-activity-toolbar")!;
+  expect(
+    toolbar.compareDocumentPosition(host.querySelector(".strike-find-slots")!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await act(async () => button("Filters").click());
   const checkbox = (label: string) =>
-    [...host.querySelectorAll(".strike-shared-filter label")]
+    [...document.querySelectorAll("dialog .strike-shared-filter label")]
       .find((node) => node.querySelector("span")?.textContent === label)!
       .querySelector<HTMLInputElement>("input")!;
   await act(async () => checkbox("Warriors United FWA").click());
@@ -231,6 +252,12 @@ it("reruns shared clan and multiple Town Hall selections immediately", async () 
       "clan",
     ),
   ).toEqual(["#PQQ"]);
+  expect(slotNames().some((name) => name?.includes("Slot fixture 2"))).toBe(
+    false,
+  );
+  expect(slotNames().some((name) => name?.includes("Slot fixture 5"))).toBe(
+    true,
+  );
   await act(async () => checkbox("TH18").click());
   await act(async () => checkbox("TH17").click());
   expect(
@@ -238,8 +265,12 @@ it("reruns shared clan and multiple Town Hall selections immediately", async () 
       "town_hall",
     ),
   ).toEqual(["17", "18"]);
-  expect(host.textContent).toContain("2 Town Halls");
+  await act(async () => checkbox("TH18").click());
+  expect(slotNames()).toEqual([]);
   await act(async () => checkbox("Warriors United FWA").click());
+  expect(slotNames().some((name) => name?.includes("Slot fixture 2"))).toBe(
+    true,
+  );
   expect(
     new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.has("clan"),
   ).toBe(false);
@@ -772,14 +803,15 @@ it("excludes non-FWA shared clans from slot requests and describes the all-FWA f
   ).toEqual(["#PQQ"]);
   expect(host.textContent).toContain("Slots search FWA clans only.");
 });
-it("shares Town Halls between the inline control, table, toolbar count and panel, without empty searches", async () => {
+it("shares Town Halls between Filters, table and toolbar count without empty searches", async () => {
   history.replaceState({}, "", "/strikes?activity_view=replacements");
   const before = JSON.stringify(rows);
   await act(async () =>
     root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
   );
+  await act(async () => button("Filters").click());
   const checkbox = () =>
-    [...host.querySelectorAll(".strike-shared-filter label")]
+    [...document.querySelectorAll("dialog .strike-shared-filter label")]
       .find((node) => node.querySelector("span")?.textContent === "TH18")!
       .querySelector<HTMLInputElement>("input")!;
   await act(async () => checkbox().click());
@@ -789,7 +821,6 @@ it("shares Town Halls between the inline control, table, toolbar count and panel
   expect(host.textContent).toContain("Filters · 1");
   expect(location.search).toContain("th=18");
   expect(slotCalls()).toHaveLength(0);
-  await act(async () => button("Filters · 1").click());
   const panel = document.querySelector("dialog.action-panel")!;
   const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
     .find((node) => node.querySelector("span")?.textContent === "TH18")!

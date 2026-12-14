@@ -55,10 +55,22 @@ it("styles the Tracking status as a gold text link, not a bordered chip", () => 
 });
 
 it("gives the native selects an explicit background and text colour from tokens", () => {
-  const css = block(
-    roster,
-    ".strike-activity-view-select,\n.strike-filter-scope select",
-  );
+  const css = block(roster, ".strike-filter-scope select");
   expect(css).toMatch(/background-color:\s*var\(--wu-surface\)/);
   expect(css).toMatch(/color:\s*var\(--wu-text\)/);
+});
+
+it("matches the phone Sort and Filters round 44px controls without changing desktop sort", () => {
+  const phone = roster.slice(roster.lastIndexOf("@media (max-width: 650px)"));
+  const controls = block(
+    phone,
+    ".strike-activity-toolbar .roster-sort-trigger",
+  );
+  expect(controls).toMatch(/width:\s*44px/);
+  expect(controls).toMatch(/height:\s*44px/);
+  expect(controls).toMatch(/border-radius:\s*var\(--roster-radius-pill\)/);
+  expect(controls).toMatch(/justify-content:\s*center/);
+  expect(block(roster, ".strike-activity-sort .roster-sort-trigger")).toMatch(
+    /border-radius:\s*var\(--wu-radius-sm\)/,
+  );
 });

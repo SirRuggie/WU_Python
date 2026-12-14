@@ -143,7 +143,6 @@ export default function ReminderMessagesTab({
       <div className="reminder-list-pane" hidden={compact && editorOpen}>
         <ListToolbar
           className="reminder-list-toolbar"
-          sortBeforeFilters={false}
           scope={
             <SectionTabs
               mode="segmented"
