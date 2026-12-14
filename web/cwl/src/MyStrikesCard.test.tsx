@@ -200,3 +200,24 @@ describe("My strikes card", () => {
     expect(host.textContent).not.toContain("0 active strikes");
   });
 });
+
+it("opens the signed-in card heading after Home mounts for a notice link", async () => {
+  const previous = location.pathname + location.search + location.hash;
+  const scroll = vi
+    .spyOn(HTMLElement.prototype, "scrollIntoView")
+    .mockImplementation(() => {});
+  try {
+    history.replaceState(null, "", "/#my-strikes-title");
+    await renderResult({
+      accounts: [],
+      disputed_accounts: [],
+      links_partial: false,
+    });
+    const heading = host.querySelector("#my-strikes-title");
+    expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "auto" });
+    expect(document.activeElement).toBe(heading);
+  } finally {
+    history.replaceState(null, "", previous);
+    scroll.mockRestore();
+  }
+});

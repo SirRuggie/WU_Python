@@ -77,7 +77,11 @@ export function ClanLogRow({
 }) {
   const channel = channels.find((item) => item.id === row.channelId);
   const problem = logProblem(row, channels, channelsReady);
-  if (row.needsChannel && !row.channelId)
+  if (
+    row.needsChannel &&
+    !row.channelId &&
+    problem?.cause !== "strike-notice-delivery"
+  )
     return (
       <li className="clan-log-row">
         <div className="clan-log-main">
@@ -117,7 +121,11 @@ export function ClanLogRow({
           )}
         <LogProblem
           problem={problem}
-          hideFix={row.needsChannel && !row.channelId}
+          hideFix={
+            row.needsChannel &&
+            !row.channelId &&
+            problem?.cause !== "strike-notice-delivery"
+          }
         />
       </div>
       <div className="clan-log-destination">

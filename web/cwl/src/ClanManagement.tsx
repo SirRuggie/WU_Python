@@ -23,6 +23,7 @@ import { api, apiUpload, type Season } from "./api";
 import HomeRosterCard from "./clanManagement/HomeRosterCard";
 import { useClanChoices } from "./useClanChoices";
 import WarFeed from "./WarFeed";
+import StrikeNotices from "./StrikeNotices";
 import { clanCategory } from "./clanManagement/ClanCategories";
 import { ThUpgradeHistoryEditor } from "./clanManagement/ThUpgradeHistory";
 import ClanDirectory, {
@@ -80,12 +81,7 @@ export default function ClanManagement({
       ? "logs"
       : initialRoute?.tab) ||
       (parsePageParam("clan-management", "tab", location.search) as
-        | "clans"
-        | "overview"
-        | "feed"
-        | "upgrades"
-        | "history"
-        | "logs"),
+        "clans" | "overview" | "feed" | "upgrades" | "history" | "logs"),
   );
   const [listState, setListState] = useState<ClanLogsListState>(
     () =>
@@ -159,6 +155,27 @@ export default function ClanManagement({
   const feedActivityChanged = useCallback((value: boolean) => {
     ++editGeneration.current;
     setFeedBusy(value);
+  }, []);
+  const strikeNoticeEditor = useRef<ReminderEditor | null>(null);
+  const [strikeNoticeChanges, setStrikeNoticeChanges] = useState(0);
+  const [strikeNoticeSummary, setStrikeNoticeSummary] = useState("Loading…");
+  const [strikeNoticeDirty, setStrikeNoticeDirty] = useState(false);
+  const [strikeNoticeBusy, setStrikeNoticeBusy] = useState(false);
+  const receiveStrikeNoticeEditor = useCallback(
+    (editor: ReminderEditor | null) => {
+      strikeNoticeEditor.current = editor;
+      setStrikeNoticeChanges(editor?.changes || 0);
+      setStrikeNoticeSummary(editor?.summary || "Loading…");
+    },
+    [],
+  );
+  const strikeNoticeChanged = useCallback((value: boolean) => {
+    ++editGeneration.current;
+    setStrikeNoticeDirty(value);
+  }, []);
+  const strikeNoticeActivityChanged = useCallback((value: boolean) => {
+    ++editGeneration.current;
+    setStrikeNoticeBusy(value);
   }, []);
   const reminderEditor = useRef<ReminderEditor | null>(null);
   const initialClanPending = useRef(initialRoute?.tag);
@@ -241,7 +258,7 @@ export default function ClanManagement({
     ),
     [reminderDirty, setReminderDirty] = useState(false);
   const clanDirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
-  const dirty = clanDirty || reminderDirty || feedDirty;
+  const dirty = clanDirty || reminderDirty || feedDirty || strikeNoticeDirty;
   async function load(refresh = false) {
     const edit = editGeneration.current,
       turn = ++loadGeneration.current;
@@ -284,9 +301,9 @@ export default function ClanManagement({
     };
   }, []);
   useEffect(() => {
-    onDirty(dirty || busy || reminderBusy || feedBusy);
+    onDirty(dirty || busy || reminderBusy || feedBusy || strikeNoticeBusy);
     const guard = (e: BeforeUnloadEvent) => {
-      if (dirty || busy || reminderBusy || feedBusy) {
+      if (dirty || busy || reminderBusy || feedBusy || strikeNoticeBusy) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -296,7 +313,7 @@ export default function ClanManagement({
       onDirty(false);
       window.removeEventListener("beforeunload", guard);
     };
-  }, [dirty, busy, reminderBusy, feedBusy, onDirty]);
+  }, [dirty, busy, reminderBusy, feedBusy, strikeNoticeBusy, onDirty]);
   useEffect(() => {
     if (
       view !== "clans" ||
@@ -304,6 +321,7 @@ export default function ClanManagement({
       busy ||
       reminderBusy ||
       feedBusy ||
+      strikeNoticeBusy ||
       statusUrl
     )
       return;
@@ -311,7 +329,16 @@ export default function ClanManagement({
       if (!document.hidden) void load(true);
     }, 30000);
     return () => clearInterval(timer);
-  }, [view, dirty, busy, reminderBusy, feedBusy, statusUrl, saved?.tag]);
+  }, [
+    view,
+    dirty,
+    busy,
+    reminderBusy,
+    feedBusy,
+    strikeNoticeBusy,
+    statusUrl,
+    saved?.tag,
+  ]);
   useEffect(() => {
     if (!draft || section !== "Roles") return;
     let active = true;
@@ -410,6 +437,7 @@ export default function ClanManagement({
     setOriginClans([]);
     setReminderDirty(false);
     setFeedDirty(false);
+    setStrikeNoticeDirty(false);
     setSetupTag(null);
     setNotice("");
     setError("");
@@ -493,6 +521,10 @@ export default function ClanManagement({
         errors.push(
           "War feed changed or could not be saved. Refresh that section; other edits are kept.",
         );
+      if (strikeNoticeDirty && !(await strikeNoticeEditor.current?.save()))
+        errors.push(
+          "Strike notices changed or could not be saved. Refresh that section; other edits are kept.",
+        );
       if (errors.length) setError(errors.join(" "));
       else setNotice("Clan settings saved.");
     });
@@ -501,6 +533,7 @@ export default function ClanManagement({
     setDraft(saved);
     reminderEditor.current?.discard();
     feedEditor.current?.discard();
+    strikeNoticeEditor.current?.discard();
     setError("");
     setNotice("");
   }
@@ -550,7 +583,8 @@ export default function ClanManagement({
       setNotice("Image uploaded. Save changes to use it.");
     });
   }
-  const disabled = busy || reminderBusy || feedBusy || !!statusUrl;
+  const disabled =
+    busy || reminderBusy || feedBusy || strikeNoticeBusy || !!statusUrl;
   useEffect(() => {
     onWorking?.(disabled);
     return () => onWorking?.(false);
@@ -578,6 +612,7 @@ export default function ClanManagement({
     ++editGeneration.current;
     setReminderDirty(false);
     setFeedDirty(false);
+    setStrikeNoticeDirty(false);
     if (navigate) onNavigate({ tab: next }, true);
     else replacePageParam("clan-management", "tab", next);
     setView(next);
@@ -599,6 +634,7 @@ export default function ClanManagement({
     setDraft(editable ? { ...editable } : null);
     setReminderDirty(false);
     setFeedDirty(false);
+    setStrikeNoticeDirty(false);
     const from = origin || logOrigin;
     const route: ClanRoute = {
       tab: "clans",
@@ -658,6 +694,7 @@ export default function ClanManagement({
     setDraft(null);
     setReminderDirty(false);
     setFeedDirty(false);
+    setStrikeNoticeDirty(false);
     setAdding(false);
     listScroll.current = clanOriginScroll(logOrigin);
     if (directoryOrigin) {
@@ -713,6 +750,7 @@ export default function ClanManagement({
             setDraft(null);
             setReminderDirty(false);
             setFeedDirty(false);
+            setStrikeNoticeDirty(false);
             setSetupTag(null);
             onNavigate?.({ tab: "clans" });
             setView("clans");
@@ -823,6 +861,7 @@ export default function ClanManagement({
                     setDraft({ ...clan });
                     setReminderDirty(false);
                     setFeedDirty(false);
+                    setStrikeNoticeDirty(false);
                     setAdding(false);
                     setSection("Details");
                     setSectionCollapsed(false);
@@ -1020,7 +1059,11 @@ export default function ClanManagement({
                           {sectionSummary(
                             item,
                             draft,
-                            item === "War feed" ? feedSummary : reminderSummary,
+                            item === "Strike notices"
+                              ? strikeNoticeSummary
+                              : item === "War feed"
+                                ? feedSummary
+                                : reminderSummary,
                           )}
                         </span>
                       </button>
@@ -1080,6 +1123,19 @@ export default function ClanManagement({
                             onBusy={feedActivityChanged}
                             onEditor={receiveFeedEditor}
                           />
+                        ) : item === "Strike notices" ? (
+                          <StrikeNotices
+                            key={draft.tag}
+                            tag={draft.tag}
+                            channels={channels}
+                            active={
+                              section === "Strike notices" && !sectionCollapsed
+                            }
+                            disabled={busy}
+                            onDirty={strikeNoticeChanged}
+                            onBusy={strikeNoticeActivityChanged}
+                            onEditor={receiveStrikeNoticeEditor}
+                          />
                         ) : (
                           <>
                             {item === "Details" &&
@@ -1126,7 +1182,9 @@ export default function ClanManagement({
                               ? "War reminders"
                               : feedDirty
                                 ? "War feed"
-                                : "Details",
+                                : strikeNoticeDirty
+                                  ? "Strike notices"
+                                  : "Details",
                           );
                           setSectionCollapsed(false);
                         }}
@@ -1145,7 +1203,8 @@ export default function ClanManagement({
                               draft[key] !== saved?.[key],
                           ).length +
                             reminderChanges +
-                            feedChanges}{" "}
+                            feedChanges +
+                            strikeNoticeChanges}{" "}
                           unsaved changes
                         </span>
                         <button
@@ -1198,6 +1257,7 @@ export default function ClanManagement({
                               setDraft(null);
                               setReminderDirty(false);
                               setFeedDirty(false);
+                              setStrikeNoticeDirty(false);
                               onNavigate?.({ tab: "clans" });
                               await load();
                               setNotice(

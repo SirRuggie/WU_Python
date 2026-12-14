@@ -307,3 +307,30 @@ it("marks FWA sent times as estimates and preserves failed state while auto-post
   )[0];
   expect(reminder.postedAtEstimated).toBeUndefined();
 });
+
+it("keeps strike notice issues visible while off and preserves actual Last posted", () => {
+  const notices = logTypes.find((type) => type.id === "strike-notices")!;
+  expect(notices.applies({ ...clan, type: "Main" })).toBe(true);
+  const result = notices.load(
+    {
+      clans: [
+        {
+          clan,
+          settings: { enabled: false, channel_id: row.channelId },
+          revision: "one",
+          health: {
+            category: "attention",
+            label: "Needs review",
+            detail: "Check the channel.",
+          },
+          last_posted_at: "2026-12-14T12:00:00Z",
+          last_delivery: { status: "uncertain", at: "2026-12-13T12:00:00Z" },
+        },
+      ],
+    },
+    context,
+  )[0];
+  expect(result.editor).toBe("/clans/%23P0Y/strike-notices");
+  expect(result.postedAt).toBe("2026-12-14T12:00:00Z");
+  expect(logProblem(result, [], false)?.label).toBe("Needs review");
+});

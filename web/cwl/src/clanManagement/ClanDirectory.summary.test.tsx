@@ -19,20 +19,24 @@ const clan = {
   logo: "",
   banner: "",
 };
-const rows = ["war-reminders", "war-feed", "fwa-war-plans", "th-upgrades"].map(
-  (id, index) => ({
-    id,
-    clan,
-    name: id,
-    group: "War",
-    enabled: index !== 1,
-    cadence: "",
-    channelId: "1",
-    needsChannel: true,
-    postedAt: null,
-    editor: "/clans",
-  }),
-);
+const rows = [
+  "war-reminders",
+  "war-feed",
+  "strike-notices",
+  "fwa-war-plans",
+  "th-upgrades",
+].map((id, index) => ({
+  id,
+  clan,
+  name: id,
+  group: "War",
+  enabled: index !== 1 && id !== "strike-notices",
+  cadence: "",
+  channelId: "1",
+  needsChannel: true,
+  postedAt: null,
+  editor: "/clans",
+}));
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -69,7 +73,7 @@ async function render() {
 }
 it("counts known states from the applicable registry rows", async () => {
   await render();
-  expect(host.textContent).toContain("3 of 4 logs on");
+  expect(host.textContent).toContain("3 of 5 logs on");
   expect(
     host.querySelector("a.clan-directory-card")?.getAttribute("href"),
   ).toContain("from=");
