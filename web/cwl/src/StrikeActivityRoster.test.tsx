@@ -956,6 +956,23 @@ it("keeps visible search and Clan type before Filters, Sort and the menu", async
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
   expect(host.textContent).not.toContain("Clan type: FWA");
   expect(children[2].textContent).toBe("Filters · 1");
+  await act(async () => (children[2] as HTMLButtonElement).click());
+  const panel = document.querySelector("dialog.action-panel")!;
+  await act(async () =>
+    [...panel.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Clear filters")!
+      .click(),
+  );
+  expect(new URLSearchParams(location.search).has("clans")).toBe(false);
+  expect(new URLSearchParams(location.search).get("clan_type")).toBe("fwa");
+  expect(scope.querySelector('[aria-pressed="true"]')?.textContent).toBe("FWA");
+  expect(children[2].textContent).toBe("Filters");
+  expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
+  await act(async () =>
+    [...panel.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Done")!
+      .click(),
+  );
   await act(async () =>
     (scope.querySelector("button") as HTMLButtonElement).click(),
   );

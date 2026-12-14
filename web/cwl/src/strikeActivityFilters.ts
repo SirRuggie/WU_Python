@@ -383,6 +383,7 @@ export function clearActivityFilters(f: ActivityFilters): ActivityFilters {
     sort: f.sort,
     direction: f.direction,
     group: f.group,
+    clanType: f.clanType,
     slotWeights: f.slotWeights,
     slotMember: f.slotMember,
     slotExpanded: f.slotExpanded,

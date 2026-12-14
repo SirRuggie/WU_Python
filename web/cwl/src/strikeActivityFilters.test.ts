@@ -163,7 +163,7 @@ it("keeps Clan type in the URL and combines it with selected clan, excluding unk
   expect(
     appliedActivityFilters(filters).find((chip) => chip.key === "clan_type"),
   ).toBeUndefined();
-  expect(clearActivityFilters(filters).clanType).toBe("all");
+  expect(clearActivityFilters(filters).clanType).toBe("fwa");
   expect(
     parseActivityFilters("?activity_view=all&clan_type=main").clanType,
   ).toBe("main");
