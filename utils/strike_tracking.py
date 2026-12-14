@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import uuid
+import asyncio
 
 import pymongo
 from pymongo.errors import DuplicateKeyError
 
-from utils.strike_store import tag, utc, war_key, StrikeConflict
+from utils.strike_store import tag, utc, war_key, StrikeConflict, NOTICE_METADATA_TIMEOUT
 from utils.strike_retention import snapshot_purge_after
 
 RECENT = timedelta(minutes=25)
@@ -122,25 +123,50 @@ class StrikeTracking:
                  '$unset': {'purge_after': ''}})
         return await self.mongo.strike_war_snapshots.find_one({'_id': key})
 
-    async def finalized(self, guild_id: int, war: dict, *, now=None):
+    async def finalized(self, guild_id: int, war: dict, *, now=None, notice_enrolled=False):
         now = utc(now or datetime.now(timezone.utc))
-        await self.mongo.strike_war_snapshots.update_one(
+        token = uuid.uuid4().hex
+        enrollment = ({'strike_notice_enrolled': True, 'strike_notice_done': False,
+                       'finalization_token': token, 'finalization_confirmed_at': None}
+                      if notice_enrolled else {})
+        result = await self.mongo.strike_war_snapshots.update_one(
             {'_id': self.snapshot_key(guild_id, war), 'status': 'observing'},
-            {'$set': {'war': war, 'status': 'finalized', 'finalized_at': now,
+            {'$set': {**enrollment, 'war': war, 'status': 'finalized', 'finalized_at': now,
                       'next_check_at': None, 'updated_at': now,
                       'purge_after': snapshot_purge_after({'end_time': war['end_time'], 'status': 'finalized'})}})
+        if notice_enrolled and result.matched_count:
+            confirmed = datetime.now(timezone.utc)
+            try:
+                async with asyncio.timeout(NOTICE_METADATA_TIMEOUT):
+                    await self.mongo.strike_war_snapshots.update_one({
+                        '_id': self.snapshot_key(guild_id, war), 'status': 'finalized',
+                        'finalization_token': token, 'finalization_confirmed_at': None},
+                        {'$set': {'finalization_confirmed_at': confirmed}})
+            except Exception:
+                # Finalization/enrollment already committed. Its uncertain time
+                # bounds become a notice review, never a strike rollback.
+                pass
 
-    async def prepare_notice(self, guild_id, war, notice):
-        """Enroll only an observing fresh final; recovery never enrolls history."""
+    async def prepare_notice(self, guild_id, war, notice, *, finalized=False, confirmed=False):
+        """Freeze an envelope only on a fresh observation or an explicitly enrolled final."""
+        guard = {'strike_notice_enrolled': True, 'strike_notice_done': False} if finalized else {'seen_active': True}
         await self.mongo.strike_war_snapshots.update_one({
-            '_id': self.snapshot_key(guild_id, war), 'status': 'observing', 'seen_active': True,
-            'strike_notice': {'$exists': False}},
-            {'$set': {'strike_notice': notice, 'strike_notice_done': False}})
+            '_id': self.snapshot_key(guild_id, war), 'status': 'finalized' if finalized else 'observing',
+            **guard, 'strike_notice': {'$exists': False}},
+            {'$set': {'strike_notice': notice, 'strike_notice_done': False,
+                      'strike_notice_confirmed': bool(confirmed)}})
+
+    async def confirm_notice(self, guild_id, war, notice):
+        await self.mongo.strike_war_snapshots.update_one({
+            '_id': self.snapshot_key(guild_id, war), 'status': 'finalized',
+            'strike_notice_enrolled': True, 'strike_notice_done': False,
+            'strike_notice_confirmed': {'$ne': True}},
+            {'$set': {'strike_notice': notice, 'strike_notice_confirmed': True}})
 
     async def pending_notices(self, guild_id, clan_tag):
         return await self.mongo.strike_war_snapshots.find({
             'guild_id': int(guild_id), 'clan_tag': tag(clan_tag), 'status': 'finalized',
-            'strike_notice_done': False, 'strike_notice': {'$exists': True},
+            'strike_notice_done': False, 'strike_notice_enrolled': True,
         }).sort('finalized_at', 1).limit(100).to_list(length=100)
 
     async def notice_done(self, key):

@@ -824,10 +824,10 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None):
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice preparation unavailable')
-        await tracking.finalized(guild_id, war)
+        await tracking.finalized(guild_id, war, notice_enrolled=True)
         if notices is not None:
             try:
-                await notices.after_finalized(tracking, guild_id, war)
+                await notices.after_finalized(tracking, guild_id, war, strikes=store)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -932,7 +932,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
             continue
         if notices is not None:
             try:
-                await notices.recover(tracking, WARRIORS_UNITED_GUILD_ID, clan_tag)
+                await notices.recover(tracking, WARRIORS_UNITED_GUILD_ID, clan_tag, strikes=store)
             except asyncio.CancelledError:
                 raise
             except Exception:

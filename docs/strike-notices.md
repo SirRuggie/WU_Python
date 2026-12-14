@@ -28,15 +28,80 @@ CWL league wars never post. Removing a strike later does not edit or delete a po
 it never tags or rewrites an existing row. Imported and manual rows cannot enter
 that cohort.
 
-Only after processing reports zero deferrals does the official finalization hook
-prepare an explicit notice envelope in the existing tracking snapshot. It freezes
-the rows, totals, destination and current enable epoch, then finalizes tracking
-before admitting Discord delivery. Recovery reads only finalized snapshots with
-that explicit envelope. It never enrolls historical finalized wars or scans old
-strike history to create notices. Ordinary channel saves preserve the enable epoch;
-turning off and on creates a new one. A destination or enable-epoch change before
-delivery skips the old envelope. Delivery failures cannot roll back strike rows or
-tracking finalization.
+Only after processing reports zero deferrals does tracking atomically finalize
+and enroll that fresh regular war with `strike_notice_enrolled`. The marker is
+part of the same Mongo update as the finalized state, independently of settings,
+cohort reads, envelope preparation and Discord availability. An optional prepared
+envelope freezes the account set and settings; its totals are validated against
+the finalization interval before the first delivery claim. Recovery reads only
+explicitly enrolled finalized snapshots. A pre-feature final, import, manual
+strike or unenrolled snapshot can never be enrolled by recovery.
+
+Finalization records a lower bound before its write and a guarded acknowledgement
+upper bound afterward. Settings saves clear `confirmed_at`, then stamp it only
+after their exact version CAS has been acknowledged. Recovery can establish an
+unchanged settings decision only when that version was confirmed before the
+finalization lower bound. A later enable or replacement epoch cannot create a
+historical notice. A configuration change overlapping the finalization interval,
+a missing confirmation, or unknown original totals creates a permanent **Needs
+review** receipt without posting. Ordinary changes known to occur after finalization
+skip an old envelope. Ordinary channel saves preserve the enable epoch; turning
+off and on creates a new one. Transport rechecks the frozen version, channel and
+epoch before each part. These ordering bounds use the existing shared-host UTC
+clock assumption; reversed or missing bounds are treated as unknown.
+
+### Intake metadata and retained-history boundary
+
+Only newly inserted `kind: strike` rows from manual add, automatic regular-war
+processing and explicit imports carry
+`recorded_version`, `recording_started_at` and post-insert-acknowledgement
+`recorded_at`. A missing acknowledgement remains explicitly unknown; a duplicate
+never stamps a previously stored row. Normal future manual and streak removals
+similarly carry `revocation_version`, `revocation_started_at` and
+`revocation_recorded_at`. They retain the existing removal behavior; only its
+acknowledgement bounds are added. There is no deployment-time migration,
+backfill, relabel or rewrite of stored strike rows.
+
+The exact additive write footprint is:
+
+- `strike_records`: an existing new-strike insert gains intake metadata and one
+  guarded acknowledgement update. Neutral, exempt, completed, one-miss and CWL
+  history inserts receive neither intake metadata nor that additional update.
+  Existing manual-remove and automatic streak-remove operations gain revocation
+  metadata and one guarded acknowledgement update only when they actually remove
+  a strike. Duplicate inserts and already-removed rows are not stamped.
+- `strike_war_snapshots`: a winning fresh regular finalization gains the atomic
+  enrollment marker and one acknowledgement-bound update; its notice envelope
+  receives a guarded final-count validation before any send claim.
+- `strike_notice_settings`: a normal settings CAS clears its confirmation and one
+  exact-version acknowledgement update confirms it; health checks remain separate
+  fields without changing the settings version.
+- `strike_notice_deliveries`: permanent claims, ordered per-part progress and
+  terminal/review receipts remain the new feature's delivery writes.
+
+Optional acknowledgement-only updates have a one-second timeout. After the first
+failed ledger timing update, that service instance skips further timing waits
+for the scan. The primary strike, removal, settings or finalization result remains
+committed; absent proof leads to review rather than a retry.
+
+These are future application operations, not a deployment script. They require
+review as part of the release's real write footprint; naming only the two new
+collections does not describe the additive metadata on existing collections.
+
+Recovery counts retained strikes using occurrence, expiry, intake and removal
+bounds at finalization. Later manual strikes and backdated imports are excluded;
+removals definitely after finalization do not change the original total. Changes
+whose intervals cross finalization are not guessed. Malformed or missing required
+timestamps on stamped records produce **Needs review**, with no invented count.
+Unstamped pre-335 rows retain their legacy meaning as the historical baseline.
+That boundary cannot identify an out-of-band write made to look exactly like a
+legacy row, or complete erasure of every intake marker. Recovery older than the
+30-day snapshot horizon is not represented as an exact reconstruction. These
+limits must be reviewed with the additive metadata before the release gate.
+
+Strike rows and finalization remain committed when notice preparation or delivery
+fails. An enrolled event is retried only while no transport claim exists; permanent
+claim and uncertainty rules below still govern all Discord attempts.
 
 `strike_notice_deliveries` uses a permanent unique guild + war-key claim before
 transport. Each part has a deterministic nonce, and accepted message IDs are

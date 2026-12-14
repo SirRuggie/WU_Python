@@ -5,6 +5,7 @@ Status shares the settings document; scheduled/test receipts stay separate.
 """
 from datetime import datetime, timezone
 import hashlib
+import asyncio
 import re
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from pymongo.write_concern import WriteConcern
 
 from utils.mongo_routes import collection_from
-from utils.strike_store import tag, utc
+from utils.strike_store import tag, utc, NOTICE_METADATA_TIMEOUT
 from utils.ints import strict_int
 
 DEFAULTS = {'enabled': False, 'channel_id': ''}
@@ -49,6 +50,8 @@ def validate(values):
 def health(config, status, delivery, now):
     if delivery and delivery.get('state') in ('claimed', 'uncertain'):
         return 'attention', 'Needs review', 'Delivery was not confirmed. Check the channel; it will not be sent again.'
+    if delivery and delivery.get('review_required'):
+        return 'attention', 'Needs review', delivery.get('detail') or 'Notice eligibility could not be established.'
     if delivery and delivery.get('state') == 'failed':
         return 'attention', 'Delivery failed', 'The notice could not be posted. Check the destination.'
     if not (config or {}).get('channel_id'):
@@ -92,12 +95,22 @@ class StrikeNoticeStore:
                                                else {'$exists': False})}
         try:
             result = await self.settings.update_one(query, {'$set': {
-                **values, 'enabled_since': epoch, 'updated_by': int(actor), 'updated_at': now},
+                **values, 'enabled_since': epoch, 'updated_by': int(actor), 'updated_at': now,
+                'confirmed_at': None},
                 '$inc': {'version': 1}}, upsert=before is None)
         except DuplicateKeyError:
             raise SettingsConflict from None
         if not result.matched_count and getattr(result, 'upserted_id', None) is None:
             raise SettingsConflict
+        confirmed_at = datetime.now(timezone.utc)
+        try:
+            async with asyncio.timeout(NOTICE_METADATA_TIMEOUT):
+                await self.settings.update_one({'_id': clan_tag, 'version': int(revision(before)) + 1,
+                                               'confirmed_at': None}, {'$set': {'confirmed_at': confirmed_at}})
+        except Exception:
+            # The settings CAS succeeded. Its missing proof is a notice review,
+            # not permission to retry the user's settings mutation.
+            pass
         return await self.get_settings(clan_tag)
 
     async def record_check(self, clan_tag, *, detail='No new strikes to post.', error=None, now=None):
@@ -163,6 +176,15 @@ class StrikeNoticeStore:
         except DuplicateKeyError:
             return None
         return row
+
+    async def needs_review(self, event, rows, detail):
+        receipt = await self.claim(event, rows)
+        key = self.key(event['guild_id'], event['war_key'])
+        if receipt is not None:
+            await self.deliveries.update_one({'_id': key, 'state': 'claimed'}, {'$set': {
+                'state': 'failed', 'review_required': True, 'detail': detail,
+                'finished_at': datetime.now(timezone.utc)}})
+        return await self.get_delivery(key)
 
     async def get_delivery(self, key):
         return await self.deliveries.find_one({'_id': key})

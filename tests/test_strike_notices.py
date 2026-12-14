@@ -211,17 +211,18 @@ def test_finalization_handoff_recovers_only_explicit_enrollment_and_no_imports()
         await strikes.process_war(GUILD, item, official_capture=True)
         await notices.prepare(tracking, strikes, GUILD, item)
         send.assert_not_awaited()
-        await tracking.finalized(GUILD, item)
-        await notices.recover(tracking, GUILD, CLAN)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
         assert send.await_count == 1
-        await notices.recover(tracking, GUILD, CLAN)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
         assert send.await_count == 1
         assert snapshot.get('strike_notice_done')
         # Finalized legacy history has no envelope and is never enrolled by recovery.
         db.strike_war_snapshots.rows['old'] = {**deepcopy(snapshot), '_id': 'old'}
         db.strike_war_snapshots.rows['old'].pop('strike_notice', None)
+        db.strike_war_snapshots.rows['old'].pop('strike_notice_enrolled', None)
         db.strike_war_snapshots.rows['old']['strike_notice_done'] = False
-        await notices.recover(tracking, GUILD, CLAN)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
         assert send.await_count == 1
     asyncio.run(run())
 
@@ -241,10 +242,10 @@ def test_changed_settings_skip_and_zero_strike_war_only_updates_last_check():
         item = await capture(db, strikes, 2, attacks=0, apply=False)
         await strikes.process_war(GUILD, item, official_capture=True)
         await notices.prepare(tracking, strikes, GUILD, item)
-        await tracking.finalized(GUILD, item)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
         config = await store.get_settings(CLAN)
         await store.save_settings(CLAN, config, {'enabled': False, 'channel_id': CHANNEL}, 9)
-        await notices.after_finalized(tracking, GUILD, item)
+        await notices.after_finalized(tracking, GUILD, item, strikes=strikes)
         send.assert_not_awaited()
     asyncio.run(run())
 
@@ -332,7 +333,7 @@ def test_concurrent_finalization_and_duplicate_callback_post_once():
         await asyncio.gather(*[_finish_official_war(tracking, strikes, GUILD, item, notices=notices) for _ in range(2)])
         assert discord.create_message.await_count == 1
         assert (await tracking.snapshot(GUILD, item))['status'] == 'finalized'
-        await notices.after_finalized(tracking, GUILD, item)
+        await notices.after_finalized(tracking, GUILD, item, strikes=strikes)
         assert discord.create_message.await_count == 1
     asyncio.run(run())
 
@@ -418,4 +419,353 @@ def test_scheduled_raw_transport_makes_exactly_one_post_on_ambiguous_result(monk
         posts = [call for call in calls if call[0] == 'POST']
         assert len(posts) == 1
         assert posts[0][2]['allow_redirects'] is False
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('phase', ['settings', 'cohort', 'envelope'])
+def test_failed_preparation_remains_enrolled_and_later_recovers_once(phase):
+    async def run():
+        db, strikes, store = fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        send = AsyncMock(return_value={'state': 'sent'})
+        notices = StrikeNoticeService(store, send)
+        owner, method = ((store, 'get_settings') if phase == 'settings' else
+                         (strikes, 'official_strike_cohort') if phase == 'cohort' else (tracking, 'prepare_notice'))
+        original = getattr(owner, method)
+        setattr(owner, method, AsyncMock(side_effect=RuntimeError('fixture outage')))
+        assert await _finish_official_war(tracking, strikes, GUILD, item, notices=notices) == (1, 0, 0, 0)
+        snapshot = await tracking.snapshot(GUILD, item)
+        assert snapshot['status'] == 'finalized' and snapshot['strike_notice_enrolled']
+        assert not snapshot['strike_notice_done'] and 'strike_notice' not in snapshot
+        send.assert_not_awaited()
+        setattr(owner, method, original)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert send.await_count == 1
+        final = await tracking.snapshot(GUILD, item)
+        assert final['strike_notice_done']
+        frozen = deepcopy(final)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        assert await tracking.snapshot(GUILD, item) == frozen
+    asyncio.run(run())
+
+
+def test_recovery_preserves_original_totals_after_later_manual_import_and_removal():
+    async def run():
+        db, strikes, store = fixture()
+        db.strike_records = Collection()
+        db.strike_imports = Collection()
+        await enable(store)
+        prior = await strikes.add_manual(GUILD, PLAYER, 'before', 9)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        send = AsyncMock(return_value={'state': 'sent'})
+        notices = StrikeNoticeService(store, send)
+        notices.prepare = AsyncMock(side_effect=RuntimeError('fixture outage'))
+        notices.after_finalized = AsyncMock()  # crash immediately after the durable finalization marker
+        await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
+        await strikes.add_manual(GUILD, PLAYER, 'later manual', 9)
+        preview = await strikes.preview_import(GUILD, [war(-2, attacks=0)], 9)
+        await strikes.apply_import(GUILD, preview['preview_id'], 9)
+        await strikes.revoke(GUILD, prior['_id'], 9, 'later removal')
+        assert (await strikes.history(GUILD, player_tag=PLAYER, status='active'))['total'] == 3
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        cohort = send.await_args.args[2]
+        assert len(cohort) == 1 and cohort[0]['player_tag'] == PLAYER
+        assert cohort[0]['active_strikes'] == 2
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        assert send.await_count == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('change', ['enable', 'reenable', 'channel'])
+def test_recovery_does_not_apply_settings_changed_after_finalization(change):
+    async def run():
+        db, strikes, store = fixture()
+        if change != 'enable': await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        before = await store.get_settings(CLAN)
+        if change == 'reenable':
+            await store.save_settings(CLAN, before, {'enabled': False, 'channel_id': CHANNEL}, 9)
+            before = await store.get_settings(CLAN)
+        channel = '223456789012345678' if change == 'channel' else CHANNEL
+        await store.save_settings(CLAN, before, {'enabled': True, 'channel_id': channel}, 9)
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await tracking.snapshot(GUILD, item))['strike_notice_done']
+        if change == 'channel':
+            receipt = await store.latest_delivery(CLAN)
+            assert receipt['review_required'] and health(await store.get_settings(CLAN), {}, receipt, NOW)[1] == 'Needs review'
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('pause', ['cas', 'confirmation'])
+def test_settings_write_commit_barriers_cannot_enable_hindsight_delivery(pause):
+    async def run():
+        db, strikes, store = fixture()
+        await store.save_settings(CLAN, None, {'enabled': False, 'channel_id': CHANNEL}, 9)
+        before = await store.get_settings(CLAN)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        entered, release = asyncio.Event(), asyncio.Event()
+        update = store.settings.update_one
+        async def gated(query, values, **options):
+            is_cas = '$inc' in values
+            if (pause == 'cas' and is_cas) or (pause == 'confirmation' and values.get('$set', {}).get('confirmed_at') is not None):
+                entered.set()
+                await release.wait()
+            return await update(query, values, **options)
+        store.settings.update_one = gated
+        task = asyncio.create_task(store.save_settings(CLAN, before, {'enabled': True, 'channel_id': CHANNEL}, 9))
+        await entered.wait()
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        send = AsyncMock()
+        notices = StrikeNoticeService(store, send)
+        if pause == 'confirmation':
+            await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        release.set()
+        await task
+        await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        receipt = await store.latest_delivery(CLAN)
+        assert receipt['review_required']
+    asyncio.run(run())
+
+
+def test_old_settings_confirmation_cannot_stamp_a_newer_version():
+    async def run():
+        _, _, store = fixture()
+        entered, release = asyncio.Event(), asyncio.Event()
+        update = store.settings.update_one
+        async def gated(query, values, **options):
+            if '$inc' not in values and query.get('version') == 1:
+                entered.set()
+                await release.wait()
+            return await update(query, values, **options)
+        store.settings.update_one = gated
+        first = asyncio.create_task(store.save_settings(CLAN, None, {'enabled': True, 'channel_id': CHANNEL}, 9))
+        await entered.wait()
+        before = await store.get_settings(CLAN)
+        await store.save_settings(CLAN, before, {'enabled': False, 'channel_id': CHANNEL}, 10)
+        newer = deepcopy(await store.get_settings(CLAN))
+        release.set()
+        await first
+        assert await store.get_settings(CLAN) == newer
+        assert newer['version'] == 2 and newer['enabled'] is False
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('field,value', [('recorded_at', None), ('expires_at', 'broken'), ('revoked_at', 'broken')])
+def test_unknown_historical_totals_become_durable_needs_review(field, value):
+    async def run():
+        db, strikes, store = fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        next(iter(db.strike_records.rows.values()))[field] = value
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        receipt = await store.latest_delivery(CLAN)
+        assert receipt['review_required']
+        assert 'active_strikes' not in receipt['rows'][0]
+    asyncio.run(run())
+
+
+def test_known_th_falls_back_to_text_when_emoji_snapshot_is_cold(monkeypatch):
+    monkeypatch.setattr('utils.strike_notices.town_hall_emoji', lambda _: None)
+    rendered = str(serialize_notice(render_notice(event(), rows())))
+    assert 'TH16' in rendered and 'TH unknown' not in rendered
+
+
+def test_finalization_write_interval_does_not_authorize_a_concurrent_enable():
+    async def run():
+        db, strikes, store = fixture()
+        await store.save_settings(CLAN, None, {'enabled': False, 'channel_id': CHANNEL}, 9)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        entered, release = asyncio.Event(), asyncio.Event()
+        update = db.strike_war_snapshots.update_one
+        async def gated(query, values, **options):
+            if values.get('$set', {}).get('status') == 'finalized':
+                entered.set()
+                await release.wait()
+            return await update(query, values, **options)
+        db.strike_war_snapshots.update_one = gated
+        finalizing = asyncio.create_task(tracking.finalized(GUILD, item, notice_enrolled=True))
+        await entered.wait()
+        before = await store.get_settings(CLAN)
+        await store.save_settings(CLAN, before, {'enabled': True, 'channel_id': CHANNEL}, 9)
+        release.set()
+        await finalizing
+        snapshot = await tracking.snapshot(GUILD, item)
+        config = await store.get_settings(CLAN)
+        assert snapshot['finalized_at'] < config['confirmed_at'] < snapshot['finalization_confirmed_at']
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('change', ['settings', 'manual', 'remove', 'expiry'])
+def test_prepared_envelope_does_not_claim_counts_changed_during_finalization(change):
+    async def run():
+        db, strikes, store = fixture()
+        db.strike_records = Collection()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        send = AsyncMock()
+        notices = StrikeNoticeService(store, send)
+        await notices.prepare(tracking, strikes, GUILD, item)
+        strike_id = next(iter(db.strike_records.rows))
+        if change == 'expiry':
+            db.strike_records.rows[strike_id]['expires_at'] = datetime.now(timezone.utc) + timedelta(milliseconds=100)
+        entered, release = asyncio.Event(), asyncio.Event()
+        update = db.strike_war_snapshots.update_one
+        async def gated(query, values, **options):
+            if values.get('$set', {}).get('status') == 'finalized':
+                entered.set()
+                await release.wait()
+            return await update(query, values, **options)
+        db.strike_war_snapshots.update_one = gated
+        finalizing = asyncio.create_task(tracking.finalized(GUILD, item, notice_enrolled=True))
+        await entered.wait()
+        if change == 'settings':
+            before = await store.get_settings(CLAN)
+            await store.save_settings(CLAN, before, {'enabled': True, 'channel_id': '223456789012345678'}, 9)
+        elif change == 'manual':
+            await strikes.add_manual(GUILD, PLAYER, 'concurrent', 9)
+        elif change == 'remove':
+            await strikes.revoke(GUILD, strike_id, 9, 'concurrent removal')
+        else:
+            await asyncio.sleep(0.11)
+        release.set()
+        await finalizing
+        await notices.after_finalized(tracking, GUILD, item, strikes=strikes)
+        send.assert_not_awaited()
+        receipt = await store.latest_delivery(CLAN)
+        assert receipt['review_required']
+        assert all('active_strikes' not in row for row in receipt['rows'])
+    asyncio.run(run())
+
+
+def test_removal_started_before_finalization_but_acknowledged_after_it_is_unknown():
+    async def run():
+        db, strikes, store = fixture()
+        db.strike_records = Collection()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        strike_id = next(iter(db.strike_records.rows))
+        entered, release = asyncio.Event(), asyncio.Event()
+        update = db.strike_records.find_one_and_update
+        async def gated(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await update(*args, **kwargs)
+        db.strike_records.find_one_and_update = gated
+        removing = asyncio.create_task(strikes.revoke(GUILD, strike_id, 9, 'in flight'))
+        await entered.wait()
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        release.set()
+        await removing
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+    asyncio.run(run())
+
+
+def test_prepared_counts_are_recomputed_after_a_write_definitely_before_finalization():
+    async def run():
+        db, strikes, store = fixture()
+        await enable(store)
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await strikes.process_war(GUILD, item, official_capture=True)
+        send = AsyncMock(return_value={'state': 'sent'})
+        notices = StrikeNoticeService(store, send)
+        await notices.prepare(tracking, strikes, GUILD, item)
+        assert (await tracking.snapshot(GUILD, item))['strike_notice']['rows'][0]['active_strikes'] == 1
+        await strikes.add_manual(GUILD, PLAYER, 'before tracking finalized', 9)
+        await tracking.finalized(GUILD, item, notice_enrolled=True)
+        await notices.after_finalized(tracking, GUILD, item, strikes=strikes)
+        assert send.await_args.args[2][0]['active_strikes'] == 2
+        assert (await tracking.snapshot(GUILD, item))['strike_notice_confirmed']
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('attacks,kind', [(2, 'completed'), (1, 'missed')])
+def test_non_strike_rows_have_no_additional_intake_metadata(attacks, kind):
+    async def run():
+        db, strikes, _ = fixture()
+        await strikes.process_war(GUILD, war(1, attacks=attacks))
+        row = next(iter(db.strike_records.rows.values()))
+        assert row['kind'] == kind
+        assert not {'recorded_version', 'recording_started_at', 'recorded_at'} & row.keys()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('phase', ['intake', 'removal', 'finalization', 'settings'])
+def test_optional_timing_writes_are_bounded_and_leave_conservative_unknown(monkeypatch, phase):
+    async def run():
+        db, strikes, store = fixture()
+        db.strike_records = Collection()
+        monkeypatch.setattr('utils.strike_store.NOTICE_METADATA_TIMEOUT', 0.01)
+        monkeypatch.setattr('utils.strike_tracking.NOTICE_METADATA_TIMEOUT', 0.01)
+        monkeypatch.setattr('utils.strike_notice_store.NOTICE_METADATA_TIMEOUT', 0.01)
+        if phase != 'settings': await enable(store)
+        owner = db.strike_records if phase in ('intake', 'removal') else db.strike_war_snapshots if phase == 'finalization' else store.settings
+        update = owner.update_one
+        stalled_calls = []
+        async def stall(query, values, **options):
+            fields = values.get('$set', {})
+            target = {'intake': 'recorded_at', 'removal': 'revocation_recorded_at',
+                      'finalization': 'finalization_confirmed_at', 'settings': 'confirmed_at'}[phase]
+            if fields.get(target) is not None:
+                stalled_calls.append(1)
+                await asyncio.Event().wait()
+            return await update(query, values, **options)
+        owner.update_one = stall
+        if phase == 'settings':
+            await asyncio.wait_for(enable(store), 1)
+            assert (await store.get_settings(CLAN))['confirmed_at'] is None
+        tracking = StrikeTracking(db)
+        item = await capture(db, strikes, 1, attacks=0, apply=False)
+        next(iter(db.strike_war_snapshots.rows.values()))['clan_tag'] = CLAN
+        await asyncio.wait_for(strikes.process_war(GUILD, item, official_capture=True), 1)
+        if phase == 'removal':
+            identity = next(iter(db.strike_records.rows))
+            removed = await asyncio.wait_for(strikes.revoke(GUILD, identity, 9, 'fixture'), 1)
+            assert removed['status'] == 'removed'
+        await asyncio.wait_for(tracking.finalized(GUILD, item, notice_enrolled=True), 1)
+        assert (await tracking.snapshot(GUILD, item))['status'] == 'finalized'
+        send = AsyncMock()
+        await StrikeNoticeService(store, send).recover(tracking, GUILD, CLAN, strikes=strikes)
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['review_required']
+        assert len(stalled_calls) == 1
     asyncio.run(run())

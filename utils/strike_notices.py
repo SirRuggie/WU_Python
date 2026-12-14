@@ -39,12 +39,12 @@ def render_notice(event, rows, *, test=False):
         linked = isinstance(member, (int, str)) and str(member).isdigit() and int(member) > 0
         ping = f'<@{int(member)}>' if linked and not test else ('Sample member' if test else 'Not linked · no ping')
         th = row.get('town_hall')
-        emoji = town_hall_emoji(th) if strict_int(th) and 1 <= th <= 99 else ''
+        emoji = (town_hall_emoji(th) or f'TH{th}') if strict_int(th) and 1 <= th <= 99 else 'TH unknown'
         count = row.get('active_strikes', 0)
         if not strict_int(count) or count < 0:
             raise ValueError('Strike total is unavailable.')
         lines.append(f"{ping} · {safe(row.get('player_name') or row['player_tag'], 80)} {safe(row['player_tag'], 18)} "
-                     f"{emoji or 'TH unknown'} · 0/2 · {count} active strike{'s' if count != 1 else ''}")
+                     f"{emoji} · 0/2 · {count} active strike{'s' if count != 1 else ''}")
     result, current = [], []
     for line in lines:
         candidate = _part(event, [*current, line], len(result), test=test)

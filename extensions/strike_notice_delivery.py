@@ -29,6 +29,7 @@ async def _current(store, event, test):
         return True
     config = await store.get_settings(event['clan_tag']) or {}
     return bool(config.get('enabled') and config.get('channel_id') == event['channel_id'] and
+                ('settings_version' not in event or config.get('version', 0) == event['settings_version']) and
                 config.get('enabled_since') and utc(config['enabled_since']) == utc(event['enabled_since']))
 
 

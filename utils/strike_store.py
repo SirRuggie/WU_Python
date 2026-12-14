@@ -6,6 +6,8 @@ writes use a deterministic primary key, so concurrent scans cannot double count.
 
 from __future__ import annotations
 
+import asyncio
+
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
@@ -21,6 +23,7 @@ from utils.ints import strict_int
 
 DEFAULT_EXEMPT_ROLES = (FWA_REP_ROLE_ID,)
 NEUTRAL_KINDS = ('no_attack', 'mismatch', 'plan_neutral')
+NOTICE_METADATA_TIMEOUT = 1.0
 STRIKE_LIMIT = 4
 REPLACEMENT_GRACE = timedelta(hours=48)
 REPLACEMENT_PROFILE_FIELDS = {name: 1 for name in (
@@ -145,6 +148,10 @@ def cwl_war_key(war: dict) -> str:
     return f"cwl:{tag(war['clan_tag'])}:{tag(war['war_tag'])}:{stamp(war['end_time']).isoformat()}"
 
 
+class StrikeNoticeTotalsUnavailable(RuntimeError):
+    """Retained intake history cannot establish an exact finalization-time total."""
+
+
 class StrikeService:
     def __init__(self, mongo, *, link_resolver=None, role_resolver=None):
         self.mongo = mongo
@@ -152,6 +159,7 @@ class StrikeService:
         # role_resolver(guild_id, member_id) -> iterable of role IDs or None.
         # Unknown roles defer automatic strikes rather than bypass exclusions.
         self.role_resolver = role_resolver
+        self._notice_timing_available = True
 
     async def ensure_indexes(self):
         with pymongo.timeout(30):
@@ -408,6 +416,32 @@ class StrikeService:
                 continue
         await self.expire_departed_replacements(guild_id, now=now)
 
+    async def _notice_metadata_update(self, query, values):
+        if not self._notice_timing_available:
+            return False
+        try:
+            async with asyncio.timeout(NOTICE_METADATA_TIMEOUT):
+                result = await self.mongo.strike_records.update_one(query, values)
+            return bool(result.matched_count)
+        except Exception:
+            # At most one failed optional timing wait per service instance/scan.
+            self._notice_timing_available = False
+            return False
+
+    async def _insert_record(self, row):
+        """New-row intake bounds; never stamp a pre-existing duplicate or legacy row."""
+        if row.get('kind') != 'strike':
+            await self.mongo.strike_records.insert_one(row)
+            return
+        row.update(recorded_version=1, recording_started_at=datetime.now(timezone.utc), recorded_at=None)
+        await self.mongo.strike_records.insert_one(row)
+        recorded_at = datetime.now(timezone.utc)
+        stamped = await self._notice_metadata_update({
+            '_id': row['_id'], 'recorded_version': 1, 'recorded_at': None},
+            {'$set': {'recorded_at': recorded_at}})
+        if stamped:
+            row['recorded_at'] = recorded_at
+
     async def add_manual(self, guild_id: int, player_tag: str, reason: str, actor_id: int,
                          *, member_id=None, clan_tag=None, player_name=None, request_id=None) -> dict:
         reason = str(reason or '').strip()
@@ -428,7 +462,7 @@ class StrikeService:
                'purge_after': now + timedelta(days=RECORD_DAYS),
                'expires_at': now + timedelta(days=STRIKE_DAYS), 'created_by': int(actor_id)}
         try:
-            await self.mongo.strike_records.insert_one(row)
+            await self._insert_record(row)
         except DuplicateKeyError:
             previous = await self.mongo.strike_records.find_one({'_id': row['_id']})
             if (previous is None or previous['player_tag'] != player
@@ -476,6 +510,11 @@ class StrikeService:
             raise StrikeConflict('Unrelated records changed during correction; stop for review.')
         return {**after, 'applied': len(changed), 'changed_ids': changed}
 
+    async def _confirm_revocation(self, strike_id, started):
+        await self._notice_metadata_update({
+            '_id': strike_id, 'revocation_version': 1, 'revocation_started_at': started,
+            'revocation_recorded_at': None}, {'$set': {'revocation_recorded_at': datetime.now(timezone.utc)}})
+
     async def revoke(self, guild_id: int, strike_id: str, actor_id: int, reason: str) -> dict:
         reason = str(reason or '').strip()
         if not 1 <= len(reason) <= 500:
@@ -484,10 +523,12 @@ class StrikeService:
         result = await self.mongo.strike_records.find_one_and_update(
             {'_id': str(strike_id), 'guild_id': int(guild_id), 'kind': 'strike',
              'revoked_at': {'$exists': False}},
-            {'$set': {'revoked_at': now, 'revoked_by': int(actor_id), 'revoke_reason': reason}},
+            {'$set': {'revoked_at': now, 'revoked_by': int(actor_id), 'revoke_reason': reason,
+                      'revocation_version': 1, 'revocation_started_at': now, 'revocation_recorded_at': None}},
             return_document=True)
         if result is None:
             raise ValueError('Strike not found or already removed.')
+        await self._confirm_revocation(str(strike_id), now)
         return {**result, 'status': 'removed'}
 
     async def history(self, guild_id: int, *, player_tag=None, member_id=None,
@@ -1452,13 +1493,17 @@ class StrikeService:
         """Replay only frozen strike IDs. Concurrent helpers do the same writes."""
         receipt = profile['streak_pending']
         for strike_id in receipt['strike_ids']:
-            await self.mongo.strike_records.update_one(
+            started = datetime.now(timezone.utc)
+            removed = await self.mongo.strike_records.update_one(
                 {'_id': strike_id, 'guild_id': profile['guild_id'],
                  'player_tag': profile['player_tag'], 'kind': 'strike',
                  'revoked_at': {'$exists': False}},
                 {'$set': {'revoked_at': receipt['applied_at'], 'revoked_by': 'system',
                           'revoke_reason': receipt['reason'],
-                          'streak_receipt_id': receipt['row_id']}})
+                          'streak_receipt_id': receipt['row_id'], 'revocation_version': 1,
+                          'revocation_started_at': started, 'revocation_recorded_at': None}})
+            if removed.matched_count:
+                await self._confirm_revocation(strike_id, started)
         await self.mongo.strike_records.update_one(
             {'_id': receipt['row_id']}, {'$set': {'streak_receipt': receipt}})
         await self.mongo.strike_profiles.update_one(
@@ -1589,7 +1634,7 @@ class StrikeService:
                 row['town_hall'] = next((member.get('town_hall') for member in war['members']
                                           if tag(member['tag']) == row['player_tag']), None)
             try:
-                await self.mongo.strike_records.insert_one(row)
+                await self._insert_record(row)
                 applied += 1
                 strikes += row['kind'] == 'strike'
             except DuplicateKeyError:
@@ -1605,7 +1650,7 @@ class StrikeService:
                 'strikes': strikes, 'war_key': war_key(war),
                 'deferred_accounts': deferred, 'deferred_count': len(deferred)}
 
-    async def official_strike_cohort(self, guild_id, war):
+    async def official_strike_cohort(self, guild_id, war, *, as_of=None, through=None, include_totals=True):
         """Only rows first inserted by this official capture, across partial retries."""
         rows = await self.mongo.strike_records.find({
             'guild_id': int(guild_id), 'war_key': war_key(war), 'kind': 'strike',
@@ -1614,10 +1659,63 @@ class StrikeService:
         }).sort('player_tag', 1).to_list(length=None)
         result = []
         for row in rows:
-            active = await self.history(guild_id, player_tag=row['player_tag'], status='active', limit=1)
-            result.append({key: row.get(key) for key in ('player_tag', 'player_name', 'member_id', 'town_hall')} |
-                          {'active_strikes': active['total']})
+            item = {key: row.get(key) for key in ('player_tag', 'player_name', 'member_id', 'town_hall')}
+            if include_totals:
+                item['active_strikes'] = await self._notice_active_total(
+                    guild_id, row['player_tag'], as_of or datetime.now(timezone.utc), through=through)
+            result.append(item)
         return result
+
+    async def _notice_active_total(self, guild_id, player, as_of, *, through=None):
+        cutoff = utc(as_of)
+        upper = utc(through or as_of)
+        if upper < cutoff:
+            raise StrikeNoticeTotalsUnavailable('Finalization timing is unavailable.')
+        if datetime.now(timezone.utc) - cutoff > timedelta(days=30):
+            raise StrikeNoticeTotalsUnavailable('Retained strike history is too old to reconstruct.')
+        rows = await self.mongo.strike_records.find({
+            'guild_id': int(guild_id), 'player_tag': player, 'kind': 'strike',
+        }).to_list(length=None)
+        count = 0
+        for row in rows:
+            occurred, expires = row.get('occurred_at'), row.get('expires_at')
+            if not isinstance(occurred, datetime) or not isinstance(expires, datetime):
+                raise StrikeNoticeTotalsUnavailable('A strike timestamp is unavailable.')
+            if utc(occurred) > upper or utc(expires) <= cutoff:
+                continue
+            if utc(occurred) > cutoff or utc(expires) <= upper:
+                raise StrikeNoticeTotalsUnavailable('A strike changed during finalization.')
+            revoked = row.get('revoked_at')
+            if revoked:
+                if not isinstance(revoked, datetime):
+                    raise StrikeNoticeTotalsUnavailable('A strike removal timestamp is unavailable.')
+                if 'revocation_version' in row:
+                    began, ended = row.get('revocation_started_at'), row.get('revocation_recorded_at')
+                    if (not strict_int(row['revocation_version']) or row['revocation_version'] != 1 or
+                            not isinstance(began, datetime) or not isinstance(ended, datetime) or utc(ended) < utc(began)):
+                        raise StrikeNoticeTotalsUnavailable('Removal acknowledgement timing is unavailable.')
+                    if utc(ended) <= cutoff:
+                        continue
+                    if utc(began) <= upper:
+                        raise StrikeNoticeTotalsUnavailable('A removal crossed finalization.')
+                else:
+                    if utc(revoked) <= cutoff:
+                        continue
+                    if utc(revoked) <= upper:
+                        raise StrikeNoticeTotalsUnavailable('A removal crossed finalization.')
+            if 'recorded_version' in row:
+                started, recorded = row.get('recording_started_at'), row.get('recorded_at')
+                if not strict_int(row['recorded_version']) or row['recorded_version'] != 1 or not isinstance(started, datetime):
+                    raise StrikeNoticeTotalsUnavailable('Strike intake timing is unavailable.')
+                if utc(started) > upper:
+                    continue
+                if not isinstance(recorded, datetime) or utc(recorded) > cutoff:
+                    raise StrikeNoticeTotalsUnavailable('Strike intake crossed the finalization boundary.')
+            elif row.get('official_capture_token') or 'recorded_at' in row:
+                raise StrikeNoticeTotalsUnavailable('Strike intake metadata is incomplete.')
+            # Unstamped pre-335 rows form the retained historical baseline.
+            count += 1
+        return count
 
     async def apply_import(self, guild_id: int, preview_id: str, actor_id: int,
                            excluded_keys=()) -> dict:
@@ -1685,7 +1783,7 @@ class StrikeService:
                 row['import_id'] = str(preview_id)
                 row['capture_source'] = 'clashking_import'
                 try:
-                    await self.mongo.strike_records.insert_one(row)
+                    await self._insert_record(row)
                     results['applied'] += 1
                     results['strikes'] += row['kind'] == 'strike'
                 except DuplicateKeyError:
