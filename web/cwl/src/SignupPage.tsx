@@ -1,3 +1,5 @@
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { useLayoutEffect, useRef } from "react";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
@@ -157,6 +159,11 @@ export default function SignupPage({
 }: SignupPageProps) {
   const focusNewAccount = useRef<number | null>(null);
   const accountList = useRef<HTMLDivElement | null>(null);
+  const updatedAt = useRefreshTime(
+    loadingData,
+    accountsReady,
+    dataError || accountError,
+  );
   useLayoutEffect(() => {
     if (focusNewAccount.current === null) return;
     const row =
@@ -172,6 +179,21 @@ export default function SignupPage({
   return (
     <>
       <CwlPageHeader
+        help={
+          <HelpButton title="About CWL signups">
+            <p>
+              <strong>Accounts</strong> Select the accounts you want to sign up.
+            </p>
+            <p>
+              <strong>Review</strong> Check the selected season and account
+              details.
+            </p>
+            <p>
+              <strong>Save</strong> Confirm the signup or withdrawal from its
+              review.
+            </p>
+          </HelpButton>
+        }
         className="member-signup-head"
         title={<h1>{signupPanel === "saved" ? "My signups" : "Sign up"}</h1>}
         description={
@@ -183,7 +205,16 @@ export default function SignupPage({
                 ? "View your saved signups and CWL clans."
                 : "Sign up your accounts for CWL. Staff will select your CWL clans."
         }
-      />
+      >
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={loadingData}
+          disabled={pending || review || !seasonId}
+          onRefresh={signupPanel === "saved" ? retrySignupRead : loadSignup}
+          refreshLabel="Refresh accounts"
+          showRefresh={!dataError && !accountError}
+        />
+      </CwlPageHeader>
       {steps}
       {((seasonError && !seasonsKnown) ||
         (!activeCompletion && (dataError || accountError))) && (
@@ -521,12 +552,6 @@ export default function SignupPage({
                                   Select all matching accounts (
                                   {available.length})
                                 </label>
-                                <button
-                                  onClick={() => void loadSignup()}
-                                  disabled={loadingData || pending}
-                                >
-                                  Refresh accounts
-                                </button>
                               </div>
                               <label className="signup-account-search">
                                 Find a player or clan

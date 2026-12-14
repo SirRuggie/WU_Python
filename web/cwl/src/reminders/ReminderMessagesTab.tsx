@@ -15,7 +15,6 @@ import SectionTabs from "../SectionTabs";
 import ListToolbar from "../rosterUi/ListToolbar";
 import FiltersTrigger from "../rosterUi/FiltersTrigger";
 import SortTrigger from "../rosterUi/SortTrigger";
-import { RefreshButton } from "../RefreshControl";
 import useCompactPreview from "../useCompactPreview";
 import ReminderMessageRow from "./ReminderMessageRow";
 import ReminderMessageEditor from "./ReminderMessageEditor";
@@ -46,7 +45,6 @@ export default function ReminderMessagesTab({
   roleLookup,
   edit,
   previewDeadline,
-  onRefresh,
 }: {
   draft: Campaign;
   saved: Campaign;
@@ -60,7 +58,6 @@ export default function ReminderMessagesTab({
   roleLookup: Lookup<{ id: string; name: string }>;
   edit: (next: Campaign) => void;
   previewDeadline?: string;
-  onRefresh: () => void;
 }) {
   const [scope, setScope] = useState<ReminderPoolScope>("all");
   const [filters, setFilters] = useState<ReminderListFilters>({
@@ -202,13 +199,6 @@ export default function ReminderMessagesTab({
                 setTrigger(event.currentTarget);
                 setPanel("sort");
               }}
-            />
-          }
-          actions={
-            <RefreshButton
-              busy={busy}
-              onRefresh={onRefresh}
-              label="Refresh reminders"
             />
           }
         />

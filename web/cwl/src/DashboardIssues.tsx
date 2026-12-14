@@ -1,3 +1,5 @@
+import ListToolbar from "./rosterUi/ListToolbar";
+import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import EmptyState from "./EmptyState";
@@ -142,6 +144,21 @@ export default function DashboardIssues() {
   return (
     <section className="dashboard-issues" aria-labelledby="issues-title">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Dashboard issues">
+            <p>
+              <strong>Reports</strong> Review recent failures and the affected
+              page.
+            </p>
+            <p>
+              <strong>Details</strong> Select a report to inspect its available
+              context.
+            </p>
+            <p>
+              <strong>Updates</strong> Refresh to read the latest reports.
+            </p>
+          </HelpButton>
+        }
         title={<h1 id="issues-title">Dashboard issues</h1>}
         description="See what failed and who was affected. Newest reports first."
       >
@@ -152,38 +169,47 @@ export default function DashboardIssues() {
           showRefresh={!error}
         />
       </CwlPageHeader>
-      <div className="issues-toolbar">
-        <label>
-          Find an issue
-          <input
-            {...searchInputProps}
-            type="search"
-            placeholder="Name, Discord ID or reference"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setLimit(25);
-            }}
-          />
-        </label>
-        <label>
-          Issue type
-          <select
-            value={kind}
-            onChange={(event) => {
-              setKind(event.target.value);
-              setLimit(25);
-            }}
-          >
-            <option value="">All issues</option>
-            {Object.entries(issueLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <ListToolbar
+        className="issues-toolbar"
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find an issue"
+                {...searchInputProps}
+                type="search"
+                placeholder="Name, Discord ID or reference"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setLimit(25);
+                }}
+              />
+            </div>
+          </div>
+        }
+        scope={
+          <>
+            <label>
+              Issue type
+              <select
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value);
+                  setLimit(25);
+                }}
+              >
+                <option value="">All issues</option>
+                {Object.entries(issueLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        }
+      />
       <LoadError
         message={error}
         note={

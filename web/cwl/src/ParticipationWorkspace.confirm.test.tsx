@@ -55,8 +55,18 @@ const button = (name: string, within: ParentNode = document) =>
   )!;
 const writes = () =>
   api.mock.calls.filter((call) => call[1] && call[1] !== "GET");
-// Refresh sits in the capture card's shared ⋯ menu (prompts 228 and 229).
+// Read refresh belongs to the page header. Other actions retain their menu.
 async function menuAction(label: string) {
+  if (label === "Refresh") {
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.cwl-page-header [aria-label="Refresh"]',
+        )!
+        .click(),
+    );
+    return;
+  }
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>(

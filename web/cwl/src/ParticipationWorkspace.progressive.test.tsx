@@ -122,7 +122,7 @@ const change = (input: HTMLInputElement | HTMLSelectElement, value: string) =>
 const search = (value: string) =>
   change(
     host.querySelector<HTMLInputElement>(
-      '.participation-toolbar input[type="search"]',
+      '.participation-list-toolbar input[type="search"]',
     )!,
     value,
   );

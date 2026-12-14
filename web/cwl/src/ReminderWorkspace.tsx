@@ -1,3 +1,4 @@
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import LoadError from "./LoadError";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
 import { targetCwlMonth } from "./reminders/reminderFormat";
@@ -54,7 +55,9 @@ export default function ReminderWorkspace({
   seasonId,
   archived,
   onDirty,
+  onRefreshControl,
 }: {
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
   seasonId: string;
   archived: boolean;
   onDirty: (dirty: boolean) => void;
@@ -93,6 +96,7 @@ export default function ReminderWorkspace({
     });
   }, []);
   const [busy, setBusy] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -102,6 +106,7 @@ export default function ReminderWorkspace({
       const data = await api<CampaignState>(base);
       if (request !== loadRequest.current) return;
       setState(data);
+      setUpdatedAt(Date.now());
       setDraft(data.campaign ? clone(data.campaign) : null);
       setPreview(null);
       setInvalidFields(new Set());
@@ -136,6 +141,7 @@ export default function ReminderWorkspace({
       .then((data) => {
         if (!alive || request !== loadRequest.current) return;
         setState(data);
+        setUpdatedAt(Date.now());
         setDraft(data.campaign ? clone(data.campaign) : null);
       })
       .catch((cause) => {
@@ -253,11 +259,31 @@ export default function ReminderWorkspace({
         action: () => void act(load),
       });
   };
+  const refreshAction = useRef(refresh);
+  refreshAction.current = refresh;
+  useEffect(() => {
+    if (!onRefreshControl) return;
+    onRefreshControl({
+      updatedAt,
+      busy,
+      onRefresh: () => refreshAction.current(),
+      refreshLabel: "Refresh reminders",
+    });
+    return () => onRefreshControl(null);
+  }, [onRefreshControl, updatedAt, busy]);
   const body = { generation: state?.generation, patch, repeat_monthly: true };
   const disabled = busy || archived;
   const schedule = preview?.schedule || state?.schedule || [];
   return (
     <section className="reminders-workspace">
+      {!onRefreshControl && (
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={busy}
+          onRefresh={refresh}
+          refreshLabel="Refresh reminders"
+        />
+      )}
       <LoadError
         message={error}
         onRetry={state ? undefined : () => void act(load)}
@@ -331,7 +357,6 @@ export default function ReminderWorkspace({
                   roleLookup={roleLookup}
                   edit={edit}
                   previewDeadline={preview?.deadline || state.deadline}
-                  onRefresh={refresh}
                 />
               </SectionTabPanel>
               <SectionTabPanel

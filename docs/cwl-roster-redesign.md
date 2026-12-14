@@ -2479,3 +2479,12 @@ lists. Durable per-clan receipts and six-hour retry backoff resume after restart
 Release remains with Shaka after review.
 
 Later. Staff Save/Replace union with home snapshot (needs a cross-process fence)
+
+
+### Page header and toolbar rules — 2026-12-14 (337)
+
+- D10 — Existing live reads use the shared Updated time and icon Refresh in the page header. The control retains the read's busy state, error recovery and discard confirmation. Completion times follow successful reads.
+- D11 — Page titles use the existing question-mark help trigger and side panel. New page help uses three short labelled lines and returns focus to its trigger when closed.
+- D12 — Existing list searches are the first toolbar item, use the free desktop width and occupy the first row at 650 px or less. They retain their accessible name, placeholder and query behavior.
+- Status — Implemented for independent review. Release remains held for an owner approval naming batch 337.
+- Scope — Frontend presentation and these design documents. Strikes and My strikes follow batch 336. The protected moderation settings source remains outside this batch.

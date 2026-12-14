@@ -1,3 +1,6 @@
+import ListToolbar from "./rosterUi/ListToolbar";
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import LoadError from "./LoadError";
@@ -129,6 +132,7 @@ export default function TextCommands({
       current[key] === name ? current : { ...current, [key]: name },
     );
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
+  const updatedAt = useRefreshTime(loading, rows.length > 0 || !error, error);
   async function load() {
     const turn = ++sequence.current;
     setLoading(true);
@@ -298,6 +302,21 @@ export default function TextCommands({
         />
       )}
       <CwlPageHeader
+        help={
+          <HelpButton title="About Command triggers">
+            <p>
+              <strong>Commands</strong> Select a trigger to review its saved
+              reply.
+            </p>
+            <p>
+              <strong>Replies</strong> Edit the reply and save your changes.
+            </p>
+            <p>
+              <strong>Preview</strong> Review the reply before using its test
+              action.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Command triggers</h1>}
         description={
           <>
@@ -313,6 +332,13 @@ export default function TextCommands({
         >
           + New command
         </button>
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={loading}
+          disabled={busy || dirty}
+          onRefresh={load}
+          showRefresh={!error}
+        />
       </CwlPageHeader>
       <LoadError
         message={error}
@@ -345,16 +371,22 @@ export default function TextCommands({
             {countLabel(rows.length, "command")} ·{" "}
             {formatNumber(rows.filter((row) => row.enabled).length)} enabled
           </p>
-          <label>
-            Find a command
-            <input
-              {...searchInputProps}
-              type="search"
-              placeholder="!trigger"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <ListToolbar
+            search={
+              <div className="roster-ui roster-ui-input">
+                <div className="roster-ui-input-control">
+                  <input
+                    aria-label="Find a command"
+                    {...searchInputProps}
+                    type="search"
+                    placeholder="!trigger"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+              </div>
+            }
+          />
           {loading ? (
             <p role="status">Loading commands…</p>
           ) : error && rows.length === 0 ? (

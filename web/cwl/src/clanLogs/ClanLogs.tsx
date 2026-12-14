@@ -1,3 +1,4 @@
+import HelpButton from "../HelpButton";
 import { type ReactNode } from "react";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "../clanManagement/types";
@@ -7,7 +8,7 @@ import DashboardLink from "../DashboardLink";
 import { formatDateTime } from "../format";
 import { relativeTime } from "../commandTime";
 import LoadError from "../LoadError";
-import { RefreshButton } from "../RefreshControl";
+import RefreshControl from "../RefreshControl";
 import { logGroups, logProblem, type LogRow, type LogType } from "./logTypes";
 import { useClanLogs } from "./useClanLogs";
 import LogProblem from "./LogProblem";
@@ -247,13 +248,29 @@ export default function ClanLogs({
       aria-label={clanTag ? "Clan logs" : "Family clan logs"}
     >
       <CwlPageHeader
+        help={
+          <HelpButton title="About Clan logs">
+            <p>
+              <strong>Features</strong> Review reminders, feeds and alerts by
+              clan.
+            </p>
+            <p>
+              <strong>Status</strong> Inspect destination and delivery problems.
+            </p>
+            <p>
+              <strong>Settings</strong> Select a feature to review its saved
+              controls.
+            </p>
+          </HelpButton>
+        }
         title={<h2>{clanTag ? "Logs" : "Clan logs"}</h2>}
         description={`Reminders, feeds and alerts for ${clanTag ? "this clan" : "every clan"}.`}
       >
-        <RefreshButton
+        <RefreshControl
+          updatedAt={state.updatedAt}
           busy={state.loading}
           onRefresh={state.refresh}
-          label="Refresh clan logs"
+          refreshLabel="Refresh clan logs"
         />
       </CwlPageHeader>
       <LoadError

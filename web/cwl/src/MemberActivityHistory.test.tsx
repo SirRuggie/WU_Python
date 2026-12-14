@@ -7,6 +7,7 @@ const hook = vi.hoisted(() => ({
   refs: [] as { current: number }[],
   stateIndex: 0,
   refIndex: 0,
+  effectIndex: 0,
   cleanup: undefined as (() => void) | undefined,
 }));
 const transport = vi.hoisted(() => vi.fn());
@@ -38,6 +39,8 @@ vi.mock("react", async (original) => {
       return hook.refs[index];
     },
     useEffect: (effect: () => void | (() => void)) => {
+      // This harness exercises the first, history-read effect only.
+      if (hook.effectIndex++ !== 0) return;
       hook.cleanup?.();
       hook.cleanup = effect() || undefined;
     },
@@ -98,6 +101,7 @@ const fixture = {
 function render() {
   hook.stateIndex = 0;
   hook.refIndex = 0;
+  hook.effectIndex = 0;
   return renderToStaticMarkup(createElement(MemberActivityHistory));
 }
 function reset() {
@@ -105,6 +109,7 @@ function reset() {
   hook.refs = [];
   hook.stateIndex = 0;
   hook.refIndex = 0;
+  hook.effectIndex = 0;
   hook.cleanup = undefined;
   transport.mockReset();
 }

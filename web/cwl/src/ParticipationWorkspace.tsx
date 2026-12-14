@@ -1,3 +1,4 @@
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import { searchInputProps } from "./inputProps";
 import { SectionTabPanel } from "./SectionTabs";
 import EmptyState from "./EmptyState";
@@ -145,6 +146,7 @@ export default function ParticipationWorkspace({
     },
   );
   const editing = activeEditorTag !== null;
+  const updatedAt = useRefreshTime(loading, !!data, error);
   const controlsLocked = editing || syncBusy || loading;
   const writesLocked = controlsLocked || !!error;
   // An open sheet locks the list and other records, never its own record.
@@ -563,6 +565,13 @@ export default function ParticipationWorkspace({
             })),
           ]}
         />
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={loading}
+          disabled={editing || syncBusy}
+          onRefresh={refreshList}
+          showRefresh={!error}
+        />
       </CwlPageHeader>
       {/* The step bar tracks one hosting clan; with all clans it has no state. */}
       {seasonId && onBonus && clan !== "all" && (
@@ -643,11 +652,6 @@ export default function ParticipationWorkspace({
                     label: "Check Clash now",
                     disabled: checkNowBlocked,
                     onAction: () => void syncNow(),
-                  },
-                  {
-                    id: "refresh",
-                    label: "Refresh",
-                    onAction: () => void refreshList(),
                   },
                   {
                     id: "settings",
@@ -733,23 +737,25 @@ export default function ParticipationWorkspace({
                 onRetry={() => void loadStatus(seasonId)}
               />
             )}
-            <div className="participation-toolbar">
-              <label>
-                Find a player
-                <input
-                  {...searchInputProps}
-                  type="search"
-                  name="search"
-                  autoComplete="off"
-                  value={search}
-                  disabled={controlsLocked}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Name or #TAG…"
-                />
-              </label>
-            </div>
             <ListToolbar
               className="participation-list-toolbar"
+              search={
+                <div className="roster-ui roster-ui-input">
+                  <div className="roster-ui-input-control">
+                    <input
+                      aria-label="Find a player"
+                      {...searchInputProps}
+                      type="search"
+                      name="search"
+                      autoComplete="off"
+                      value={search}
+                      disabled={controlsLocked}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Name or #TAG…"
+                    />
+                  </div>
+                </div>
+              }
               scope={
                 <CwlPoolTabs
                   compactLabels

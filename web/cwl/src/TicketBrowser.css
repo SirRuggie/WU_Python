@@ -1,12 +1,6 @@
 .ticket-browser {
   min-width: 0;
 }
-.ticket-filters {
-  display: grid;
-  gap: var(--wu-space-3);
-}
-.ticket-filters input,
-.ticket-filters select,
 .ticket-filter-fields input,
 .ticket-filter-fields select {
   min-width: 0;

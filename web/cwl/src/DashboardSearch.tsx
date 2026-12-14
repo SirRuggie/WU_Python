@@ -1,3 +1,5 @@
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Account, type Clan, type Session } from "./api";
 import { loadAccountDisplay } from "./accountDisplay";
@@ -19,6 +21,7 @@ export default function DashboardSearch(props: {
   const [busy, setBusy] = useState(true),
     [error, setError] = useState(""),
     [attempt, setAttempt] = useState(0);
+  const updatedAt = useRefreshTime(busy, !error, error);
   useEffect(() => {
     let active = true,
       denied = false;
@@ -81,9 +84,31 @@ export default function DashboardSearch(props: {
   return (
     <section className="dashboard-search-workspace">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Search">
+            <p>
+              <strong>Players</strong> Search by player tag to review an
+              account.
+            </p>
+            <p>
+              <strong>Clans</strong> Search by clan name or tag.
+            </p>
+            <p>
+              <strong>Details</strong> Select a result to review its available
+              information.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Search</h1>}
         description="Find players by tag, and clans by name or tag."
-      />
+      >
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={busy}
+          onRefresh={() => setAttempt((value) => value + 1)}
+          showRefresh={!error}
+        />
+      </CwlPageHeader>
       <GameSearch
         session={props.session}
         accounts={accounts}

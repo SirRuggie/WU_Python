@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import StaffLogHealth, { type HealthAccess } from "./clanLogs/StaffLogHealth";
 import EmptyState from "./EmptyState";
 import DashboardLink from "./DashboardLink";
@@ -100,6 +101,22 @@ export default function StaffOverview({
   return (
     <section className="staff-overview">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Staff overview">
+            <p>
+              <strong>Attention</strong> Review items needing action in your
+              permitted areas.
+            </p>
+            <p>
+              <strong>Destination</strong> Select an item to open its management
+              page.
+            </p>
+            <p>
+              <strong>Updates</strong> Refresh to read the latest available
+              status.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Staff overview</h1>}
         description="What needs attention across your areas."
       >

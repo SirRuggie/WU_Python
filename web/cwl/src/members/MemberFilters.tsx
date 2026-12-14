@@ -47,20 +47,22 @@ export default function MemberFilters({
     value.selectedOnly;
   return (
     <section className="members-filters" aria-label={t.search}>
-      <div className="members-search-line">
-        <label>
-          <span className="members-search-label">{t.search}</span>
-          <input
-            {...searchInputProps}
-            type="search"
-            value={value.query}
-            placeholder={t.searchHint}
-            onChange={(e) => update({ query: e.target.value })}
-          />
-        </label>
-      </div>
       <ListToolbar
         className="members-filter-tools"
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label={t.search}
+                {...searchInputProps}
+                type="search"
+                value={value.query}
+                placeholder={t.searchHint}
+                onChange={(e) => update({ query: e.target.value })}
+              />
+            </div>
+          </div>
+        }
         filters={
           <FiltersTrigger
             count={filterCount}

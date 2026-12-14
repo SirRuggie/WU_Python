@@ -160,8 +160,8 @@
 }
 
 .clan-history-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--wu-space-4);
   margin-bottom: var(--wu-space-4);
 }

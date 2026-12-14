@@ -44,7 +44,11 @@ const button = (label: string) =>
   [
     ...document.querySelectorAll(".return-selection-bar button"),
     ...document.querySelectorAll("button"),
-  ].find((node) => node.textContent?.trim() === label)!;
+  ].find(
+    (node) =>
+      node.textContent?.trim() === label ||
+      node.getAttribute("aria-label") === label,
+  )!;
 async function press(element: Element) {
   await act(async () => {
     element.dispatchEvent(

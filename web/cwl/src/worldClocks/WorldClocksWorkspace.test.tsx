@@ -406,6 +406,17 @@ it("turning an open clock off keeps its unsaved edits", async () => {
     setter.call(code, "NYC");
     code.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  const refresh = host.querySelector<HTMLButtonElement>(
+    '.cwl-page-header [aria-label="Refresh"]',
+  )!;
+  expect(refresh.disabled).toBe(true);
+  const readsBefore = transport.mock.calls.filter(
+    ([, method = "GET"]) => method === "GET",
+  ).length;
+  await click(refresh);
+  expect(
+    transport.mock.calls.filter(([, method = "GET"]) => method === "GET"),
+  ).toHaveLength(readsBefore);
   await click(host.querySelector('input[role="switch"]'));
   const after = Array.from(
     host.querySelectorAll<HTMLInputElement>(".world-clock-row.is-open input"),

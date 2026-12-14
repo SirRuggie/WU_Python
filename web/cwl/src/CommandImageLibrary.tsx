@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import CwlPageHeader from "./CwlPageHeader";
 import { useRef, useState } from "react";
 import ActionPanel from "./ActionPanel";
@@ -13,6 +14,21 @@ export function ImageGallery({
         onDirty={onDirty}
         pageHeader={(control) => (
           <CwlPageHeader
+            help={
+              <HelpButton title="About Image gallery">
+                <p>
+                  <strong>Images</strong> Search the saved image collection.
+                </p>
+                <p>
+                  <strong>Details</strong> Select an image to review its tags
+                  and source.
+                </p>
+                <p>
+                  <strong>Save</strong> Save deliberate changes from the image
+                  editor.
+                </p>
+              </HelpButton>
+            }
             title={<h1>Image gallery</h1>}
             description="Find and organize images for commands and server messages."
           >

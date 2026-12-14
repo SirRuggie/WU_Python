@@ -1,4 +1,5 @@
 import { countLabel } from "./countLabel";
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import { searchInputProps } from "./inputProps";
 import { formatDateTime, formatTime } from "./format";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
@@ -65,9 +66,11 @@ export default function ReturnReminderOverview({
   onOpen,
   onDirty,
   helpSlot,
+  onRefreshControl,
   active = true,
 }: {
   active?: boolean;
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
   /** Where the page header shows the ? help; its content needs this page's state. */
   helpSlot?: HTMLElement | null;
   onOpen: (section: ManagementSection) => void;
@@ -244,6 +247,34 @@ export default function ReturnReminderOverview({
     const row = records.find((row) => row.id === id);
     if (row) onOpen(row);
   };
+  const readAction = useRef(() => {
+    void load();
+    void loadDestinations();
+  });
+  readAction.current = () => {
+    void load();
+    void loadDestinations();
+  };
+  useEffect(() => {
+    if (!onRefreshControl || !active) return;
+    onRefreshControl({
+      updatedAt: loadedAt || null,
+      busy: loading || destinationLoading,
+      disabled: !!batch,
+      onRefresh: () => readAction.current(),
+      showRefresh: !error && !destinationError,
+    });
+    return () => onRefreshControl(null);
+  }, [
+    onRefreshControl,
+    active,
+    loadedAt,
+    loading,
+    destinationLoading,
+    batch,
+    error,
+    destinationError,
+  ]);
   const pauseAction: ReturnAction =
     chosen.length > 0 &&
     chosen.every((row) => row.return_status?.state === "paused")
@@ -292,6 +323,15 @@ export default function ReturnReminderOverview({
         if (target && !batch) focusTarget.current = target;
       }}
     >
+      {!onRefreshControl && (
+        <RefreshControl
+          updatedAt={loadedAt || null}
+          busy={loading || destinationLoading}
+          disabled={!!batch}
+          onRefresh={() => readAction.current()}
+          showRefresh={!error && !destinationError}
+        />
+      )}
       <p className="return-cycle">{captureMonth()}</p>
       <ReturnReminderStatus
         clans={clans}
@@ -371,22 +411,24 @@ export default function ReturnReminderOverview({
         hidden={tab !== "clans"}
       >
         <fieldset disabled={!!batch || loading || (!!error && !records.length)}>
-          <div className="members-search-line return-search-line">
-            <label>
-              <span className="members-search-label">Find a clan</span>
-              <input
-                {...searchInputProps}
-                type="search"
-                value={query}
-                placeholder="Find a clan"
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                }}
-              />
-            </label>
-          </div>
           <ListToolbar
             className="return-list-toolbar"
+            search={
+              <div className="roster-ui roster-ui-input">
+                <div className="roster-ui-input-control">
+                  <input
+                    aria-label="Find a clan"
+                    {...searchInputProps}
+                    type="search"
+                    value={query}
+                    placeholder="Find a clan"
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+            }
             scope={
               <SectionTabs
                 mode="segmented"
@@ -433,15 +475,6 @@ export default function ReturnReminderOverview({
                 name="Return reminders"
                 disabled={!!batch}
                 items={[
-                  {
-                    id: "refresh",
-                    label: "Refresh",
-                    disabled: loading,
-                    onAction: () => {
-                      void load();
-                      void loadDestinations();
-                    },
-                  },
                   {
                     id: "channels",
                     label: "Return channels",

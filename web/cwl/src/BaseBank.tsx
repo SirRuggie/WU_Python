@@ -1,3 +1,5 @@
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import LoadError, { splitReference } from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
 import FilterChips from "./FilterChips";
@@ -91,6 +93,11 @@ export default function BaseBank({
       controller.abort();
     };
   }, [retry, denied]);
+  const updatedAt = useRefreshTime(
+    bases === undefined && !error && !joinRequired,
+    bases !== undefined,
+    error,
+  );
   const levels = [...new Set(bases?.map((b) => b.town_hall))].sort(
     (a, b) => b - a,
   );
@@ -121,9 +128,31 @@ export default function BaseBank({
   return (
     <section className="base-bank" aria-labelledby="base-bank-heading">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Base bank">
+            <p>
+              <strong>Town Hall</strong> Select your Town Hall level.
+            </p>
+            <p>
+              <strong>Base</strong> Review the available FWA base images.
+            </p>
+            <p>
+              <strong>Copy</strong> Copy the base link for the layout you want
+              to use.
+            </p>
+          </HelpButton>
+        }
         title={<h1 id="base-bank-heading">Base bank</h1>}
         description="Select your Town Hall. Then copy a FWA base."
-      />
+      >
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={bases === undefined && !error && !joinRequired}
+          disabled={joinRequired}
+          onRefresh={() => setRetry((value) => value + 1)}
+          showRefresh={!error && !joinRequired}
+        />
+      </CwlPageHeader>
       {joinRequired ? (
         <ServerJoinNotice text={BASE_BANK_JOIN_TEXT} />
       ) : error ? (

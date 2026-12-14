@@ -17,6 +17,7 @@ export function useClanLogs(
   const [rows, setRows] = useState<Record<string, LogRow[]>>({});
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
   const signature = `${context.canViewWarPlans}:${context.clans.map((clan) => `${clan.tag}:${clan.name}:${clan.type}`).join("|")}`;
@@ -27,6 +28,7 @@ export function useClanLogs(
     setLoading(true);
     const types = availableLogTypes(context, registry);
     const denied = new Set<string>();
+    let failed = false;
     const scope = (type: LogType) =>
       type.id === "fwa-war-plans" ? "fwa" : "clans";
     await Promise.all(
@@ -40,6 +42,7 @@ export function useClanLogs(
           setRows((old) => ({ ...old, [type.id]: mapped }));
           setFailures((old) => ({ ...old, [type.id]: "" }));
         } catch (error) {
+          failed = true;
           if (turn !== generation.current) return;
           if (error instanceof ApiError && [401, 403].includes(error.status)) {
             denied.add(scope(type));
@@ -60,6 +63,7 @@ export function useClanLogs(
     );
     if (turn === generation.current) {
       pending.current = false;
+      if (!failed) setUpdatedAt(Date.now());
       setLoading(false);
     }
   }, [active, signature, registry]);
@@ -77,6 +81,7 @@ export function useClanLogs(
     rows: types.flatMap((type) => rows[type.id] || []),
     failures: types.map((type) => failures[type.id]).filter(Boolean),
     loading,
+    updatedAt,
     refresh: load,
   };
 }

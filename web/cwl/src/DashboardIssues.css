@@ -3,8 +3,8 @@
   color: var(--wu-text-muted);
 }
 .issues-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 230px) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: var(--wu-space-3);
   margin-block: var(--wu-space-5) var(--wu-space-3);

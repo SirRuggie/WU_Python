@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { searchInputProps } from "./inputProps";
 import RefreshControl from "./RefreshControl";
 import LoadError from "./LoadError";
@@ -164,6 +165,22 @@ export default function TicketConversation({
         <ArrowLeft size={16} aria-hidden="true" /> Back to tickets
       </button>
       <CwlPageHeader
+        help={
+          <HelpButton title="About Ticket conversation">
+            <p>
+              <strong>Messages</strong> Review the saved conversation and
+              attachments.
+            </p>
+            <p>
+              <strong>Flags</strong> Review applicant flags alongside the
+              ticket.
+            </p>
+            <p>
+              <strong>Reply</strong> Use Discord to reply or make a ticket
+              decision.
+            </p>
+          </HelpButton>
+        }
         className="ticket-heading"
         title={
           <h1 ref={heading} tabIndex={-1}>

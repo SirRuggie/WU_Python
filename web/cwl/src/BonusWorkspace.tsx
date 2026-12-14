@@ -1,3 +1,4 @@
+import RefreshControl from "./RefreshControl";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { SectionTabPanel } from "./SectionTabs";
 import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
@@ -125,6 +126,7 @@ export default function BonusWorkspace({
   const loadedSeason = useRef<string | null>(null);
   const [data, setData] = useState<RaffleData | null>(null);
   const [busy, setBusy] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [clanTag, setClanTag] = useState(initial.current.clan || "");
@@ -534,6 +536,7 @@ export default function BonusWorkspace({
       const result = await api<RaffleData>(path);
       if (request !== generation.current) return;
       setData(result);
+      setUpdatedAt(Date.now());
       clearPreview();
       // The step bar and clan states read after the list, never before it.
       void loadStatus();
@@ -908,6 +911,12 @@ export default function BonusWorkspace({
             })),
           ]}
         />
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={busy}
+          disabled={lookingUp}
+          onRefresh={refresh}
+        />
       </CwlPageHeader>
       {data && (
         <div className="bonus-context">
@@ -925,12 +934,6 @@ export default function BonusWorkspace({
           <ActionMenu
             name="Bonus results"
             items={[
-              {
-                id: "refresh",
-                label: "Refresh",
-                disabled: busy || lookingUp,
-                onAction: () => void refresh(),
-              },
               {
                 id: "refresh-results",
                 label: "Check Clash now",

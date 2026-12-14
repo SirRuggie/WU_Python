@@ -194,20 +194,18 @@ describe("season overview", () => {
     ])
       expect(text).not.toContain(removed);
   });
-  it("puts the full-width search above the shared Filters and Sort row", async () => {
+  it("puts the labelled search first inside the shared toolbar", async () => {
     await mount();
-    const row = host.querySelector(".participation-toolbar")!;
-    expect(row.querySelector('input[name="search"]')).not.toBeNull();
     const toolbar = host.querySelector(".participation-list-toolbar")!;
+    const search = toolbar.querySelector<HTMLInputElement>(
+      'input[name="search"]',
+    )!;
+    expect(toolbar.firstElementChild?.contains(search)).toBe(true);
+    expect(search.getAttribute("aria-label")).toBe("Find a player");
+    expect(search.closest("label")).toBeNull();
+    expect(search.placeholder).toBe("Name or #TAG…");
     expect(toolbar.querySelector(".roster-sort-trigger")).not.toBeNull();
     expect(toolbar.textContent).toContain("Filters");
-    expect(row.nextElementSibling).toBe(toolbar);
-    expect(row.querySelector('select[name="clan"]')).toBeNull();
-    expect(row.textContent).toContain("Find a player");
-    expect(row.textContent).not.toContain("Find a player or clan");
-    expect(
-      row.querySelector<HTMLInputElement>('input[name="search"]')!.placeholder,
-    ).toBe("Name or #TAG…");
   });
   it("uses shared icon triggers with accessible filter count and sort state", async () => {
     await mount(true, "pool=lazy&outcome=partial");
@@ -223,12 +221,11 @@ describe("season overview", () => {
       row.querySelector(".roster-sort-trigger")?.getAttribute("aria-label"),
     ).toBe("Sort: Name A–Z");
   });
-  it("orders the phone page: step bar, hosting clan, search, scoped toolbar, then list", async () => {
+  it("orders the phone page: step bar, hosting clan, search toolbar, then list", async () => {
     await mount(true, "pool=lazy&clan=%232YQ&outcome=partial");
     const order = [
       ".bonus-step-bar",
       ".bonus-clan-select",
-      ".participation-toolbar",
       ".participation-list-toolbar",
       ".participation-list",
     ].map((selector) => host.querySelector(selector));
@@ -384,7 +381,7 @@ describe("page menu", () => {
       item.click();
     });
   };
-  it("holds Check Clash now, Refresh and Settings", async () => {
+  it("keeps Check Clash now and Settings in the menu with Refresh in the header", async () => {
     await mount();
     await act(async () =>
       host
@@ -397,7 +394,10 @@ describe("page menu", () => {
       [...document.querySelectorAll('[role="menuitem"]')].map((node) =>
         node.textContent?.trim(),
       ),
-    ).toEqual(["Check Clash now", "Refresh", "Settings"]);
+    ).toEqual(["Check Clash now", "Settings"]);
+    expect(
+      host.querySelector('.cwl-page-header [aria-label="Refresh"]'),
+    ).not.toBeNull();
   });
   it("Settings opens the sheet with both sections for staff with bonus access", async () => {
     await mount();

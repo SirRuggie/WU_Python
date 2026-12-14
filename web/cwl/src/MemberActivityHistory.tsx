@@ -1,3 +1,4 @@
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import { formatTime } from "./format";
 import { searchInputProps } from "./inputProps";
 import {
@@ -31,7 +32,9 @@ type Filters = { query: string; type: EventType; from: string; to: string };
 export default function MemberActivityHistory({
   active = true,
   onViewMember,
+  onRefreshControl,
 }: {
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
   active?: boolean;
   onViewMember?: (userId: string) => void;
 }) {
@@ -130,6 +133,16 @@ export default function MemberActivityHistory({
     if (nextCursor) void load(nextCursor, false);
   };
   const noMatches = !loading && !error && rows.length === 0;
+  useEffect(() => {
+    if (!onRefreshControl || !active) return;
+    onRefreshControl({
+      updatedAt: loadedAt || null,
+      busy: loading,
+      onRefresh: () => load(null),
+      showRefresh: !error,
+    });
+    return () => onRefreshControl(null);
+  }, [onRefreshControl, active, loadedAt, loading, load, error]);
 
   return (
     <section
@@ -147,13 +160,14 @@ export default function MemberActivityHistory({
           </>
         }
       >
-        <button
-          type="button"
-          onClick={() => void load(null)}
-          disabled={loading}
-        >
-          Refresh
-        </button>
+        {!onRefreshControl && (
+          <RefreshControl
+            updatedAt={loadedAt || null}
+            busy={loading}
+            onRefresh={() => load(null)}
+            showRefresh={!error}
+          />
+        )}
       </CwlPageHeader>
 
       <form className="member-activity-filters" onSubmit={applyFilters}>

@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { formatTime } from "./format";
 import { searchInputProps } from "./inputProps";
 import EmptyState from "./EmptyState";
@@ -263,7 +264,24 @@ export default function TodoWorkspace({
   );
   return (
     <div className="todo-workspace roster-ui">
-      <CwlPageHeader title={<h1>Tasks</h1>}>
+      <CwlPageHeader
+        help={
+          <HelpButton title="About Tasks">
+            <p>
+              <strong>Accounts</strong> Review tasks for your linked accounts.
+            </p>
+            <p>
+              <strong>Details</strong> Select a task to see its clan and
+              deadline.
+            </p>
+            <p>
+              <strong>Updates</strong> Refresh to read the latest available task
+              status.
+            </p>
+          </HelpButton>
+        }
+        title={<h1>Tasks</h1>}
+      >
         <RefreshControl
           updatedAt={data?.checked_at}
           busy={loading}
