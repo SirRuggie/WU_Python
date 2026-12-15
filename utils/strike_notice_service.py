@@ -1,4 +1,6 @@
 """Official-finalization handoff, independent of Discord transport and imports."""
+
+from utils.clan_directory import is_active_clan
 from datetime import datetime, timedelta, timezone
 import asyncio
 import logging
@@ -28,6 +30,8 @@ class StrikeNoticeService:
                 'prepared_at': datetime.now(timezone.utc)}
 
     async def prepare(self, tracking, strikes, guild_id, war):
+        if not is_active_clan(await self.store.clan(war['clan_tag'])):
+            return
         config = await self.store.get_settings(war['clan_tag']) or {}
         now = datetime.now(timezone.utc)
         epoch = config.get('enabled_since')
@@ -106,6 +110,8 @@ class StrikeNoticeService:
         if (snapshot.get('status') != 'finalized' or snapshot.get('strike_notice_done') or
                 not snapshot.get('strike_notice_enrolled')):
             return
+        if not is_active_clan(await self.store.clan(snapshot['war']['clan_tag'])):
+            return
         if not snapshot.get('strike_notice'):
             config = await self._recovery_settings(tracking, snapshot)
             if config is None:
@@ -182,6 +188,8 @@ class StrikeNoticeService:
         await self.deliver_snapshot(tracking, await tracking.snapshot(guild_id, war) or {}, strikes=strikes)
 
     async def recover(self, tracking, guild_id, clan_tag, *, strikes=None):
+        if not is_active_clan(await self.store.clan(clan_tag)):
+            return
         loop = asyncio.get_running_loop()
         deadline = loop.time() + NOTICE_RECOVERY_PASS_TIMEOUT
         try:

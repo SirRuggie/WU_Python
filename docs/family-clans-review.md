@@ -223,3 +223,8 @@ Final logs: `/tmp/wu-family-rework-full-be.log`,
 `/tmp/wu-family-rework-full-fe.log`, `/tmp/wu-family-rework-layout.log`,
 `/tmp/wu-family-rework-own-layout.log`, `/tmp/wu-family-rework-war-gate.log`.
 No real Discord delivery was tested and no production writes were performed.
+
+Family membership still includes Awaiting clans: members there retain signup family
+status, roster family status and location-rule membership. Current choice lists use
+the separate active directory and exclude Awaiting clans, while exact-tag lookups and
+stored history retain their identities. See [Awaiting clans](awaiting-clans.md).

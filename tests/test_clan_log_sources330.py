@@ -28,6 +28,10 @@ class Cursor:
     def __init__(self, rows):
         self.rows = deepcopy(rows)
 
+    def sort(self, field, direction=1):
+        self.rows.sort(key=lambda row: str(row.get(field) or "").casefold(), reverse=direction < 0)
+        return self
+
     async def to_list(self, length):
         return self.rows if length is None else self.rows[:length]
 
@@ -45,11 +49,16 @@ class Rows:
 
         def matches(row, query):
             for key, expected in query.items():
-                if key == '$or':
+                if key == '$and':
+                    if not all(matches(row, clause) for clause in expected):
+                        return False
+                elif key == '$or':
                     if not any(matches(row, clause) for clause in expected):
                         return False
                 elif isinstance(expected, dict):
                     value = row.get(key)
+                    if '$ne' in expected and value == expected['$ne']:
+                        return False
                     if '$regex' in expected and not re.search(expected['$regex'], str(value)):
                         return False
                     if '$gte' in expected and (not isinstance(value, datetime) or value < expected['$gte']):
@@ -277,3 +286,19 @@ def test_moderation_settings_denies_before_storage(monkeypatch):
     with pytest.raises(web.HTTPForbidden):
         run(events.settings(NS()))
     opened.assert_not_called()
+
+
+@pytest.mark.parametrize('selected,expected', [(None, ['#P0Y']), ('#Q2L', ['#Q2L']), ('#P0Y', ['#P0Y'])])
+def test_plan_overview_normalizes_rows_without_shadowing_exact_query(selected, expected):
+    from utils.clan_directory import AWAITING
+    db = fixture_db()
+    db.clans.rows[1]['type'] = AWAITING
+    options = {'clan_tag': selected} if selected is not None else {}
+    result = run(WarPlanAutomationStore(db).overview(GUILD, at=NOW, **options))
+    assert [row['tag'] for row in result['clans']] == expected
+    assert result['unavailable'] == []
+    if selected == '#Q2L':
+        assert result['clans'][0]['type'] == AWAITING
+    for collection in (db.clans, db.bot_config, db.fwa_war_plan_auto):
+        collection.insert_one.assert_not_awaited()
+        collection.update_one.assert_not_awaited()

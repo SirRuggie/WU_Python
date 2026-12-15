@@ -1,3 +1,4 @@
+import { rosterEligibilityUnavailable } from "./roster";
 import { formatNumber } from "./format";
 import RefreshControl from "./RefreshControl";
 import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
@@ -165,10 +166,12 @@ export default function RosterHeader({
     ? seasonMonthLabel(selectedSeason)
     : undefined;
   const canAutoPlace =
+    !!roster &&
+    !rosterEligibilityUnavailable(roster) &&
     canRoster &&
     !archived &&
     accounts.length > 0 &&
-    !!roster?.clans.some((clan) => !clan.archived);
+    !!roster?.clans.some((clan) => !clan.archived && !clan.awaiting);
   const assignedClanTags = new Set(
     allAccounts.map((account) => account.assigned_clan_tag).filter(Boolean),
   );
@@ -176,6 +179,7 @@ export default function RosterHeader({
     roster?.clans.filter(
       (clan) =>
         !clan.archived &&
+        !clan.awaiting &&
         clan.pool &&
         assignedClanTags.has(clan.tag) &&
         clan.capacity !== 15 &&

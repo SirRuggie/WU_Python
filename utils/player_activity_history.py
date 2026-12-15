@@ -1,4 +1,5 @@
 """Daily bounded clan history; unusable observations stop only local chains."""
+from utils.clan_directory import active_clan_query, awaiting_clan_tags
 import pymongo
 
 import asyncio
@@ -65,13 +66,14 @@ async def _backfill(mongo, fetch, now):
     with pymongo.timeout(30):
         clans = [
             r
-            for r in await mongo.clans.find({}, CLAN_SCAN_FIELDS).to_list(length=None)
+            for r in await mongo.clans.find(active_clan_query({}), CLAN_SCAN_FIELDS).to_list(length=None)
             if r.get("tag") and active_clan(r)
         ]
     if len(clans) > 100:
         raise RuntimeError("Activity history clan budget exceeded")
     tags = {tag(r["tag"]) for r in clans}
-    await store.retire_history_clans(tags, now=now)
+    paused_tags = {tag(value) for value in await awaiting_clan_tags(mongo)}
+    await store.retire_history_clans(tags | paused_tags, now=now)
     states = {r["clan_tag"]: r for r in await store.history_clans()}
     semaphore, plans = asyncio.Semaphore(3), WarPlanStore(mongo)
 
@@ -165,7 +167,9 @@ async def _backfill(mongo, fetch, now):
     await asyncio.gather(*(read(clan) for clan in clans))
     states = [r for r in await store.history_clans() if r["clan_tag"] in tags]
     observed = defaultdict(list)
-    selected = {p["_id"] for p in players}
+    # Pausing is not a successful empty refresh: leave cached gaps, observations
+    # and receipt timestamps byte-identical until this clan is active again.
+    selected = {p["_id"] for p in players if p.get("current_clan_tag") not in paused_tags}
     exclusions = await StrikeService(mongo).history_exclusions(WARRIORS_UNITED_GUILD_ID, selected)
     for state in states:
         for war in state.get("wars", []):

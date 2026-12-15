@@ -613,3 +613,72 @@ it("keeps a dirty editor discoverable on Logs without offering a save there", as
     vi.mocked(api).mock.calls.filter((call) => call[1] && call[1] !== "GET"),
   ).toHaveLength(before);
 });
+
+async function awaitingType(from: string, to: string) {
+  const prior = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation(async (url, method, body) =>
+    url === "/manage/clans"
+      ? ({
+          clans: [{ ...clan, type: from }],
+          types: ["CWL", "FWA", "Awaiting"],
+          town_halls: ["16"],
+        } as never)
+      : prior(url, method, body),
+  );
+  await act(async () => root.render(<ClanManagement onDirty={onDirty} />));
+  if (from === "Awaiting")
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.startsWith("Awaiting"))!
+        .click();
+    });
+  await act(async () =>
+    host.querySelector<HTMLElement>(".clan-directory-card")!.click(),
+  );
+  const select = [...host.querySelectorAll<HTMLSelectElement>("select")].find(
+    (el) => [...el.options].some((option) => option.value === "Awaiting"),
+  )!;
+  await act(async () => {
+    select.value = to;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+it("requires Awaiting confirmation and cancels without any write", async () => {
+  await awaitingType("CWL", "Awaiting");
+  await click("Save");
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Move to Awaiting?",
+  );
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "This clan is hidden from lists, auto-place, reminders and posts. Its history stays.",
+  );
+  await click("Cancel");
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(0);
+});
+it("double confirmation submits one revision checked save", async () => {
+  await awaitingType("CWL", "Awaiting");
+  await click("Save");
+  const confirmButton = button("Move to Awaiting");
+  await act(async () => {
+    confirmButton.click();
+    confirmButton.click();
+  });
+  const writes = vi
+    .mocked(api)
+    .mock.calls.filter(([, method]) => method === "PATCH");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][2]).toEqual({
+    revision: "clan-one",
+    values: { type: "Awaiting" },
+  });
+});
+it("moves from Awaiting without confirmation", async () => {
+  await awaitingType("Awaiting", "CWL");
+  await click("Save");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(1);
+});

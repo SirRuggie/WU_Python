@@ -1,4 +1,5 @@
 """Fresh authorization, guild settings and incremental member mutations."""
+from utils.clan_directory import active_clan_query
 
 import asyncio
 from datetime import datetime, timezone
@@ -440,7 +441,7 @@ async def clans(mongo, c):
     ids = {int(r.id) for r in c["roles"]}
     rows = await read(
         "mongo.clans",
-        mongo.clans.find().to_list(length=None),
+        mongo.clans.find(active_clan_query()).to_list(length=None),
         guild_id=int(c["guild"].id),
     )
     return sorted(

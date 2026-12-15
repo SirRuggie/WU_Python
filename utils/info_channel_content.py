@@ -3,6 +3,7 @@
 Template persistence remains owned by the existing content editor. These
 functions never save templates, resolve destinations, or send Discord messages.
 """
+from utils.clan_directory import AWAITING, active_clan_query
 
 import re
 from collections.abc import Mapping, Sequence
@@ -15,7 +16,7 @@ from utils.info_channel_defaults import ABOUT_US_COPY, FAMILY_RULES, WU_FAQ_QUES
 
 CLAN_TYPES = tuple(kind for kind in REGISTRY_CLAN_TYPES if kind in {"Tactical", "Flexible Fun", "FWA"})
 ACTIVE_CLAN_QUERY = {
-    "type": {"$in": [*CLAN_TYPES, "CWL", "Awaiting"]},
+    "type": {"$in": [*CLAN_TYPES, "CWL", AWAITING]},
     "archived": {"$ne": True},
     "removed": {"$ne": True},
 }
@@ -96,7 +97,7 @@ async def load_family_clans(mongo, *, include_cwl=False, require_nonempty=True) 
     kinds = (*CLAN_TYPES, "CWL") if include_cwl else CLAN_TYPES
     query = {**ACTIVE_CLAN_QUERY, "type": {"$in": list(kinds)}}
     try:
-        rows = await mongo.clans.find(query).to_list(length=None)
+        rows = await mongo.clans.find(active_clan_query(query)).to_list(length=None)
     except (PyMongoError, OSError, TimeoutError) as error:
         raise InfoContentUnavailable(
             "I cannot read the clan registry right now. No post was changed. "
@@ -138,6 +139,8 @@ async def load_family_clans(mongo, *, include_cwl=False, require_nonempty=True) 
 
 async def active_clan_role_ids(mongo):
     """Family role membership includes Awaiting; malformed role fields are skipped."""
+    # Awaiting allowlist: family role membership retains kept clan roles;
+    # current info/recruit choices are filtered separately by load_family_clans.
     rows = await mongo.clans.find(ACTIVE_CLAN_QUERY).to_list(length=None)
     order = {kind: index for index, kind in enumerate(ACTIVE_CLAN_QUERY['type']['$in'])}
     valid = [row for row in rows if isinstance(row, Mapping)

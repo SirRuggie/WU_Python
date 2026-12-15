@@ -1,4 +1,5 @@
 """Hourly player polling, spread evenly; failed reads never become observations."""
+from utils.clan_directory import active_clan_query, awaiting_clan_tags, is_active_clan
 import pymongo
 import asyncio
 import logging
@@ -68,6 +69,7 @@ class RosterSweep:
     clan_tags: list
     complete: bool
     clans: dict = field(default_factory=dict)
+    paused_clan_tags: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,7 @@ CLAN_SCAN_FIELDS = {
 
 
 def active_clan(row):
-    return not (row.get('archived') or row.get('removed') or row.get('deleted')
+    return is_active_clan(row) and not (row.get('archived') or row.get('removed') or row.get('deleted')
                 or row.get('removed_at') or row.get('deleted_at') or row.get('active') is False
                 or row.get('status') in ('archived', 'removed', 'deleted'))
 
@@ -120,7 +122,8 @@ def active_clan(row):
 async def family_members(mongo, client):
     """A failed clan does not stop healthy polls or authorize departures."""
     with pymongo.timeout(30):
-        rows = await mongo.clans.find({'tag': {'$type': 'string'}}, CLAN_SCAN_FIELDS).to_list(length=None)
+        rows = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), CLAN_SCAN_FIELDS).to_list(length=None)
+    paused = await awaiting_clan_tags(mongo)
     clans = [row for row in rows if active_clan(row)]
     members = {}
     clan_tags = []
@@ -156,7 +159,7 @@ async def family_members(mongo, client):
     if not members:
         complete = False
         log.warning('Player activity family roster is empty; departures suppressed')
-    return RosterSweep(members, clan_tags, complete, observed_clans)
+    return RosterSweep(members, clan_tags, complete, observed_clans, paused)
 
 
 def player_payload(player):
@@ -262,6 +265,7 @@ async def run(mongo, client, *, on_upgrade=None):
         alert_settings = ThUpgradeAlertStore(mongo).get_settings
     indexes_ready = False
     seed_task = None
+    seed_paused_tags = frozenset()
     history_task = None
     try:
         while True:
@@ -272,7 +276,7 @@ async def run(mongo, client, *, on_upgrade=None):
                 sweep = await family_members(mongo, client)
                 members = sweep.members
                 if sweep.complete:
-                    await store.reconcile_membership(members)
+                    await store.reconcile_membership(members, paused_clan_tags=sweep.paused_clan_tags)
                 if history_task is None or history_task.done():
                     if history_task is not None and not history_task.cancelled() and history_task.exception():
                         log.warning('Player activity history state unavailable')
@@ -284,8 +288,14 @@ async def run(mongo, client, *, on_upgrade=None):
                 await capture_raids(store, client, sweep.clan_tags)
                 if (seed_task is None or (seed_task.done() and not seed_task.cancelled()
                                            and seed_task.exception() is None
-                                           and (seed_task.result().get('pending', 0) or seed_task.result().get('retryable', 0)))):
-                    seed_task = asyncio.create_task(seed_from_clashking(store), name='player-activity-seed')
+                                           and (seed_task.result().get('pending', 0)
+                                                or seed_task.result().get('retryable', 0)
+                                                or seed_paused_tags != sweep.paused_clan_tags))):
+                    seed_paused_tags = sweep.paused_clan_tags
+                    seed_task = asyncio.create_task(
+                        seed_from_clashking(store, paused_clan_tags=seed_paused_tags),
+                        name='player-activity-seed',
+                    )
                 elif seed_task.done() and not seed_task.cancelled() and seed_task.exception():
                     log.warning('Player activity seed state unavailable')
                 log.info('Player activity hourly sweep: members=%d success=%d failure=%d',

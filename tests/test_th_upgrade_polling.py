@@ -371,6 +371,9 @@ def test_failed_roster_does_not_authorize_alert_metadata():
         row = {'tag': CLAN, 'type': 'FWA', 'name': 'Fixture', 'chat_channel_id': 123}
 
         def find(query, fields):
+            if query.get('type') == 'Awaiting':
+                assert fields == {'tag': 1, 'type': 1}
+                return Cursor([])
             assert {'type', 'name', 'chat_channel_id'} <= fields.keys()
             return Cursor([row])
 

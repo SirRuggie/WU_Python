@@ -75,6 +75,7 @@ export function buildRosterClanChipSummaries(
     .filter(
       (clan) =>
         !clan.archived &&
+        !clan.awaiting &&
         (pool === "all" ||
           clan.pool === pool ||
           (pool === "main" && clan.pool === null)),

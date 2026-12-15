@@ -1,4 +1,7 @@
 """Authorized HTTP adapters for opt-in per-clan strike notices."""
+
+from utils.clan_directory import is_active_clan
+from .clan_directory import overview_clan_tag
 from datetime import datetime, timezone
 from functools import partial
 import json
@@ -63,8 +66,9 @@ async def read(request):
 
 async def overview(request):
     await require_manage(request, 'clans')
+    selected = overview_clan_tag(request)
     async with mongo(request) as db:
-        rows = await StrikeNoticeStore(db).family_overview()
+        rows = await StrikeNoticeStore(db).family_overview(**({"clan_tag": selected} if selected else {}))
     now = datetime.now(timezone.utc)
     entries = []
     for row, config, status, latest in rows:
@@ -131,12 +135,16 @@ async def test_send(request):
     async with mongo(request) as db:
         store = StrikeNoticeStore(db)
         row = await clan(request, store)
+        if not is_active_clan(row):
+            raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
         before = await store.get_settings(row['tag'])
         if body['revision'] != revision(before):
             raise web.HTTPConflict(text='Strike notices changed. Reload before testing.')
         from extensions.strike_notice_delivery import send_http_test
         receipt = await send_http_test(store, partial(discord, request), row,
                                        values['channel_id'], request_id, actor['user_id'])
+    if receipt is None:
+        raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
     public = receipt_public(receipt)
     if public['state'] != 'sent':
         raise web.HTTPConflict(text='This test was already submitted or delivery is unconfirmed. Check test history and the channel.')

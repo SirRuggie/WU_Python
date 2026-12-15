@@ -351,3 +351,66 @@ it("keeps an unresolved strike notice visible after its channel is removed", asy
   expect(host.textContent).toContain("Check the prior channel");
   expect(host.textContent).toContain("Off");
 });
+
+it("shows Awaiting On status with its paused label in retained log history", async () => {
+  await act(async () =>
+    root.render(
+      <ClanLogsContent
+        rows={[{ ...row, clan: { ...clan, type: "Awaiting" } }]}
+        registry={logTypes}
+        channels={channels}
+        channelsReady
+        onNavigate={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("On");
+  expect(host.textContent).toContain("Paused: Awaiting");
+});
+it("scopes Awaiting log reads by exact tag and discards unrelated returned rows", async () => {
+  vi.mocked(api).mockResolvedValue({
+    clans: [
+      {
+        clan: { ...clan, type: "Awaiting" },
+        settings: {
+          enabled: true,
+          minutes: [60],
+          war_started: false,
+          audience: "remaining",
+          channel_id: channels[0].id,
+        },
+        revision: "one",
+      },
+      {
+        clan: { ...clan, tag: "#OTHER", name: "Unrelated", type: "Awaiting" },
+        settings: {
+          enabled: true,
+          minutes: [60],
+          war_started: false,
+          audience: "remaining",
+          channel_id: channels[0].id,
+        },
+        revision: "two",
+      },
+    ],
+  } as never);
+  await act(async () =>
+    root.render(
+      <ClanLogs
+        active
+        clans={[{ ...clan, type: "Awaiting" }]}
+        clanTag={clan.tag}
+        channels={channels}
+        channelsReady
+        canViewWarPlans={false}
+      />,
+    ),
+  );
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(([url]) => url.includes("?clan_tag=%23P0Y")),
+  ).toBe(true);
+  expect(host.textContent).toContain("Paused: Awaiting");
+  expect(host.textContent).not.toContain("Unrelated");
+});

@@ -26,6 +26,7 @@ import "./RosterClanChips.css";
 import "./ClanSettings.css";
 
 type Props = {
+  eligibilityUnavailable?: boolean;
   toolbarScope?: ReactNode;
   toolbarActions?: ReactNode;
   focusClanTag?: string | null;
@@ -84,6 +85,7 @@ export default function ClanSettings(props: Props) {
           toolbarScope={props.toolbarScope}
           toolbarActions={props.toolbarActions}
           clans={props.clans}
+          eligibilityUnavailable={props.eligibilityUnavailable}
           onChanged={props.onHostingChanged}
           onBusy={props.onHostingBusy}
           onFamily={props.onFamily}
@@ -289,6 +291,7 @@ export function ClanSettingsEditor({
           (other) =>
             other.tag !== clan.tag &&
             !other.archived &&
+            !other.awaiting &&
             other.pool === draft.pool &&
             ((max.value !== null && other.min_weight === max.value) ||
               (min.value !== null && other.max_weight === min.value)),

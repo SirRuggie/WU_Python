@@ -5,6 +5,7 @@ writes use a deterministic primary key, so concurrent scans cannot double count.
 """
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import asyncio
 
@@ -626,8 +627,12 @@ class StrikeService:
         profiles = await self.mongo.strike_profiles.find({
             'guild_id': int(guild_id), 'player_tag': {'$in': players}}).to_list(length=25)
         by_tag = {row['player_tag']: row for row in profiles}
-        clans = await self.mongo.clans.find({}).to_list(length=None)
-        clan_names = {row.get('tag'): row.get('name') for row in clans}
+        # Exact saved-account identity lookups preserve kept clan labels in history.
+        clan_names = {}
+        for clan_tag in {row.get('current_clan_tag') for row in profiles if row.get('current_clan_tag')}:
+            clan = await self.mongo.clans.find_one({'tag': clan_tag})
+            if clan:
+                clan_names[clan_tag] = clan.get('name')
         result = []
         for player in players:
             profile = by_tag.get(player, {})
@@ -697,6 +702,7 @@ class StrikeService:
             return decode_counts(await (await self.mongo.strike_records.aggregate(
                 count_pipeline(record_query(guild_id, None, now), now))).to_list(length=None), validate=False)
         async def clans():
+            # Awaiting allowlist: retained metadata classifies stored left-history; current choices filter below.
             return await asyncio.wait_for(
                 self.mongo.clans.find({}, clan_fields).to_list(length=None), timeout=.75)
         tasks = [asyncio.create_task(self.mongo.strike_profiles.find(
@@ -724,7 +730,7 @@ class StrikeService:
             raise clan_rows
         if clan_warning:
             raise NetworkTimeout('Family clans could not be checked') from clan_rows
-        all_tags = {row['tag'] for row in clan_rows if row.get('tag')}
+        all_tags = {row['tag'] for row in clan_rows if row.get('tag') and active_clan(row)}
         replacement_profiles = [profile for profile in profiles
             if profile.get('current_clan_tag') in all_tags or (
                 profile.get('departed_clan_tag') in all_tags
@@ -1104,7 +1110,7 @@ class StrikeService:
         else:
             allowed = {'type': 'FWA'} if matching and family_scope == 'fwa' else {}
             if clans is None:
-                clans = await self.mongo.clans.find(allowed, {'tag': 1, 'type': 1}).to_list(length=None)
+                clans = await self.mongo.clans.find(active_clan_query(allowed), {'tag': 1, 'type': 1}).to_list(length=None)
             query['current_clan_tag'] = {'$in': [tag(row['tag']) for row in clans
                 if not allowed or row.get('type') == 'FWA']}
         if not matching:

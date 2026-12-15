@@ -1,4 +1,7 @@
 """HTTP adapters for per-clan reminder settings, previews, and test delivery."""
+
+from utils.clan_directory import is_active_clan
+from .clan_directory import overview_clan_tag
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
@@ -82,11 +85,12 @@ def count_days(query):
 
 async def overview(request):
     await require_manage(request, 'clans')
+    selected = overview_clan_tag(request)
     days = count_days(request.query)
     now = datetime.now(timezone.utc)
     async with mongo(request) as db:
         store = WarReminderStore(db)
-        rows = await store.family_overview()
+        rows = await store.family_overview(**({"clan_tag": selected} if selected else {}))
         next_runs, unavailable = await store.next_runs(rows, now)
         unavailable = [*getattr(store, 'overview_unavailable', []), *unavailable]
         try:
@@ -165,8 +169,12 @@ async def test_send(request):
     async with mongo(request) as db:
         store = WarReminderStore(db)
         row = await clan(request, store)
+        if not is_active_clan(row):
+            raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
         payloads = await test_messages(request, row, config, event, body, actor)
         key = 'test:'+request_id
+        if not is_active_clan(await clan(request, store)):
+            raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
         if not await store.claim_delivery(
             key, clan_tag=row['tag'], at=datetime.now(timezone.utc), event=event,
             channel_id=config['channel_id'], status='sending', test=True, actor=actor['user_id'],

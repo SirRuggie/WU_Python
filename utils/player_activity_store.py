@@ -20,7 +20,7 @@ PLAYER_READ_FIELDS = {
     'history': ('_id', 'current_clan_tag', 'tracking_started_at'),
     'raids': ('_id', 'raid_logs_reviewed', 'raid_checked_weekends', 'raid_membership_ends',
               'raid_clan_history', 'previous_roster_at', 'last_roster_at', 'family_since', 'left_at'),
-    'seed': ('_id', 'last_seen_at', 'seed_job_version', 'seed_status', 'seed_attempts'),
+    'seed': ('_id', 'current_clan_tag', 'last_seen_at', 'seed_job_version', 'seed_status', 'seed_attempts'),
     'war_merge': ('_id', 'revision', 'recent_wars', 'recent_wars_version'),
     'raid_merge': ('_id', 'revision', 'raid_weekends', 'raid_checked_weekends', 'raid_logs_reviewed'),
 }
@@ -150,17 +150,22 @@ class PlayerActivityStore:
                                               {'tag': 1, 'current_clan_tag': 1}).to_list(length=None)
         return {row.get('tag', row['_id']): tag(clan_tag) for row in rows}
 
-    async def reconcile_membership(self, members: dict[str, str], *, now=None):
+    async def reconcile_membership(self, members: dict[str, str], *, now=None, paused_clan_tags=()):
         """Reconcile a complete sweep; cache every observation, persist daily or on
         membership/raid-boundary changes. Partial sweeps must not call this method.
         """
         now = utc(now or datetime.now(timezone.utc))
         members = {tag(player): tag(clan) for player, clan in members.items()}
+        paused = set(paused_clan_tags)
         ended = latest_raid_end(now)
         upcoming = (ended + timedelta(days=7)).isoformat()
         seen = {}
         for row in await self.all_players(view='membership'):
             key = row["_id"]
+            # Leaving a paused clan out of the sweep does not imply departure.
+            # Do not advance membership timestamps or synthesize raid observations.
+            if key not in members and row.get("current_clan_tag") in paused:
+                continue
             for attempt in range(2):
                 if key in members:
                     previous = self._roster_seen.get(key)

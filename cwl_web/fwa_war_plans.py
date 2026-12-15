@@ -1,4 +1,6 @@
 """Read-only clan summaries of durable FWA war-plan automation claims."""
+
+from .clan_directory import overview_clan_tag
 from datetime import datetime, timezone
 
 from aiohttp import web
@@ -10,9 +12,10 @@ from .th_upgrade_alerts import snowflake, timestamp
 
 async def overview(request):
     await require_manage(request, 'clans')
+    selected = overview_clan_tag(request)
     async with mongo(request) as db:
         store = WarPlanAutomationStore(db)
-        result = await store.overview(GUILD_ID)
+        result = await store.overview(GUILD_ID, **({"clan_tag": selected} if selected else {}))
         try:
             result['auto_post'] = await store.auto_post_enabled()
         except Exception:

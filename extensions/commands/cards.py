@@ -8,6 +8,7 @@ revision are rechecked at explicit confirmation.
 """
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import asyncio
 import dataclasses
@@ -3865,7 +3866,7 @@ async def _candidate_inventories(
     try:
         family_tags = [
             _normalize_tag(tag)
-            for tag in await mongo.clans.distinct("tag")
+            for tag in await mongo.clans.distinct("tag")  # Awaiting allowlist: family membership.
             if _normalize_tag(tag)
         ]
     except Exception:
@@ -5091,7 +5092,7 @@ async def _clan_emoji_map(mongo: MongoClient, holders: list) -> dict:
         return {}
     try:
         rows = await mongo.clans.find(
-            {"tag": {"$in": sorted(tags)}}, {"tag": 1, "emoji": 1}
+            active_clan_query({"tag": {"$in": sorted(tags)}}), {"tag": 1, "emoji": 1}
         ).to_list(length=len(tags))
     except Exception:
         _log.info("holder clan emoji lookup failed")
@@ -15230,7 +15231,7 @@ async def cards_browse(
     try:
         family_tags = [
             _normalize_tag(tag)
-            for tag in await mongo.clans.distinct("tag")
+            for tag in await mongo.clans.distinct("tag")  # Awaiting allowlist: family membership.
             if _normalize_tag(tag)
         ]
     except Exception:

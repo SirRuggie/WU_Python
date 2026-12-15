@@ -1,5 +1,7 @@
 """Staff-only official weight editor using live membership and durable player weights."""
 
+from utils.clan_directory import active_directory
+
 from datetime import datetime, timezone
 from io import BytesIO
 from aiohttp import web
@@ -21,7 +23,7 @@ def authorize(request):
 
 
 async def family(request):
-    result = await request.app["providers"].family_clans()
+    result = await active_directory(request.app["providers"])
     return [clan for clan in result["clans"] if clan.get("type") == "FWA"]
 
 
@@ -240,7 +242,7 @@ async def saved_players(request):
         _fail(400, "Use a search under 80 characters and a page of up to 25 players.")
     found = request.app["clan_weight_trial"].search(query, limit=limit, offset=offset)
     try:
-        directory = await request.app["providers"].family_clans()
+        directory = await active_directory(request.app["providers"])
         clans = {clan["tag"]: clan for clan in directory["clans"]}
     except ProviderUnavailable:
         clans = None

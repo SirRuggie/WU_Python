@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_query
 # extensions/commands/clan/info_hub/helpers.py
 
 from typing import List, Optional
@@ -10,7 +11,7 @@ from utils.town_halls import town_hall_emoji
 async def get_clans_by_type(mongo: MongoClient, clan_type: str) -> List[Clan]:
     """Get all clans of a specific type from MongoDB"""
     # Query for clans by type
-    clan_data = await mongo.clans.find({"type": clan_type}).to_list(length=None)
+    clan_data = await mongo.clans.find(active_clan_query({"type": clan_type})).to_list(length=None)
 
     # Convert to Clan objects
     clans = [Clan(data=data) for data in clan_data]
@@ -71,7 +72,7 @@ def get_league_emoji(league_name: str) -> str:
 async def get_clans_by_status(mongo: MongoClient, status: str) -> List[Clan]:
     """Get all clans with a specific status from MongoDB"""
     # Query for clans by status
-    clan_data = await mongo.clans.find({"status": status}).to_list(length=None)
+    clan_data = await mongo.clans.find(active_clan_query({"status": status})).to_list(length=None)
 
     # Convert to Clan objects
     clans = [Clan(data=data) for data in clan_data]

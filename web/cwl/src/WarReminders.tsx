@@ -24,6 +24,7 @@ type Props = {
   embedded?: boolean;
   active?: boolean;
   disabled?: boolean;
+  paused?: boolean;
   tag: string;
   channels: AnnouncementChannel[];
   onDirty: (dirty: boolean) => void;
@@ -36,6 +37,7 @@ export default function WarReminders({
   onDirty,
   onBusy,
   disabled = false,
+  paused = false,
   embedded = false,
   active = true,
   onEditor,
@@ -235,6 +237,7 @@ export default function WarReminders({
         </p>
       ) : (
         <>
+          {paused && draft.enabled && <p role="status">Paused: Awaiting</p>}
           <ScheduleEditor
             settings={draft}
             channels={channels}

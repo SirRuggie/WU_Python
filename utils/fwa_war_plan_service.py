@@ -1,4 +1,6 @@
 """One war-plan posting transaction; Discord transport is supplied by extensions."""
+
+from utils.clan_directory import is_active_clan
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -85,7 +87,7 @@ class WarPlanPostingService:
             raise ValueError('Select a war outcome.')
         # Do not trust role/channel IDs from autocomplete or persistent button data.
         raw = await self.mongo.clans.find_one({'tag': clan['tag']})
-        if not raw or raw.get('type') != 'FWA' or not raw.get('role_id') or not raw.get('announcement_id'):
+        if not is_active_clan(raw) or raw.get('type') != 'FWA' or not raw.get('role_id') or not raw.get('announcement_id'):
             raise ValueError('This FWA clan needs a role and an announcement channel.')
         if raw.get('guild_id') is not None and int(raw['guild_id']) != int(guild):
             raise ValueError('This clan belongs to another server.')
@@ -121,6 +123,9 @@ class WarPlanPostingService:
             await self.claims.seed_receipt(guild, binding, latest)
         elif correction is not None:
             raise ValueError('The saved plan changed. Open a new plan.')
+        fresh = await self.mongo.clans.find_one({'tag': raw['tag']})
+        if not is_active_clan(fresh) or fresh.get('type') != 'FWA':
+            return PostResult('blocked', copy='This clan is paused. No plan was posted.')
         token = await self.claims.claim(guild, binding, outcome, actor, correction=correction, manual=not automatic)
         if not token:
             return PostResult('blocked', copy='A plan is already posted or its status is unknown. Check the clan channel.')

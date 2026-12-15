@@ -1,3 +1,4 @@
+# Awaiting allowlist: editor and stored history retain kept clans.
 """Family clan editor over the same Mongo collection as Discord /clan."""
 import re
 from datetime import datetime,timezone

@@ -1,5 +1,7 @@
 """Read-only, fail-closed identity and Clash API adapters."""
 
+from utils.clan_directory import active_directory
+
 import asyncio
 import json
 import os
@@ -118,6 +120,7 @@ class LiveProviders:
             client = self._owned_mongo
         try:
             collection = collection_for(client, "clans", routes=self.routes)
+            # Awaiting allowlist: family membership includes kept clans; active choices filter separately.
             cursor = collection.find(
                 {"archived": {"$ne": True}, "removed": {"$ne": True}},
                 {"_id": 0, "tag": 1, "name": 1, "type": 1, "archived": 1, "removed": 1},
@@ -156,8 +159,11 @@ class LiveProviders:
         return {"source": "bot_mongo", "status": "ok", "checked_at": datetime.now(timezone.utc).isoformat(),
                 "clans": sorted(result.values(), key=lambda clan: clan["name"].casefold())}
 
+    async def active_clans(self):
+        return await active_directory(self)
+
     async def home_roster_directory(self):
-        return await self.family_clans(strict=True)
+        return await active_directory(self, strict=True)
 
     def snapshot_mongo(self):
         """Return the shared read-only upstream pool used by snapshot adapters."""
@@ -615,8 +621,11 @@ class FixtureProviders:
         return {"source": "fixture", "status": "ok", "checked_at": datetime.now(timezone.utc).isoformat(),
                 "clans": [{"tag": "#R2Y", "name": "Fixture Family", "type": "FWA"}]}
 
+    async def active_clans(self):
+        return await active_directory(self)
+
     async def home_roster_directory(self):
-        return await self.family_clans()
+        return await active_directory(self)
 
     async def home_roster_war(self, clan_tag, before):
         return None

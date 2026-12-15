@@ -35,7 +35,11 @@ export type LogRow = {
   next_event?: string | null;
   group_ends_at?: string | null;
 };
-export type LogContext = { clans: Clan[]; canViewWarPlans: boolean };
+export type LogContext = {
+  exactTag?: string;
+  clans: Clan[];
+  canViewWarPlans: boolean;
+};
 export type LogType = {
   id: string;
   name: string;

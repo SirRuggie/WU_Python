@@ -55,6 +55,7 @@ Design rules enforced here, each of which cost real investigation to establish:
   missing level degrades to no emoji rather than an AttributeError inside a
   render path.
 """
+from utils.clan_directory import active_clan_query
 
 import asyncio
 import contextlib
@@ -1246,7 +1247,7 @@ async def _load_clan_logos(mongo) -> None:
     if todo_data.cache_get(CACHE_LOGOS) is not None:
         return
     try:
-        docs = await mongo.clans.find({}, {"tag": 1, "logo": 1}).to_list(length=None)
+        docs = await mongo.clans.find(active_clan_query({}), {"tag": 1, "logo": 1}).to_list(length=None)
     except Exception as exc:  # noqa: BLE001
         print(f"[todo] clan logo lookup failed: {type(exc).__name__}: {exc}")
         todo_data.cache_put(CACHE_LOGOS, {}, 60)

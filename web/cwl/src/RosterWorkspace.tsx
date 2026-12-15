@@ -1248,9 +1248,11 @@ export default function RosterWorkspace({
               if (item.assigned_clan_tag) {
                 const key = `wu-compare-clans:${seasonId}:${pool}`;
                 const available = sortClans(
-                  assignmentOptions(roster?.clans ?? []).filter(
-                    (clan) => clan.pool === pool,
-                  ),
+                  assignmentOptions(
+                    roster?.clans ?? [],
+                    undefined,
+                    roster?.clan_eligibility_unavailable,
+                  ).filter((clan) => clan.pool === pool),
                   "name",
                 ).map((clan) => clan.tag);
                 const saved: unknown = JSON.parse(
@@ -1465,6 +1467,7 @@ export default function RosterWorkspace({
                 onHostingBusy={setHostingBusy}
                 onFamily={onFamilyClans}
                 clans={roster.clans}
+                eligibilityUnavailable={roster.clan_eligibility_unavailable}
                 accounts={roster.accounts}
                 pool={poolFilter}
                 busy={busy || hostingBusy}

@@ -229,3 +229,86 @@ it("by-tag lookup displays the name before Confirm and requires a resolved choic
     host.remove();
   }
 });
+
+it("keeps exact Awaiting lookup visible while blocking new host confirmation", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  api
+    .mockReset()
+    .mockImplementation(async (path) =>
+      path.startsWith("/clans/lookup")
+        ? { tag: "#P2Y", name: "Kept clan", awaiting: true }
+        : { clans: [] },
+    );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (text: string) =>
+    [...host.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === text,
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <HostingClanControls
+            clans={[]}
+            disabled={false}
+            onChanged={async () => {}}
+            onBusy={() => {}}
+          />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    await act(async () => button("Add hosting clan").click());
+    await act(async () => button("By clan tag").click());
+    const input = host.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "#P2Y");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Look up clan").click());
+    expect(host.textContent).toContain("Kept clan");
+    expect(host.textContent).toContain("Paused: Awaiting");
+    expect(button("Confirm add hosting clan").disabled).toBe(true);
+    await act(async () => button("Confirm add hosting clan").click());
+    expect(api.mock.calls.every((call) => !call[1])).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("blocks adding hosts for unavailable directory without hiding the hosting list", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  api.mockReset();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <HostingClanControls
+            eligibilityUnavailable
+            clans={[]}
+            disabled={false}
+            onChanged={async () => {}}
+            onBusy={() => {}}
+          />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    const add = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Add hosting clan"]',
+    )!;
+    expect(add.disabled).toBe(true);
+    await act(async () => add.click());
+    expect(api).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

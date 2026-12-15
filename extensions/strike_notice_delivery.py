@@ -11,6 +11,7 @@ import aiohttp
 
 import hikari
 
+from utils.clan_directory import is_active_clan
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.strike_store import utc
 from utils.strike_notices import FOOTER, render_notice, sample_notice, serialize_notice
@@ -46,6 +47,10 @@ async def send_notice(store, rest, event, rows, *, test=False, request_id=None, 
         await _destination(rest, event['channel_id'])
         phase = 'preparation'
         if not await _current(store, event, test):
+            return None
+        # Re-read eligibility before a new claim; an already claimed multipart
+        # delivery retains its existing acknowledgement and cancellation rules.
+        if not is_active_clan(await store.clan(event['clan_tag'])):
             return None
     except asyncio.CancelledError:
         raise

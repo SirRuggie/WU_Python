@@ -1,3 +1,4 @@
+import { AWAITING_CLAN_TYPE } from "../clanManagement/ClanCategories";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import {
@@ -20,7 +21,7 @@ export function useClanLogs(
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
-  const signature = `${context.canViewWarPlans}:${context.clans.map((clan) => `${clan.tag}:${clan.name}:${clan.type}`).join("|")}`;
+  const signature = `${context.exactTag || ""}:${context.canViewWarPlans}:${context.clans.map((clan) => `${clan.tag}:${clan.name}:${clan.type}`).join("|")}`;
   const load = useCallback(async () => {
     if (pending.current || !active) return;
     pending.current = true;
@@ -34,10 +35,20 @@ export function useClanLogs(
     await Promise.all(
       types.map(async (type) => {
         try {
-          const value = await api(type.endpoint);
+          const endpoint = context.exactTag
+            ? `${type.endpoint}?clan_tag=${encodeURIComponent(context.exactTag)}`
+            : type.endpoint;
+          const value = await api(endpoint);
           const mapped = type
             .load(value, context)
-            .filter((row) => type.applies(row.clan));
+            .filter((row) =>
+              context.exactTag
+                ? row.clan.tag === context.exactTag &&
+                  (type.applies(row.clan) ||
+                    row.clan.type === AWAITING_CLAN_TYPE)
+                : type.applies(row.clan) &&
+                  row.clan.type !== AWAITING_CLAN_TYPE,
+            );
           if (turn !== generation.current || denied.has(scope(type))) return;
           setRows((old) => ({ ...old, [type.id]: mapped }));
           setFailures((old) => ({ ...old, [type.id]: "" }));

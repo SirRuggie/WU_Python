@@ -3893,6 +3893,7 @@ def test_candidate_search_sanitizes_unopened_legacy_ready_hidden_spare():
             return _FakeCursor([self.document])
 
     requester = _complete_inventory(tag="#REQUESTER")
+    requester["clan_tag"] = "#H0ME"
     requester["cards"]["wizard"] = cards.MISSING
     holder = _complete_inventory(tag="#H0LDER")
     holder.update({"guild_id": 123, "discord_id": 222})
@@ -3908,6 +3909,7 @@ def test_candidate_search_sanitizes_unopened_legacy_ready_hidden_spare():
         SimpleNamespace(clans=Clans(), card_inventories=inventories),
         requester,
         guild_id=123,
+        require_requester_family=True,
     ))
 
     assert inventories.query["guild_id"] == 123
@@ -10186,12 +10188,15 @@ class _BrowseInventories:
 
 
 class _BrowseClans:
+    def __init__(self, tags=("#H0ME",)):
+        self.tags = tags
+
     async def distinct(self, field):
         assert field == "tag"
-        return ["#H0ME"]
+        return list(self.tags)
 
 
-def _run_player_lookup(monkeypatch, documents, picked, *, viewer=None):
+def _run_player_lookup(monkeypatch, documents, picked, *, viewer=None, clans=None):
     account = Account(
         tag="#ME", name="Viewer", clan_tag="#H0ME",
         clan_name="Home Clan", town_hall=18,
@@ -10207,7 +10212,7 @@ def _run_player_lookup(monkeypatch, documents, picked, *, viewer=None):
     )
     inventories = _BrowseInventories(documents)
     mongo = SimpleNamespace(
-        clans=_BrowseClans(), card_inventories=inventories,
+        clans=clans or _BrowseClans(), card_inventories=inventories,
     )
     result = asyncio.run(cards_command.cards_browse(
         _quantity_ctx(user_id=77, values=[picked]),
@@ -10470,6 +10475,21 @@ def test_real_player_lookup_keeps_legacy_tag_values_compatible(monkeypatch):
     assert "Minion" in _view_text(view)
     assert inventories.query["_id"] == "#LEGACY"
     _assert_discord_payload(view)
+
+
+def test_real_player_lookup_preserves_awaiting_family_clan_membership(monkeypatch):
+    document = _spare_inventory(
+        "#PQQ", discord_id=88, name="Kept family player", spares=["minion"],
+        clan_tag="#PYY",
+    )
+    document.update({"guild_id": 1, "trusted_card_ids": [card.id for card in cards.CARDS]})
+
+    view, inventories = _run_player_lookup(
+        monkeypatch, [document], "d:88", clans=_BrowseClans(("#H0ME", "#PYY")),
+    )
+
+    assert "#PYY" in inventories.query["clan_tag"]["$in"]
+    assert "Kept family player" in _view_text(view)
 
 
 @pytest.mark.parametrize(

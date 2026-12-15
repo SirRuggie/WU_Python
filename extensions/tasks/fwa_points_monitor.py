@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_query
 import pymongo
 # FWA points monitor.
 #
@@ -113,7 +114,7 @@ async def effective_watch_list(config=None, mongo=None, *, strict=False):
     entries: dict[str, dict] = {}
     try:
         with pymongo.timeout(30):
-            fwa_clans = await client.clans.find({"type": "FWA"}, {"_id": 0, "tag": 1, "name": 1}).to_list(length=None)
+            fwa_clans = await client.clans.find(active_clan_query({"type": "FWA"}), {"_id": 0, "tag": 1, "name": 1}).to_list(length=None)
     except Exception as e:
         if strict:
             raise

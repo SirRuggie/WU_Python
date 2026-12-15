@@ -1,4 +1,5 @@
 """Reviewed multi-clan actions using independent native worker jobs."""
+from utils.clan_directory import active_clan_query, is_active_clan
 import time
 import uuid
 from urllib.parse import quote
@@ -17,8 +18,10 @@ async def available(db):
     result={}
     for section in ('MAIN','FWA'):
         for row in await store.list_active(db,section=section):
+            if not is_active_clan(await db.clans.find_one({'tag': row['clan_tag']}) or {}):
+                continue
             result[section+':'+row['clan_tag']]=dict(section=section,tag=row['clan_tag'],name=row.get('clan_name') or row['clan_tag'],revision=fingerprint(row),active=True)
-    directory=await db.clans.find({'archived': {'$ne': True}, 'removed': {'$ne': True}}).to_list(length=201)
+    directory=await db.clans.find(active_clan_query({'archived': {'$ne': True}, 'removed': {'$ne': True}})).to_list(length=201)
     if len(directory)>200:raise web.HTTPServiceUnavailable(text='Clan directory is too large. Narrow it in Discord first.')
     from .providers import tag
     for clan in directory:

@@ -44,15 +44,33 @@ class Collection:
             self.config.update(update["$set"])
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 class ClanCollection:
     def __init__(self, clans):
         self.clans = clans
 
     def find(self, query, projection=None):
-        assert query == {"type": "FWA"}
+        assert _matches_clan_query({'type': 'FWA'}, query)
+        assert not any(_matches_clan_query(row, query) for row in (
+            {'type': 'Awaiting'}, {'type': 'FWA', 'archived': True},
+            {'type': 'FWA', 'removed': True}, {'type': 'CWL'}))
         assert projection == {"_id": 0, "tag": 1, "name": 1}
         self.projected = [{key: value for key, value in clan.items() if projection.get(key)}
-                          for clan in self.clans]
+                          for clan in self.clans if _matches_clan_query(clan, query)]
         return self
 
     async def to_list(self, length=None):
@@ -66,6 +84,11 @@ def fixture(monkeypatch, *, automatic=1):
          "unused_private_field": "not for watch rows"}
         for i in range(automatic)
     ]))
+    mongo.clans.clans += [
+        {'type': 'Awaiting', 'tag': 'PAUSED', 'name': 'Paused'},
+        {'type': 'FWA', 'tag': 'ARCHIVED', 'name': 'Archived', 'archived': True},
+        {'type': 'FWA', 'tag': 'REMOVED', 'name': 'Removed', 'removed': True},
+    ]
     states = {}
 
     async def insert_state(_mongo, state, ttl=None):

@@ -139,9 +139,10 @@ export default function RosterFilters({
   const availableClans = roster.clans
     .filter(
       (clan) =>
-        !clan.archived ||
-        assignedTags.has(clan.tag) ||
-        draft.assignedClanTags.includes(clan.tag),
+        !clan.awaiting &&
+        (!clan.archived ||
+          assignedTags.has(clan.tag) ||
+          draft.assignedClanTags.includes(clan.tag)),
     )
     .filter((clan) =>
       `${clan.name} ${clan.tag}`

@@ -1,3 +1,4 @@
+from utils.clan_directory import AWAITING
 import hikari
 
 # The production Warriors United Discord server. Features that migrate older
@@ -22,7 +23,7 @@ MAGENTA_ACCENT = hikari.Color.from_hex_code("FF00FF")
 GOLDENROD_ACCENT = hikari.Color.from_hex_code("EEEEAA")
 
 # Clan Information
-CLAN_TYPES = ["Tactical", "Flexible Fun", "FWA", "CWL"]
+CLAN_TYPES = ["Tactical", "Flexible Fun", "FWA", "CWL", AWAITING]
 
 # FWA War Plans
 FWA_REP_ROLE_ID = 769130325460254740

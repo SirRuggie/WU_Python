@@ -1,3 +1,4 @@
+# Awaiting allowlist: editor and stored history retain kept clans.
 """Staff activity and non-destructive recovery of removed family clans."""
 import re
 from datetime import timezone

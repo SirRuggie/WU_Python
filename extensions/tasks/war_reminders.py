@@ -42,7 +42,7 @@ async def send_occurrence(store, bot, config, war, event, owners, *, maintenance
         else:
             fresh = await store.get_settings(clan_tag)
             if (not fresh or fresh.get('version') != config.get('version')
-                    or not fresh['enabled'] or not await store.clan_exists(clan_tag)):
+                    or not fresh['enabled'] or not await store.clan_active(clan_tag)):
                 return
         now = datetime.now(timezone.utc)
         delayed = maintenance_since is not None
@@ -110,7 +110,7 @@ async def _record_maintenance(store, config, now):
 async def scan_clan(db, client, bot, links, config):
     store = WarReminderStore(db)
     clan_tag = config['_id']
-    if not await store.clan_exists(clan_tag):
+    if not await store.clan_active(clan_tag):
         return
     try:
         current_war = await client.get_current_war(clan_tag)

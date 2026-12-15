@@ -1021,3 +1021,63 @@ def test_d7_real_bson_snapshot_dates_match_official_aware_cutoff_without_server(
         assert result == 'Zero — #2\nAbsent — not in this war'
         assert db.strike_war_snapshots.rows == [before]
     run(scenario())
+
+
+def test_plan_type_flip_before_claim_blocks_and_active_type_resumes(monkeypatch):
+    from utils.clan_directory import AWAITING
+    async def scenario():
+        f = fixture()
+        original = WarPlanStore.latest
+        async def flip_before_claim(store, *args, **kwargs):
+            result = await original(store, *args, **kwargs)
+            f.clan['type'] = AWAITING
+            return result
+        monkeypatch.setattr(WarPlanStore, 'latest', flip_before_claim)
+        assert (await post(f)).state == 'blocked'
+        assert not f.db.fwa_war_plan_auto.rows
+        f.rest.create_message.assert_not_awaited()
+        monkeypatch.setattr(WarPlanStore, 'latest', original)
+        f.clan['type'] = 'FWA'
+        assert (await post(f)).state == 'sent'
+        f.rest.create_message.assert_awaited_once()
+    run(scenario())
+
+
+def test_plan_type_flip_after_claim_can_finish_without_releasing_claim(monkeypatch):
+    from utils.clan_directory import AWAITING
+    async def scenario():
+        f = fixture()
+        original = WarPlanAutomationStore.claim
+        async def flip_after_claim(store, *args, **kwargs):
+            token = await original(store, *args, **kwargs)
+            f.clan['type'] = AWAITING
+            return token
+        monkeypatch.setattr(WarPlanAutomationStore, 'claim', flip_after_claim)
+        assert (await post(f)).state == 'sent'
+        f.rest.create_message.assert_awaited_once()
+        assert len(f.db.fwa_war_plan_auto.rows) == 1
+    run(scenario())
+
+
+def test_battle_ping_type_flip_after_observation_blocks_new_claim_then_resumes(monkeypatch):
+    from utils.clan_directory import AWAITING
+    async def scenario():
+        f = fixture()
+        await seed_record(f)
+        f.war.state = 'inWar'
+        f.db.fwa_points.rows['config']['auto_post_enabled'] = False
+        original = WarPlanStore.latest
+        async def flip_before_claim(store, *args, **kwargs):
+            result = await original(store, *args, **kwargs)
+            f.clan['type'] = AWAITING
+            return result
+        monkeypatch.setattr(WarPlanStore, 'latest', flip_before_claim)
+        await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
+        assert not f.db.fwa_war_plan_auto.rows
+        f.rest.create_message.assert_not_awaited()
+        monkeypatch.setattr(WarPlanStore, 'latest', original)
+        f.clan['type'] = 'FWA'
+        await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
+        pings = [call for call in f.rest.create_message.call_args_list if 'Post it ASAP.' in call.kwargs.get('content', '')]
+        assert len(pings) == 1
+    run(scenario())

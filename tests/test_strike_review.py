@@ -33,6 +33,21 @@ def test_war_requires_final_complete_two_attack_roster(changes):
         validate_war(candidate)
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 class Collection:
     def __init__(self, rows=None):
         self.rows = rows or {}
@@ -267,7 +282,10 @@ async def _replacement_uses_effective_weights_after_filler_and_strikes():
 
     class Clans:
         def find(self, query, projection=None):
-            assert query == {'type': 'FWA'}
+            assert _matches_clan_query({'type': 'FWA'}, query)
+            assert not _matches_clan_query({'type': 'Awaiting'}, query)
+            assert not _matches_clan_query({'type': 'FWA', 'archived': True}, query)
+            assert not _matches_clan_query({'type': 'FWA', 'removed': True}, query)
             return Cursor([{'tag': '#2UVGQU9'}])
 
     class Profiles:

@@ -137,3 +137,19 @@ def test_cold_account_set_only_adds_rows_when_activity_fills_and_counts_stay_equ
             assert cold[player]['total_strikes'] == filled[player]['total_strikes']
         assert core == before
     asyncio.run(run())
+
+
+def test_historical_clan_types_survive_awaiting_archived_removed_without_becoming_choices():
+    from utils.clan_directory import AWAITING
+    async def run():
+        ledger = fixture()
+        metadata = [{'tag': '#ACTIVE', 'type': 'FWA'},
+                    {'tag': '#WAIT', 'type': AWAITING},
+                    {'tag': '#ARCHIVED', 'type': 'FWA', 'archived': True},
+                    {'tag': '#REMOVED', 'type': 'CWL', 'removed': True}]
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(return_value=metadata)
+        core = await ledger.activity_core(123)
+        assert core['all_clan_types'] == {row['tag']: row['type'] for row in metadata}
+        assert [row['tag'] for row in core['clans']] == ['#ACTIVE']
+        assert ledger.mongo.clans.find.call_args.args[0] == {}
+    asyncio.run(run())

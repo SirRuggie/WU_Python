@@ -1,3 +1,4 @@
+import { AWAITING_CLAN_TYPE } from "../clanManagement/ClanCategories";
 import HelpButton from "../HelpButton";
 import { type ReactNode } from "react";
 import type { AnnouncementChannel } from "../announcements";
@@ -111,6 +112,11 @@ export function ClanLogRow({
                 ? "On"
                 : "Off"}
           </span>
+          {row.enabled &&
+            row.enabledKnown !== false &&
+            row.clan.type === AWAITING_CLAN_TYPE && (
+              <span>Paused: Awaiting</span>
+            )}
           <PostedTime at={row.postedAt} estimated={row.postedAtEstimated} />
         </div>
         {row.health &&
@@ -223,7 +229,15 @@ export default function ClanLogs({
   clanTag?: string;
   onNavigate?: (route: ClanRoute) => void;
 }) {
-  const state = useClanLogs(active && !!clanTag, { clans, canViewWarPlans });
+  const exactTag =
+    clans.find((clan) => clan.tag === clanTag)?.type === AWAITING_CLAN_TYPE
+      ? clanTag
+      : undefined;
+  const state = useClanLogs(active && !!clanTag, {
+    clans,
+    canViewWarPlans,
+    exactTag,
+  });
   if (!clanTag)
     return (
       <ClanLogsOverview

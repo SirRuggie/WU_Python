@@ -26,7 +26,10 @@ import HomeRosterCard from "./clanManagement/HomeRosterCard";
 import { useClanChoices } from "./useClanChoices";
 import WarFeed from "./WarFeed";
 import StrikeNotices from "./StrikeNotices";
-import { clanCategory } from "./clanManagement/ClanCategories";
+import {
+  AWAITING_CLAN_TYPE,
+  clanCategory,
+} from "./clanManagement/ClanCategories";
 import { ThUpgradeHistoryEditor } from "./clanManagement/ThUpgradeHistory";
 import ClanDirectory, {
   filterDirectoryClans,
@@ -187,6 +190,8 @@ export default function ClanManagement({
   const [setupTag, setSetupTag] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
     text: string;
+    heading?: string;
+    confirmLabel?: string;
     resolve: (ok: boolean) => void;
   } | null>(null);
   const receiveEditor = useCallback((editor: ReminderEditor | null) => {
@@ -194,11 +199,15 @@ export default function ClanManagement({
     setReminderChanges(editor?.changes || 0);
     setReminderSummary(editor?.summary || "Loading…");
   }, []);
-  function confirmAction(text: string): Promise<boolean> {
+  function confirmAction(
+    text: string,
+    heading?: string,
+    confirmLabel?: string,
+  ): Promise<boolean> {
     return new Promise((resolve) =>
       setConfirmation((current) => {
         current?.resolve(false);
-        return { text, resolve };
+        return { text, heading, confirmLabel, resolve };
       }),
     );
   }
@@ -476,6 +485,19 @@ export default function ClanManagement({
   async function save() {
     if (!draft || !saved || disabled) return;
     if (
+      draft.type === AWAITING_CLAN_TYPE &&
+      saved.type !== AWAITING_CLAN_TYPE
+    ) {
+      if (
+        !(await confirmAction(
+          "This clan is hidden from lists, auto-place, reminders and posts. Its history stays.",
+          "Move to Awaiting?",
+          "Move to Awaiting",
+        ))
+      )
+        return;
+    } else if (
+      saved.type !== AWAITING_CLAN_TYPE &&
       draft.type !== saved.type &&
       (draft.type === "FWA" ||
         saved.type === "FWA" ||
@@ -1116,6 +1138,16 @@ export default function ClanManagement({
                                 ? feedSummary
                                 : reminderSummary,
                           )}
+                          {saved?.type === AWAITING_CLAN_TYPE &&
+                            (item === "Strike notices"
+                              ? strikeNoticeSummary
+                              : item === "War feed"
+                                ? feedSummary
+                                : item === "War reminders"
+                                  ? reminderSummary
+                                  : ""
+                            ).startsWith("On") &&
+                            " · Paused: Awaiting"}
                         </span>
                       </button>
                       <div
@@ -1151,6 +1183,7 @@ export default function ClanManagement({
                           />
                         ) : item === "War reminders" ? (
                           <WarReminders
+                            paused={saved?.type === AWAITING_CLAN_TYPE}
                             embedded
                             active={
                               section === "War reminders" && !sectionCollapsed
@@ -1165,6 +1198,7 @@ export default function ClanManagement({
                           />
                         ) : item === "War feed" ? (
                           <WarFeed
+                            paused={saved?.type === AWAITING_CLAN_TYPE}
                             key={draft.tag}
                             tag={draft.tag}
                             channels={channels}
@@ -1176,6 +1210,7 @@ export default function ClanManagement({
                           />
                         ) : item === "Strike notices" ? (
                           <StrikeNotices
+                            paused={saved?.type === AWAITING_CLAN_TYPE}
                             key={draft.tag}
                             tag={draft.tag}
                             channels={channels}
@@ -1331,6 +1366,8 @@ export default function ClanManagement({
       {confirmation && (
         <ConfirmDialog
           text={confirmation.text}
+          heading={confirmation.heading}
+          confirmLabel={confirmation.confirmLabel}
           onCancel={() => {
             confirmation.resolve(false);
             setConfirmation(null);

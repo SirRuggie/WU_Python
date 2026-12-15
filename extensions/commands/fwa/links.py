@@ -2,6 +2,7 @@
 """
 FWA Links command for quick access to verification and war weight entry pages.
 """
+from utils.clan_directory import active_clan_query
 
 import hikari
 import lightbulb
@@ -110,7 +111,7 @@ async def on_verify_win(
     ctx = kwargs.get("ctx")
     
     # Get all FWA clans
-    fwa_clans = await mongo.clans.find({"type": "FWA"}).to_list(length=None)
+    fwa_clans = await mongo.clans.find(active_clan_query({"type": "FWA"})).to_list(length=None)
     
     if not fwa_clans:
         await ctx.respond("❌ No FWA clans found in the database.", ephemeral=True)
@@ -164,7 +165,7 @@ async def on_war_weights(
     ctx = kwargs.get("ctx")
     
     # Get all FWA clans
-    fwa_clans = await mongo.clans.find({"type": "FWA"}).to_list(length=None)
+    fwa_clans = await mongo.clans.find(active_clan_query({"type": "FWA"})).to_list(length=None)
     
     if not fwa_clans:
         await ctx.respond("❌ No FWA clans found in the database.", ephemeral=True)

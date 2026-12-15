@@ -35,9 +35,24 @@ class Profiles:
             row.pop(key, None)
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 class Clans:
     def __init__(self):
-        self.rows = {'#2UVGQU9': 'FWA', '#8GG82': 'Competitive'}
+        self.rows = {'#2UVGQU9': 'FWA', '#8GG82': 'Competitive', '#WAIT': 'Awaiting'}
 
     async def find_one(self, query, projection=None):
         kind = self.rows.get(query['tag'])
@@ -45,7 +60,7 @@ class Clans:
 
     def find(self, query, projection=None):
         return Cursor([{'tag': tag, 'type': kind} for tag, kind in self.rows.items()
-                       if not query or kind == query.get('type')])
+                       if _matches_clan_query({'tag': tag, 'type': kind}, query)])
 
 
 class Records:

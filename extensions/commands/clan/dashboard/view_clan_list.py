@@ -1,3 +1,4 @@
+# Awaiting allowlist: editor and stored history retain kept clans.
 import lightbulb
 
 

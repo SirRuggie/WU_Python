@@ -1,4 +1,5 @@
 """Persistent battle-loot leaderboard for Warriors United’s starting roster."""
+from utils.clan_directory import active_clan_query
 import argparse
 import asyncio
 from datetime import datetime, timezone
@@ -144,7 +145,7 @@ async def expand_family(db):
         raise ValueError('MONGODB_URI and COC_API_TOKEN must be configured')
     mongo = MongoClient(uri=os.environ['MONGODB_URI'], serverSelectionTimeoutMS=10000)
     try:
-        docs = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1}).to_list(length=None)
+        docs = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), {'tag': 1}).to_list(length=None)
     finally:
         await mongo.close()
     tags = sorted({d['tag'].strip().upper() for d in docs if d['tag'].strip()})

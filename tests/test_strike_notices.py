@@ -1234,3 +1234,50 @@ def test_settings_save_preserves_unresolved_per_event_problem_until_it_is_handle
         await store.clear_delivery_problem(CLAN, key)
         assert not (await store.get_status(CLAN))['delivery_problem']
     asyncio.run(run())
+
+
+def test_type_transition_during_destination_lookup_stops_new_claim_then_resumes():
+    from utils.clan_directory import AWAITING
+    async def run():
+        _, _, store = fixture()
+        await enable(store)
+        original = await store.clan(CLAN)
+        store.clan = AsyncMock(return_value=original)
+        discord = rest()
+        async def destination(_channel):
+            store.clan.return_value = {**original, 'type': AWAITING}
+            return SimpleNamespace(guild_id=WARRIORS_UNITED_GUILD_ID, type=hikari.ChannelType.GUILD_TEXT)
+        discord.fetch_channel.side_effect = destination
+        assert await send_notice(store, discord, event(), rows()) is None
+        assert await store.get_delivery(store.key(event()['guild_id'], event()['war_key'])) is None
+        discord.create_message.assert_not_awaited()
+        store.clan.return_value = original
+        discord.fetch_channel.side_effect = None
+        result = await send_notice(store, discord, event(), rows())
+        assert result['state'] == 'sent'
+        assert discord.create_message.await_count == 1
+    asyncio.run(run())
+
+
+def test_copy_targets_stay_active_and_exact_summary_keeps_paused_settings():
+    from utils.clan_directory import AWAITING
+    from tests.test_strike_ux_backend import Cursor
+    async def run():
+        db, _, store = fixture()
+        db.clans.rows['clan']['type'] = AWAITING
+        db.clans.rows['other'] = {'_id': 'other', 'tag': OTHER, 'name': 'Active fixture', 'type': 'CWL'}
+        store.settings.rows[CLAN] = {'_id': CLAN, 'enabled': True, 'channel_id': CHANNEL, 'version': 1}
+        store.deliveries.aggregate = AsyncMock(return_value=Cursor([]))
+        before = deepcopy((db.clans.rows, store.settings.rows, store.deliveries.rows))
+        targets = await store.copy_targets()
+        assert [clan['tag'] for clan, _ in targets] == [OTHER]
+        ordinary = await store.family_overview()
+        assert [clan['tag'] for clan, _, _, _ in ordinary] == [OTHER]
+        exact = await store.family_overview(clan_tag=CLAN)
+        assert [clan['tag'] for clan, _, _, _ in exact] == [CLAN]
+        assert exact[0][1]['enabled'] is True
+        unrelated = await store.family_overview(clan_tag=OTHER)
+        assert [clan['tag'] for clan, _, _, _ in unrelated] == [OTHER]
+        assert await store.family_overview(clan_tag='#P2Y') == []
+        assert (db.clans.rows, store.settings.rows, store.deliveries.rows) == before
+    asyncio.run(run())

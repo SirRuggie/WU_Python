@@ -20,6 +20,7 @@ export default function StrikeNotices({
   channels,
   active = true,
   disabled = false,
+  paused = false,
   onDirty,
   onBusy,
   onEditor,
@@ -28,6 +29,7 @@ export default function StrikeNotices({
   channels: AnnouncementChannel[];
   active?: boolean;
   disabled?: boolean;
+  paused?: boolean;
   onDirty: (dirty: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onEditor?: (editor: ReminderEditor | null) => void;
@@ -236,6 +238,7 @@ export default function StrikeNotices({
       aria-label="Strike notices settings"
     >
       <div className="war-feed-heading">
+        {paused && data.settings.enabled && <span>Paused: Awaiting</span>}
         <Switch
           className="log-switch"
           checked={draft.enabled}

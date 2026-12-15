@@ -36,6 +36,22 @@ class ActivityCollection(Collection):
         return result
 
 
+def test_complete_sweep_keeps_awaiting_players_and_marks_removed_clan_departures():
+    async def run():
+        store = PlayerActivityStore(SimpleNamespace(player_activity=ActivityCollection()))
+        removed_player = "#PYY"
+        await store.record({'tag': PLAYER, 'attackWins': 1}, CLAN, now=NOW)
+        await store.record({'tag': removed_player, 'attackWins': 1}, '#PQQ', now=NOW)
+        paused_before = await store.get(PLAYER)
+
+        await store.reconcile_membership({}, now=NOW + timedelta(hours=1), paused_clan_tags={CLAN})
+
+        assert await store.get(PLAYER) == paused_before
+        assert (await store.get(removed_player))['left_at'] == NOW + timedelta(hours=1)
+
+    asyncio.run(run())
+
+
 def test_one_document_per_player_after_400_days_and_late_read_ignored():
     async def run():
         collection = ActivityCollection()

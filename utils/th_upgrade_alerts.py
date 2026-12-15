@@ -3,6 +3,7 @@
 The built-in unique ``_id`` index is the permanent duplicate guard. Claims have
 no expiry and are never reclaimed, including after an uncertain Discord result.
 """
+from utils.clan_directory import active_clan_query
 from datetime import datetime, timezone
 import hashlib
 
@@ -165,7 +166,7 @@ class ThUpgradeAlertStore:
         fields = {'_id': 0, 'tag': 1, 'name': 1, 'type': 1, 'chat_channel_id': 1,
                   'archived': 1, 'removed': 1, 'deleted': 1, 'removed_at': 1,
                   'deleted_at': 1, 'active': 1, 'status': 1}
-        rows = await self.mongo.clans.find({'type': 'FWA'}, fields).to_list(length=None)
+        rows = await self.mongo.clans.find(active_clan_query({'type': 'FWA'}), fields).to_list(length=None)
         valid = []
         for row in rows:
             try:

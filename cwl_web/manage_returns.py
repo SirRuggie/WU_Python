@@ -1,4 +1,5 @@
 """Native CWL return snapshots, distinct from signup placement rosters."""
+from utils.clan_directory import active_clan_query, is_active_clan
 from urllib.parse import quote
 from aiohttp import web
 from .server_management import API, mongo, require_manage, queue_action
@@ -14,7 +15,7 @@ async def page(request):
     pool=request.match_info.get('pool'); clan_tag=request.match_info.get('tag')
     async with mongo(request) as db:
         if not pool:
-            clans=await db.clans.find({'archived': {'$ne': True}, 'removed': {'$ne': True}}).to_list(length=201)
+            clans=await db.clans.find(active_clan_query({'archived': {'$ne': True}, 'removed': {'$ne': True}})).to_list(length=201)
             if len(clans)>200:raise web.HTTPServiceUnavailable(text='Clan directory is too large. Use search in Discord for now.')
             documents=[
                 dict(id='return-channels',label='Settings · Return channels',endpoint='/manage/return-channels'),
@@ -24,6 +25,7 @@ async def page(request):
             documents.extend(dict(id='return-bulk-'+operation,label='Multiple clans · '+label,endpoint='/manage/return-bulk/'+operation) for operation,label in LABELS.items() if operation != 'schedule')
             for section in ('MAIN','FWA'):
                 active=await store.list_active(db,section=section)
+                active = [row for row in active if is_active_clan(await db.clans.find_one({'tag': row['clan_tag']}) or {})]
                 saved={r['clan_tag']:r for r in active}
                 available={r['clan_tag']:r.get('clan_name',r['clan_tag']) for r in active}
                 for clan in clans:

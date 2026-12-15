@@ -1,6 +1,7 @@
 """User-agreed publishing, autosave and return-ping lifecycle contracts."""
 import asyncio
 from copy import deepcopy
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,15 @@ from utils import cwl_campaign, lazy_cwl_store as store
 from tests.test_cwl_dashboard_integration import MemoryMongo, StrictCampaignRest, install_runtime, modal_context
 from tests.test_cwl_navigation import nodes
 from tests.test_lazy_cwl_store import _Mongo, _list_doc, NOW
+
+
+@pytest.fixture(autouse=True)
+def active_return_clan(monkeypatch):
+    # These lifecycle scenarios use a current family clan; inactive behavior has
+    # separate fixtures in the Awaiting regression suite.
+    mongo = SimpleNamespace(clans=SimpleNamespace(find_one=AsyncMock(
+        return_value={'tag': '#ABC', 'name': 'Alpha', 'type': 'FWA'})))
+    monkeypatch.setattr(service, 'mongo_client', mongo)
 
 
 def test_publication_sends_saved_both_and_blocks_ambiguous_retry(monkeypatch):

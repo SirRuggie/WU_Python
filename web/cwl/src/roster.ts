@@ -46,6 +46,8 @@ export type RosterClan = {
   tag: string;
   name: string;
   archived: boolean;
+  awaiting?: boolean;
+  eligibility_unavailable?: boolean;
   pool: Pool | null;
   capacity: number | null;
   effective_capacity: number;
@@ -56,6 +58,7 @@ export type RosterClan = {
 };
 export type RosterUndo = { id: number; label: string; revision: number };
 export type RosterSnapshot = {
+  clan_eligibility_unavailable?: boolean;
   owner_nicknames?: Record<string, string>;
   owner_timezones?: Record<string, import("./compareTimeZone").OwnerTimeZone>;
   owner_timezones_warning?: string | null;
@@ -84,12 +87,30 @@ export type RosterSort =
   | "town_hall_desc"
   | "weight_asc"
   | "weight_desc";
+export function rosterEligibilityUnavailable(
+  roster: Pick<RosterSnapshot, "clans" | "clan_eligibility_unavailable">,
+): boolean {
+  return (
+    !!roster.clan_eligibility_unavailable ||
+    roster.clans.some((clan) => clan.eligibility_unavailable)
+  );
+}
+
 export function assignmentOptions(
   clans: RosterClan[],
   pool?: Pool,
+  eligibilityUnavailable = false,
 ): RosterClan[] {
+  if (
+    eligibilityUnavailable ||
+    clans.some((clan) => clan.eligibility_unavailable)
+  )
+    return [];
   return clans.filter(
-    (clan) => !clan.archived && (pool !== "lazy" || clan.pool === "lazy"),
+    (clan) =>
+      !clan.archived &&
+      !clan.awaiting &&
+      (pool !== "lazy" || clan.pool === "lazy"),
   );
 }
 export function filterRosterAccounts(
@@ -166,7 +187,13 @@ export function mergeRosterMetadata(
   incoming: RosterSnapshot,
 ): RosterSnapshot {
   if (current.revision !== incoming.revision)
-    return { ...current, metadata_updating: false };
+    return {
+      ...current,
+      clan_eligibility_unavailable:
+        rosterEligibilityUnavailable(current) ||
+        rosterEligibilityUnavailable(incoming),
+      metadata_updating: false,
+    };
   const accounts = new Map(
     incoming.accounts.map((account) => [account.tag, account]),
   );
@@ -174,6 +201,7 @@ export function mergeRosterMetadata(
   return {
     ...current,
     metadata_updating: incoming.metadata_updating,
+    clan_eligibility_unavailable: incoming.clan_eligibility_unavailable,
     owner_nicknames: incoming.owner_nicknames ?? current.owner_nicknames,
     owner_timezones: incoming.owner_timezones ?? current.owner_timezones,
     owner_timezones_warning: incoming.owner_timezones_warning,
@@ -198,6 +226,8 @@ export function mergeRosterMetadata(
       return live
         ? {
             ...clan,
+            awaiting: live.awaiting,
+            eligibility_unavailable: live.eligibility_unavailable,
             cwl_league: live.cwl_league,
             cwl_league_stale: live.cwl_league_stale,
           }
