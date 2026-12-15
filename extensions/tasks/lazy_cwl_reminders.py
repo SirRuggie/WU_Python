@@ -1,5 +1,6 @@
-from utils.clan_directory import active_clan_tag
 """Global Lazy CWL attack reminders, using the existing Discord transport."""
+
+from utils.clan_directory import active_clan_tag
 import asyncio
 import logging
 from datetime import datetime, timezone

@@ -921,7 +921,13 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
     with pymongo.timeout(30):
         clans = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), {'tag': 1}).to_list(length=None)
     tracked_tags = {tag(clan['tag']) for clan in clans}
-    for removed in await tracking.abandon_untracked(WARRIORS_UNITED_GUILD_ID, tracked_tags):
+    # Awaiting allowlist: persisted clan membership preserves existing observing
+    # war snapshots while the active scanner is paused. Only document removal
+    # authorizes abandonment; Awaiting/archived/removed flags do not erase history.
+    with pymongo.timeout(30):
+        stored_clans = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1}).to_list(length=None)
+    stored_tags = {tag(clan['tag']) for clan in stored_clans}
+    for removed in await tracking.abandon_untracked(WARRIORS_UNITED_GUILD_ID, stored_tags):
         print(f'[strikes] stopped tracking removed clan {removed}')
     league_cache = {}
     checked = finalized_total = 0

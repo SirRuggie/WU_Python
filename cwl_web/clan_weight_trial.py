@@ -1,5 +1,6 @@
-from utils.clan_directory import active_directory
 """Staff-only official weight editor using live membership and durable player weights."""
+
+from utils.clan_directory import active_directory
 
 from datetime import datetime, timezone
 from io import BytesIO

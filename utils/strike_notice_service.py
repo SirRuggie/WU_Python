@@ -1,5 +1,6 @@
-from utils.clan_directory import is_active_clan
 """Official-finalization handoff, independent of Discord transport and imports."""
+
+from utils.clan_directory import is_active_clan
 from datetime import datetime, timedelta, timezone
 import asyncio
 import logging

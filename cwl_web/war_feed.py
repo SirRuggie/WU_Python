@@ -1,6 +1,7 @@
+"""Authorized HTTP adapters for synthetic war-feed previews and explicit writes."""
+
 from utils.clan_directory import is_active_clan
 from .clan_directory import overview_clan_tag
-"""Authorized HTTP adapters for synthetic war-feed previews and explicit writes."""
 import asyncio
 from datetime import datetime, timezone
 from functools import partial

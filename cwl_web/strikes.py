@@ -587,10 +587,10 @@ async def _retained_clan_names(request, rows, clan_names, *, budget):
 
 
 async def _enrich_war_names(request, rows, clan_names, *, budget=8):
+    """Resolve only missing opponent labels, using bounded cache and time."""
     started = time.monotonic()
     await _retained_clan_names(request, rows, clan_names, budget=budget)
     budget = max(0, budget - (time.monotonic() - started))
-    """Resolve only missing opponent labels, using bounded cache and time."""
     now = time.monotonic()
     missing = set()
     for row in rows:

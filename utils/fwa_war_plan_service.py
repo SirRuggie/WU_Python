@@ -1,5 +1,6 @@
-from utils.clan_directory import is_active_clan
 """One war-plan posting transaction; Discord transport is supplied by extensions."""
+
+from utils.clan_directory import is_active_clan
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 

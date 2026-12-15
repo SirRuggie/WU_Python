@@ -1,5 +1,6 @@
-from utils.clan_directory import active_directory
 """Authenticated read-only clan activity, separate from personal unfinished tasks."""
+
+from utils.clan_directory import active_directory
 import asyncio
 import logging
 import time

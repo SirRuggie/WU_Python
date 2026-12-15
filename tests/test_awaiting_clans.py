@@ -87,6 +87,12 @@ def test_editor_type_and_info_sections():
 ROOT = Path(__file__).resolve().parents[1]
 # These are stored history or staff editor readers; current lists must use the rule.
 ALLOWLIST = {
+    'utils/info_channel_content.py': {
+        ('active_clan_role_ids', 'mongo.clans.find(ACTIVE_CLAN_QUERY)'),
+    },
+    'extensions/commands/strikes.py': {
+        ('scan_once', "mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1})"),
+    },
     'utils/strike_store.py': {
         ('StrikeService.activity_core.clans', 'self.mongo.clans.find({}, clan_fields)'),
     },

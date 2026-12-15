@@ -1203,24 +1203,67 @@ async def _awaiting_destination(request, value):
 
 
 async def _awaiting_hosts(request):
-    family = await request.app["providers"].family_clans()
-    return {row["tag"] for row in family["clans"] if row.get("type") == AWAITING}
+    # Mutations always perform this fresh provider read. Only roster GET may
+    # reuse the last successful result while a separate refresh is pending.
+    app = request.app
+    generation = app.get("roster_awaiting_generation", 0) + 1
+    app["roster_awaiting_generation"] = generation
+    family = await app["providers"].family_clans()
+    tags = {row["tag"] for row in family["clans"] if row.get("type") == AWAITING}
+    if generation >= app.get("roster_awaiting_success_generation", 0):
+        app["roster_awaiting_snapshot"] = (time.monotonic() + 120, frozenset(tags))
+        app["roster_awaiting_success_generation"] = generation
+        app.pop("roster_awaiting_retry_at", None)
+    return tags
+
+
+async def _roster_awaiting_hosts(request):
+    """Optional display eligibility never turns a directory delay into no hosts."""
+    app = request.app
+    now = time.monotonic()
+    cached = app.get("roster_awaiting_snapshot")
+    if cached and cached[0] > now:
+        return set(cached[1]), False
+    if app.get("roster_awaiting_retry_at", 0) > now:
+        return set(cached[1]) if cached else set(), True
+    job = app.get("roster_awaiting_job")
+    if job is None:
+        async def refresh():
+            try:
+                await asyncio.wait_for(_awaiting_hosts(request), timeout=15)
+            except (ProviderUnavailable, TimeoutError):
+                # Preserve the last good exclusions, including known Awaiting
+                # hosts. Never replace them with every host or an empty cache.
+                app["roster_awaiting_retry_at"] = time.monotonic() + 30
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).exception("Roster eligibility refresh failed")
+                app["roster_awaiting_retry_at"] = time.monotonic() + 30
+            finally:
+                app["roster_awaiting_job"] = None
+        job = app["roster_awaiting_job"] = asyncio.create_task(refresh())
+    # Immediate fixture/cache reads can fill the first response. A slow read
+    # continues for the normal provider budget without delaying saved rows.
+    await asyncio.wait({job}, timeout=.15)
+    cached = app.get("roster_awaiting_snapshot")
+    return (set(cached[1]) if cached else set(),
+            not cached or cached[0] <= time.monotonic())
+
+
+async def _roster_awaiting_lifecycle(app):
+    yield
+    job = app.get("roster_awaiting_job")
+    if job:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
 
 
 async def roster(request):
     session = _require(request, "editor")
     sid = _sid(request)
-    clan_eligibility_unavailable = False
-    try:
-        excluded_clan_tags = await asyncio.wait_for(_awaiting_hosts(request), timeout=0.15)
-    except (ProviderUnavailable, TimeoutError):
-        # A directory outage must not hide saved roster/history rows. New
-        # placement suggestions remain unavailable until eligibility is known.
-        excluded_clan_tags = set()
-        clan_eligibility_unavailable = True
+    excluded_clan_tags, clan_eligibility_stale = await _roster_awaiting_hosts(request)
     leader_clans = await _store(request).run_tx(lambda db: _rule_rows(db, sid))
-    if clan_eligibility_unavailable:
-        excluded_clan_tags = {clan["tag"] for clan in leader_clans}
     leader_data = roster_leaders.cached_only(request, leader_clans)
     account: object
     result: object
@@ -1229,12 +1272,13 @@ async def roster(request):
         season = _season(db, sid)
         result = {"revision": _revision(db, sid), "accounts": _roster_rows(db, sid),
                   "clans": _rule_rows(db, sid),
-                  "clan_eligibility_unavailable": clan_eligibility_unavailable,
+                  "clan_eligibility_unavailable": False,
+                  "clan_eligibility_stale": clan_eligibility_stale,
                   "undo": _current_undo(db, sid, session["user_id"]) if season["status"] == "draft" else None}
         placements, blocked, _, _ = _auto_plan(db, sid, leaders=leader_data["leaders"], excluded_clan_tags=excluded_clan_tags)
         for clan in result["clans"]:
-            clan["awaiting"] = not clan_eligibility_unavailable and clan["tag"] in excluded_clan_tags
-            clan["eligibility_unavailable"] = clan_eligibility_unavailable
+            clan["awaiting"] = clan["tag"] in excluded_clan_tags
+            clan["eligibility_unavailable"] = False
         reasons = {item["tag"]: item["reason"] for item in blocked}
         reasons.update({item["tag"]: "ready" for item in placements})
         for account in result["accounts"]:
@@ -1288,7 +1332,7 @@ async def roster(request):
         account['outside_family_and_hosts'] = outside_family(account, family, hosts)
     from .roster_owner_names import enrich as enrich_owner_names
     enrich_owner_names(request, result)
-    result["metadata_updating"] = bool(result.get("metadata_updating") or leader_data["pending"])
+    result["metadata_updating"] = bool(result.get("metadata_updating") or leader_data["pending"] or request.app.get("roster_awaiting_job"))
     return web.json_response(result)
 
 
@@ -2562,6 +2606,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     from .roster_metadata import lifecycle as roster_metadata_lifecycle
     app.cleanup_ctx.append(clan_metadata_lifecycle)
     app.cleanup_ctx.append(roster_metadata_lifecycle)
+    app.cleanup_ctx.append(_roster_awaiting_lifecycle)
     from .player_weights import lifecycle as player_weights_lifecycle
     app.cleanup_ctx.append(player_weights_lifecycle)
     from .strikes import strike_jobs_lifecycle

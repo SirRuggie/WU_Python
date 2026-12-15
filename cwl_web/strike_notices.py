@@ -1,6 +1,7 @@
+"""Authorized HTTP adapters for opt-in per-clan strike notices."""
+
 from utils.clan_directory import is_active_clan
 from .clan_directory import overview_clan_tag
-"""Authorized HTTP adapters for opt-in per-clan strike notices."""
 from datetime import datetime, timezone
 from functools import partial
 import json

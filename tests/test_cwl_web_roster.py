@@ -125,14 +125,16 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.providers.player = AsyncMock(side_effect=slow_player)
         self.providers.clan = AsyncMock(side_effect=slow_clan)
         self.providers.family_clans = AsyncMock(side_effect=slow_family)
+        self.app.pop("roster_awaiting_snapshot", None)
         path = f"/seasons/{self.sid}/roster?background=1"
         started = time.monotonic()
         response = await asyncio.wait_for(self.call("GET", path, self.owner), 1)
         data = await response.json()
         self.assertEqual(response.status, 200)
         self.assertTrue(data["metadata_updating"])
-        self.assertTrue(data["clan_eligibility_unavailable"])
-        self.assertTrue(all(row["eligibility_unavailable"] for row in data["clans"]))
+        self.assertFalse(data["clan_eligibility_unavailable"])
+        self.assertTrue(data["clan_eligibility_stale"])
+        self.assertTrue(all(not row["eligibility_unavailable"] for row in data["clans"]))
         self.assertEqual(data["accounts"][0]["tag"], "#Q2Y")
         self.assertEqual(data["accounts"][0]["current_clan_status"], "unavailable")
         self.assertFalse(data["accounts"][0]["outside_family_and_hosts"])
@@ -146,7 +148,8 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         denied = await self.call("GET", path, self.member)
         self.assertEqual(denied.status, 403)
         jobs = [*self.app["roster_location_jobs"].values(),
-                *self.app["clan_league_jobs"].values(), self.app["roster_family_job"]]
+                *self.app["clan_league_jobs"].values(), self.app["roster_family_job"],
+                self.app["roster_awaiting_job"]]
         release.set()
         await asyncio.gather(*jobs)
         data = await (await self.call("GET", path, self.owner)).json()
@@ -155,10 +158,31 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["accounts"][0]["current_clan_status"], "current")
         self.providers.player.assert_awaited_once()
         self.providers.clan.assert_awaited_once()
-        # Three fresh bounded eligibility reads plus the shared background
-        # membership refresh; expensive location/league jobs still deduplicate.
-        self.assertEqual(self.providers.family_clans.await_count, 4)
+        # One managed eligibility refresh plus the existing background
+        # membership refresh; repeated roster GETs reuse both jobs/cache.
+        self.assertEqual(self.providers.family_clans.await_count, 2)
         self.assertFalse(data["clan_eligibility_unavailable"])
+
+    async def test_directory_outage_excludes_only_last_known_awaiting_host(self):
+        from unittest.mock import AsyncMock
+        await self.signup("lazy", "#Q2Y")
+        await self.host("#J2Y", "lazy")
+        await self.host("#L2Y", "lazy")
+        self.app["roster_awaiting_snapshot"] = (0, frozenset({"#J2Y"}))
+        self.providers.family_clans = AsyncMock(side_effect=ProviderUnavailable("fixture outage"))
+        with self.app["store"].tx() as db:
+            before = [tuple(row) for row in db.execute("SELECT * FROM roster_entries")]
+        response = await self.call("GET", f"/seasons/{self.sid}/roster?background=1", self.owner)
+        self.assertEqual(response.status, 200)
+        data = await response.json()
+        self.assertEqual({row["tag"]: row["awaiting"] for row in data["clans"]},
+                         {"#J2Y": True, "#L2Y": False})
+        self.assertFalse(data["clan_eligibility_unavailable"])
+        self.assertTrue(data["clan_eligibility_stale"])
+        self.assertTrue(all(not row["eligibility_unavailable"] for row in data["clans"]))
+        self.assertEqual([row["tag"] for row in data["accounts"]], ["#Q2Y"])
+        with self.app["store"].tx() as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM roster_entries")], before)
 
     async def test_outside_clan_highlight_requires_known_location_and_directory(self):
         from unittest.mock import AsyncMock
@@ -184,8 +208,8 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call("GET", f"/seasons/{self.sid}/roster", self.owner)
         self.assertEqual(response.status, 200)
         outage = await response.json()
-        self.assertTrue(outage["clan_eligibility_unavailable"])
-        self.assertTrue(all(row["eligibility_unavailable"] for row in outage["clans"]))
+        self.assertFalse(outage["clan_eligibility_unavailable"])
+        self.assertTrue(all(not row["eligibility_unavailable"] for row in outage["clans"]))
         self.assertTrue(all(not row["awaiting"] for row in outage["clans"]))
         self.assertTrue(all(row["auto_placement_reason"] != "ready" for row in outage["accounts"]))
         with self.app["store"].tx() as db:

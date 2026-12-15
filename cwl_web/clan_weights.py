@@ -1,5 +1,6 @@
-from utils.clan_directory import active_directory
 """Capture the latest usable FWA war lineup independently of editor visits."""
+
+from utils.clan_directory import active_directory
 import asyncio
 from contextlib import suppress
 import logging

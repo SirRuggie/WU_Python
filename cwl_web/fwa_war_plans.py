@@ -1,5 +1,6 @@
-from .clan_directory import overview_clan_tag
 """Read-only clan summaries of durable FWA war-plan automation claims."""
+
+from .clan_directory import overview_clan_tag
 from datetime import datetime, timezone
 
 from aiohttp import web

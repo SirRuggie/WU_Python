@@ -190,3 +190,20 @@ def test_budget_boundaries_include_derived_text():
     assert validate_rendered_text(["a" * 3000, "b" * 1000]) == 4000
     with pytest.raises(ValueError, match="4,001"):
         validate_rendered_text(["a" * 3000, "b" * 1001])
+
+
+
+def test_awaiting_role_membership_survives_active_info_choice_filter():
+    from utils.clan_directory import AWAITING
+    from utils.info_channel_content import active_clan_role_ids
+    async def check():
+        rows = registry_rows() + [{"name": "Kept", "tag": "#PPLLLLL", "type": AWAITING,
+                                   "role_id": "999", "leader_role_id": "998"}]
+        before = copy.deepcopy(rows)
+        mongo = SimpleNamespace(clans=Clans(rows))
+        roles = await active_clan_role_ids(mongo)
+        selected = await load_family_clans(mongo)
+        assert "999" in roles and "998" in roles
+        assert all(row["tag"] != "#PPLLLLL" for group in selected.values() for row in group)
+        assert rows == before
+    asyncio.run(check())

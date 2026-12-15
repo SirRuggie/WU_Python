@@ -1,5 +1,6 @@
-from utils.clan_directory import active_directory
 """Read-only, fail-closed identity and Clash API adapters."""
+
+from utils.clan_directory import active_directory
 
 import asyncio
 import json

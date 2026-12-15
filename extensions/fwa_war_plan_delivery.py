@@ -1,5 +1,6 @@
-from utils.clan_directory import is_active_clan
 """Discord transport and restart-safe controls for the shared FWA plan service."""
+
+from utils.clan_directory import is_active_clan
 import asyncio
 import hashlib
 import json

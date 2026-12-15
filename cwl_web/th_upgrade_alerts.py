@@ -1,6 +1,7 @@
+"""Read-only staff view of the existing Town Hall alert receipts."""
+
 from utils.clan_directory import AWAITING
 from .clan_directory import overview_clan_tag
-"""Read-only staff view of the existing Town Hall alert receipts."""
 from datetime import datetime, timezone
 
 from aiohttp import web

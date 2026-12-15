@@ -1,6 +1,7 @@
+"""HTTP adapters for per-clan reminder settings, previews, and test delivery."""
+
 from utils.clan_directory import is_active_clan
 from .clan_directory import overview_clan_tag
-"""HTTP adapters for per-clan reminder settings, previews, and test delivery."""
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
