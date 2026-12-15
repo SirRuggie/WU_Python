@@ -18,6 +18,7 @@ export default function WarFeed({
   active = true,
   disabled = false,
   paused = false,
+  embedded = false,
   onDirty,
   onBusy,
   onEditor,
@@ -27,6 +28,7 @@ export default function WarFeed({
   active?: boolean;
   disabled?: boolean;
   paused?: boolean;
+  embedded?: boolean;
   onDirty: (dirty: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onEditor?: (editor: ReminderEditor | null) => void;
@@ -270,13 +272,15 @@ export default function WarFeed({
         onChange={(value) => change("cwl_channel_id", value)}
       />
       <p>No CWL channel means CWL boards are not posted anywhere.</p>
-      <button
-        className={dirty ? "primary" : undefined}
-        disabled={locked || !dirty}
-        onClick={() => void save()}
-      >
-        Save war feed
-      </button>
+      {!embedded && (
+        <button
+          className={dirty ? "primary" : undefined}
+          disabled={locked || !dirty}
+          onClick={() => void save()}
+        >
+          Save war feed
+        </button>
+      )}
       {data.health && (
         <p
           role="status"

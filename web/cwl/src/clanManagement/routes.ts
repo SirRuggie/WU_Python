@@ -9,7 +9,29 @@ export const clanSections = [
   "Logs",
   "TH upgrades",
 ] as const;
-export type ClanSection = (typeof clanSections)[number];
+export const clanTabs = ["Setup", "Discord", "Alerts", "Logs"] as const;
+export type ClanTab = (typeof clanTabs)[number];
+export type ClanSection = (typeof clanSections)[number] | ClanTab;
+export const clanTabSections: Record<
+  ClanTab,
+  readonly (typeof clanSections)[number][]
+> = {
+  Setup: ["Details", "Artwork"],
+  Discord: ["Roles", "Channels"],
+  Alerts: ["War reminders", "War feed", "Strike notices", "TH upgrades"],
+  Logs: ["Logs"],
+};
+export function clanTab(section: ClanSection): ClanTab {
+  if (clanTabs.includes(section as ClanTab)) return section as ClanTab;
+  return (
+    clanTabs.find((tab) =>
+      clanTabSections[tab].includes(section as (typeof clanSections)[number]),
+    ) || "Setup"
+  );
+}
+export function clanSectionSlug(section: ClanSection): string {
+  return section.toLowerCase().replaceAll(" ", "-");
+}
 export type ClanRoute = {
   tab: "clans" | "overview" | "feed" | "upgrades" | "history" | "logs";
   tag?: string;
@@ -58,9 +80,14 @@ export function clanRoute(path: string): ClanRoute | undefined {
     return;
   }
   if (!/^#[A-Z0-9]{3,15}$/.test(tag) || parts.length > 3) return;
-  const index = parts[2] ? slugs.indexOf(parts[2]) : 0;
-  if (index < 0) return;
-  return { tab: "clans", tag, section: clanSections[index] };
+  const tab = clanTabs.find((value) => clanSectionSlug(value) === parts[2]);
+  const index = parts[2] ? slugs.indexOf(parts[2]) : -1;
+  if (parts[2] && !tab && index < 0) return;
+  return {
+    tab: "clans",
+    tag,
+    section: tab || (index >= 0 ? clanSections[index] : "Setup"),
+  };
 }
 export function clanPath(route: ClanRoute): string {
   if (["overview", "feed", "upgrades", "logs"].includes(route.tab))
@@ -69,11 +96,13 @@ export function clanPath(route: ClanRoute): string {
   if (route.tab === "history") return "/clans/history";
   if (!route.tag || !/^#[A-Z0-9]{3,15}$/.test(route.tag))
     return clanDirectoryPath(route.directory || { query: "", category: "" });
-  const section = clanSections.indexOf(route.section || "Details");
+  const section = route.section || "Setup";
   const path =
     "/clans/" +
     encodeURIComponent(route.tag) +
-    (section > 0 ? "/" + slugs[section] : "");
+    (section === "Setup" || section === "Details"
+      ? ""
+      : "/" + clanSectionSlug(section));
   const origin = validClanOrigin(route.from);
   return origin ? path + "?from=" + encodeURIComponent(origin) : path;
 }

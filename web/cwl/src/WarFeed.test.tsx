@@ -37,13 +37,14 @@ const channels = [
 ];
 const switchInput = () =>
   host.querySelector<HTMLInputElement>('input[role="switch"]')!;
-async function render(active = true) {
+async function render(active = true, embedded = false) {
   await act(async () =>
     root.render(
       <WarFeed
         tag="#TEST"
         channels={channels}
         active={active}
+        embedded={embedded}
         onDirty={onDirty}
         onEditor={onEditor}
       />,
@@ -259,4 +260,49 @@ it("lets the shared switch show its state exactly once", async () => {
   expect(host.querySelector(".war-feed-heading")?.textContent).toBe(
     "OffRefresh war feed",
   );
+});
+
+it("keeps the embedded save in the shared editor and retains a failed draft", async () => {
+  await render(true, true);
+  expect(button("Save war feed")).toBeUndefined();
+  await pickCwl();
+  expect(editor?.changes).toBe(1);
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PUT"),
+  ).toHaveLength(0);
+  vi.mocked(api).mockRejectedValueOnce(new ApiError("Changed elsewhere", 409));
+  await act(async () => {
+    expect(await editor!.save()).toBe(false);
+  });
+  expect(editor?.changes).toBe(1);
+  expect(host.textContent).toContain("Changed elsewhere");
+  vi.mocked(api).mockResolvedValueOnce({
+    ...data,
+    settings: { ...data.settings, cwl_channel_id: channels[1].id },
+    revision: "two",
+  });
+  await act(async () => {
+    expect(await editor!.save()).toBe(true);
+  });
+  expect(editor?.changes).toBe(0);
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PUT"),
+  ).toHaveLength(2);
+});
+
+it("keeps the standalone section save working", async () => {
+  await render();
+  await pickCwl();
+  const save = button("Save war feed");
+  expect(save.disabled).toBe(false);
+  vi.mocked(api).mockResolvedValueOnce({
+    ...data,
+    settings: { ...data.settings, cwl_channel_id: channels[1].id },
+    revision: "two",
+  });
+  await act(async () => save.click());
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PUT"),
+  ).toHaveLength(1);
+  expect(editor?.changes).toBe(0);
 });

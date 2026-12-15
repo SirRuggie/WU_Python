@@ -1,3 +1,4 @@
+import { Button } from "../rosterUi/primitives";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import ConfirmDialog from "../ConfirmDialog";
@@ -183,7 +184,7 @@ export default function CopyClanSettings({
                   </label>
                 ))}
               <p>{chosen.length} clans selected</p>
-              <button
+              <Button
                 type="button"
                 disabled={!chosen.length || !fields.length}
                 onClick={() =>
@@ -195,7 +196,7 @@ export default function CopyClanSettings({
                 }
               >
                 Review copy
-              </button>
+              </Button>
             </fieldset>
           )}
           {results.length > 0 && (

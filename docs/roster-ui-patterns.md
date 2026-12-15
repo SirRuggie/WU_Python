@@ -354,6 +354,7 @@ edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
 - Pattern D puts search first in the toolbar row and gives it the free width; at 650 px or less search takes row 1 and the controls row 2. Search has no visible label; it keeps an aria-label and placeholder. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Strikes adds a Clans button after the All/Main/FWA scope; it opens a sheet (phone) or anchored panel (desktop) with Find a clan and the clan list, scoped by All/Main/FWA. Optional slots do not introduce a sort where none exists.
+- Family clans (Clans, Clan logs, History) uses pattern D; Clans scope Active · Awaiting, type in Filters, + Add clan last.
 - Every tab and chip rail scrolls inside its own strip and fades the edge that hides items (`useChoiceRail`, `has-horizontal-fades`). The page never scrolls sideways at 320, 360 and 390px.
 - Targets are at least 44px high.
 - Groups keep `aria-pressed` buttons in a named group. Only Clan settings uses the full ARIA tab pattern with arrow keys. Do not add `role="tab"` without that keyboard behavior (see `dashboard-interaction-standard.md`).

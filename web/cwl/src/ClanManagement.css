@@ -14,6 +14,8 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  border-color: var(--wu-border);
+  background-color: var(--wu-bg);
 }
 .clan-management fieldset {
   border: 0;
@@ -56,7 +58,8 @@
 }
 .clan-actions {
   position: sticky;
-  bottom: 10px;
+  bottom: 0;
+  z-index: 5;
   background: var(--wu-surface);
   padding: var(--wu-space-3);
   border: 1px solid var(--wu-border);
@@ -79,9 +82,6 @@
 .clan-management button {
   min-height: 44px;
 }
-.clan-management .clan-artwork input[type="file"] {
-  font-size: var(--wu-text-md);
-}
 @media (max-width: 800px) {
   .clan-layout {
     grid-template-columns: 1fr;
@@ -100,9 +100,6 @@
   }
 }
 
-.clan-section-toggle {
-  display: none;
-}
 .clan-danger-zone {
   border: 1px solid var(--wu-danger-border);
   border-radius: var(--wu-radius-md);
@@ -118,6 +115,18 @@
 }
 .clan-editor {
   min-width: 0;
+  width: 100%;
+  max-width: 800px;
+  box-sizing: border-box;
+}
+.clan-tab-panel > .clan-section-card + .clan-section-card {
+  margin-top: var(--wu-space-5);
+}
+.clan-tab-panel h3 {
+  scroll-margin-top: 24px;
+}
+.clan-actions > [role="status"] {
+  margin-right: auto;
 }
 @media (max-width: 800px) {
   .clan-detail-open > aside {
@@ -126,36 +135,6 @@
   .clan-all-link {
     display: block;
     margin-bottom: var(--wu-space-3);
-  }
-  .clan-tabs[aria-label="Clan settings"] {
-    display: none;
-  }
-  .clan-section-card {
-    margin-top: var(--wu-space-3);
-    border: 1px solid var(--wu-border);
-    border-radius: var(--wu-radius-md);
-    overflow: hidden;
-  }
-  .clan-section-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--wu-space-2);
-    width: 100%;
-    text-align: left;
-    border: 0;
-    border-radius: 0;
-    padding: var(--wu-space-3);
-  }
-  .clan-section-toggle span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-    color: var(--wu-text-muted);
-    font-size: var(--wu-text-sm);
-  }
-  .clan-section-card > [role="tabpanel"]:not([hidden]) {
-    padding: var(--wu-space-3);
   }
 }
 
@@ -345,4 +324,14 @@
 }
 .clan-all-link {
   display: block;
+}
+
+.clan-tabs[aria-label="Clan settings"] {
+  flex-wrap: nowrap;
+  gap: var(--wu-space-1);
+}
+.clan-tabs[aria-label="Clan settings"] > button {
+  min-width: 0;
+  flex: 1;
+  padding-inline: var(--wu-space-2);
 }

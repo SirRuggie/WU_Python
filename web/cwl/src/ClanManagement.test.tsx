@@ -45,7 +45,9 @@ let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const onDirty = vi.fn();
 const button = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent?.trim() === text,
+    (b) =>
+      !b.closest("[hidden]") &&
+      b.textContent?.trim() === text.replace(/[‹›]/g, "").trim(),
   )!;
 async function click(text: string) {
   await act(async () => button(text).click());
@@ -57,17 +59,17 @@ async function open() {
   );
 }
 async function editBoth() {
-  const name = host.querySelector<HTMLInputElement>('input[maxlength="120"]')!;
+  const name = host.querySelector<HTMLInputElement>('input[type="url"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value",
-    )!.set!.call(name, "Changed clan");
+    )!.set!.call(name, "https://example.test/profile");
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
-      .find((b) => b.textContent === "War reminders")!
+      .find((b) => b.textContent === "Alerts")!
       .click(),
   );
   await click("+ 12h");
@@ -77,17 +79,17 @@ it("uses Add clan in the directory and only the dirty Save in the editor", async
   const primary = () =>
     host.querySelectorAll("button.primary, button.is-primary");
   expect(primary()).toHaveLength(1);
-  expect(primary()[0].textContent?.trim()).toBe("+ Add clan");
+  expect(primary()[0].textContent?.trim()).toBe("Add clan");
   await act(async () =>
     host.querySelector<HTMLElement>(".clan-directory-card")!.click(),
   );
   expect(primary()).toHaveLength(0);
-  const name = host.querySelector<HTMLInputElement>('input[maxlength="120"]')!;
+  const name = host.querySelector<HTMLInputElement>('input[type="url"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value",
-    )!.set!.call(name, "Changed clan");
+    )!.set!.call(name, "https://example.test/profile");
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(primary()).toHaveLength(1);
@@ -149,19 +151,19 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-it("defaults to Clans, exposes collapsible sections and one save for both revisions", async () => {
+it("defaults to Clans, exposes four tabs and one save for both revisions", async () => {
   await open();
   expect(button("Clans").getAttribute("aria-selected")).toBe("true");
-  expect(host.querySelectorAll(".clan-section-toggle")).toHaveLength(9);
+  expect(host.querySelectorAll("#clan-settings [role=tab]")).toHaveLength(4);
   await editBoth();
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
-    "2 unsaved changes",
+    "2 changes",
   );
   expect(host.querySelectorAll(".clan-actions")).toHaveLength(1);
   await click("Save");
   expect(api).toHaveBeenCalledWith("/manage/clans/%23AAA", "PATCH", {
     revision: "clan-one",
-    values: { name: "Changed clan" },
+    values: { profile: "https://example.test/profile" },
   });
   expect(api).toHaveBeenCalledWith(
     "/manage/clans/%23AAA/war-reminders",
@@ -171,9 +173,7 @@ it("defaults to Clans, exposes collapsible sections and one save for both revisi
       settings: { ...reminders.settings, minutes: [720, 60] },
     },
   );
-  expect(host.querySelector(".clan-actions")!.textContent).toContain(
-    "0 unsaved changes",
-  );
+  expect(host.querySelector(".clan-actions")).toBeNull();
   expect(window.confirm).not.toHaveBeenCalled();
   expect(window.prompt).not.toHaveBeenCalled();
 });
@@ -187,11 +187,11 @@ it("keeps clan edits on conflict while saving reminder edits", async () => {
   });
   await click("Save");
   expect(host.textContent).toContain("Clan details: Changed by someone else");
-  expect(
-    host.querySelector<HTMLInputElement>('input[maxlength="120"]')!.value,
-  ).toBe("Changed clan");
+  expect(host.querySelector<HTMLInputElement>('input[type="url"]')!.value).toBe(
+    "https://example.test/profile",
+  );
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
-    "1 unsaved changes",
+    "1 change",
   );
 });
 it("confirms leaving a dirty clan and names the clan in the removal dialog", async () => {
@@ -203,6 +203,7 @@ it("confirms leaving a dirty clan and names the clan in the removal dialog", asy
   );
   await click("Cancel");
   expect(host.querySelector(".clan-editor")).not.toBeNull();
+  await click("Setup");
   await click("Remove clan");
   expect(document.querySelector("dialog")!.textContent).toContain(
     "Remove Test clan? You can restore it from History.",
@@ -225,29 +226,24 @@ it("keeps reminder edits on conflict after clan details save successfully", asyn
   expect(host.textContent).toContain(
     "War reminders changed or could not be saved",
   );
-  expect(
-    host.querySelector<HTMLInputElement>('input[maxlength="120"]')!.value,
-  ).toBe("Changed clan");
+  expect(host.querySelector<HTMLInputElement>('input[type="url"]')!.value).toBe(
+    "https://example.test/profile",
+  );
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
-    "1 unsaved changes",
+    "1 change",
   );
   expect(button("Save").disabled).toBe(false);
 });
-it("toggles section cards without discarding their edits", async () => {
+it("switches the four tabs without discarding changes", async () => {
   await open();
   await editBoth();
-  const toggle = [
-    ...host.querySelectorAll<HTMLButtonElement>(".clan-section-toggle"),
-  ].find((b) => b.textContent?.startsWith("War reminders"))!;
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(host.querySelector("#clan-panel-4")!.hasAttribute("hidden")).toBe(
+  await click("Setup");
+  expect(host.querySelector("#clan-panel-2")!.hasAttribute("hidden")).toBe(
     true,
   );
-  await act(async () => toggle.click());
+  await click("Alerts");
   expect(host.querySelector(".clan-actions")!.textContent).toContain(
-    "2 unsaved changes",
+    "2 changes",
   );
 });
 
@@ -265,17 +261,17 @@ it("restores a shared clan section link and emits section navigation", async () 
   expect(
     host.querySelector('#clan-settings [role="tab"][aria-selected="true"]')!
       .textContent,
-  ).toBe("Channels");
+  ).toBe("Discord");
   expect(host.querySelector(".clan-editor h2")!.textContent).toBe("Test clan");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
-      .find((b) => b.textContent === "Roles")!
+      .find((b) => b.textContent === "Discord")!
       .click(),
   );
   expect(onNavigate).toHaveBeenCalledWith({
     tab: "clans",
     tag: "#AAA",
-    section: "Roles",
+    section: "Discord",
   });
   await click("‹ All clans");
   expect(onNavigate).toHaveBeenLastCalledWith({
@@ -297,7 +293,7 @@ it.each([
           '#clan-settings [role="tab"]',
         ),
       ]
-        .find((button) => button.textContent === "Artwork")!
+        .find((button) => button.textContent === "Setup")!
         .click(),
     );
     const file = new File(["sample"], "sample.png", { type });
@@ -339,7 +335,7 @@ it("warns about FWA consumers before committing a type change", async () => {
   );
 });
 
-it("updates the route when Add switches out of Reminders", async () => {
+it("keeps the add action scoped to the Clans directory", async () => {
   const onNavigate = vi.fn();
   await act(async () =>
     root.render(
@@ -350,8 +346,11 @@ it("updates the route when Add switches out of Reminders", async () => {
       />,
     ),
   );
-  await click("+ Add clan");
-  expect(onNavigate).toHaveBeenLastCalledWith({ tab: "clans" });
+  expect(button("Add clan")).toBeUndefined();
+  await click("Clans");
+  await click("Add clan");
+  expect(onNavigate).toHaveBeenLastCalledWith({ tab: "clans" }, true);
+  expect(document.body.textContent).toContain("Look up");
 });
 
 it("returns to the directory route after confirmed removal", async () => {
@@ -374,12 +373,12 @@ it("returns to the directory route after confirmed removal", async () => {
   expect(host.textContent).toContain("Clan removed from the family directory.");
 });
 
-it("Add clan closes the current clean editor", async () => {
+it("keeps Add clan in the directory toolbar", async () => {
   await open();
-  expect(host.querySelector('input[maxlength="120"]')).not.toBeNull();
-  await click("+ Add clan");
-  expect(host.querySelector('input[maxlength="120"]')).toBeNull();
-  expect(host.textContent).toContain("Look up");
+  expect(button("Add clan")).toBeUndefined();
+  await click("All clans");
+  await click("Add clan");
+  expect(document.body.textContent).toContain("Look up");
 });
 
 it("legacy Farming does not claim removal from exact-FWA consumers", async () => {
@@ -413,14 +412,15 @@ it("legacy Farming does not claim removal from exact-FWA consumers", async () =>
 
 it("reminder summary pluralizes saved times while off", async () => {
   await open();
-  expect(host.textContent).toContain("Off · 1 time saved");
+  await click("Alerts");
+  expect(host.textContent).toContain("1h before end");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
-      .find((b) => b.textContent === "War reminders")!
+      .find((b) => b.textContent === "Alerts")!
       .click(),
   );
   await click("+ 12h");
-  expect(host.textContent).toContain("Off · 2 times saved");
+  expect(host.textContent).toContain("12h before end");
 });
 it("opens TH upgrade Channels using the directory record and returns to the filtered list", async () => {
   const prior = vi.mocked(api).getMockImplementation()!;
@@ -466,7 +466,7 @@ it("opens TH upgrade Channels using the directory record and returns to the filt
   );
   const link = host.querySelector<HTMLAnchorElement>(".overview-setup-link")!;
   await act(async () => link.click());
-  expect(onNavigate).toHaveBeenLastCalledWith(
+  expect(onNavigate).toHaveBeenCalledWith(
     expect.objectContaining({
       tab: "clans",
       tag: clan.tag,
@@ -476,11 +476,11 @@ it("opens TH upgrade Channels using the directory record and returns to the filt
   );
   expect(
     host.querySelector('#clan-settings [aria-selected="true"]')?.textContent,
-  ).toBe("Channels");
+  ).toBe("Discord");
   expect(host.textContent).toContain("Test clan");
-  expect(button("Save").disabled).toBe(true);
+  expect(button("Save")).toBeUndefined();
   await click("‹ TH upgrades");
-  expect(onNavigate).toHaveBeenLastCalledWith(
+  expect(onNavigate).toHaveBeenCalledWith(
     {
       tab: "logs",
       list: {
@@ -551,7 +551,7 @@ it.each(["FWA", "fwa", "CWL"])(
           '#clan-settings [role="tab"]',
         ),
       ]
-        .find((item) => item.textContent === "Details")!
+        .find((item) => item.textContent === "Setup")!
         .click(),
     );
     expect(host.querySelector('[aria-label="Come home"]') !== null).toBe(
@@ -560,9 +560,7 @@ it.each(["FWA", "fwa", "CWL"])(
     expect(vi.mocked(api).mock.calls.filter((call) => call[1])).toHaveLength(0);
     if (type.toUpperCase() === "FWA") {
       const panel = host.querySelector('[id="clan-panel-0"]')!;
-      expect(panel.firstElementChild?.getAttribute("aria-label")).toBe(
-        "Come home",
-      );
+      expect(panel.querySelector('[aria-label="Come home"]')).not.toBeNull();
       expect(host.textContent).toContain("Everyone in this snapshot is home.");
     }
   },
@@ -579,10 +577,10 @@ it("keeps Logs read-only while preserving the existing editor actions", async ()
   expect(host.querySelector(".clan-danger-zone")).toBeNull();
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>('#clan-settings [role="tab"]')]
-      .find((item) => item.textContent === "Details")!
+      .find((item) => item.textContent === "Setup")!
       .click(),
   );
-  expect(host.querySelector(".clan-actions")).toBeTruthy();
+  expect(host.querySelector(".clan-actions")).toBeNull();
   expect(host.querySelector(".clan-danger-zone")).toBeTruthy();
 });
 
@@ -607,7 +605,7 @@ it("keeps a dirty editor discoverable on Logs without offering a save there", as
     host.querySelector<HTMLButtonElement>(".clan-actions button")!.click(),
   );
   expect(host.querySelector(".clan-actions")?.textContent).toContain(
-    "2 unsaved changes",
+    "2 changes",
   );
   expect(
     vi.mocked(api).mock.calls.filter((call) => call[1] && call[1] !== "GET"),

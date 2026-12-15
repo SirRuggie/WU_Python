@@ -21,6 +21,7 @@ export default function StrikeNotices({
   active = true,
   disabled = false,
   paused = false,
+  embedded = false,
   onDirty,
   onBusy,
   onEditor,
@@ -30,6 +31,7 @@ export default function StrikeNotices({
   active?: boolean;
   disabled?: boolean;
   paused?: boolean;
+  embedded?: boolean;
   onDirty: (dirty: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onEditor?: (editor: ReminderEditor | null) => void;
@@ -272,13 +274,15 @@ export default function StrikeNotices({
         disabled={locked}
         onChange={(value) => change("channel_id", value)}
       />
-      <button
-        className={dirty ? "primary" : undefined}
-        disabled={locked || !dirty}
-        onClick={() => void save()}
-      >
-        Save strike notices
-      </button>
+      {!embedded && (
+        <button
+          className={dirty ? "primary" : undefined}
+          disabled={locked || !dirty}
+          onClick={() => void save()}
+        >
+          Save strike notices
+        </button>
+      )}
       {data.health && (
         <p
           role="status"

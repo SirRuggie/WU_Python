@@ -1,6 +1,7 @@
 import { useState } from "react";
 import ActionPanel from "../ActionPanel";
 import FilterChips from "../FilterChips";
+import { Button } from "../rosterUi/primitives";
 import { clanCategory } from "./ClanCategories";
 import {
   visibleRows,
@@ -65,8 +66,10 @@ export default function ReminderOverviewFilters({
       footer={
         <>
           <span role="status">{count(draft.filter, draft.category)} clans</span>
-          <button onClick={() => onApply(draft)}>Apply</button>
-          <button onClick={() => setDraft(noOverviewFilters)}>Reset</button>
+          <Button variant="primary" onClick={() => onApply(draft)}>
+            Apply
+          </Button>
+          <Button onClick={() => setDraft(noOverviewFilters)}>Reset</Button>
         </>
       }
     >

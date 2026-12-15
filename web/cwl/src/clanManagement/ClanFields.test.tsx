@@ -129,3 +129,113 @@ it("shows an unknown saved minimum Town Hall unchanged alongside registry choice
     host.remove();
   }
 });
+
+it("keeps the clan name read-only while details retain native selects", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const change = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <ClanFields
+          section="Details"
+          draft={{ ...clan, profile: "", th_requirements: "" }}
+          saved={clan}
+          disabled={false}
+          dirty={false}
+          data={{ types: ["FWA", "Awaiting"], town_halls: ["18"] }}
+          channels={[]}
+          roles={[]}
+          memberQuery=""
+          setMemberQuery={vi.fn()}
+          members={[]}
+          memberError=""
+          change={change}
+          action={vi.fn()}
+          upload={vi.fn()}
+        />,
+      ),
+    );
+    expect(
+      [...host.querySelectorAll("label")].some((label) =>
+        label.textContent?.startsWith("Clan name"),
+      ),
+    ).toBe(false);
+    expect(host.querySelectorAll("select")).toHaveLength(2);
+    expect(change).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("uses named artwork buttons and shows a selected file without uploading on cancel", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const upload = vi.fn().mockResolvedValue(undefined);
+  const props = {
+    section: "Artwork",
+    draft: { ...clan, banner: "", emoji: "" },
+    saved: clan,
+    disabled: false,
+    dirty: false,
+    data: { types: [], town_halls: [] },
+    channels: [],
+    roles: [],
+    memberQuery: "",
+    setMemberQuery: vi.fn(),
+    members: [],
+    memberError: "",
+    change: vi.fn(),
+    action: vi.fn(),
+    upload,
+  };
+  try {
+    await act(async () => root.render(<ClanFields {...props} />));
+    for (const slot of ["logo", "banner"]) {
+      const input = host.querySelector<HTMLInputElement>(
+        `input[aria-label="Choose ${slot} file"]`,
+      )!;
+      expect(input.hidden).toBe(true);
+      const trigger = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === `Upload ${slot}`,
+      )!;
+      expect(trigger.classList.contains("roster-ui-button")).toBe(true);
+      const click = vi.spyOn(input, "click");
+      await act(async () => trigger.click());
+      expect(click).toHaveBeenCalledOnce();
+      await act(async () =>
+        input.dispatchEvent(new Event("change", { bubbles: true })),
+      );
+      expect(upload).not.toHaveBeenCalled();
+    }
+    const logo = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Choose logo file"]',
+    )!;
+    const file = new File(["fixture image"], "team-logo.png", {
+      type: "image/png",
+    });
+    Object.defineProperty(logo, "files", { configurable: true, value: [file] });
+    await act(async () =>
+      logo.dispatchEvent(new Event("change", { bubbles: true })),
+    );
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledWith("logo", file);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      "team-logo.png",
+    );
+    await act(async () =>
+      root.render(
+        <ClanFields {...props} draft={{ ...props.draft, tag: "#BBB" }} />,
+      ),
+    );
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

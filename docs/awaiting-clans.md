@@ -10,8 +10,8 @@ Stored clan logs, strike history, past wars, edit history and season records rem
 available, as do exact clan-tag lookups. These exceptions must not become current
 choice lists.
 
-The All clans chip excludes Awaiting. Its separate counted chip comes last and is
-hidden when empty. Moving a clan to Awaiting uses the existing confirmation pattern:
+The Active scope (default) excludes Awaiting; Awaiting is its own scope. The scope
+control shows the Awaiting count. Moving a clan to Awaiting uses the existing confirmation pattern:
 “Move to Awaiting?”, “This clan is hidden from lists, auto-place, reminders and posts.
 Its history stays.” Select Move to Awaiting or Cancel. Cancel saves nothing; bringing
 a clan back needs no confirmation. The existing revision check still protects saves.

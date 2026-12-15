@@ -1,12 +1,15 @@
 import ListToolbar from "../rosterUi/ListToolbar";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { searchInputProps } from "../inputProps";
+import { Plus, Search } from "lucide-react";
+import ActionPanel from "../ActionPanel";
+import SectionTabs from "../SectionTabs";
+import FiltersTrigger from "../rosterUi/FiltersTrigger";
+import { Button, Chip, Input } from "../rosterUi/primitives";
+import "./FamilyClanToolbar.css";
 import LoadError from "../LoadError";
 import DashboardLink from "../DashboardLink";
-import ClanCategories, {
-  AWAITING_CLAN_TYPE,
-  clanCategory,
-} from "./ClanCategories";
+import { AWAITING_CLAN_TYPE, clanCategory } from "./ClanCategories";
 import { useClanLogs } from "../clanLogs/useClanLogs";
 import { availableLogTypes, type LogRow } from "../clanLogs/logTypes";
 import type { Clan } from "./types";
@@ -29,6 +32,7 @@ type Props<T extends Row> = {
   onLoaded?: () => void;
   onClear?: () => void;
   returnTag?: string | null;
+  onAdd?: () => void;
 };
 
 export function filterDirectoryClans<T extends Row>(
@@ -86,8 +90,27 @@ export default function ClanDirectory<T extends Row>({
   onLoaded,
   onClear,
   returnTag,
+  onAdd,
 }: Props<T>) {
-  const search = useRef<HTMLInputElement>(null);
+  const [filterTrigger, setFilterTrigger] = useState<HTMLElement | null>(null);
+  const [draftType, setDraftType] = useState("");
+  const awaiting = clanType === AWAITING_CLAN_TYPE;
+  const scopeClans = clans.filter((clan) =>
+    awaiting
+      ? clan.type === AWAITING_CLAN_TYPE
+      : clan.type !== AWAITING_CLAN_TYPE,
+  );
+  const typeOptions = [
+    ...new Set([
+      "Tactical",
+      "Flexible Fun",
+      "FWA",
+      "CWL",
+      ...clans
+        .map((clan) => clanCategory(clan.type))
+        .filter((type) => type && type !== AWAITING_CLAN_TYPE),
+    ]),
+  ];
   const context = useMemo(
     () => ({ clans: clans as unknown as Clan[], canViewWarPlans }),
     [clans, canViewWarPlans],
@@ -121,26 +144,124 @@ export default function ClanDirectory<T extends Row>({
       aria-busy={loading}
     >
       <ListToolbar
+        className="family-clans-toolbar"
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find a clan"
-                {...searchInputProps}
-                ref={search}
-                type="search"
-                placeholder="Name, tag or type"
-                value={query}
-                disabled={disabled}
-                onChange={(event) => onQuery(event.target.value)}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find a clan"
+            {...searchInputProps}
+            icon={Search}
+            type="search"
+            placeholder="Name, tag or type…"
+            value={query}
+            disabled={disabled}
+            onChange={(event) => onQuery(event.target.value)}
+          />
         }
         scope={
-          <ClanCategories clans={clans} value={clanType} onChange={onType} />
+          <SectionTabs
+            label="Clan scope"
+            mode="segmented"
+            items={[
+              { id: "active", label: "Active" },
+              {
+                id: "awaiting",
+                label: (
+                  <>
+                    Awaiting{" "}
+                    <span>
+                      {
+                        clans.filter((clan) => clan.type === AWAITING_CLAN_TYPE)
+                          .length
+                      }
+                    </span>
+                  </>
+                ),
+              },
+            ]}
+            value={awaiting ? "awaiting" : "active"}
+            onChange={(scope) =>
+              onType(scope === "awaiting" ? AWAITING_CLAN_TYPE : "")
+            }
+            disabled={disabled}
+          />
+        }
+        filters={
+          <FiltersTrigger
+            className="clan-directory-filters-trigger"
+            aria-label="Filters"
+            title={!awaiting && clanType ? "Filters · 1 active" : "Filters"}
+            aria-description={
+              !awaiting && clanType ? "1 active clan type filter" : undefined
+            }
+            data-filter-count={!awaiting && clanType ? 1 : undefined}
+            count={!awaiting && clanType ? 1 : 0}
+            open={!!filterTrigger}
+            disabled={disabled || awaiting}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              setDraftType(clanType);
+              setFilterTrigger(event.currentTarget);
+            }}
+          />
+        }
+        actions={
+          onAdd && (
+            <Button
+              variant="primary"
+              icon={Plus}
+              disabled={disabled}
+              onClick={onAdd}
+            >
+              Add clan
+            </Button>
+          )
         }
       />
+      {!awaiting && clanType && (
+        <div className="family-clans-filter-chips">
+          <Chip onRemove={() => onType("")} removeLabel="Clear clan type">
+            {clanType}
+          </Chip>
+        </div>
+      )}
+      {filterTrigger && (
+        <ActionPanel
+          title="Filter clans"
+          trigger={filterTrigger}
+          onClose={() => setFilterTrigger(null)}
+          footer={
+            <>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  onType(draftType);
+                  setFilterTrigger(null);
+                }}
+              >
+                Apply
+              </Button>
+              <Button onClick={() => setDraftType("")}>Reset</Button>
+            </>
+          }
+        >
+          <fieldset className="family-clan-type-options">
+            <legend>Clan type</legend>
+            {["", ...typeOptions].map((type) => (
+              <label key={type}>
+                <input
+                  type="radio"
+                  name="clan-type"
+                  value={type}
+                  checked={draftType === type}
+                  onChange={() => setDraftType(type)}
+                />
+                {type || "Any active type"}{" "}
+                <span>{filterDirectoryClans(clans, query, type).length}</span>
+              </label>
+            ))}
+          </fieldset>
+        </ActionPanel>
+      )}
       {loading && !clans.length ? <p role="status">Loading clans…</p> : null}
       <LoadError message={error} onRetry={onRetry} />
       {error && clans.length > 0 && (
@@ -149,7 +270,10 @@ export default function ClanDirectory<T extends Row>({
       {!loading && (!error || clans.length > 0) && (
         <>
           <p className="small" role="status">
-            {filtered.length} of {clans.length} clans
+            {query.trim() || (!awaiting && clanType)
+              ? filtered.length + " of " + scopeClans.length
+              : filtered.length}{" "}
+            {awaiting ? "awaiting" : "active"}
           </p>
           <div className="clan-directory">
             {filtered.map((row) => {
@@ -189,7 +313,7 @@ export default function ClanDirectory<T extends Row>({
                   {content}
                 </DashboardLink>
               ) : (
-                <button
+                <Button
                   key={row.tag}
                   className="clan-directory-card"
                   data-clan-tag={row.tag}
@@ -197,7 +321,7 @@ export default function ClanDirectory<T extends Row>({
                   onClick={() => onSelect(row)}
                 >
                   {content}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -208,20 +332,25 @@ export default function ClanDirectory<T extends Row>({
                 : "No family clans yet. Add a clan by tag."}
             </p>
           )}
-          {(query || clanType) && (
-            <button
+          {(query || (!awaiting && clanType)) && (
+            <Button
               disabled={disabled}
               onClick={() => {
-                if (onClear) onClear();
+                if (awaiting) onQuery("");
+                else if (onClear) onClear();
                 else {
                   onQuery("");
                   onType("");
                 }
-                search.current?.focus();
+                document
+                  .querySelector<HTMLInputElement>(
+                    '.family-clans-toolbar input[type="search"]',
+                  )
+                  ?.focus();
               }}
             >
               Clear filters
-            </button>
+            </Button>
           )}
         </>
       )}

@@ -373,3 +373,23 @@ it("keeps an unset TH channel link separate from the configured editor section",
   const setup = host.querySelector<HTMLAnchorElement>(".overview-setup-link")!;
   expect(setup.getAttribute("href")).toContain("/Channels");
 });
+
+it("places counted status scopes in the shared toolbar before Filters", async () => {
+  await render();
+  const toolbar = host.querySelector(".list-toolbar")!;
+  const children = [...toolbar.children];
+  expect(children[0].querySelector('input[type="search"]')).not.toBeNull();
+  expect(children[0].querySelector("svg")).not.toBeNull();
+  expect(children[1].getAttribute("role")).toBe("group");
+  expect(children[1].textContent).toContain("All 3");
+  expect(children[1].textContent).toContain("On 1");
+  expect(children[1].textContent).toContain("Off 1");
+  expect(children[1].textContent).toContain("Not set up 1");
+  expect(children[1].textContent).toContain("Needs attention");
+  expect(children[2].textContent).toBe("Filters");
+  await act(async () => button("Off 1").click());
+  expect(location.search).toContain("status=off");
+  expect(host.querySelectorAll(".overview-row")).toHaveLength(1);
+  expect(host.querySelector(".overview-row")?.textContent).toContain("Beta");
+  expect(transport.mock.calls.every((call) => !call[1])).toBe(true);
+});

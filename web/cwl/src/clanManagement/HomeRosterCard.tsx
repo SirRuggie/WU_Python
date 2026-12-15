@@ -1,3 +1,4 @@
+import { Button } from "../rosterUi/primitives";
 import { useEffect, useRef, useState } from "react";
 import { api, type HomeSnapshot, type Season } from "../api";
 import { monthSeasons, seasonMonthLabel } from "../seasonLabels";
@@ -150,9 +151,9 @@ export default function HomeRosterCard({
           <p className="muted">{seasonMonthLabel(season)}</p>
         </div>
         {!!pingList && (
-          <button type="button" onClick={() => void copy()}>
+          <Button type="button" onClick={() => void copy()}>
             Copy ping list
-          </button>
+          </Button>
         )}
       </div>
       <HomeSnapshotStatus snapshot={roster?.snapshot || season.home_snapshot} />
@@ -194,13 +195,13 @@ export default function HomeRosterCard({
             ))}
           </ul>
           {players.length > 5 && (
-            <button
+            <Button
               type="button"
               aria-expanded={expanded}
               onClick={() => setExpanded((value) => !value)}
             >
               {expanded ? "Show less" : `Show all (${players.length})`}
-            </button>
+            </Button>
           )}
         </>
       )}
