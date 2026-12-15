@@ -17,6 +17,9 @@ Its history stays.” Select Move to Awaiting or Cancel. Cancel saves nothing; b
 a clan back needs no confirmation. The existing revision check still protects saves.
 Enabled per-clan settings remain enabled and display “Paused: Awaiting” in the editor.
 
+Previous/Next on an open clan walk the list as it was when the clan opened; a clan that
+changes type stays in that walk until staff return to the list.
+
 ## Shared rule and reader exceptions
 
 `utils/clan_directory.py` owns `AWAITING`, `active_clan_query` and `is_active_clan`.

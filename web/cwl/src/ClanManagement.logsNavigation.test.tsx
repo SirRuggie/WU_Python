@@ -71,9 +71,11 @@ vi.mock("./clanLogs/ClanLogsOverview", () => ({
     );
   },
 }));
+const originalClans = structuredClone(fixtures.clans);
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 let navigate = vi.fn<(route: ClanRoute, replace?: boolean) => void>();
 beforeEach(() => {
+  fixtures.clans = originalClans.map((clan) => ({ ...clan }));
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   history.replaceState(
     {},
@@ -87,16 +89,25 @@ beforeEach(() => {
   });
   vi.mocked(api).mockImplementation(async (path, method, body) => {
     if (path === "/manage/clans")
-      return { clans: fixtures.clans, types: ["CWL"], town_halls: [] } as never;
+      return {
+        clans: fixtures.clans.map((clan) => ({ ...clan })),
+        types: ["CWL", "FWA", "Tactical", "Awaiting"],
+        town_halls: [],
+      } as never;
     if (path === "/manage/clan-choices")
       return { channels: [], roles: [] } as never;
     if (path.endsWith("/usage")) return { links: [] } as never;
-    if (method === "PATCH")
-      return {
-        ...fixtures.clans[0],
+    if (method === "PATCH") {
+      const tag = decodeURIComponent(path.split("/").at(-1)!);
+      const index = fixtures.clans.findIndex((clan) => clan.tag === tag);
+      const result = {
+        ...fixtures.clans[index],
         ...(body as { values: object }).values,
         revision: "r4",
-      } as never;
+      };
+      fixtures.clans[index] = result;
+      return result as never;
+    }
     return {} as never;
   });
   navigate = vi.fn((route: ClanRoute, replace = false) => {
@@ -384,4 +395,219 @@ it("forwards the FWA points settings navigation from the normal Clan logs entry"
   await press("Open FWA points settings");
   expect(openFwaSettings).toHaveBeenCalledTimes(1);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+async function changeField(selector: string, value: string) {
+  const field = host.querySelector<HTMLInputElement | HTMLSelectElement>(
+    selector,
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      field instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(field, value);
+    field.dispatchEvent(
+      new Event(field instanceof HTMLSelectElement ? "change" : "input", {
+        bubbles: true,
+      }),
+    );
+  });
+}
+async function openDirectoryClan(tag: string) {
+  await act(async () =>
+    host.querySelector<HTMLAnchorElement>(`[data-clan-tag="${tag}"]`)!.click(),
+  );
+}
+function directoryTags() {
+  return [...host.querySelectorAll<HTMLElement>(".clan-directory-card")].map(
+    (row) => row.dataset.clanTag,
+  );
+}
+async function saveType(value: string) {
+  await changeField(".clan-editor select", value);
+  await press("Save");
+  await press(value === "Awaiting" ? "Move to Awaiting" : "Confirm");
+}
+function expectOpenClan(
+  name: string,
+  previousDisabled: boolean,
+  nextDisabled: boolean,
+) {
+  expect(host.querySelector("h2")?.textContent).toBe(name);
+  expect(button("‹ Previous").disabled).toBe(previousDisabled);
+  expect(button("Next ›").disabled).toBe(nextDisabled);
+}
+
+it.each([
+  { category: "", type: "CWL", nextType: "Awaiting" },
+  { category: "FWA", type: "FWA", nextType: "Tactical" },
+])(
+  "keeps the directory walk after saving $type to $nextType",
+  async ({ category, type, nextType }) => {
+    fixtures.clans = originalClans.map((clan, index) => ({
+      ...clan,
+      name: `Clan ${index + 1}`,
+      type,
+    }));
+    history.replaceState(
+      {},
+      "",
+      `/clans${category ? `?category=${category}` : ""}`,
+    );
+    await render({ tab: "clans", directory: { query: "", category } });
+    await openDirectoryClan("#BBB");
+    await saveType(nextType);
+    expectOpenClan("Clan 2", false, false);
+    expect(
+      vi.mocked(api).mock.calls.filter(([, method]) => method === "PATCH"),
+    ).toEqual([
+      [
+        expect.stringContaining(encodeURIComponent("#BBB")),
+        "PATCH",
+        { revision: "r2", values: { type: nextType } },
+      ],
+    ]);
+    await press("‹ Previous");
+    expectOpenClan("Clan 1", true, false);
+    await press("Next ›");
+    expectOpenClan("Clan 2", false, false);
+    expect(
+      host.querySelector<HTMLSelectElement>(".clan-editor select")!.value,
+    ).toBe(nextType);
+    await press("Next ›");
+    expectOpenClan("Clan 3", false, true);
+    await press("‹ All clans");
+    expect(directoryTags()).toEqual(["#AAA", "#CCC"]);
+    if (nextType === "Awaiting") {
+      const awaiting = [
+        ...host.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((item) => item.textContent?.startsWith("Awaiting"))!;
+      await act(async () => awaiting.click());
+      expect(directoryTags()).toEqual(["#BBB"]);
+      await openDirectoryClan("#BBB");
+      expectOpenClan("Clan 2", true, true);
+    } else {
+      expect(
+        host.querySelector<HTMLInputElement>('input[type="search"]')!.value,
+      ).toBe("");
+      expect(location.search).toBe("?category=FWA");
+    }
+  },
+);
+
+it("keeps directory order when a saved name leaves the search and refreshes other rows by tag", async () => {
+  fixtures.clans = originalClans.map((clan, index) => ({
+    ...clan,
+    name: `Matching ${index + 1}`,
+  }));
+  history.replaceState({}, "", "/clans?q=Matching");
+  await render({
+    tab: "clans",
+    directory: { query: "Matching", category: "" },
+  });
+  await openDirectoryClan("#BBB");
+  await changeField('input[maxlength="120"]', "Renamed away");
+  fixtures.clans = [
+    { ...fixtures.clans[2], name: "Updated third" },
+    fixtures.clans[1],
+    fixtures.clans[0],
+  ];
+  await press("Save");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+      .click(),
+  );
+  expectOpenClan("Renamed away", false, false);
+  await press("‹ Previous");
+  expectOpenClan("Matching 1", true, false);
+  await press("Next ›");
+  expectOpenClan("Renamed away", false, false);
+  await press("Next ›");
+  expectOpenClan("Updated third", false, true);
+  await press("‹ All clans");
+  expect(directoryTags()).toEqual(["#AAA"]);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="search"]')!.value,
+  ).toBe("Matching");
+});
+
+it("drops a removed clan from the captured directory walk and keeps the endpoints correct", async () => {
+  history.replaceState({}, "", "/clans");
+  await render({ tab: "clans", directory: { query: "", category: "" } });
+  await openDirectoryClan("#BBB");
+  fixtures.clans = fixtures.clans.filter((clan) => clan.tag !== "#AAA");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+      .click(),
+  );
+  expectOpenClan("Second clan", true, false);
+  await press("Next ›");
+  expectOpenClan("Filtered out", false, true);
+  await press("‹ Previous");
+  expectOpenClan("Second clan", true, false);
+  expect(vi.mocked(api).mock.calls.filter(([, method]) => method)).toHaveLength(
+    0,
+  );
+});
+
+it("restores the captured directory tags after reloading an editor whose clan left the filter", async () => {
+  fixtures.clans = originalClans.map((clan, index) => ({
+    ...clan,
+    name: `Clan ${index + 1}`,
+  }));
+  history.replaceState({}, "", "/clans");
+  await render({ tab: "clans", directory: { query: "", category: "" } });
+  await openDirectoryClan("#BBB");
+  await saveType("Awaiting");
+  const from = new URLSearchParams(location.search).get("from")!;
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render({ tab: "clans", tag: "#BBB", section: "Details", from });
+  expectOpenClan("Clan 2", false, false);
+  await press("Next ›");
+  expectOpenClan("Clan 3", false, true);
+});
+
+it("stops navigation when another staff member removes the open clan", async () => {
+  history.replaceState({}, "", "/clans");
+  await render({ tab: "clans", directory: { query: "", category: "" } });
+  await openDirectoryClan("#BBB");
+  fixtures.clans = fixtures.clans.filter((clan) => clan.tag !== "#BBB");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+      .click(),
+  );
+  expect(host.querySelector(".clan-editor")).toBeNull();
+  expect(button("‹ Previous")).toBeUndefined();
+  expect(button("Next ›")).toBeUndefined();
+  expect(vi.mocked(api).mock.calls.filter(([, method]) => method)).toHaveLength(
+    0,
+  );
+});
+
+it("persists a direct editor's initial walk before a save and reload", async () => {
+  const route: ClanRoute = {
+    tab: "clans",
+    tag: "#BBB",
+    section: "Details",
+    from: "/clans",
+  };
+  history.replaceState({}, "", clanPath(route));
+  await render(route);
+  expectOpenClan("Second clan", false, false);
+  expect(history.state.wuClanDirectory.tags).toEqual(["#AAA", "#BBB", "#CCC"]);
+  await saveType("Awaiting");
+  await press("Next ›");
+  expectOpenClan("Filtered out", false, true);
+  expect(history.state.wuClanDirectory.tags).toEqual(["#AAA", "#BBB", "#CCC"]);
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render({ ...route, tag: "#CCC" });
+  await press("‹ Previous");
+  expectOpenClan("Second clan", false, false);
 });

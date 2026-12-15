@@ -12,6 +12,7 @@ import {
   type ClanSection,
   type ClanLogsListState,
   clanPath,
+  clanRoute,
   clanLogsPath,
   clanLogsOriginLabel,
   clanOriginScroll,
@@ -86,7 +87,12 @@ export default function ClanManagement({
       ? "logs"
       : initialRoute?.tab) ||
       (parsePageParam("clan-management", "tab", location.search) as
-        "clans" | "overview" | "feed" | "upgrades" | "history" | "logs"),
+        | "clans"
+        | "overview"
+        | "feed"
+        | "upgrades"
+        | "history"
+        | "logs"),
   );
   const [listState, setListState] = useState<ClanLogsListState>(
     () =>
@@ -103,6 +109,21 @@ export default function ClanManagement({
   const directoryOrigin =
     !!logOrigin &&
     new URL(logOrigin, "https://dashboard.invalid").pathname === "/clans";
+  const [directoryOriginTags, setDirectoryOriginTags] = useState<
+    string[] | null
+  >(() => {
+    const stored = window.history.state?.wuClanDirectory;
+    if (!directoryOrigin || !stored || !Array.isArray(stored.tags)) return null;
+    const originPath = clanDirectoryPath(
+      parseClanDirectoryState(
+        new URL(logOrigin!, "https://dashboard.invalid").search,
+      ),
+    );
+    return stored.url === originPath &&
+      stored.tags.every((tag: unknown) => typeof tag === "string")
+      ? stored.tags
+      : null;
+  });
   const originListState =
     logOrigin && !directoryOrigin
       ? parseClanLogsState(
@@ -285,6 +306,37 @@ export default function ClanManagement({
       if (turn !== loadGeneration.current || edit !== editGeneration.current)
         return;
       setData(result);
+      if (directoryOrigin) {
+        const availableTags = new Set(result.clans.map((clan) => clan.tag));
+        const tags =
+          directoryOriginTags === null
+            ? filterDirectoryClans(result.clans, query, clanType).map(
+                (clan) => clan.tag,
+              )
+            : directoryOriginTags.filter((tag) => availableTags.has(tag));
+        setDirectoryOriginTags(tags);
+        const routeTag = clanRoute(location.pathname)?.tag;
+        const from = validClanOrigin(
+          new URLSearchParams(location.search).get("from"),
+        );
+        if (
+          routeTag === (saved?.tag || initialClanPending.current) &&
+          from === logOrigin
+        ) {
+          window.history.replaceState(
+            {
+              ...window.history.state,
+              wuClanDirectory: {
+                url: directoryPath(),
+                scroll: clanOriginScroll(logOrigin!),
+                tags,
+              },
+            },
+            "",
+            location.href,
+          );
+        }
+      }
       setDirectoryUpdatedAt(Date.now());
       setDirectoryError("");
       if (initialClanPending.current) {
@@ -437,14 +489,18 @@ export default function ClanManagement({
       return;
     if (row) {
       const scroll = Math.max(0, Math.round(window.scrollY));
+      const tags = filterDirectoryClans(data.clans, query, clanType).map(
+        (clan) => clan.tag,
+      );
       window.history.replaceState(
         {
           ...window.history.state,
-          wuClanDirectory: { url: directoryPath(), scroll },
+          wuClanDirectory: { url: directoryPath(), scroll, tags },
         },
         "",
         location.href,
       );
+      setDirectoryOriginTags(tags);
       openReminderClan(row, "Details", directoryOriginUrl());
       return;
     }
@@ -454,6 +510,7 @@ export default function ClanManagement({
     setView("clans");
     setLogOrigin(undefined);
     setOriginClans([]);
+    setDirectoryOriginTags(null);
     setReminderDirty(false);
     setFeedDirty(false);
     setStrikeNoticeDirty(false);
@@ -641,6 +698,7 @@ export default function ClanManagement({
     if (dirty) setDraft(saved);
     setLogOrigin(undefined);
     setOriginClans([]);
+    setDirectoryOriginTags(null);
     ++editGeneration.current;
     setReminderDirty(false);
     setFeedDirty(false);
@@ -744,22 +802,30 @@ export default function ClanManagement({
     }
     setListVisit((value) => value + 1);
     setLogOrigin(undefined);
+    setDirectoryOriginTags(null);
     void load();
   }
+  const directoryClansByTag = new Map(
+    data.clans.map((clan) => [clan.tag, clan]),
+  );
+  const navigationClans = directoryOrigin
+    ? (directoryOriginTags || []).flatMap((tag) => {
+        const clan = directoryClansByTag.get(tag);
+        return clan ? [clan] : [];
+      })
+    : originClans;
   async function stepLog(offset: number) {
     if (!saved || !logOrigin || disabled) return;
-    const index = originClans.findIndex((clan) => clan.tag === saved.tag);
-    const next = index < 0 ? undefined : originClans[index + offset];
+    const index = navigationClans.findIndex((clan) => clan.tag === saved.tag);
+    const next = index < 0 ? undefined : navigationClans[index + offset];
     if (!next) return;
     if (dirty && !(await confirmAction("Discard unsaved clan changes?")))
       return;
     openReminderClan(next, section);
   }
-  useEffect(() => {
-    if (!directoryOrigin) return;
-    setOriginClans(filterDirectoryClans(data.clans, query, clanType));
-  }, [directoryOrigin, data.clans, clanType, query]);
-  const originIndex = originClans.findIndex((clan) => clan.tag === saved?.tag);
+  const originIndex = navigationClans.findIndex(
+    (clan) => clan.tag === saved?.tag,
+  );
   return (
     <section className="clan-management">
       <CwlPageHeader
@@ -791,6 +857,7 @@ export default function ClanManagement({
               return;
             setLogOrigin(undefined);
             setOriginClans([]);
+            setDirectoryOriginTags(null);
             ++editGeneration.current;
             setSaved(null);
             setDraft(null);
@@ -980,7 +1047,6 @@ export default function ClanManagement({
                       })
                     }
                     canViewWarPlans={canViewWarPlans}
-                    onVisibleClans={setOriginClans}
                     onLoaded={restoreListScroll}
                     onClear={() => changeDirectoryFilters("", "")}
                     returnTag={overviewReturnTag}
@@ -1009,7 +1075,7 @@ export default function ClanManagement({
                         disabled={
                           disabled ||
                           originIndex < 0 ||
-                          originIndex >= originClans.length - 1
+                          originIndex >= navigationClans.length - 1
                         }
                         onClick={() => void stepLog(1)}
                       >
