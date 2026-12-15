@@ -519,7 +519,8 @@ export default function StrikeActivityRoster({
           : 1),
     0,
   );
-  const countsPending = loading || !!data.activity_updating;
+  const countsPending =
+    (loading || !!data.activity_updating) && !data.activity_as_of;
   const countText = (view: (typeof activityViews)[number]) =>
     historyOnly
       ? "–"
@@ -586,10 +587,15 @@ export default function StrikeActivityRoster({
             </p>
           </div>
           <div className="strike-activity-freshness">
-            {data.activity_updating ? (
+            {data.activity_as_of ? (
+              <p className="strike-activity-as-of">
+                {data.activity_as_of}
+                {data.activity_updating && (
+                  <span role="status"> · Refreshing activity…</span>
+                )}
+              </p>
+            ) : data.activity_updating ? (
               <p className="strike-activity-as-of">Loading activity…</p>
-            ) : data.activity_as_of ? (
-              <p className="strike-activity-as-of">{data.activity_as_of}</p>
             ) : null}
             <div
               className="strike-activity-tracking-slot"

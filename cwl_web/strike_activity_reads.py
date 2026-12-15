@@ -33,7 +33,9 @@ async def read_activity(request, db, ledger, guild_id):
     """The caller has authorized this request before any cache access.
 
     Background loaders capture the startup-owned pool, never a request/session.
-    Observations are on-demand background data, at most30 seconds old (564).
+    Observations remain usable for ten minutes from the start of their read.
+    Requests refresh them in the background after five minutes, while serving
+    the last usable snapshot. Dashboard ledger writes invalidate them at once.
     """
     owner = PlayerActivityStore(db)
     cache = snapshots(request.app)

@@ -1,5 +1,31 @@
 # Account strikes
 
+## Strikes activity on slow reads (342)
+
+Activity observations are usable for ten minutes from the start of their read.
+A request starts one background refresh per guild after five minutes or when
+the snapshot is missing. Expiration of the activity rows still uses the
+existing ten-minute limit. Requests can show the last good activity and its
+“Activity as of” timestamp while a refresh runs. A dashboard strike edit
+clears cached observations and cancels the pending refresh on both sides of
+the write. Observations from before an edit cannot be republished afterward.
+The 12-second refresh budget and retry cooldown remain in effect.
+
+Counts, profiles and strike settings are read for each request. If the clan
+read fails or exceeds 0.75 seconds, the activity service can use clan metadata
+successfully read in the previous ten minutes for the same data source and
+guild. With no usable metadata, it reports the clan read failure.
+
+The browser waits two, four, eight and then ten seconds between activity and
+identity refresh requests while either result is updating. A new generation
+starts the sequence again at two seconds. Hidden-tab, busy and unmount guards
+keep their existing behavior.
+
+### Later
+
+- Trim the activity overview and observation payloads (532 KB and 430 KB on 2026-12-15).
+- Measure total Atlas transfer of the bot and dashboard (Free tier throttle).
+
 ## Strikes clan and Town Hall filters (338)
 
 Clans opens from the toolbar after All/Main/FWA. Its searchable picker applies

@@ -55,7 +55,7 @@ export default function useActivityIdentityRefresh({
   useEffect(() => {
     if (!enabled) return;
     let alive = true,
-      attempts = 0,
+      nextDelay = 2000,
       controller: AbortController | null = null,
       timer: ReturnType<typeof setTimeout>;
     const schedule = (delay = 2000) => {
@@ -67,7 +67,6 @@ export default function useActivityIdentityRefresh({
         schedule();
         return;
       }
-      attempts++;
       const version = callbacks.current.readVersion();
       try {
         controller = new AbortController();
@@ -93,13 +92,12 @@ export default function useActivityIdentityRefresh({
           result.identity_warning ||
           result.activity_updating
         ) {
-          schedule(
-            (result.identity_updating || result.activity_updating) &&
-              attempts < 6
-              ? 2000
-              : 120_000,
-          );
-          if (attempts >= 6) attempts = 0;
+          if (result.identity_updating || result.activity_updating) {
+            nextDelay = Math.min(nextDelay * 2, 10_000);
+            schedule(nextDelay);
+          } else {
+            schedule(120_000);
+          }
         }
       } catch (cause) {
         if (

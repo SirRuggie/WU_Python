@@ -137,6 +137,9 @@ it("keeps known strikes on a cold activity view and fills signals when refresh c
   );
   expect(host.textContent).not.toContain("Activity unavailable");
   expect(host.querySelector(".notice.error")).toBeNull();
+  expect(host.querySelector(".strike-activity-tabs small")?.textContent).toBe(
+    "…",
+  );
   expect(host.textContent).not.toContain("Quiet 0d");
   expect(host.textContent).not.toContain("No activity yet");
   await act(async () => vi.advanceTimersByTimeAsync(2000));
@@ -153,6 +156,41 @@ it("keeps known strikes on a cold activity view and fills signals when refresh c
   await act(async () => vi.advanceTimersByTimeAsync(20000));
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+it("keeps cached activity time and counts visible while its refresh runs", async () => {
+  vi.useFakeTimers();
+  vi.mocked(fetch).mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        accounts: [row],
+        clans: [{ tag: "#PQQ", name: "Family" }],
+        activity_updating: true,
+        activity_checked_at: "2026-11-04T06:00:00Z",
+        activity_as_of: "Activity as of 06:00 UTC",
+        activity_warning: "Activity as of 06:00 UTC",
+      }),
+    ),
+  );
+  await act(async () =>
+    root.render(<StrikeActivityRoster onChoose={vi.fn()} />),
+  );
+  expect(host.querySelector(".strike-activity-as-of")?.textContent).toContain(
+    "Activity as of 06:00 UTC",
+  );
+  expect(
+    host.querySelector(".strike-activity-freshness [role=status]")?.textContent,
+  ).toContain("Refreshing activity…");
+  expect(host.textContent).not.toContain("Loading activity…");
+  const counts = [...host.querySelectorAll(".strike-activity-tabs small")].map(
+    (count) => count.textContent,
+  );
+  expect(counts).not.toContain("…");
+  const all = [...host.querySelectorAll(".strike-activity-tabs button")].find(
+    (button) => button.textContent?.startsWith("All"),
+  );
+  expect(all?.querySelector("small")?.textContent).toBe("1");
+  expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
+});
+
 it("shows an activity error after refresh failure rather than a loading notice", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(
     new Response(
