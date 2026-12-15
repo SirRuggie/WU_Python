@@ -25,6 +25,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 function Fixture({
   result,
@@ -61,24 +62,100 @@ it("refreshes names automatically and stops when the background job completes", 
   await act(async () => vi.advanceTimersByTimeAsync(20000));
   expect(api).toHaveBeenCalledTimes(1);
 });
-it("bounds an always-pending source and clears access on403", async () => {
-  vi.mocked(api).mockResolvedValue({ accounts: [], identity_updating: true });
-  const result = vi.fn(),
-    denied = vi.fn();
+it.each(["identity_updating", "activity_updating"] as const)(
+  "backs off pending %s reads at 2, 4, 8, 10 and 10 seconds",
+  async (flag) => {
+    vi.mocked(api).mockResolvedValue({ accounts: [], [flag]: true });
+    const result = vi.fn();
+    await act(async () =>
+      root.render(<Fixture result={result} denied={vi.fn()} />),
+    );
+    for (const [index, delay] of [2000, 4000, 8000, 10000, 10000].entries()) {
+      await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(api).toHaveBeenCalledTimes(index);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(api).toHaveBeenCalledTimes(index + 1);
+    }
+    expect(result).toHaveBeenCalledTimes(5);
+  },
+);
+
+it("clears access on 403 and stops polling", async () => {
+  vi.mocked(api).mockRejectedValue(new ApiError("Denied", 403));
+  const denied = vi.fn();
   await act(async () =>
-    root.render(<Fixture result={result} denied={denied} />),
-  );
-  await act(async () => vi.advanceTimersByTimeAsync(20000));
-  expect(api).toHaveBeenCalledTimes(6);
-  await act(async () => root.unmount());
-  root = createRoot(host);
-  vi.mocked(api).mockReset().mockRejectedValue(new ApiError("Denied", 403));
-  await act(async () =>
-    root.render(<Fixture result={result} denied={denied} />),
+    root.render(<Fixture result={vi.fn()} denied={denied} />),
   );
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(denied).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(120000));
+  expect(api).toHaveBeenCalledTimes(1);
 });
+
+it("resets the pending backoff to two seconds on a new generation", async () => {
+  vi.mocked(api).mockResolvedValue({ accounts: [], activity_updating: true });
+  const result = vi.fn();
+  await act(async () =>
+    root.render(<Fixture result={result} denied={vi.fn()} generation={1} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(14000));
+  expect(api).toHaveBeenCalledTimes(3);
+  await act(async () =>
+    root.render(<Fixture result={result} denied={vi.fn()} generation={2} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(1999));
+  expect(api).toHaveBeenCalledTimes(3);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledTimes(4);
+  await act(async () => vi.advanceTimersByTimeAsync(3999));
+  expect(api).toHaveBeenCalledTimes(4);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledTimes(5);
+});
+
+it("does not poll while the tab is hidden", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.mocked(api).mockResolvedValue({ accounts: [], activity_updating: true });
+  await act(async () =>
+    root.render(<Fixture result={vi.fn()} denied={vi.fn()} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(20000));
+  expect(api).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(3999));
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("stops when both pending sources finish", async () => {
+  vi.mocked(api)
+    .mockResolvedValueOnce({
+      accounts: [],
+      identity_updating: true,
+      activity_updating: true,
+    })
+    .mockResolvedValueOnce({
+      accounts: [],
+      identity_updating: false,
+      activity_updating: true,
+    })
+    .mockResolvedValueOnce({
+      accounts: [],
+      identity_updating: false,
+      activity_updating: false,
+    });
+  await act(async () =>
+    root.render(<Fixture result={vi.fn()} denied={vi.fn()} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(14000));
+  expect(api).toHaveBeenCalledTimes(3);
+  await act(async () => vi.advanceTimersByTimeAsync(120000));
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
 it("does not apply a late name result after unmount", async () => {
   let resolve!: (value: unknown) => void;
   vi.mocked(api).mockImplementation(
@@ -92,7 +169,10 @@ it("does not apply a late name result after unmount", async () => {
     root.render(<Fixture result={result} denied={vi.fn()} />),
   );
   await act(async () => vi.advanceTimersByTimeAsync(2000));
+  const signal = vi.mocked(api).mock.calls[0][3]?.signal;
+  expect(signal?.aborted).toBe(false);
   await act(async () => root.unmount());
+  expect(signal?.aborted).toBe(true);
   root = createRoot(host);
   await act(async () => resolve({ accounts: [], identity_updating: false }));
   expect(result).not.toHaveBeenCalled();
@@ -201,6 +281,28 @@ it("recovers automatically after the server failure cooldown without reload", as
   await act(async () => vi.advanceTimersByTimeAsync(120000));
   expect(api).toHaveBeenCalledTimes(2);
 });
+it("keeps the server error retry cooldown while pending reads back off", async () => {
+  vi.mocked(api)
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValueOnce({ accounts: [], activity_updating: true })
+    .mockResolvedValueOnce({ accounts: [], activity_updating: false });
+  const result = vi.fn();
+  await act(async () =>
+    root.render(<Fixture result={result} denied={vi.fn()} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(result).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(119999));
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(3999));
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
 it("continues the slow retry for a partial response that already contains names", async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({
@@ -226,10 +328,16 @@ it("continues the slow retry for a partial response that already contains names"
 it("refreshes pending activity even when all Discord identities are complete", async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ accounts: [], activity_updating: true })
-    .mockResolvedValueOnce({ accounts: [], activity_updating: false, activity_checked_at: "fresh" });
+    .mockResolvedValueOnce({
+      accounts: [],
+      activity_updating: false,
+      activity_checked_at: "fresh",
+    });
   const result = vi.fn();
-  await act(async () => root.render(<Fixture result={result} denied={vi.fn()} />));
-  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  await act(async () =>
+    root.render(<Fixture result={result} denied={vi.fn()} />),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
   expect(api).toHaveBeenCalledTimes(2);
   expect(result.mock.calls.at(-1)![0].activity_checked_at).toBe("fresh");
   await act(async () => vi.advanceTimersByTimeAsync(120000));
@@ -239,21 +347,42 @@ it("refreshes pending activity even when all Discord identities are complete", a
 it("discards a response that crossed a completed mutation without a rerender", async () => {
   let resolve!: (value: unknown) => void;
   let version = 1;
-  vi.mocked(api).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  vi.mocked(api).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
   const result = vi.fn();
-  await act(async () => root.render(<Fixture result={result} denied={vi.fn()} readVersion={() => version} />));
+  await act(async () =>
+    root.render(
+      <Fixture result={result} denied={vi.fn()} readVersion={() => version} />,
+    ),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   version++;
-  await act(async () => resolve({ accounts: [{ player_tag: "#PYY", active_strikes: 99 }], activity_updating: false }));
+  await act(async () =>
+    resolve({
+      accounts: [{ player_tag: "#PYY", active_strikes: 99 }],
+      activity_updating: false,
+    }),
+  );
   expect(result).not.toHaveBeenCalled();
 });
 
 it("discards an in-flight response while an edit is busy", async () => {
   let resolve!: (value: unknown) => void;
   let busy = false;
-  vi.mocked(api).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  vi.mocked(api).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
   const result = vi.fn();
-  await act(async () => root.render(<Fixture result={result} denied={vi.fn()} busy={() => busy} />));
+  await act(async () =>
+    root.render(<Fixture result={result} denied={vi.fn()} busy={() => busy} />),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   busy = true;
   await act(async () => resolve({ accounts: [], activity_updating: false }));

@@ -153,3 +153,218 @@ def test_historical_clan_types_survive_awaiting_archived_removed_without_becomin
         assert [row['tag'] for row in core['clans']] == ['#ACTIVE']
         assert ledger.mongo.clans.find.call_args.args[0] == {}
     asyncio.run(run())
+
+
+def test_clan_timeout_reuses_recent_rows_across_service_instances(monkeypatch):
+    import utils.strike_store as store
+    clock = [1000.0]
+    monkeypatch.setattr(store, 'monotonic', lambda: clock[0])
+
+    async def run():
+        first = fixture()
+        initial = await first.activity_core(123)
+        clock[0] += 180
+        first.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('slow clans'))
+        second = StrikeService(first.mongo)
+        second.settings = AsyncMock(return_value={'strike_limit': 5})
+        first.mongo.strike_profiles.find.return_value.to_list = AsyncMock(return_value=[
+            {'player_tag': '#PYY', 'current_clan_tag': '#2UVGQU9', 'player_name': 'Updated'}])
+        first.mongo.strike_records.aggregate.return_value.to_list = AsyncMock(return_value=[
+            {'_id': '#PYY', 'active_strikes': 4, 'total_strikes': 6,
+             'new_this_week': 1, 'replacement_active': 4, 'invalid': 0}])
+        result = await second.activity_core(123)
+        assert result['clans'] == initial['clans']
+        assert result['clans'][0]['name'] == 'Family'
+        assert result['clan_warning'] is False
+        assert result['profiles'][0]['player_name'] == 'Updated'
+        assert result['record_totals']['#PYY']['active_strikes'] == 4
+        assert result['record_totals']['#PYY']['total_strikes'] == 6
+        assert result['strike_limit'] == 5
+        assert first.mongo.strike_profiles.find.call_count == 2
+        assert first.mongo.strike_records.aggregate.await_count == 2
+        second.settings.assert_awaited_once_with(123)
+        assert first.mongo.player_activity.find.call_count == 2
+    asyncio.run(run())
+
+
+def test_clan_read_real_timeout_uses_recent_rows_and_drains_reader(monkeypatch):
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    async def run():
+        ledger = fixture()
+        initial = await ledger.activity_core(123)
+        cancelled = asyncio.Event()
+
+        async def slow_read(**kwargs):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        ledger.mongo.clans.find.return_value.to_list = slow_read
+        result = await ledger.activity_core(123)
+        assert result['clans'] == initial['clans']
+        assert result['clan_warning'] is False
+        assert cancelled.is_set()
+        assert not [task for task in asyncio.all_tasks()
+                    if task is not asyncio.current_task() and not task.done()]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('age, usable', [(600, True), (601, False)])
+def test_clan_fallback_expires_ten_minutes_after_the_successful_read(monkeypatch, age, usable):
+    import utils.strike_store as store
+    clock = [1000.0]
+    monkeypatch.setattr(store, 'monotonic', lambda: clock[0])
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        clock[0] += age
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=TimeoutError('clans'))
+        if usable:
+            assert (await ledger.activity_core(123))['clans'][0]['name'] == 'Family'
+        else:
+            with pytest.raises(NetworkTimeout, match='Family clans could not be checked'):
+                await ledger.activity_core(123)
+    asyncio.run(run())
+
+
+def test_fallback_does_not_extend_clan_cache_lifetime(monkeypatch):
+    import utils.strike_store as store
+    clock = [1000.0]
+    monkeypatch.setattr(store, 'monotonic', lambda: clock[0])
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        clock[0] += 590
+        assert (await ledger.activity_core(123))['clans'][0]['name'] == 'Family'
+        clock[0] += 11
+        with pytest.raises(NetworkTimeout, match='Family clans could not be checked'):
+            await ledger.activity_core(123)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('different', ['pool', 'guild'])
+def test_clan_cache_never_crosses_pool_or_guild(monkeypatch, different):
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        if different == 'pool':
+            other = fixture(clan_error=True)
+            guild = 123
+        else:
+            other = ledger
+            guild = 456
+            other.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        with pytest.raises(NetworkTimeout, match='Family clans could not be checked'):
+            await other.activity_core(guild)
+    asyncio.run(run())
+
+
+def test_cached_clan_rows_are_copied_and_fresh_reads_replace_them(monkeypatch):
+    import utils.strike_store as store
+    clock = [1000.0]
+    monkeypatch.setattr(store, 'monotonic', lambda: clock[0])
+
+    async def run():
+        ledger = fixture()
+        raw = [{'tag': '#2UVGQU9', 'name': 'Original', 'type': 'FWA', 'nested': {'kept': True}}]
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(return_value=raw)
+        first = await ledger.activity_core(123)
+        raw[0]['name'] = 'Changed outside cache'
+        first['clans'][0]['name'] = 'Changed response'
+        first['clans'][0]['nested']['kept'] = False
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        cached = await ledger.activity_core(123)
+        assert cached['clans'][0]['name'] == 'Original'
+        assert cached['clans'][0]['nested']['kept'] is True
+        clock[0] += 500
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(return_value=[
+            {'tag': '#2UVGQU9', 'name': 'Latest', 'type': 'CWL'}])
+        assert (await ledger.activity_core(123))['clans'][0]['name'] == 'Latest'
+        clock[0] += 500
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        assert (await ledger.activity_core(123))['clans'][0]['name'] == 'Latest'
+    asyncio.run(run())
+
+
+def test_successful_empty_clan_list_replaces_cached_membership(monkeypatch):
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(return_value=[])
+        assert (await ledger.activity_core(123))['clans'] == []
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        empty = await ledger.activity_core(123)
+        assert empty['clans'] == []
+        assert empty['all_clan_types'] == {}
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('field', ['profiles', 'counts', 'settings', 'headers'])
+def test_clan_fallback_preserves_fresh_core_failure(monkeypatch, field):
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=NetworkTimeout('clans'))
+        error = NetworkTimeout('fresh ' + field)
+        if field == 'profiles':
+            ledger.mongo.strike_profiles.find.return_value.to_list = AsyncMock(side_effect=error)
+        elif field == 'counts':
+            ledger.mongo.strike_records.aggregate.side_effect = error
+        elif field == 'settings':
+            ledger.settings = AsyncMock(side_effect=error)
+        else:
+            ledger.mongo.player_activity.find.return_value.to_list = AsyncMock(side_effect=error)
+        with pytest.raises(NetworkTimeout, match='fresh ' + field):
+            await ledger.activity_core(123)
+    asyncio.run(run())
+
+
+def test_unexpected_clan_reader_error_is_not_hidden_by_cached_metadata(monkeypatch):
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    async def run():
+        ledger = fixture()
+        await ledger.activity_core(123)
+        ledger.mongo.clans.find.return_value.to_list = AsyncMock(side_effect=ValueError('bad fixture reader'))
+        with pytest.raises(ValueError, match='bad fixture reader'):
+            await ledger.activity_core(123)
+    asyncio.run(run())
+
+
+def test_clan_cache_does_not_keep_a_discarded_pool_alive(monkeypatch):
+    import gc
+    import weakref
+    import utils.strike_store as store
+    monkeypatch.setattr(store, 'monotonic', lambda: 1000.0)
+
+    class Pool:
+        pass
+
+    async def run():
+        ledger = fixture()
+        pool = Pool()
+        pool.__dict__.update(vars(ledger.mongo))
+        ledger.mongo = pool
+        reference = weakref.ref(pool)
+        await ledger.activity_core(123)
+        del ledger
+        del pool
+        gc.collect()
+        assert reference() is None
+    asyncio.run(run())

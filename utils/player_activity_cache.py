@@ -45,6 +45,9 @@ class ActivitySnapshots:
 
     There is no timer. A request can start one bounded refresh per guild. Failed
     reads have a short request-driven cooldown and retain the last good value.
+    Observation requests refresh after five minutes and retain observations for
+    ten minutes from the start of their read. Row-only requests retain their
+    existing thirty-second refresh cadence and ten-minute usability limit.
     """
 
     def __init__(self, *, timeout=12, clock=time.monotonic, wall_clock=None, logger=None):
@@ -62,8 +65,12 @@ class ActivitySnapshots:
         if entry.task is not None and entry.task.done():
             entry.task = None
         age = self.clock() - entry.saved_at
-        observations_usable = entry.observations is not None and self.clock()-entry.observations_started <= 30
-        needs_refresh = entry.rows is None or age > 30 or (require_observations and not observations_usable)
+        observations_age = self.clock() - entry.observations_started
+        if require_observations:
+            needs_refresh = (entry.rows is None or age > 600
+                             or entry.observations is None or observations_age > 300)
+        else:
+            needs_refresh = entry.rows is None or age > 30
         if needs_refresh and entry.task is None and self.clock() >= entry.retry_at:
             entry.task = asyncio.create_task(self._refresh(entry, loader, entry.generation))
         # Shield shared refreshes from cancellation of an individual HTTP request.
@@ -71,7 +78,8 @@ class ActivitySnapshots:
             await asyncio.wait({entry.task}, timeout=wait)
         age = self.clock() - entry.saved_at
         usable = entry.rows is not None and age <= 600
-        observations_usable = entry.observations is not None and self.clock()-entry.observations_started <= 30
+        observations_usable = (entry.observations is not None
+                               and self.clock() - entry.observations_started <= 600)
         return Snapshot(deepcopy(entry.rows) if usable else None,
                         entry.checked_at if usable else None,
                         usable and age > 30, entry.task is not None,

@@ -8,6 +8,9 @@ from __future__ import annotations
 from utils.clan_directory import active_clan_query
 
 import asyncio
+from copy import deepcopy
+from time import monotonic
+import weakref
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
@@ -35,6 +38,27 @@ REPLACEMENT_PROFILE_FIELDS = {name: 1 for name in (
 REPLACEMENT_PROFILE_FIELDS['_id'] = 0
 STRIKE_DAYS = 60
 IMPORT_DAYS = 60
+ACTIVITY_CLAN_CACHE_SECONDS = 600
+_ACTIVITY_CLAN_ROWS = weakref.WeakKeyDictionary()
+
+
+def _activity_clan_rows(mongo, guild_id, *, rows=None):
+    """Retain display metadata for this pool and guild on its owning event loop."""
+    cache = _ACTIVITY_CLAN_ROWS.setdefault(asyncio.get_running_loop(), {})
+    now = monotonic()
+    for key, (owner, saved_at, _) in list(cache.items()):
+        if owner() is None or now - saved_at > ACTIVITY_CLAN_CACHE_SECONDS:
+            cache.pop(key)
+    key = (id(mongo), int(guild_id))
+    if rows is not None:
+        try:
+            owner = weakref.ref(mongo)
+        except TypeError:
+            # Small fixture adapters may not support weak references.
+            owner = lambda: mongo
+        cache[key] = (owner, now, deepcopy(rows))
+    saved = cache.get(key)
+    return deepcopy(saved[2]) if saved is not None and saved[0]() is mongo else None
 
 
 class StrikeConflict(RuntimeError):
@@ -703,8 +727,15 @@ class StrikeService:
                 count_pipeline(record_query(guild_id, None, now), now))).to_list(length=None), validate=False)
         async def clans():
             # Awaiting allowlist: retained metadata classifies stored left-history; current choices filter below.
-            return await asyncio.wait_for(
-                self.mongo.clans.find({}, clan_fields).to_list(length=None), timeout=.75)
+            try:
+                rows = await asyncio.wait_for(
+                    self.mongo.clans.find({}, clan_fields).to_list(length=None), timeout=.75)
+            except (PyMongoError, TimeoutError):
+                rows = _activity_clan_rows(self.mongo, guild_id)
+                if rows is None:
+                    raise
+                return rows
+            return _activity_clan_rows(self.mongo, guild_id, rows=rows)
         tasks = [asyncio.create_task(self.mongo.strike_profiles.find(
                     {'guild_id': int(guild_id)}, profile_fields).to_list(length=None)),
                  asyncio.create_task(counts()), asyncio.create_task(self.settings(guild_id)),

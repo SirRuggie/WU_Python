@@ -10,7 +10,7 @@ from cwl_web.strike_activity_reads import read_activity
 from utils.player_activity_cache import ActivityPayload, ActivitySnapshots
 
 
-def test_slow_refresh_expires_thirty_seconds_after_start_not_completion():
+def test_slow_refresh_expires_ten_minutes_after_start_not_completion():
     async def run():
         clock = [1000.0]
         cache = ActivitySnapshots(clock=lambda: clock[0])
@@ -20,7 +20,7 @@ def test_slow_refresh_expires_thirty_seconds_after_start_not_completion():
         await cache.get(123, slow, require_observations=True)
         await cache.entries[123].task
         assert cache.entries[123].observations == [{'kind': 'exempt'}]
-        clock[0] = 1030.5
+        clock[0] = 1600.5
         expired = await cache.get(123, slow, require_observations=True)
         assert expired.observations is None
         assert expired.refreshing
@@ -61,7 +61,7 @@ def test_observations_expire_from_fetch_start_and_are_not_served_after_a_write()
         cold = await cache.get(123, loader, require_observations=True)
         assert cold.observations is None and cold.refreshing
         await cache.entries[123].task
-        clock[0] += 30
+        clock[0] += 600
         assert (await cache.get(123, loader, require_observations=True)).observations == [{'kind': 'exempt'}]
         clock[0] += .01
         expired = await cache.get(123, loader, require_observations=True)
