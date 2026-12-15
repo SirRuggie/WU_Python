@@ -1,3 +1,4 @@
+import { seasonMonthLabel } from "./seasonLabels";
 import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import HelpButton from "./HelpButton";
@@ -19,7 +20,7 @@ import SignupWalkthrough from "./SignupWalkthrough";
 import TownHallIcon from "./TownHallIcon";
 import type { DashboardView } from "./SidebarNavigation";
 import type { Account, Pool, Season, Signup } from "./api";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import type { Draft, SignupSelection, submittedSummary } from "./signup";
 import type { SignupMove } from "./signupMoves";
 
@@ -104,7 +105,7 @@ export default function SignupPage({
   accountError,
   accounts,
   accountsReady,
-  activeCompletion,
+  activeCompletion: completion,
   available,
   changeReviewStep,
   changeSignupPanel,
@@ -158,6 +159,7 @@ export default function SignupPage({
   joinRequired,
   steps,
 }: SignupPageProps) {
+  const activeCompletion = cwlEnded(season) ? null : completion;
   const focusNewAccount = useRef<number | null>(null);
   const accountList = useRef<HTMLDivElement | null>(null);
   const updatedAt = useRefreshTime(
@@ -373,10 +375,15 @@ export default function SignupPage({
                   className="card signup-closed-card"
                   aria-label="Signup walkthrough"
                 >
-                  <h2>Signups closed</h2>
+                  <h2>
+                    {cwlEnded(season)
+                      ? `${seasonMonthLabel(season).replace(/\s+\d{4}$/, "")} CWL ended`
+                      : "Signups closed"}
+                  </h2>
                   <p>
-                    View your saved signups or check your CWL clan. To make a
-                    change, ask staff for help.
+                    {cwlEnded(season)
+                      ? "Next signups open during Clan Games."
+                      : "View your saved signups or check your CWL clan. To make a change, ask staff for help."}
                   </p>
                   <div className="signup-action-buttons">
                     <button onClick={() => changeSignupPanel("saved")}>
@@ -841,7 +848,7 @@ export default function SignupPage({
                       {loadingData && !existing.length && (
                         <p role="status">Checking linked accounts…</p>
                       )}
-                      {existing.length > 0 && (
+                      {(existing.length > 0 || cwlEnded(season)) && (
                         <SavedSignupStatus
                           signups={existing}
                           accounts={

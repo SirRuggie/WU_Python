@@ -1,3 +1,4 @@
+import { seasonMonthLabel } from "./seasonLabels";
 import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import { formatTime } from "./format";
@@ -10,7 +11,7 @@ import RefreshControl from "./RefreshControl";
 import CwlPageHeader from "./CwlPageHeader";
 import { visibleRefresh } from "./visibleRefresh";
 import { ArrowRight } from "lucide-react";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import { signupHeading } from "./MemberSignupStatus";
 import { useJourneyState, useJourneyPosition } from "./journeyState";
 import {
@@ -88,6 +89,12 @@ export function homeNextStep(
   unsigned: number,
   issue: "loading" | "saved" = "loading",
 ) {
+  if (cwlEnded(season))
+    return {
+      title: `${seasonMonthLabel(season!).replace(/\s+\d{4}$/, "")} CWL ended`,
+      detail: "Next signups open during Clan Games.",
+      destination: null,
+    };
   if (!complete && issue === "saved")
     return {
       title: "Checking saved CWL status",
@@ -702,7 +709,7 @@ export default function DashboardHome(props: Props) {
           }
         />
       )}
-      {!attentionState && complete && data && season ? (
+      {!attentionState && complete && data && season && !cwlEnded(season) ? (
         <HomeSignupSummary
           key={`${session.csrf_token}:${seasonId}`}
           sessionKey={`${session.csrf_token}:${seasonId}`}
@@ -719,7 +726,7 @@ export default function DashboardHome(props: Props) {
           onRemaining={() => onNavigate("signup")}
         />
       ) : (
-        !attentionState && (
+        (!attentionState || cwlEnded(season)) && (
           <section className="hub-next" aria-labelledby="hub-next-title">
             <div className="hub-next-symbol" aria-hidden="true">
               <DashboardIcon name="war" />

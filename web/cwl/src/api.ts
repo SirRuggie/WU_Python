@@ -29,6 +29,7 @@ export type Season = {
   history_only?: boolean | number;
   /** Resolved by the existing Results month settings owner. */
   cwl_month?: string | null;
+  cwl_ended?: boolean;
   id: number;
   label: string;
   status: string;

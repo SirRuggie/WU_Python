@@ -2505,3 +2505,27 @@ Later. Staff Save/Replace union with home snapshot (needs a cross-process fence)
 - D12 — Existing list searches are the first toolbar item, use the free desktop width and occupy the first row at 650 px or less. They retain their accessible name, placeholder and query behavior.
 - Status — Implemented for independent review. Release remains held for an owner approval naming batch 337.
 - Scope — Frontend presentation and these design documents. Strikes and My strikes follow batch 336. The protected moderation settings source remains outside this batch.
+
+## CWL quiet period (341, 2026-12-15)
+
+- D1. Detect the end of CWL from saved official API group observations for the
+  selected season's resolved CWL month. The seasons response returns
+  `cwl_ended: true` when signups are closed and at least one observation
+  exists for that season and month, with every state equal to `ENDED`
+  case-insensitively. The seasons read stays within its existing transaction.
+  A missing field is treated as false by the member pages.
+- D2. Home replaces the signup summary with the existing next-step card during
+  the quiet period. The card reads “<Month> CWL ended” and “Next signups open
+  during Clan Games.” It has no action or signup account list. My accounts
+  retains its closed-season view.
+- D3. Sign up, My signups and My clan assignments show the same heading and line.
+  Saved signups, published assignments and joining instructions remain available
+  as history. Closed signups remain read-only. When staff start the next
+  member season, its current state controls the member pages again.
+
+Status. Approved for implementation. Release follows Shaka's exact-head review.
+
+### Later
+
+- Show the next signup date in the quiet-period line if the campaign schedule
+  has it (not decided).

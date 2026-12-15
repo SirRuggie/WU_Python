@@ -13,6 +13,23 @@ from utils.cwl_participation_status import (
 )
 
 
+def cwl_ended_seasons(db, months):
+    """Read the seasons whose resolved CWL month has only ended groups."""
+    resolved = {season_id: cycle for season_id, cycle in months.items() if cycle}
+    if not resolved:
+        return set()
+    marks = ','.join('?' for _ in resolved)
+    rows = db.execute(
+        'SELECT g.season_id,g.cycle FROM participation_group_observations g '
+        'JOIN seasons s ON s.id=g.season_id '
+        f'WHERE g.season_id IN ({marks}) AND s.signup_open=0 GROUP BY g.season_id,g.cycle '
+        "HAVING SUM(CASE WHEN UPPER(g.state)='ENDED' THEN 0 ELSE 1 END)=0",
+        list(resolved),
+    )
+    return {row['season_id'] for row in rows
+            if row['cycle'] == resolved[row['season_id']]}
+
+
 def _recent(stamp, now):
     try:
         age = (now - datetime.fromisoformat(stamp)).total_seconds()
