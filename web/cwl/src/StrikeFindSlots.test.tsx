@@ -241,9 +241,11 @@ it("reruns slot results when Filters changes clan and Town Halls", async () => {
     toolbar.compareDocumentPosition(host.querySelector(".strike-find-slots")!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  await act(async () => button("Filters").click());
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".strike-clans-trigger")!.click(),
+  );
   const checkbox = (label: string) =>
-    [...document.querySelectorAll("dialog .strike-shared-filter label")]
+    [...document.querySelectorAll("dialog .roster-filters-options label")]
       .find((node) => node.querySelector("span")?.textContent === label)!
       .querySelector<HTMLInputElement>("input")!;
   await act(async () => checkbox("Warriors United FWA").click());
@@ -258,15 +260,35 @@ it("reruns slot results when Filters changes clan and Town Halls", async () => {
   expect(slotNames().some((name) => name?.includes("Slot fixture 5"))).toBe(
     true,
   );
-  await act(async () => checkbox("TH18").click());
-  await act(async () => checkbox("TH17").click());
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
+      .find((node) => node.textContent === "Done")!
+      .click(),
+  );
+  await act(async () => button("Filters").click());
+  const hall = (text: string) =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".strike-town-hall-chips button",
+      ),
+    ].find((node) => node.firstChild?.textContent === text)!;
+  await act(async () => hall("TH18").click());
+  await act(async () => hall("TH17").click());
   expect(
     new URL(slotCalls().at(-1)![0], "http://fixture").searchParams.getAll(
       "town_hall",
     ),
   ).toEqual(["17", "18"]);
-  await act(async () => checkbox("TH18").click());
+  await act(async () => hall("TH18").click());
   expect(slotNames()).toEqual([]);
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
+      .find((node) => node.textContent === "Done")!
+      .click(),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".strike-clans-trigger")!.click(),
+  );
   await act(async () => checkbox("Warriors United FWA").click());
   expect(slotNames().some((name) => name?.includes("Slot fixture 2"))).toBe(
     true,
@@ -506,13 +528,14 @@ it("uses the explicit Left history endpoint, excludes normal clan counts, and re
       .find((button) => button.textContent?.startsWith("Filters"))!
       .click(),
   );
+  const clansTrigger = host.querySelector<HTMLButtonElement>(
+    ".strike-clans-trigger",
+  )!;
+  expect(clansTrigger.disabled).toBe(true);
   expect(
-    [
-      ...document.querySelectorAll<HTMLInputElement>(
-        "dialog .strike-shared-filter:first-child input",
-      ),
-    ].every((node) => node.disabled),
-  ).toBe(true);
+    document.getElementById(clansTrigger.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toBe("Clan selection is kept while viewing Left history.");
 });
 it("keeps the same slot section mounted around an inline detail slot", async () => {
   function Harness() {
@@ -811,9 +834,11 @@ it("shares Town Halls between Filters, table and toolbar count without empty sea
   );
   await act(async () => button("Filters").click());
   const checkbox = () =>
-    [...document.querySelectorAll("dialog .strike-shared-filter label")]
-      .find((node) => node.querySelector("span")?.textContent === "TH18")!
-      .querySelector<HTMLInputElement>("input")!;
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".strike-town-hall-chips button",
+      ),
+    ].find((node) => node.firstChild?.textContent === "TH18")!;
   await act(async () => checkbox().click());
   expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
     "Showing 8 of 16",
@@ -822,10 +847,12 @@ it("shares Town Halls between Filters, table and toolbar count without empty sea
   expect(location.search).toContain("th=18");
   expect(slotCalls()).toHaveLength(0);
   const panel = document.querySelector("dialog.action-panel")!;
-  const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
-    .find((node) => node.querySelector("span")?.textContent === "TH18")!
-    .querySelector<HTMLInputElement>("input")!;
-  expect(hall.checked).toBe(true);
+  const hall = [
+    ...panel.querySelectorAll<HTMLButtonElement>(
+      ".strike-town-hall-chips button",
+    ),
+  ].find((node) => node.firstChild?.textContent === "TH18")!;
+  expect(hall.getAttribute("aria-pressed")).toBe("true");
   // With the panel open, only its count is announced; the page count is static.
   expect(
     document.querySelectorAll(
@@ -911,9 +938,11 @@ it("three instant panel edits use one entry, and Back closes while retaining app
   await act(async () => button("Filters").click());
   const panel = document.querySelector("dialog.action-panel")!;
   for (const label of ["TH18", "TH17", "TH18"]) {
-    const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
-      .find((node) => node.querySelector("span")?.textContent === label)!
-      .querySelector<HTMLInputElement>("input")!;
+    const hall = [
+      ...panel.querySelectorAll<HTMLButtonElement>(
+        ".strike-town-hall-chips button",
+      ),
+    ].find((node) => node.firstChild?.textContent === label)!;
     await act(async () => hall.click());
   }
   expect(push).toHaveBeenCalledTimes(1);
@@ -995,9 +1024,11 @@ it("keeps pending weights through an internal controlled filter edit and Done", 
     "175000",
   );
   await advance(100);
-  const hall = [...panel.querySelectorAll(".strike-shared-filter label")]
-    .find((node) => node.querySelector("span")?.textContent === "TH17")!
-    .querySelector<HTMLInputElement>("input")!;
+  const hall = [
+    ...panel.querySelectorAll<HTMLButtonElement>(
+      ".strike-town-hall-chips button",
+    ),
+  ].find((node) => node.firstChild?.textContent === "TH17")!;
   await act(async () => hall.click());
   expect(published).toHaveBeenCalledTimes(1);
   await act(async () =>

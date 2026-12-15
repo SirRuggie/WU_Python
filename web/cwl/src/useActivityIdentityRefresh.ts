@@ -3,6 +3,7 @@ import { api, ApiError } from "./api";
 import type { ActivityAccount } from "./strikeActivityView";
 export type IdentitySnapshot = {
   accounts: ActivityAccount[];
+  town_hall_levels?: number[];
   identity_warning?: string | null;
   identity_updating?: boolean;
   activity_updating?: boolean;

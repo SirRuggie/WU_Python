@@ -5,7 +5,7 @@ import RefreshControl, {
   type RefreshControlProps,
 } from "./RefreshControl";
 import EmptyState from "./EmptyState";
-import { Search, X } from "lucide-react";
+import { ChevronDown, Search, X } from "lucide-react";
 import SectionTabs from "./SectionTabs";
 import LoadError from "./LoadError";
 import ActionMenu, { type ActionMenuItem } from "./rosterUi/ActionMenu";
@@ -16,6 +16,7 @@ import ListToolbar from "./rosterUi/ListToolbar";
 import FiltersTrigger from "./rosterUi/FiltersTrigger";
 import StrikeGroupHeading from "./StrikeGroupHeading";
 import StrikeSortPanel from "./StrikeSortPanel";
+import StrikeClanPanel from "./StrikeClanPanel";
 import useDiscordIdentities from "./useDiscordIdentities";
 import { activityPages } from "./strikeActivityGroups";
 import useActivityIdentityRefresh, {
@@ -61,6 +62,7 @@ import { countLabel } from "./countLabel";
 type Response = {
   accounts: ActivityAccount[];
   clans: { tag: string; name: string; is_fwa?: boolean }[];
+  town_hall_levels?: number[];
   weight_warning?: string;
   identity_warning?: string;
   activity_warning?: string;
@@ -167,6 +169,7 @@ export default function StrikeActivityRoster({
     });
   }, [filters.view, loading]);
   const [filterTrigger, setFilterTrigger] = useState<HTMLElement | null>(null);
+  const [clanTrigger, setClanTrigger] = useState<HTMLElement | null>(null);
   const [sortTrigger, setSortTrigger] = useState<HTMLElement | null>(null);
   const copyIdentity = useRef(filterIdentity);
   copyIdentity.current = filterIdentity;
@@ -308,6 +311,7 @@ export default function StrikeActivityRoster({
         ...current,
         identity_warning: result.identity_warning ?? undefined,
         identity_updating: result.identity_updating,
+        town_hall_levels: result.town_hall_levels ?? current.town_hall_levels,
         ...(current.activity_updating
           ? {
               accounts: result.accounts,
@@ -508,13 +512,11 @@ export default function StrikeActivityRoster({
   const panelFilterCount = effectiveFilters.reduce(
     (total, filter) =>
       total +
-      (filter.key === "query"
+      (filter.key === "query" || filter.key === "clans"
         ? 0
-        : filter.key === "clans"
-          ? filters.clans.length
-          : filter.key === "th"
-            ? filters.townHalls.length
-            : 1),
+        : filter.key === "th"
+          ? filters.townHalls.length
+          : 1),
     0,
   );
   const countsPending = loading || !!data.activity_updating;
@@ -649,72 +651,98 @@ export default function StrikeActivityRoster({
           </div>
         }
         scope={
-          <SectionTabs
-            mode="segmented"
-            className="strike-clan-type section-tabs--flow"
-            label="Clan type"
-            value={filters.clanType}
-            disabled={bulkBusy}
-            items={
-              [
-                { id: "all", label: "All" },
-                { id: "main", label: "Main" },
-                { id: "fwa", label: "FWA" },
-              ] as const
-            }
-            onChange={(clanType) => change({ clanType })}
-          />
-        }
-        sort={
-          <div className="roster-ui strike-activity-sort">
-            <SortTrigger
+          <>
+            <SectionTabs
+              mode="segmented"
+              className="strike-clan-type section-tabs--flow"
+              label="Clan type"
+              value={filters.clanType}
               disabled={bulkBusy}
-              aria-expanded={!!sortTrigger}
-              label={activitySortLabels[filters.sort]}
-              grouped={
-                filters.group === "none"
-                  ? false
-                  : activityGroupLabels[filters.group]
+              items={
+                [
+                  { id: "all", label: "All" },
+                  { id: "main", label: "Main" },
+                  { id: "fwa", label: "FWA" },
+                ] as const
               }
-              onClick={(event) => setSortTrigger(event.currentTarget)}
+              onChange={(clanType) => change({ clanType })}
             />
-          </div>
-        }
-        filters={
-          <FiltersTrigger
-            className="strike-activity-filters-button"
-            count={panelFilterCount}
-            open={!!filterTrigger}
-            disabled={bulkBusy}
-            onClick={(event) => setFilterTrigger(event.currentTarget)}
-          />
-        }
-        actions={
-          <ActionMenu
-            name="Activity"
-            items={[
-              ...(overviewActions || []),
-              {
-                id: "copy-list",
-                label: "Copy list",
-                separatorBefore: !!overviewActions?.length,
-                disabled: !visible.length,
-                onAction: () => void copyList(),
-              },
-              ...(canManage && !selecting
-                ? [
-                    {
-                      id: "select-accounts",
-                      label: "Select accounts",
-                      disabled: bulkBusy,
-                      onAction: () => setSelecting(true),
-                    },
-                  ]
-                : []),
-            ]}
-          />
+            <button
+              type="button"
+              className={`roster-ui-button strike-clans-trigger${filters.clans.length ? " is-selected" : ""}`}
+              aria-haspopup="dialog"
+              aria-expanded={!!clanTrigger}
+              disabled={bulkBusy || historyOnly}
+              aria-describedby={
+                historyOnly ? "strike-clans-history-note" : undefined
+              }
+              onClick={(event) => setClanTrigger(event.currentTarget)}
+            >
+              <span>
+                {filters.clans.length > 1
+                  ? `${filters.clans.length} clans`
+                  : filters.clans.length
+                    ? data.clans.find((clan) => clan.tag === filters.clans[0])
+                        ?.name || filters.clans[0]
+                    : "All clans"}
+              </span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            <div className="strike-toolbar-tools">
+              <div className="roster-ui strike-activity-sort">
+                <SortTrigger
+                  disabled={bulkBusy}
+                  aria-expanded={!!sortTrigger}
+                  label={activitySortLabels[filters.sort]}
+                  grouped={
+                    filters.group === "none"
+                      ? false
+                      : activityGroupLabels[filters.group]
+                  }
+                  onClick={(event) => setSortTrigger(event.currentTarget)}
+                />
+              </div>
+              <FiltersTrigger
+                className="strike-activity-filters-button"
+                data-filter-count={panelFilterCount || undefined}
+                aria-label={`Filters${panelFilterCount ? ` · ${panelFilterCount}` : ""}`}
+                count={panelFilterCount}
+                open={!!filterTrigger}
+                disabled={bulkBusy}
+                onClick={(event) => setFilterTrigger(event.currentTarget)}
+              />
+              <ActionMenu
+                name="Activity"
+                items={[
+                  ...(overviewActions || []),
+                  {
+                    id: "copy-list",
+                    label: "Copy list",
+                    separatorBefore: !!overviewActions?.length,
+                    disabled: !visible.length,
+                    onAction: () => void copyList(),
+                  },
+                  ...(canManage && !selecting
+                    ? [
+                        {
+                          id: "select-accounts",
+                          label: "Select accounts",
+                          disabled: bulkBusy,
+                          onAction: () => setSelecting(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+          </>
         }
       />
+      {historyOnly && (
+        <span id="strike-clans-history-note" className="sr-only">
+          Clan selection is kept while viewing Left history.
+        </span>
+      )}
       {hasExtraFilters && (
         <div className="strike-activity-applied">
           {appliedFilters.map((filter) => {
@@ -745,6 +773,30 @@ export default function StrikeActivityRoster({
       )}
       {findSlots}
       {detailSlot}
+      {clanTrigger && (
+        <StrikeClanPanel
+          clans={data.clans}
+          accounts={visibleActivityAccounts(data.accounts, {
+            ...filters,
+            clans: [],
+          })}
+          filters={filters}
+          trigger={clanTrigger}
+          onClose={() => setClanTrigger(null)}
+          onHistoryClose={() => {
+            // Back consumed the modal's duplicate entry. Restore its immediate
+            // filters in the URL without editing pagination or account selection.
+            const url = new URL(window.location.href);
+            for (const key of activityFilterKeys) url.searchParams.delete(key);
+            new URLSearchParams(activityFilterQuery(filters)).forEach(
+              (value, key) => url.searchParams.append(key, value),
+            );
+            history.replaceState(history.state, "", url.pathname + url.search);
+            setClanTrigger(null);
+          }}
+          onChange={(clans) => change({ clans }, false)}
+        />
+      )}
       {sortTrigger && (
         <StrikeSortPanel
           filters={filters}
@@ -757,7 +809,7 @@ export default function StrikeActivityRoster({
         <StrikeActivityFiltersPanel
           filters={filters}
           accounts={data.accounts}
-          clans={data.clans}
+          townHallLevels={data.town_hall_levels || []}
           trigger={filterTrigger}
           onClose={() => setFilterTrigger(null)}
           onChange={(next) => change(next, false)}
@@ -826,7 +878,7 @@ export default function StrikeActivityRoster({
           action={
             hasExtraFilters ? (
               <button onClick={() => change(clearedFilters)}>
-                Clear filters
+                Clear all filters
               </button>
             ) : undefined
           }

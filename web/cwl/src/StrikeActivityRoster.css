@@ -952,68 +952,81 @@
   }
 }
 
-/* Shared list filters stay compact until opened; the checkbox list is reused. */
-.strike-shared-filters {
+/* Picker rows reuse Build roster styling and scroll with the whole panel. */
+.strike-town-hall-filter,
+.strike-clan-picker {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
   gap: var(--wu-space-2);
   min-width: 0;
 }
-.strike-shared-filter {
+.strike-filter-scope .strike-town-hall-filter {
+  grid-column: 1 / -1;
+}
+.strike-town-hall-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.strike-clan-picker fieldset {
   min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
 }
-.strike-shared-filter > summary {
-  display: list-item;
-  list-style-position: inside;
-  min-height: 48px;
-  padding: var(--wu-space-2);
-  color: var(--wu-accent);
-  cursor: pointer;
-  overflow-wrap: normal;
+.strike-clan-picker legend {
+  margin-bottom: var(--wu-space-2);
 }
-.strike-activity-roster .strike-shared-filter > summary::before {
-  content: none;
+.strike-clan-picker .roster-filters-options {
+  grid-template-columns: minmax(0, 1fr);
 }
-.strike-shared-filter > summary span {
-  display: block;
-  color: var(--wu-text-muted);
-  font-size: var(--wu-text-sm);
-}
-.strike-shared-filter > label {
+.strike-clan-search {
   display: grid;
   gap: var(--wu-space-1);
 }
-.strike-shared-filter input[type="search"] {
-  width: 100%;
+.strike-clan-search > span {
+  display: flex;
+  gap: var(--wu-space-1);
+}
+.strike-clan-search input {
   min-width: 0;
+  width: 100%;
   min-height: 44px;
 }
-.strike-shared-filter fieldset {
-  min-width: 0;
-  margin: var(--wu-space-1) 0 0;
-  padding: 0;
-  border: 0;
+.strike-clan-search button {
+  min-width: 44px;
+  min-height: 44px;
 }
-.strike-shared-filter .roster-filters-options {
-  grid-template-columns: minmax(0, 1fr);
-  max-height: 220px;
-  overflow-y: auto;
-}
-.strike-shared-filter .roster-filters-options label {
+.strike-clans-trigger {
   display: flex;
   align-items: center;
-  gap: var(--wu-space-2);
+  justify-content: center;
+  gap: 4px;
   min-height: 44px;
+  max-width: 200px;
 }
-.strike-shared-filter .roster-filters-options input {
-  width: 18px;
-  min-height: 18px;
-  flex: 0 0 18px;
-  margin: 0;
+.strike-clans-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.strike-filter-scope .strike-shared-filters {
-  grid-column: 1 / -1;
+.strike-clans-trigger > svg {
+  flex: 0 0 auto;
+}
+.strike-clans-trigger.is-selected {
+  color: var(--wu-accent);
+  border-color: var(--wu-accent);
+}
+@media (min-width: 651px) {
+  .action-panel.strike-clan-panel {
+    inset: auto;
+    top: var(--strike-clan-top);
+    left: var(--strike-clan-left);
+    width: min(332px, calc(100vw - 24px));
+    max-height: min(70dvh, calc(100dvh - var(--strike-clan-top) - 12px));
+    border: 1px solid var(--wu-border);
+    border-radius: var(--wu-radius-md);
+    transform: none;
+  }
 }
 .strike-instant-filters .action-panel-footer {
   flex-wrap: wrap;
@@ -1044,14 +1057,14 @@
     flex: 1 0 100%;
   }
   .roster-ui.strike-activity-toolbar > .strike-clan-type {
-    flex: 1 1 auto;
-    width: 0;
-    min-width: 0;
+    flex: 0 0 auto;
+    width: max-content;
+    min-width: max-content;
   }
   .roster-ui.strike-activity-toolbar > .strike-clan-type > button {
-    flex: 1 1 0;
+    flex: 0 0 auto;
     min-width: 44px;
-    padding-inline: 0;
+    padding-inline: 4px;
     font-size: 12px;
   }
   .strike-activity-toolbar .strike-activity-filters-button,
@@ -1064,6 +1077,25 @@
     border-radius: var(--roster-radius-pill);
     justify-content: center;
   }
+  .strike-activity-toolbar .strike-activity-filters-button[data-filter-count] {
+    position: relative;
+  }
+  .strike-activity-toolbar
+    .strike-activity-filters-button[data-filter-count]::after {
+    content: attr(data-filter-count);
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 16px;
+    height: 16px;
+    padding-inline: 3px;
+    border-radius: 50%;
+    background: var(--wu-accent);
+    color: var(--wu-surface);
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
   .strike-activity-toolbar .strike-activity-filters-button > span,
   .strike-activity-toolbar .roster-sort-trigger > span {
     position: absolute;
@@ -1072,5 +1104,57 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+@media (max-width: 650px) {
+  .strike-activity-toolbar .strike-clans-trigger {
+    flex: 1 1 72px;
+    min-width: 44px;
+    max-width: none;
+    padding-inline: 2px;
+    gap: 2px;
+    font-size: 12px;
+  }
+}
+
+.strike-toolbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.strike-clan-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.strike-clan-picker fieldset:last-of-type > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.strike-town-hall-filter > span {
+  color: var(--wu-accent);
+  font-size: var(--wu-text-sm);
+  font-weight: var(--wu-weight-bold);
+}
+
+@media (max-width: 389px) {
+  .roster-ui.strike-activity-toolbar > .strike-clan-type {
+    padding-inline: 4px;
+  }
+  .strike-clans-trigger > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 16px;
+    max-height: 32px;
   }
 }

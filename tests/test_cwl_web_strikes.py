@@ -345,3 +345,75 @@ def test_tracking_status_summary_counts_idle_and_slow():
     body = json.loads(asyncio.run(run()).text)
     assert body['summary'] == {'healthy': 2, 'behind': 1, 'private': 1,
                                'error': 1, 'idle': 2, 'slow': 2, 'total': 7}
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_activity_town_hall_levels_use_public_reader_without_writes(missing):
+    from copy import deepcopy
+    from unittest.mock import Mock
+    from utils import town_halls
+    from cwl_web import strike_activity_identity
+
+    registry = {'_id': str(strikes.GUILD_ID), 'schema_version': 1, 'revision': 0,
+                'lowest_fwa_town_hall': 17,
+                'levels': {'17': {'weight': {'min': 150001, 'max': 160000}},
+                           '19': {}, '18': {}}}
+    before = deepcopy(registry)
+    reads = []
+
+    class Collection:
+        async def find_one(self, query):
+            reads.append(query)
+            return None if missing else registry
+
+        def __getattr__(self, name):
+            raise AssertionError(f'Unexpected collection operation: {name}')
+
+    collection = Collection()
+    database = SimpleNamespace(get_collection=Mock(return_value=collection))
+    db = SimpleNamespace(fwa_data=SimpleNamespace(database=database))
+
+    @asynccontextmanager
+    async def mongo(_):
+        yield db
+
+    async def run():
+        read = SimpleNamespace(activity=[], context={'clans': []}, warning=None,
+                               history_warning=None, unavailable=False, updating=False, checked_at=None)
+        request = SimpleNamespace(query={}, app={})
+        with patch.object(strikes.shared, 'mongo', mongo), \
+             patch.object(strikes, 'service', AsyncMock()), \
+             patch('cwl_web.strike_activity_reads.read_activity', AsyncMock(return_value=read)), \
+             patch('utils.player_activity_overview.family_activity_rows', return_value=[]), \
+             patch.object(strike_activity_identity, 'account_identities', AsyncMock(return_value=({}, False))):
+            response = await strikes.activity_accounts(request)
+        assert response.status == 200
+        assert json.loads(response.text)['town_hall_levels'] == ([] if missing else [19, 18, 17])
+        assert reads == [{'_id': str(strikes.GUILD_ID)}]
+        database.get_collection.assert_called_once_with('town_halls')
+        assert registry == before
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failure', [ValueError('fixture invalid registry'), strikes.PyMongoError('fixture unavailable'), TimeoutError('fixture timeout'), OSError('fixture unreadable'), ConnectionError('fixture disconnected')])
+def test_activity_town_hall_registry_failure_keeps_accounts_response_available(failure):
+    from utils import town_halls
+    from cwl_web import strike_activity_identity
+
+    @asynccontextmanager
+    async def mongo(_):
+        yield SimpleNamespace()
+
+    async def run():
+        read = SimpleNamespace(activity=[], context={'clans': []}, warning=None,
+                               history_warning=None, unavailable=False, updating=False, checked_at=None)
+        with patch.object(strikes.shared, 'mongo', mongo), \
+             patch.object(strikes, 'service', AsyncMock()), \
+             patch('cwl_web.strike_activity_reads.read_activity', AsyncMock(return_value=read)), \
+             patch('utils.player_activity_overview.family_activity_rows', return_value=[]), \
+             patch.object(strike_activity_identity, 'account_identities', AsyncMock(return_value=({}, False))), \
+             patch.object(town_halls, 'load', AsyncMock(side_effect=failure)):
+            response = await strikes.activity_accounts(SimpleNamespace(query={}, app={}))
+        assert response.status == 200
+        assert json.loads(response.text)['town_hall_levels'] == []
+    asyncio.run(run())

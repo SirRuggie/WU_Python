@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import "./ActionPanel.css";
@@ -20,6 +21,7 @@ import { ActionPanelPortalContext } from "./actionPanelPortal";
 
 type Props = {
   title: string;
+  style?: CSSProperties;
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
@@ -53,6 +55,7 @@ function canRestoreFocus(element: HTMLElement | null) {
 
 export default function ActionPanel({
   title,
+  style,
   children,
   footer,
   className = "",
@@ -147,6 +150,7 @@ export default function ActionPanel({
     <ActionPanelPortalContext.Provider value={portalContainer}>
       <dialog
         ref={dialog}
+        style={style}
         className={`action-panel action-panel-${variant}${searchFocused ? " is-search-focused" : ""}${className ? ` ${className}` : ""}`}
         aria-labelledby={`${panelId}-title`}
         onKeyDown={(event) => {

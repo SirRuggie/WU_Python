@@ -1,5 +1,16 @@
 # Account strikes
 
+## Strikes clan and Town Hall filters (338)
+
+Clans opens from the toolbar after All/Main/FWA. Its searchable picker applies
+selections immediately and shows selected clans hidden by search or scope.
+Town Hall chips stay visible in Filters. Filters count and Clear filters exclude
+clans. Clan and Town Hall counts follow the current view and every other filter.
+The read-only activity response includes `town_hall_levels` from the shared
+Town Hall registry, newest first, with `[]` when the registry is missing or
+unreadable. Loaded account levels and selected levels remain available.
+Find slots keeps its FWA source and uses these shared list selections.
+
 Strike notices: optional per-clan post after each war; see [strike-notices.md](strike-notices.md).
 
 ## No-war-strikes-1 — released October 30, 2026
@@ -187,8 +198,8 @@ The dashboard can request more rows with `per_weight`; **Show more** adds ten
 at a time while preserving totals. The activity list uses
 `/api/cwl/strikes/accounts?activity=true&left=true` for Left history; its default
 omits accounts beyond grace. Existing `slot_weight` and `slot_member` dashboard
-links remain supported. Find slots is inline at the top of Replacements. Clans
-and Town Hall are the list filters shared with the Filters panel; they filter
+links remain supported. Find slots is inline at the top of Replacements. Clans opens from the toolbar and Town Hall stays in Filters. Both list filters
+filter
 the accounts table at once and narrow slots (FWA clans only). Old
 `slot_th`/`slot_clan` links map to `th`/`clans`. Select changes refresh results
 immediately, and typing is debounced by about 300 ms. The selected recruit
@@ -646,7 +657,8 @@ remain available in the ordinary list, but are excluded from recruit matching.
 
 The list resolves provider weights even without a recruit filter, then applies
 saved overrides; it does not assume strike profiles contain an upstream weight.
-Deep links use exact tags, and Town Hall choices come from available accounts.
+Deep links use exact tags. Town Hall choices combine the shared registry,
+loaded accounts and current selections.
 Recruit matching says “Within current filters” and places its live result count
 and best-three cards directly under Match at narrow and wide widths.
 
