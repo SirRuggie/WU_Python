@@ -205,6 +205,19 @@ it("uses named artwork buttons and shows a selected file without uploading on ca
         (button) => button.textContent === `Upload ${slot}`,
       )!;
       expect(trigger.classList.contains("roster-ui-button")).toBe(true);
+      expect(trigger.getAttribute("aria-describedby")).toBeTruthy();
+      const helper = host.querySelector(
+        `[id="${trigger.getAttribute("aria-describedby")}"]`,
+      )!;
+      expect(helper.textContent).toBe("PNG, JPG, GIF or WEBP · up to 10 MB");
+      expect(
+        helper.parentElement?.classList.contains("clan-artwork-file-upload"),
+      ).toBe(true);
+      const fromLink = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === `Upload ${slot} from link`,
+      )!;
+      expect(fromLink).toBeTruthy();
+      expect(fromLink.disabled).toBe(true);
       const click = vi.spyOn(input, "click");
       await act(async () => trigger.click());
       expect(click).toHaveBeenCalledOnce();
@@ -234,6 +247,22 @@ it("uses named artwork buttons and shows a selected file without uploading on ca
       ),
     );
     expect(host.querySelector('[role="status"]')).toBeNull();
+    await act(async () =>
+      root.render(
+        <ClanFields
+          {...props}
+          draft={{ ...props.draft, logo: "https://example.com/logo.png" }}
+        />,
+      ),
+    );
+    const link = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Upload logo from link",
+    )!;
+    expect(link.disabled).toBe(false);
+    upload.mockClear();
+    await act(async () => link.click());
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledWith("logo");
   } finally {
     await act(async () => root.unmount());
     host.remove();

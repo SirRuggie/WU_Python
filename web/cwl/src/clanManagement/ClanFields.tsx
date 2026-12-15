@@ -8,6 +8,7 @@ import ChannelCombobox from "../ChannelCombobox";
 import SearchPicker from "../SearchPicker";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "./types";
+import "./ClanFields.css";
 type Choice = { id: string; name: string; avatar_url?: string };
 type Props = {
   section: string;
@@ -222,15 +223,15 @@ export default function ClanFields({
                   loading="lazy"
                 />
               )}
-              <div className="clan-tabs">
+              <div className="clan-artwork-actions">
                 <Button
                   type="button"
                   disabled={!draft[slot]}
                   onClick={() => void upload(slot)}
                 >
-                  Upload from link
+                  Upload {slot} from link
                 </Button>
-                <div>
+                <div className="clan-artwork-file-upload">
                   <Button
                     icon={Upload}
                     disabled={disabled}

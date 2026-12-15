@@ -1,0 +1,40 @@
+.clan-artwork-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.clan-artwork-actions > .roster-ui-button {
+  max-width: 100%;
+}
+
+.clan-artwork-file-upload {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.clan-artwork-file-upload .roster-ui-button {
+  max-width: 100%;
+}
+
+.clan-artwork-file-upload small,
+.clan-artwork-file-upload [role="status"] {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 650px) {
+  .clan-artwork-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
