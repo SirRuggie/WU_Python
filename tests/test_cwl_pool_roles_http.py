@@ -686,3 +686,31 @@ class PoolRolesHTTP(unittest.IsolatedAsyncioTestCase):
         with store.role_tx(track=False) as db:
             self.assertFalse(service.recovery_paused(db))
         self.assertIsNone(store.role_recovery_error)
+
+    async def test_settings_bridge_is_authenticated_and_strictly_read_only(self):
+        path = "/discord/pool-roles"
+        body = {"guild_id": str(service.GUILD_ID), "action": "settings"}
+        headers = {"X-CWL-Discord-Secret": "s" * 40}
+        self.assertEqual((await self.call("POST", path, json=body)).status, 403)
+        self.assertEqual((await self.call("POST", path, headers, json={**body, "guild_id": "1"})).status, 403)
+        self.assertEqual((await self.call("POST", path, headers, json={**body, "extra": True})).status, 400)
+        store = self.app["store"]
+        store.role_last_contact = 123
+        with store.read() as db:
+            before = service.progress_image(db)
+        response = await self.call("POST", path, headers, json=body)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.json(), {"main": None, "lazy": None})
+        with store.read() as db:
+            self.assertEqual(service.progress_image(db), before)
+        self.assertEqual(store.role_last_contact, 123)
+        self.assertEqual((await self.configure()).status, 200)
+        with store.tx() as db:
+            db.execute("UPDATE cwl_pool_role_settings SET role_id=? WHERE pool='lazy'", ("777777777777777777",))
+        with store.read() as db:
+            before = service.progress_image(db)
+        response = await self.call("POST", path, headers, json=body)
+        self.assertEqual(await response.json(), {"main": ROLE, "lazy": "777777777777777777"})
+        with store.read() as db:
+            self.assertEqual(service.progress_image(db), before)
+        self.assertEqual(store.role_last_contact, 123)

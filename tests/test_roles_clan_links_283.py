@@ -157,7 +157,7 @@ def transport(monkeypatch, *, held=(17,18,999), selected=('17','18','19'), fail=
             for part in parts[:-1]:target=target.setdefault(part,{})
             target[parts[-1]]=deepcopy(value)
         return SimpleNamespace(matched_count=1)
-    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,menu: rows if menu == kind else []))
+    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,menu,**_kwargs: rows if menu == kind else []))
     monkeypatch.setattr(panel,'fresh_context',AsyncMock(return_value=(object(),{level:object() for level in (19,18,17)},member)))
     monkeypatch.setattr(panel,'role_is_self_selectable',lambda *_:True)
     monkeypatch.setattr(panel,'dashboard_role_grants',AsyncMock(return_value=set(protected)))
@@ -367,7 +367,7 @@ def test_private_menu_preselects_all_current_roles_and_uses_registry_emoji(monke
     rows=[dict(role_id=str(level),label=f'TH{level}',short_line='',level=level,emoji='') for level in (19,18,17)]
     server_rows=[dict(role_id=str(role),label=f'Server {role}',short_line='Fixture',order=index) for index,role in enumerate((20,21))]
     member.role_ids.add(20)
-    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,kind: rows if kind=='th' else server_rows))
+    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,kind,**_kwargs: rows if kind=='th' else server_rows))
     run(panel.private_roles(ctx,object(),bot))
     box=ctx.respond.call_args.kwargs['components'][0]
     menus=[child for row in box.components if hasattr(row,'components') for child in row.components if isinstance(child,hikari.impl.TextSelectMenuBuilder)]
@@ -752,7 +752,7 @@ def test_combined_th_duplicate_is_rejected_before_registry_or_role_write(monkeyp
 def test_private_reply_never_displays_a_role_twice_when_reads_disagree(monkeypatch):
     panel,ctx,bot,member=transport(monkeypatch,held=(19,),selected=())
     row=dict(role_id='19',label='Shared',short_line='',level=19,emoji='')
-    monkeypatch.setattr(panel,'choices',AsyncMock(return_value=[row]))
+    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,kind,**kwargs: [] if kind=='server' and kwargs.get('town_hall_ids') else [row]))
     run(panel.private_roles(ctx,object(),bot))
     offered=panel.insert_state.call_args.args[1]['offered']
     assert offered=={'th':['19'],'server':[]}
@@ -980,7 +980,7 @@ def test_result_labels_are_literal_without_changing_option_labels(monkeypatch,ac
     selected=('19',) if action=='add' else ()
     panel,ctx,bot,member=transport(monkeypatch,held=held,selected=selected,kind='server')
     row={'role_id':'19','label':label,'short_line':'','emoji':''}
-    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,kind:[row] if kind=='server' else []))
+    monkeypatch.setattr(panel,'choices',AsyncMock(side_effect=lambda _mongo,_guild,kind,**_kwargs:[row] if kind=='server' else []))
     run(panel.select_roles(ctx,object(),bot,'server'))
     box=ctx.respond.call_args.kwargs['components'][0]
     result=box.components[0].content

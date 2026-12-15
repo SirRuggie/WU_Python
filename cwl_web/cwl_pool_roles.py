@@ -207,6 +207,12 @@ async def bridge(request):
     action = body.get("action")
     if not isinstance(action, str):
         _fail(400, "Invalid role action.")
+    if action == "settings":
+        if set(body) != {"guild_id", "action"}:
+            _fail(400, "Invalid settings read.")
+        with _store(request).read() as db:
+            settings = service.configured_role_ids(db)
+        return web.json_response(settings)
     if action == "health":
         if set(body) != {"guild_id", "action"}:
             _fail(400, "Invalid health check.")

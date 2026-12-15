@@ -73,3 +73,13 @@ had zero skips/errors. Seasons at 360px showed Main and Lazy both Off, a success
 GET /pool-roles and no overflow; 1440px had no overflow or failed requests. Save
 was untouched. Live role Save/add/remove and the 16th expiry remain untested.
 Lazy preceding Main is a minor UI follow-up for the next UI batch.
+
+## Read-only settings bridge
+
+The authenticated `POST /api/cwl/discord/pool-roles` action `settings` accepts
+exactly `guild_id` and `action`. It returns `main` and `lazy` role IDs or null
+from the pool-role storage owner. It performs no job, lease, receipt, audit or
+backup writes and leaves `role_last_contact` unchanged. The member roles card
+caches successful reads for 60 seconds. An older backend’s 400 response is
+treated as unavailable, with the CWL roles shown in Other. Release backend
+before the matching bot.

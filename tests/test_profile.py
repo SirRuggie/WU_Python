@@ -118,7 +118,7 @@ def test_no_links_still_shows_identity_and_plain_empty_state():
     assert "No linked accounts" in text
     assert "-# Not linked in ClashKing or ClashPerk." in text
     assert payload[0]["components"][0]["type"] == 9
-    assert _custom_ids(payload) == ["profile_refresh:123:0:p"]
+    assert _custom_ids(payload) == ["profile_refresh:123:0:p", "profile_roles:123"]
 
 
 @pytest.mark.parametrize("entries", [(), (_entry(1),)])
@@ -260,7 +260,7 @@ def test_alert_page_keeps_alert_header():
     text = _text(payload)
     assert text.startswith("# ⛩️ New Warrior at the Gate")
     assert f"<@&{ROLE}>" in text
-    assert all(i.endswith(":a") for i in _custom_ids(payload))
+    assert all(i.endswith(":a") or i == "profile_roles:123" for i in _custom_ids(payload))
     assert f"<@&{ROLE}>" not in _text(_built(profile.render_profile(_identity(), data)))
 
 
