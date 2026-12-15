@@ -61,7 +61,7 @@ it("gives the native selects an explicit background and text colour from tokens"
 });
 
 it("matches the phone Sort and Filters round 44px controls without changing desktop sort", () => {
-  const phone = roster.slice(roster.lastIndexOf("@media (max-width: 650px)"));
+  const phone = roster.slice(roster.indexOf("@media (max-width: 650px)"));
   const controls = block(
     phone,
     ".strike-activity-toolbar .roster-sort-trigger",

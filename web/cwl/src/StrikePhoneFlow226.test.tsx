@@ -210,40 +210,49 @@ it("restores the visible search field from the URL", async () => {
   expect(searchButton()).toBeNull();
 });
 
-const sharedCheckbox = (label: string) =>
-  [...document.querySelectorAll("dialog .strike-shared-filter label")]
+const townHall = (label: string) =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      "dialog .strike-town-hall-chips button",
+    ),
+  ].find((node) => node.firstChild?.textContent === label)!;
+const openClans = async () =>
+  act(async () =>
+    host.querySelector<HTMLButtonElement>(".strike-clans-trigger")!.click(),
+  );
+const clanCheckbox = (label: string) =>
+  [...document.querySelectorAll("dialog .roster-filters-options label")]
     .find((node) => node.querySelector("span")?.textContent === label)!
     .querySelector<HTMLInputElement>("input")!;
-it("shared Clan and Town Hall checkbox lists apply instantly and preserve multi selection", async () => {
+it("toolbar Clans and Town Hall chips apply instantly and preserve multi selection", async () => {
   await mount("/strikes?activity_view=all");
-  await openFilters();
-  expect(
-    [
-      ...document.querySelectorAll(
-        "dialog .strike-shared-filter .roster-filters-options span",
-      ),
-    ].map((node) => node.textContent),
-  ).toEqual(["Atlas", "Funnies", "TH18", "TH17"]);
-  await act(async () => sharedCheckbox("Funnies").click());
+  await openClans();
+  await act(async () => clanCheckbox("Funnies").click());
   expect(params().get("clans")).toBe("#PQQ");
-  await act(async () => sharedCheckbox("TH17").click());
+  await applyFilters();
+  await openFilters();
+  expect(document.querySelector("dialog details")).toBeNull();
+  await act(async () => townHall("TH17").click());
   expect(params().get("th")).toBe("17");
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
-  await act(async () => sharedCheckbox("TH18").click());
+  await act(async () => townHall("TH18").click());
   expect(params().get("th")).toBe("17,18");
-  expect(document.querySelector("dialog")!.textContent).toContain(
-    "2 Town Halls",
-  );
+  expect(townHall("TH17").getAttribute("aria-pressed")).toBe("true");
+  expect(townHall("TH18").getAttribute("aria-pressed")).toBe("true");
   await applyFilters();
 });
-it("URL clan and Town Hall selections remain editable as checkbox lists", async () => {
+it("URL clan and Town Hall selections remain editable", async () => {
   await mount("/strikes?activity_view=all&clans=%23PQQ,%23PRR&th=17,18");
-  await openFilters();
-  for (const label of ["Atlas", "Funnies", "TH17", "TH18"])
-    expect(sharedCheckbox(label).checked).toBe(true);
-  await act(async () => sharedCheckbox("Funnies").click());
+  await openClans();
+  expect(clanCheckbox("Atlas").checked).toBe(true);
+  expect(clanCheckbox("Funnies").checked).toBe(true);
+  await act(async () => clanCheckbox("Funnies").click());
   expect(params().get("clans")).toBe("#PRR");
   expect(params().get("th")).toBe("17,18");
+  await applyFilters();
+  await openFilters();
+  expect(townHall("TH17").getAttribute("aria-pressed")).toBe("true");
+  expect(townHall("TH18").getAttribute("aria-pressed")).toBe("true");
 });
 
 const applyFilters = async () => {
@@ -262,7 +271,7 @@ const openFilters = async () => {
   return document.querySelector<HTMLElement>("dialog .strike-activity-more")!;
 };
 
-it("the Filters panel puts Membership, Clan and Town Hall first and keeps the remaining decided order", async () => {
+it("the Filters panel puts Membership and Town Hall first and keeps the remaining decided order", async () => {
   await mount("/strikes?activity_view=all");
   const more = await openFilters();
   const text = document.querySelector("dialog")!.textContent!;
@@ -278,11 +287,11 @@ it("the Filters panel puts Membership, Clan and Town Hall first and keeps the re
     [...scope.children].map((node) =>
       node.matches("label")
         ? node.querySelector("select")?.getAttribute("aria-label")
-        : node.matches(".strike-shared-filters")
-          ? "Clan and Town Hall"
+        : node.matches(".strike-town-hall-filter")
+          ? "Town Hall"
           : node.textContent,
     ),
-  ).toEqual(["Accounts", "Membership", "Clan and Town Hall"]);
+  ).toEqual(["Accounts", "Membership", "Town Hall"]);
   const heading = (node: Element) =>
     node.matches(".strike-filter-scope")
       ? "Accounts"

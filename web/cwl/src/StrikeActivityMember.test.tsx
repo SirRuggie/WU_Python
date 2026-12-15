@@ -227,13 +227,13 @@ it("groups by clan from the Sort panel and keeps it in the URL", async () => {
   ).toContain("Grouped");
 });
 
-it("keeps search, Clan type, Filters, Sort and a menu with the view rule visible", async () => {
+it("keeps search, Clan type, Clans, Sort, Filters and a menu with the view rule visible", async () => {
   await mount("/strikes?activity_view=all", true);
   const controls = host.querySelectorAll(
-    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar > .strike-activity-sort button, .strike-activity-toolbar > .roster-player-menu button",
+    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar .strike-toolbar-tools button",
   );
-  // Four views, full search, three Clan types, Filters, Sort and the menu.
-  expect(controls).toHaveLength(11);
+  // Four views, search, three Clan types, Clans, Sort, Filters and the menu.
+  expect(controls).toHaveLength(12);
   expect(host.querySelector(".strike-activity-toolbar select")).toBeNull();
   expect(host.querySelector('[aria-label^="Ascending order"]')).toBeNull();
   expect(host.querySelector(".strike-activity-rule")!.textContent).toBe(

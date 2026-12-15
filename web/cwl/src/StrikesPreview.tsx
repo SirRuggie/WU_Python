@@ -489,6 +489,7 @@ window.fetch = async (input, init) => {
     ];
     data = {
       clans: [...clans, slotClans241[1]],
+      town_hall_levels: [19, 18, 17, 16, 15, 14, 13],
       accounts: Array.from({ length: count }, (_, index) => {
         const clan = clans[index % 3];
         const healthy = index === 1;
@@ -529,6 +530,7 @@ window.fetch = async (input, init) => {
                   ? "New tracker Aspen"
                   : `Fixture player ${index + 1}`,
           current_clan_tag: index === 4 ? null : clan.tag,
+          is_fwa: clan.is_fwa,
           left_clan: index === 4,
           last_clan_tag: index === 4 ? clan.tag : null,
           last_clan_name: index === 4 ? clan.name : null,

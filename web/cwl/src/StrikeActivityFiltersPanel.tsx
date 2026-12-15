@@ -6,6 +6,7 @@ import StrikeMemberSelect, { strikeMemberOptions } from "./StrikeMemberSelect";
 import type { ActivityAccount } from "./strikeActivityView";
 import {
   clearActivityFilters,
+  visibleActivityAccounts,
   type ActivityFilters,
 } from "./strikeActivityFilters";
 
@@ -13,7 +14,7 @@ import {
 export default function StrikeActivityFiltersPanel({
   filters,
   accounts,
-  clans,
+  townHallLevels,
   trigger,
   onClose,
   onChange,
@@ -24,7 +25,7 @@ export default function StrikeActivityFiltersPanel({
 }: {
   filters: ActivityFilters;
   accounts: ActivityAccount[];
-  clans: { tag: string; name: string; is_fwa?: boolean }[];
+  townHallLevels?: number[];
   trigger: HTMLElement;
   onClose: () => void;
   onChange: (next: Partial<ActivityFilters>) => void;
@@ -46,7 +47,6 @@ export default function StrikeActivityFiltersPanel({
     () => setMaxText(String(filters.maxWeight ?? "")),
     [filters.maxWeight, restorationVersion],
   );
-  const historyOnly = draft.left === "left";
   const members = useMemo(() => strikeMemberOptions(accounts), [accounts]);
   const patch = (next: Partial<ActivityFilters>) => onChange(next);
   const weightValue = (text: string) =>
@@ -126,7 +126,7 @@ export default function StrikeActivityFiltersPanel({
             onClick={() => {
               setMinText("");
               setMaxText("");
-              onChange(clearActivityFilters(draft));
+              onChange({ ...clearActivityFilters(draft), clans: draft.clans });
             }}
           >
             Clear filters
@@ -162,11 +162,17 @@ export default function StrikeActivityFiltersPanel({
             </select>
           </label>
           <StrikeSharedFilters
-            accounts={accounts}
-            clans={clans}
-            selectedClans={draft.clans}
+            accounts={visibleActivityAccounts(accounts, {
+              ...draft,
+              townHalls: [],
+            })}
+            levels={[
+              ...(townHallLevels || []),
+              ...accounts
+                .map((row) => row.town_hall)
+                .filter((hall): hall is number => !!hall),
+            ]}
             townHalls={draft.townHalls}
-            clansDisabled={historyOnly}
             onChange={patch}
           />
         </fieldset>

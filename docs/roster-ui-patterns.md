@@ -320,13 +320,14 @@ computed free-space numbers.
   - Thin capacity bar pinned to the bottom (green with room, amber full, red over).
 - **Account card:** shared Player card below; left checkbox target remains 44px.
 - **Filter panel:**
+  - Strikes Accounts filters: Town Hall is always-visible filter chips from the shared Town Hall list. Option counts are faceted (current tab and every other active filter). No disclosure or nested scroll box in filter panels or pickers.
   - Sections (Status, Weight, Town Hall, Assigned clan) with per-option counts.
   - Outside family matches only `outside_family_and_hosts`, with the same count, active chip and Clear all behavior as other statuses.
   - Footer: `Reset` + `Show N accounts`. One line explaining OR within a section, AND across sections.
   - The Strikes & replacements Accounts Filters panel applies each selection at
     once. Weight inputs debounce for about 300 ms and keep the last valid value
-    while input is invalid. **Clear** applies immediately and **Done** closes
-    the panel.
+    while input is invalid. **Clear filters** applies immediately, retaining clans,
+    and **Done** closes the panel.
 - **Active filter chips:** removable (`Assigned ✕`) + `Clear all`, above the list.
 - **Tabs, chips, navigation items and list toolbars (B-6, amended 2026-11-20):** four patterns only; see "Dashboard choice patterns" below.
 - **Switch (`rosterUi/Switch`):** for a setting that is on or off and saves at once (World clocks, war reminders). A native checkbox with `role="switch"`, 44px hit area, On/Off text, optional visible label. The caller saves optimistically, rolls back and shows the error beside it on failure. Never use it for a value that waits for a Save button; use a checkbox there. A problem state is red (`problem`), never green. Thumb moves 150ms ease-out; none under reduced motion.
@@ -352,7 +353,7 @@ right and bottom borders. Primary section-tab underlines retain their existing
 edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
-- Pattern D puts search first in the toolbar row and gives it the free width; at 650 px or less search takes row 1 and the controls row 2. Search has no visible label; it keeps an aria-label and placeholder. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Optional slots do not introduce a sort where none exists.
+- Pattern D puts search first in the toolbar row and gives it the free width; at 650 px or less search takes row 1 and the controls row 2. Search has no visible label; it keeps an aria-label and placeholder. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Strikes adds a Clans button after the All/Main/FWA scope; it opens a sheet (phone) or anchored panel (desktop) with Find a clan and the clan list, scoped by All/Main/FWA. Optional slots do not introduce a sort where none exists.
 - Every tab and chip rail scrolls inside its own strip and fades the edge that hides items (`useChoiceRail`, `has-horizontal-fades`). The page never scrolls sideways at 320, 360 and 390px.
 - Targets are at least 44px high.
 - Groups keep `aria-pressed` buttons in a named group. Only Clan settings uses the full ARIA tab pattern with arrow keys. Do not add `role="tab"` without that keyboard behavior (see `dashboard-interaction-standard.md`).

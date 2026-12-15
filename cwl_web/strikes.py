@@ -444,6 +444,12 @@ async def activity_accounts(request):
     from .strike_activity_reads import read_activity
 
     async with shared.mongo(request) as db:
+        from utils import town_halls
+        try:
+            registry = await town_halls.load(db, GUILD_ID)
+            town_hall_levels = town_halls.levels(registry) if registry is not None else []
+        except (PyMongoError, RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError, TimeoutError):
+            town_hall_levels = []
         ledger = await service(request, db)
         read = await read_activity(request, db, ledger, GUILD_ID)
         activity, context = read.activity, read.context
@@ -526,6 +532,7 @@ async def activity_accounts(request):
         public(
             {
                 "accounts": rows,
+                "town_hall_levels": town_hall_levels,
                 "total": len(rows),
                 "weight_warning": weight_warning,
                 "identity_warning": identity_warning,

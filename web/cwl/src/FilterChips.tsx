@@ -5,6 +5,7 @@ import "./ChoiceGroupLayout.css";
 export default function FilterChips<T extends string | number>({
   label,
   value,
+  selectedValues,
   options,
   onChange,
   disabled = false,
@@ -15,6 +16,7 @@ export default function FilterChips<T extends string | number>({
 }: {
   label: string;
   value: T | null;
+  selectedValues?: readonly T[];
   options: {
     value: T;
     label: ReactNode;
@@ -50,7 +52,11 @@ export default function FilterChips<T extends string | number>({
           type="button"
           key={option.value}
           aria-label={option.ariaLabel}
-          aria-pressed={value === option.value}
+          aria-pressed={
+            selectedValues
+              ? selectedValues.includes(option.value)
+              : value === option.value
+          }
           disabled={disabled || option.disabled}
           onClick={() => onChange(option.value)}
         >

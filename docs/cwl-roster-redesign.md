@@ -1,3 +1,20 @@
+## Strikes clan and Town Hall filters, December 15, 2026
+
+Status: implemented for review in batch 338. Merge remains held until Shaka's
+APPROVED verdict and a NEXT quoting Ruggie's “release 338”. Shaka owns release.
+Later: none added by this batch. D2/D4 panel layouts are superseded by D5.
+
+- D1. Town Hall uses always-visible, wrapping multi-select filter chips in Filters.
+- D1b. Activity accounts adds read-only `town_hall_levels` from the shared registry,
+  newest first, or `[]` when missing or unreadable. Chips include loaded and selected levels.
+- D3. Clan and Town Hall counts use the current tab and every other active filter.
+- D5. Clans moves after All/Main/FWA in the toolbar, before Sort and Filters.
+  Its searchable picker is a phone sheet and anchored desktop panel, retains hidden
+  selections visibly, and clears only clans. Filters count and Clear exclude clans.
+  Shaka ANSWER 1672 accepts a third toolbar row at 320/360 px, with search first,
+  All/Main/FWA and Clans second, then grouped Sort/Filters/actions. Controls keep
+  44 px targets and visible Clans text. At 390 px and wider the toolbar uses two rows.
+
 ## Strikes and My strikes layout, December 14, 2026
 
 Status: implemented for review in batch 336, pending isolated layout review and exact-head approval. Merge and frontend release remain held until Ruggie says “release 336”. Later: cross-page layout rules are a separate prompt.
