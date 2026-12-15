@@ -414,3 +414,34 @@ def test_actual_adapter_redirect_is_unconfirmed_and_never_replays(setup, monkeyp
     assert store.finish_test.await_count == 1
     assert store.finish_test.await_args.kwargs['state'] == 'unconfirmed'
     assert store.finish_test.await_args.kwargs['message_ids'] == []
+
+
+def test_awaiting_manual_test_is_rejected_before_claim_or_send(setup):
+    from utils.clan_directory import AWAITING
+    request, store, transport = setup
+    store.clan.return_value['type'] = AWAITING
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(request))
+    assert 'paused' in rejected.value.text
+    store.claim_test.assert_not_awaited()
+    store.finish_test.assert_not_awaited()
+    assert transport.await_count == 1  # Destination authorization GET only.
+
+
+def test_type_switch_during_settings_read_stops_before_test_claim(setup):
+    from utils.clan_directory import AWAITING
+    request, store, transport = setup
+    config = store.get_settings.return_value
+    initial = dict(store.clan.return_value)
+    store.clan.side_effect = lambda *_args: dict(initial)
+    async def read_settings(*_args):
+        initial['type'] = AWAITING
+        return config
+    store.get_settings.side_effect = read_settings
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(request))
+    assert 'paused' in rejected.value.text
+    assert store.clan.await_count == 2
+    store.claim_test.assert_not_awaited()
+    store.finish_test.assert_not_awaited()
+    assert transport.await_count == 1

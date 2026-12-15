@@ -3,6 +3,7 @@
 No claim expires: a process can die after Discord accepts a message. Only a
 confirmed receipt can authorize an explicit correction, never an automatic retry.
 """
+from utils.clan_directory import clan_rows, active_clan_query
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
@@ -70,28 +71,29 @@ class WarPlanAutomationStore:
     async def delivery(self, guild, binding):
         return await self.auto.find_one({'_id': self.key(guild, binding)})
 
-    async def overview(self, guild, *, at=None):
+    async def overview(self, guild, *, at=None, clan_tag=None):
         """Project recent automation state using the existing unique key prefix."""
         from utils.player_activity_polling import active_clan
+        from utils.fwa_war_plan_store import clan_tag as normalize_clan_tag
 
         at = instant(at) if at is not None else now()
         since = at - timedelta(days=30)
         fields = {'tag': 1, 'name': 1, 'type': 1, 'guild_id': 1,
                   'announcement_id': 1, 'archived': 1, 'removed': 1, 'deleted': 1,
                   'removed_at': 1, 'deleted_at': 1, 'active': 1, 'status': 1}
-        clans = await self.mongo.clans.find({'type': 'FWA'}, fields).to_list(length=None)
+        clans = await clan_rows(self.mongo.clans, exact_tag=clan_tag, extra={'type': 'FWA'})
         entries, unavailable = [], []
         for clan in clans:
             try:
-                if not active_clan(clan):
+                if clan_tag is None and not active_clan(clan):
                     continue
                 if clan.get('guild_id') is not None and str(clan['guild_id']) != str(guild):
                     continue
-                tag = clan_tag(clan['tag'])
+                tag = normalize_clan_tag(clan['tag'])
             except (KeyError, TypeError, ValueError):
                 unavailable.append('clan_identity')
                 continue
-            entry = {'tag': tag, 'name': str(clan.get('name') or tag), 'type': 'FWA',
+            entry = {'tag': tag, 'name': str(clan.get('name') or tag), 'type': clan.get('type'),
                      'channel_id': clan.get('announcement_id'), 'state': 'idle',
                      'outcome': None, 'updated_at': None, 'sent_at': None}
             try:

@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_query
 import asyncio
 import logging
 import aiohttp
@@ -264,7 +265,7 @@ async def show_trial_clans(
 ):
     """Show trial clans"""
     # Get clans with status "Trial"
-    clans = await mongo.clans.find({"status": "Trial"}).to_list(length=None)
+    clans = await mongo.clans.find(active_clan_query({"status": "Trial"})).to_list(length=None)
     clans = [Clan(data=data) for data in clans]
 
     # Fetch API data

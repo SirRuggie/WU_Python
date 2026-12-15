@@ -3,6 +3,7 @@
 Collections follow bot_config's configured database. Settings and receipt IDs
 are permanent: deleting receipts could replay notifications after a restart.
 """
+from utils.clan_directory import clan_rows, active_clan_query, active_clan_tag
 
 from utils.mongo_routes import collection_from
 from datetime import datetime, timezone
@@ -44,8 +45,8 @@ class WarReminderStore:
         with pymongo.timeout(30):
             await self.settings.create_index('enabled', name='enabled_reminders')
 
-    async def family_overview(self):
-        rows = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+    async def family_overview(self, *, clan_tag=None):
+        rows = await clan_rows(self.db.clans, exact_tag=clan_tag)
         clans = [row for row in rows if isinstance(row, dict)
                  and isinstance(row.get('tag'), str) and row['tag'].startswith('#')
                  and len(row['tag']) > 1 and not any(c.isspace() for c in row['tag'])]
@@ -75,7 +76,7 @@ class WarReminderStore:
         if now is None or since is None or not now - timedelta(days=30) <= since <= now:
             raise ValueError('Select a count window of at most 30 days.')
         if clan_tags is None:
-            rows = await self.db.clans.find({}, {'tag': 1, '_id': 0}).to_list(length=None)
+            rows = await self.db.clans.find(active_clan_query({}), {'tag': 1, '_id': 0}).to_list(length=None)
             clan_tags = [row['tag'] for row in rows]
         clan_tags = list(dict.fromkeys(clan_tags))
         empty = dict(sent=0, skipped=0, failed=0, uncertain=0)
@@ -141,7 +142,7 @@ class WarReminderStore:
         return runs, unavailable
 
     async def copy_targets(self):
-        clans = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+        clans = await self.db.clans.find(active_clan_query({})).sort('name', 1).to_list(length=None)
         tags = [clan['tag'] for clan in clans]
         configs = {row['_id']: row for row in await self.settings.find(
             {'_id': {'$in': tags}}).to_list(length=None)}
@@ -149,6 +150,9 @@ class WarReminderStore:
 
     async def clan(self, tag):
         return await self.db.clans.find_one({'tag': tag})
+
+    async def clan_active(self, clan_tag):
+        return await active_clan_tag(self.db, clan_tag)
 
     async def clan_exists(self, tag):
         """Worker membership check; web editors still need the full clan row."""

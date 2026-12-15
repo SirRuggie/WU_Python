@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_query, AWAITING
 import pymongo
 from utils.mongo import MongoClient
 import lightbulb
@@ -32,10 +33,10 @@ async def clan_types(
     # Check cache
     now = time.time()
     if _cache["clan_types"]["data"] is None or (now - _cache["clan_types"]["timestamp"]) > CACHE_DURATION:
-        _cache["clan_types"]["data"] = (await mongo.clans.distinct("type")) + ["Demo", "Stuff"]
+        _cache["clan_types"]["data"] = (await mongo.clans.distinct("type", active_clan_query())) + ["Demo", "Stuff"]
         _cache["clan_types"]["timestamp"] = now
 
-    distinct = _cache["clan_types"]["data"]
+    distinct = list(dict.fromkeys([*_cache["clan_types"]["data"], AWAITING]))
     await ctx.respond([d for d in distinct if query.lower() in d.lower()])
 
 
@@ -49,7 +50,7 @@ async def th_attribute(
     # Check cache
     now = time.time()
     if _cache["th_attribute"]["data"] is None or (now - _cache["th_attribute"]["timestamp"]) > CACHE_DURATION:
-        _cache["th_attribute"]["data"] = (await mongo.clans.distinct("th_attribute")) + ["Demo", "Stuff"]
+        _cache["th_attribute"]["data"] = (await mongo.clans.distinct("th_attribute", active_clan_query())) + ["Demo", "Stuff"]
         _cache["th_attribute"]["timestamp"] = now
 
     distinct = _cache["th_attribute"]["data"]
@@ -67,7 +68,7 @@ async def clans(
     now = time.time()
     if _cache["clans"]["data"] is None or (now - _cache["clans"]["timestamp"]) > CACHE_DURATION:
         with pymongo.timeout(30):
-            clans_data = await mongo.clans.find({}, {"_id": 0, "name": 1, "tag": 1}).to_list(length=None)
+            clans_data = await mongo.clans.find(active_clan_query({}), {"_id": 0, "name": 1, "tag": 1}).to_list(length=None)
         _cache["clans"]["data"] = [Clan(data=data) for data in clans_data]
         _cache["clans"]["timestamp"] = now
 
@@ -87,7 +88,7 @@ async def fwa_clans(
     now = time.time()
     if _cache["fwa_clans"]["data"] is None or (now - _cache["fwa_clans"]["timestamp"]) > CACHE_DURATION:
         with pymongo.timeout(30):
-            _cache["fwa_clans"]["data"] = await mongo.clans.find({"type": "FWA"}, {"_id": 0, "name": 1, "tag": 1, "role_id": 1}).to_list(length=None)
+            _cache["fwa_clans"]["data"] = await mongo.clans.find(active_clan_query({"type": "FWA"}), {"_id": 0, "name": 1, "tag": 1, "role_id": 1}).to_list(length=None)
         _cache["fwa_clans"]["timestamp"] = now
 
     clans = _cache["fwa_clans"]["data"]
@@ -233,19 +234,19 @@ async def preload_autocomplete_cache(mongo: MongoClient):
     print("[Autocomplete] Preloading caches...")
 
     # Preload each cache
-    _cache["clan_types"]["data"] = (await mongo.clans.distinct("type")) + ["Demo", "Stuff"]
+    _cache["clan_types"]["data"] = (await mongo.clans.distinct("type", active_clan_query())) + ["Demo", "Stuff"]
     _cache["clan_types"]["timestamp"] = time.time()
 
-    _cache["th_attribute"]["data"] = (await mongo.clans.distinct("th_attribute")) + ["Demo", "Stuff"]
+    _cache["th_attribute"]["data"] = (await mongo.clans.distinct("th_attribute", active_clan_query())) + ["Demo", "Stuff"]
     _cache["th_attribute"]["timestamp"] = time.time()
 
     with pymongo.timeout(30):
-        clans_data = await mongo.clans.find({}, {"_id": 0, "name": 1, "tag": 1}).to_list(length=None)
+        clans_data = await mongo.clans.find(active_clan_query({}), {"_id": 0, "name": 1, "tag": 1}).to_list(length=None)
     _cache["clans"]["data"] = [Clan(data=data) for data in clans_data]
     _cache["clans"]["timestamp"] = time.time()
 
     with pymongo.timeout(30):
-        _cache["fwa_clans"]["data"] = await mongo.clans.find({"type": "FWA"}, {"_id": 0, "name": 1, "tag": 1, "role_id": 1}).to_list(length=None)
+        _cache["fwa_clans"]["data"] = await mongo.clans.find(active_clan_query({"type": "FWA"}), {"_id": 0, "name": 1, "tag": 1, "role_id": 1}).to_list(length=None)
     _cache["fwa_clans"]["timestamp"] = time.time()
 
     print(f"[Autocomplete] Loaded {len(_cache['clans']['data'])} clans, {len(_cache['fwa_clans']['data'])} FWA clans")

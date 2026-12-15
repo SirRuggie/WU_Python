@@ -1,5 +1,6 @@
 """Private Components V2 strike views and automatic ended-war monitor."""
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 import pymongo
 
 import asyncio
@@ -373,7 +374,7 @@ def parse_weights(text):
 
 async def replacement_panel(store, state, *, notice=''):
     guild = state['guild_id']
-    clans = await store.mongo.clans.find({'tag': {'$type': 'string'}},
+    clans = await store.mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}),
                                          {'tag': 1, 'name': 1, 'type': 1}).to_list(length=None)
     clan_names = {tag(row['tag']): row.get('name') or row['tag'] for row in clans}
     fwa_tags = {tag(row['tag']) for row in clans if row.get('type') == 'FWA'}
@@ -918,7 +919,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
     await store.ensure_indexes()
     await tracking.ensure_indexes()
     with pymongo.timeout(30):
-        clans = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1}).to_list(length=None)
+        clans = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), {'tag': 1}).to_list(length=None)
     tracked_tags = {tag(clan['tag']) for clan in clans}
     for removed in await tracking.abandon_untracked(WARRIORS_UNITED_GUILD_ID, tracked_tags):
         print(f'[strikes] stopped tracking removed clan {removed}')

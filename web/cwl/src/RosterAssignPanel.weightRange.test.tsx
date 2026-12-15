@@ -44,7 +44,11 @@ let root: Root | undefined;
 let host: HTMLDivElement;
 const onAssign = vi.fn(async () => true);
 
-async function render(selected: RosterAccount[], hiddenTags: string[] = []) {
+async function render(
+  selected: RosterAccount[],
+  hiddenTags: string[] = [],
+  extra: Partial<RosterSnapshot> = {},
+) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement("div");
   document.body.append(host);
@@ -54,6 +58,7 @@ async function render(selected: RosterAccount[], hiddenTags: string[] = []) {
     accounts: selected,
     clans,
     undo: null,
+    ...extra,
   } as RosterSnapshot;
   await act(async () => {
     root!.render(
@@ -238,4 +243,20 @@ it("allows a full destination with a red regular-overflow count and one pending 
   expect(
     css.split(".roster-assign-clan-count.is-over {")[1].split("}")[0],
   ).toContain("var(--wu-danger)");
+});
+
+it("retains selected assigned accounts and safe Unassign while unknown eligibility hides destinations", async () => {
+  await render([account(170000, "#A", "#X")], [], {
+    clan_eligibility_unavailable: true,
+  });
+  expect(host.textContent).toContain("Hosting clans are unavailable");
+  expect(
+    host.querySelectorAll(".roster-assign-clan:not(.roster-assign-unassign)"),
+  ).toHaveLength(0);
+  const unassign = host.querySelector<HTMLButtonElement>(
+    ".roster-assign-unassign",
+  )!;
+  expect(unassign.disabled).toBe(false);
+  await act(async () => unassign.click());
+  expect(onAssign).toHaveBeenCalledWith(null);
 });

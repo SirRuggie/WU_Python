@@ -1,3 +1,4 @@
+import { rosterEligibilityUnavailable } from "./roster";
 import { countLabel } from "./countLabel";
 import { rosterCapacity } from "./rosterCapacity";
 import { useMemo, useRef, useState } from "react";
@@ -86,13 +87,21 @@ export default function RosterAssignPanel({
   );
   const pools = new Set(selectedAccounts.map((account) => account.pool));
   const pool = pools.size === 1 ? selectedAccounts[0]?.pool : null;
+  const eligibilityUnavailable = rosterEligibilityUnavailable(roster);
   const destinations = useMemo(
     () =>
       roster.clans
-        .filter((clan) => !clan.archived && pool !== null && clan.pool === pool)
+        .filter(
+          (clan) =>
+            !eligibilityUnavailable &&
+            !clan.archived &&
+            !clan.awaiting &&
+            pool !== null &&
+            clan.pool === pool,
+        )
         .map((clan) => destinationProjection(clan, roster, selectedAccounts))
         .sort((left, right) => left.clan.name.localeCompare(right.clan.name)),
-    [pool, roster, selectedAccounts],
+    [pool, roster, selectedAccounts, eligibilityUnavailable],
   );
   const term = search.trim().toLocaleLowerCase();
   const shownDestinations = term
@@ -127,6 +136,7 @@ export default function RosterAssignPanel({
     if (
       unavailable ||
       pending.current ||
+      (destination !== null && eligibilityUnavailable) ||
       (destination === null && !canUnassign)
     )
       return;
@@ -201,6 +211,11 @@ export default function RosterAssignPanel({
             select one pool to assign a clan.
           </p>
         )}
+        {eligibilityUnavailable && (
+          <p role="status">
+            Hosting clans are unavailable. Refresh before placing accounts.
+          </p>
+        )}
         {(pool !== null || canUnassign) && (
           <section
             className="roster-assign-destinations"
@@ -218,9 +233,11 @@ export default function RosterAssignPanel({
                 </small>
               )}
             </div>
-            {pool !== null && destinations.length === 0 && (
-              <p>No active hosting clans are available for this pool.</p>
-            )}
+            {!eligibilityUnavailable &&
+              pool !== null &&
+              destinations.length === 0 && (
+                <p>No active hosting clans are available for this pool.</p>
+              )}
             {pool !== null &&
               destinations.length > 0 &&
               shownDestinations.length === 0 && (

@@ -43,6 +43,8 @@ before changing durable documentation.
 
 ## Features
 
+- [awaiting-clans.md](awaiting-clans.md) — the Awaiting clan type: what hides it, what keeps it, the shared filter.
+
 - [strike-notices.md](strike-notices.md) — optional per-clan strike posts, permanent delivery receipts and isolated tests.
 
 - [lazy-cwl-reminders.md](lazy-cwl-reminders.md) — shared Lazy CWL schedule, delivery checks and receipts.

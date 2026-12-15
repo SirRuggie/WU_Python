@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef } from "react";
 import { searchInputProps } from "../inputProps";
 import LoadError from "../LoadError";
 import DashboardLink from "../DashboardLink";
-import ClanCategories, { clanCategory } from "./ClanCategories";
+import ClanCategories, {
+  AWAITING_CLAN_TYPE,
+  clanCategory,
+} from "./ClanCategories";
 import { useClanLogs } from "../clanLogs/useClanLogs";
 import { availableLogTypes, type LogRow } from "../clanLogs/logTypes";
 import type { Clan } from "./types";
@@ -35,7 +38,9 @@ export function filterDirectoryClans<T extends Row>(
 ): T[] {
   return clans.filter(
     (clan) =>
-      (!category || clanCategory(clan.type) === category) &&
+      (category
+        ? clanCategory(clan.type) === category
+        : clan.type !== AWAITING_CLAN_TYPE) &&
       `${clan.name} ${clan.tag} ${clan.type}`
         .toLowerCase()
         .includes(query.trim().toLowerCase()),

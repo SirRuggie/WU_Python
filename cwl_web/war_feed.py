@@ -1,3 +1,5 @@
+from utils.clan_directory import is_active_clan
+from .clan_directory import overview_clan_tag
 """Authorized HTTP adapters for synthetic war-feed previews and explicit writes."""
 import asyncio
 from datetime import datetime, timezone
@@ -77,8 +79,9 @@ async def read(request):
 
 async def overview(request):
     await require_manage(request, 'clans')
+    selected = overview_clan_tag(request)
     async with mongo(request) as db:
-        rows = await WarFeedStore(db).family_overview()
+        rows = await WarFeedStore(db).family_overview(**({"clan_tag": selected} if selected else {}))
     now = datetime.now(timezone.utc)
     entries = []
     for row, config, status, latest in rows:
@@ -149,6 +152,8 @@ async def test_send(request):
     async with mongo(request) as db:
         store = WarFeedStore(db)
         row = await clan(request, store)
+        if not is_active_clan(row):
+            raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
         before = await store.get_settings(row['tag'])
         if body.get('revision') != revision(before):
             raise web.HTTPConflict(text='War feed changed. Reload before testing.')
@@ -156,6 +161,8 @@ async def test_send(request):
         # Read the local asset before any send: a missing footer cannot leave a
         # partially delivered test merely because its final attachment failed.
         footer = (Path(__file__).resolve().parents[1] / 'assets/Gold_Footer.png').read_bytes()
+        if not is_active_clan(await clan(request, store)):
+            raise web.HTTPConflict(text='This clan is paused. Change its type before sending a test.')
         if not await store.claim_test(request_id, clan_tag=row['tag'], channel_id=destination,
                                       actor=actor['user_id']):
             raise web.HTTPConflict(text='This test was already submitted. Check the channel before sending another.')

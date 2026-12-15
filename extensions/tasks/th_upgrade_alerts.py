@@ -70,7 +70,7 @@ class UpgradeAlertWorker:
 
     async def deliver(self, event, attempt):
         try:
-            if not await self.store.event_enabled(event):
+            if not await self.store.active_fwa_clan(event.clan_tag) or not await self.store.event_enabled(event):
                 return True
         except Exception:
             log.warning('Town Hall alert settings unavailable')
@@ -102,7 +102,7 @@ class UpgradeAlertWorker:
             percent = self.domain.remaining_upgrades(event.player, self.client, event.town_hall)
             components = self.domain.build_alert(event, ping=ping, remaining_percent=percent,
                 base=self.domain.upgrade_base(event.town_hall))
-            if not await self.store.event_enabled(event):
+            if not await self.store.event_enabled(event) or not await self.store.active_fwa_clan(event.clan_tag):
                 return True
             if not await self.store.claim(event, event.channel_id, kind):
                 return True

@@ -1,6 +1,7 @@
 """Authenticated dashboard for the same account ledger used by Discord."""
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import asyncio
 import aiohttp
@@ -106,7 +107,7 @@ async def service(request, db):
 
 
 async def clan_rows(db):
-    rows = await db.clans.find({}, {'tag': 1, 'name': 1, 'type': 1}).to_list(length=None)
+    rows = await db.clans.find(active_clan_query({}), {'tag': 1, 'name': 1, 'type': 1}).to_list(length=None)
     result = []
     for row in rows:
         try:
@@ -555,7 +556,40 @@ async def activity_accounts(request):
     )
 
 
+async def _retained_clan_names(request, rows, clan_names, *, budget):
+    """Exact known history tags may retain metadata outside current choices."""
+    missing = set()
+    for row in rows:
+        for field in ('clan_tag', 'opponent_tag'):
+            value = row.get(field)
+            if value and value not in clan_names:
+                try:
+                    missing.add(tag(value))
+                except ValueError:
+                    continue
+    if not missing or budget <= 0:
+        return
+    sem = asyncio.Semaphore(6)
+    try:
+        async with asyncio.timeout(min(.75, budget)):
+            async with shared.mongo(request) as db:
+                collection = getattr(db, 'clans', None)
+                if collection is None:
+                    return
+                async def lookup(value):
+                    async with sem:
+                        row = await collection.find_one({'tag': value}, {'name': 1})
+                        if row and row.get('name'):
+                            clan_names[value] = row['name']
+                await asyncio.gather(*(lookup(value) for value in sorted(missing)))
+    except (PyMongoError, TimeoutError, web.HTTPServiceUnavailable):
+        pass  # Historical names are optional; existing tag fallback remains.
+
+
 async def _enrich_war_names(request, rows, clan_names, *, budget=8):
+    started = time.monotonic()
+    await _retained_clan_names(request, rows, clan_names, budget=budget)
+    budget = max(0, budget - (time.monotonic() - started))
     """Resolve only missing opponent labels, using bounded cache and time."""
     now = time.monotonic()
     missing = set()

@@ -1,3 +1,4 @@
+import { rosterEligibilityUnavailable } from "./roster";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import { useEffect, useRef, useState } from "react";
@@ -124,9 +125,12 @@ export default function RosterBalance({
       .filter((a) => candidates.includes(a.tag))
       .map((a) => a.pool),
   );
+  const eligibilityUnavailable = rosterEligibilityUnavailable(roster);
   const clans = roster.clans.filter(
     (c) =>
+      !eligibilityUnavailable &&
       !c.archived &&
+      !c.awaiting &&
       c.pool &&
       (automatic ? c.pool === chosenPool : pools.has(c.pool)),
   );
@@ -135,9 +139,11 @@ export default function RosterBalance({
         .filter((c) => c.capacity === 15 || c.capacity === 30)
         .map((c) => c.tag)
     : hosts;
-  const allowed = automatic
-    ? !!chosenPool && targetTags.length > 0
-    : hosts.length >= 2 && tags.length > 0 && tags.length <= 50;
+  const allowed =
+    !eligibilityUnavailable &&
+    (automatic
+      ? !!chosenPool && targetTags.length > 0
+      : hosts.length >= 2 && tags.length > 0 && tags.length <= 50);
   const summary = preview
     ? planPresentation(
         roster.accounts,
@@ -244,6 +250,7 @@ export default function RosterBalance({
               variant="primary"
               disabled={
                 busy ||
+                !allowed ||
                 !preview.placements.length ||
                 preview.revision !== roster.revision
               }
@@ -276,6 +283,11 @@ export default function RosterBalance({
         {error && (
           <p role="alert" className="notice error">
             {error}
+          </p>
+        )}
+        {eligibilityUnavailable && (
+          <p role="status">
+            Hosting clans are unavailable. Refresh before placing accounts.
           </p>
         )}
         {!preview ? (
@@ -411,7 +423,9 @@ export default function RosterBalance({
               <Button
                 icon={LockKeyhole}
                 type="button"
-                disabled={busy || preview.revision !== roster.revision}
+                disabled={
+                  busy || !allowed || preview.revision !== roster.revision
+                }
                 onClick={() => void run(false, !includeLocked)}
               >
                 {includeLocked

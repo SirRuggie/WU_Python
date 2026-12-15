@@ -13,12 +13,12 @@ import ConfirmDialog from "./ConfirmDialog";
 import { Button, Input } from "./rosterUi/primitives";
 import "./HostingClanControls.css";
 
-type Choice = { tag: string; name: string };
+type Choice = { tag: string; name: string; awaiting?: boolean };
 export function availableFamily(clans: Choice[], hosts: RosterClan[]) {
   const existing = new Set(
     hosts.filter((item) => !item.archived).map((item) => item.tag),
   );
-  return clans.filter((item) => !existing.has(item.tag));
+  return clans.filter((item) => !item.awaiting && !existing.has(item.tag));
 }
 export default function HostingClanControls({
   clans,
@@ -27,9 +27,11 @@ export default function HostingClanControls({
   onChanged,
   onBusy,
   onFamily,
-  disabled,
+  disabled: providedDisabled,
+  eligibilityUnavailable = false,
 }: {
   clans: RosterClan[];
+  eligibilityUnavailable?: boolean;
   toolbarScope?: ReactNode;
   toolbarActions?: ReactNode;
   onChanged: () => Promise<void>;
@@ -37,6 +39,10 @@ export default function HostingClanControls({
   onFamily?: () => void;
   disabled: boolean;
 }) {
+  const disabled =
+    providedDisabled ||
+    eligibilityUnavailable ||
+    clans.some((clan) => clan.eligibility_unavailable);
   const canSettings = useDashboardPermission("cwl_settings");
   const canRoster = useDashboardPermission("cwl_roster");
   const canSignups = useDashboardPermission("cwl_signups");
@@ -111,7 +117,8 @@ export default function HostingClanControls({
     }
   }
   async function add() {
-    if (!choice || submitted.current || disabled || !allowed) return;
+    if (!choice || choice.awaiting || submitted.current || disabled || !allowed)
+      return;
     submitted.current = true;
     setBusy(true);
     setError("");
@@ -190,7 +197,9 @@ export default function HostingClanControls({
           footer={
             <Button
               variant="primary"
-              disabled={!choice || busy || disabled || loading}
+              disabled={
+                !choice || choice.awaiting || busy || disabled || loading
+              }
               onClick={() => void add()}
             >
               Confirm add hosting clan
@@ -299,7 +308,9 @@ export default function HostingClanControls({
               <strong>{choice.name}</strong> · {choice.tag}
               <br />
               <span className="small">
-                Confirm to add this hosting clan. Set its pool and rules next.
+                {choice.awaiting
+                  ? "Paused: Awaiting. Change its type in Clans before adding it as a host."
+                  : "Confirm to add this hosting clan. Set its pool and rules next."}
               </span>
             </p>
           )}

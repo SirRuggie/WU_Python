@@ -85,7 +85,7 @@ def _hash(value):
 
 async def current_settings(store, config, channel_id):
     fresh = await store.get_settings(config["_id"])
-    return bool(fresh and fresh.get("enabled") and await store.clan_exists(config["_id"])
+    return bool(fresh and fresh.get("enabled") and await store.clan_active(config["_id"])
                 and settings_identity(fresh.get("updated_at"), fresh.get("version"))
                 == settings_identity(config.get("updated_at"), config.get("version"))
                 and channel_id in (fresh.get("channel_id"), fresh.get("cwl_channel_id")))
@@ -271,7 +271,7 @@ async def scan_clan(db, client, bot, config):
             checked_at=datetime.now(timezone.utc),
             error=error, detail=detail, **extra)
 
-    if not await store.clan_exists(tag):
+    if not await store.clan_active(tag):
         return
     sequence = await store.next_scan(tag)
     try:

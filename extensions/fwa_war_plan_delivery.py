@@ -1,3 +1,4 @@
+from utils.clan_directory import is_active_clan
 """Discord transport and restart-safe controls for the shared FWA plan service."""
 import asyncio
 import hashlib
@@ -308,7 +309,7 @@ async def current(mongo, coc_client, clan):
     if not raw:
         # Existing clan documents can omit the leading hash.
         raw = await mongo.clans.find_one({'tag': clan_tag(clan).lstrip('#')})
-    if not raw or raw.get('type') != 'FWA':
+    if not is_active_clan(raw) or raw.get('type') != 'FWA':
         raise WatchOnlyClan('FWA clan not found.')
     try:
         war = await coc_client.get_clan_war(clan_tag(raw['tag']))
@@ -328,7 +329,7 @@ async def observation_failed(mongo, rest, clan, exc, *, expected_key=None):
     raw = getattr(exc, 'raw', None)
     if not raw:
         raw = await mongo.clans.find_one({'tag': clan_tag(clan)}) or await mongo.clans.find_one({'tag': clan_tag(clan).lstrip('#')})
-    if not raw or raw.get('type') != 'FWA':
+    if not is_active_clan(raw) or raw.get('type') != 'FWA':
         return
     rec = await mongo.fwa_points.find_one({'_id': clan_tag(clan).lstrip('#')}) or {}
     reason = observation_reason(exc)
@@ -399,6 +400,9 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
     if battle and war.state == 'inWar':
         # Claim before any auto-post; a missing plan at battle start still needs
         # one rep notification even when this same observation posts it.
+        fresh = await mongo.clans.find_one({'tag': raw['tag']})
+        if not is_active_clan(fresh) or fresh.get('type') != 'FWA':
+            return
         won = await store.claim_battle_ping(GUILD, binding)
         if won and not await WarPlanStore(mongo).latest(GUILD, binding):
             try:
@@ -453,6 +457,9 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
         reason = 'Auto-post is off'
     if battle and war.state == 'inWar':
         reason = 'Battle day started' + ('. ' + UNKNOWN if delivery and delivery.get('state') == 'claimed' else '')
+    fresh = await mongo.clans.find_one({'tag': raw['tag']})
+    if not is_active_clan(fresh) or fresh.get('type') != 'FWA':
+        return
     await store.add_row(GUILD, cycle, binding, name=raw.get('name', 'Clan'),
         opponent=binding['opponent_name'], reason=reason)
     publication_error = None

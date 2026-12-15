@@ -8,6 +8,31 @@ from utils.player_activity_store import PlayerActivityStore
 from utils.player_activity_seed import seed_players
 
 
+def test_seed_skips_a_paused_clan_and_resumes_when_eligible():
+    async def run():
+        store = PlayerActivityStore(SimpleNamespace(player_activity=ActivityCollection()))
+        await store.record({'tag': PLAYER, 'attackWins': 1}, CLAN, now=NOW)
+        called = []
+
+        async def fetch(player):
+            called.append(player)
+            return NOW - timedelta(days=1)
+
+        async def no_sleep(delay):
+            pass
+
+        before = await store.get(PLAYER)
+        await seed_players(store, fetch, sleep=no_sleep, paused_clan_tags={CLAN})
+        assert not called
+        assert await store.get(PLAYER) == before
+
+        result = await seed_players(store, fetch, sleep=no_sleep)
+        assert called == [PLAYER]
+        assert result['seeded'] == 1
+
+    asyncio.run(run())
+
+
 def test_background_seed_failures_are_counted_and_rerun_is_safe():
     async def run():
         store = PlayerActivityStore(SimpleNamespace(player_activity=ActivityCollection()))

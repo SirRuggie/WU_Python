@@ -3,6 +3,7 @@
 Template persistence remains owned by the existing content editor. These
 functions never save templates, resolve destinations, or send Discord messages.
 """
+from utils.clan_directory import active_clan_query
 
 import re
 from collections.abc import Mapping, Sequence
@@ -96,7 +97,7 @@ async def load_family_clans(mongo, *, include_cwl=False, require_nonempty=True) 
     kinds = (*CLAN_TYPES, "CWL") if include_cwl else CLAN_TYPES
     query = {**ACTIVE_CLAN_QUERY, "type": {"$in": list(kinds)}}
     try:
-        rows = await mongo.clans.find(query).to_list(length=None)
+        rows = await mongo.clans.find(active_clan_query(query)).to_list(length=None)
     except (PyMongoError, OSError, TimeoutError) as error:
         raise InfoContentUnavailable(
             "I cannot read the clan registry right now. No post was changed. "

@@ -1,4 +1,5 @@
 """The persistent owner of war-feed settings, status and permanent board claims."""
+from utils.clan_directory import clan_rows, active_clan_query, active_clan_tag
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -101,6 +102,9 @@ class WarFeedStore:
     async def clan(self, tag):
         return await self.db.clans.find_one({"tag": tag})
 
+    async def clan_active(self, clan_tag):
+        return await active_clan_tag(self.db, clan_tag)
+
     async def clan_exists(self, tag):
         return await self.db.clans.find_one({"tag": tag}, {"_id": 1}) is not None
 
@@ -124,14 +128,14 @@ class WarFeedStore:
         if not result.matched_count and result.upserted_id is None:
             raise SettingsConflict
 
-    async def copy_targets(self):
-        clans = await self.db.clans.find({}).sort("name", 1).to_list(length=None)
+    async def copy_targets(self, *, clan_tag=None):
+        clans = await clan_rows(self.db.clans, exact_tag=clan_tag)
         configs = {row["_id"]: row for row in await self.settings.find(
             {"_id": {"$in": [row["tag"] for row in clans]}}).to_list(length=None)}
         return [(row, configs.get(row["tag"])) for row in clans]
 
-    async def family_overview(self):
-        pairs = await self.copy_targets()
+    async def family_overview(self, *, clan_tag=None):
+        pairs = await self.copy_targets(clan_tag=clan_tag)
         tags = [row["tag"] for row, _ in pairs]
         states = {row["_id"]: row for row in await self.status.find(
             {"_id": {"$in": tags}}).to_list(length=None)}

@@ -60,7 +60,7 @@ def test_worker_cancels_its_background_seed_on_shutdown(monkeypatch):
                 pass
             async def ensure_indexes(self):
                 pass
-            async def reconcile_membership(self, members):
+            async def reconcile_membership(self, members, **kwargs):
                 pass
         async def family(*args):
             return polling.RosterSweep({'#A': '#CLAN'}, ['#CLAN'], True)
@@ -68,7 +68,8 @@ def test_worker_cancels_its_background_seed_on_shutdown(monkeypatch):
             return {}
         async def hour(*args, **kwargs):
             return {'success': 1, 'failure': 0}
-        async def seed(store):
+        async def seed(store, *, paused_clan_tags):
+            assert paused_clan_tags == frozenset()
             seed_started.set()
             try:
                 await asyncio.Future()
@@ -122,9 +123,9 @@ def test_index_failure_preserves_same_sweep_retries_next_hour_and_logs_index(
         collection.rows[PLAYER].update(left_at=NOW, current_clan_tag=None)
         reconcile = PlayerActivityStore.reconcile_membership
 
-        async def observed_reconcile(store, members):
+        async def observed_reconcile(store, members, **kwargs):
             events.append(('reconcile',))
-            return await reconcile(store, members)
+            return await reconcile(store, members, **kwargs)
 
         async def family(*args):
             events.append(('family',))
@@ -145,7 +146,7 @@ def test_index_failure_preserves_same_sweep_retries_next_hour_and_logs_index(
         async def backfill(*args):
             return None
 
-        async def seed(*args):
+        async def seed(*args, **kwargs):
             return {'pending': 0, 'retryable': 0}
 
         async def next_hour(delay):
@@ -255,7 +256,7 @@ def test_incomplete_roster_never_marks_left_but_polls_healthy_and_reads_all_clan
         class Store:
             def __init__(self,mongo): pass
             async def ensure_indexes(self): pass
-            async def reconcile_membership(self,members): seen.append('left-write')
+            async def reconcile_membership(self,members, **kwargs): seen.append('left-write')
         async def family(*args): return polling.RosterSweep({'#PYY':'#PQQ'},['#PQQ','#PRR'],False)
         async def hour(store,members,*args,**kwargs):
             assert members=={'#PYY':'#PQQ'};seen.append('poll');return {'success':1,'failure':0}

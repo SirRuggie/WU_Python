@@ -1,3 +1,5 @@
+from utils.clan_directory import AWAITING
+from .clan_directory import overview_clan_tag
 """Read-only staff view of the existing Town Hall alert receipts."""
 from datetime import datetime, timezone
 
@@ -46,12 +48,18 @@ def alert_public(row):
 
 async def overview(request):
     await require_manage(request, 'clans')
+    selected = overview_clan_tag(request)
     async with mongo(request) as db:
         store = ThUpgradeAlertStore(db)
         clans, unavailable = [], []
-        for row in await store.active_fwa_clans():
+        if selected:
+            row = await db.clans.find_one({'tag': selected})
+            rows = [row] if row else []
+        else:
+            rows = await store.active_fwa_clans()
+        for row in rows:
             entry = {
-                'tag': row['tag'], 'name': row.get('name') or row['tag'], 'type': 'FWA',
+                'tag': row['tag'], 'name': row.get('name') or row['tag'], 'type': row.get('type'),
                 'chat_channel_id': snowflake(row.get('chat_channel_id')),
                 'last_alert': alert_public(await store.latest_alert(row['tag'])),
             }
@@ -71,10 +79,12 @@ async def recent(request):
     clan_tag = tag(request)
     async with mongo(request) as db:
         store = ThUpgradeAlertStore(db)
-        if await store.active_fwa_clan(clan_tag) is None:
+        row = await db.clans.find_one({'tag': clan_tag})
+        if not row or (row.get('type') != AWAITING and await store.active_fwa_clan(clan_tag) is None):
             raise web.HTTPNotFound(text='This active FWA clan is no longer available.')
         alerts = await store.recent_alerts(clan_tag)
-        if await store.active_fwa_clan(clan_tag) is None:
+        row = await db.clans.find_one({'tag': clan_tag})
+        if not row or (row.get('type') != AWAITING and await store.active_fwa_clan(clan_tag) is None):
             raise web.HTTPNotFound(text='This active FWA clan is no longer available.')
     return web.json_response({'alerts': [alert_public(row) for row in alerts]})
 

@@ -18,6 +18,21 @@ from extensions.commands.fwa import lazy_cwl_service as service
 from tests.test_lazy_cwl_service import _fake_mongo, _list_doc
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 def _nodes(value):
     if isinstance(value, dict):
         yield value
@@ -61,13 +76,15 @@ def test_section_clan_queries_use_live_main_categories_and_keep_fwa_strict(monke
         {"_id": 6, "name": "No tag", "type": "Tactical"},
         {"_id": 7, "tag": "#UNKNOWN", "name": "Unknown", "type": "Unknown"},
         {"_id": 8, "tag": "#GONE", "name": "Gone", "type": "CWL", "archived": True},
+        {"_id": 10, "tag": "#PAUSED", "name": "Paused", "type": "Awaiting"},
         {"_id": 9, "tag": "#FWAGONE", "name": "Removed FWA", "type": "FWA", "removed": True},
     ])
     queries = []
     original_find = mongo.clans.find
     def find(query):
         queries.append(query)
-        return original_find(query)
+        from tests.test_lazy_cwl_store import _Cursor
+        return _Cursor([row for row in mongo.clans.documents.values() if _matches_clan_query(row, query)])
     monkeypatch.setattr(mongo.clans, "find", find)
 
     token = _session()
@@ -75,10 +92,15 @@ def test_section_clan_queries_use_live_main_categories_and_keep_fwa_strict(monke
     dashboard._sessions[token]["section"] = "MAIN"
     main = asyncio.run(dashboard._clans(mongo, token))
 
-    assert queries == [
-        {"type": "FWA", "archived": {"$ne": True}, "removed": {"$ne": True}},
-        {"type": {"$ne": "FWA"}, "archived": {"$ne": True}, "removed": {"$ne": True}},
-    ]
+    assert len(queries) == 2
+    assert _matches_clan_query({'type': 'FWA'}, queries[0])
+    assert not _matches_clan_query({'type': 'CWL'}, queries[0])
+    assert _matches_clan_query({'type': 'CWL'}, queries[1])
+    assert not _matches_clan_query({'type': 'FWA'}, queries[1])
+    for query in queries:
+        assert not any(_matches_clan_query(row, query) for row in (
+            {'type': 'Awaiting'}, {'type': 'FWA', 'archived': True},
+            {'type': 'CWL', 'removed': True}))
     assert [clan["tag"] for clan in fwa] == ["#FWA"]
     assert [clan["tag"] for clan in main] == ["#FUN", "#HOST", "#OLD", "#TAC", "#UNKNOWN"]
 

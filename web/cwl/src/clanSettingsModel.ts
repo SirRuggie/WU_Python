@@ -12,7 +12,8 @@ export type ClanRules = {
 
 export function settingsClans(clans: RosterClan[], pool: Pool) {
   return clans.filter(
-    (clan) => !clan.archived && (!clan.pool || clan.pool === pool),
+    (clan) =>
+      !clan.archived && !clan.awaiting && (!clan.pool || clan.pool === pool),
   );
 }
 

@@ -73,6 +73,7 @@ export type Clan = {
   tag: string;
   name: string;
   archived: boolean;
+  awaiting?: boolean;
   pool?: Pool | null;
 };
 export type Grant = {

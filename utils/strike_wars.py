@@ -4,6 +4,7 @@ The public previous-war endpoint is a best-effort source. Its available depth is
 measured for each clan; the importer never claims a full 60 days without rows.
 """
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -171,7 +172,7 @@ async def fetch_saved_wars(clan_tag: str, *, days=60, session=None) -> dict:
 
 
 async def fetch_family_wars(mongo, *, days=60, limit=8) -> dict:
-    clans = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1, 'name': 1}).to_list(length=None)
+    clans = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), {'tag': 1, 'name': 1}).to_list(length=None)
     semaphore = asyncio.Semaphore(limit)
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         async def one(clan):

@@ -1,3 +1,4 @@
+from utils.clan_directory import active_directory
 """Capture the latest usable FWA war lineup independently of editor visits."""
 import asyncio
 from contextlib import suppress
@@ -13,7 +14,7 @@ def observations(app):
 
 
 async def capture_lineups(app):
-    directory = await app['providers'].family_clans()
+    directory = await active_directory(app['providers'])
     cache = observations(app)
     semaphore = asyncio.Semaphore(3)
 

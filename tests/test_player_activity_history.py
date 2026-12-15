@@ -6,6 +6,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from tests.test_strike_streaks import setup, war, NOW, PLAYER, CLAN, Collection
 from tests.test_player_activity_store import ActivityCollection
 from utils.player_activity_store import PlayerActivityStore
@@ -348,4 +350,55 @@ def test_plan_read_failure_is_per_war_neutral_and_cancellation_propagates():
             import pytest
             with pytest.raises(asyncio.CancelledError):
                 await backfill_recent_wars(db, fetch=fetch, now=NOW + timedelta(days=1))
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("unhashed", [False, True])
+def test_awaiting_pause_preserves_cached_history_and_player_gap_then_resumes(unhashed):
+    from utils.clan_directory import AWAITING
+    async def run():
+        db, _ = setup()
+        db.player_activity = ActivityCollection()
+        db.fwa_war_plans = Collection()
+        db.clans.rows['clan']['type'] = 'War'
+        store = PlayerActivityStore(db)
+        await store.record({'tag': PLAYER, 'attackWins': 1}, CLAN, now=NOW)
+        fetch = AsyncMock(side_effect=RuntimeError('isolated fixture outage'))
+        await backfill_recent_wars(db, fetch=fetch, now=NOW)
+        assert (await store.get(PLAYER))['recent_wars'][0]['unusable']
+        before = deepcopy(db.player_activity.rows)
+        db.clans.rows['clan']['type'] = AWAITING
+        if unhashed:
+            db.clans.rows['clan']['tag'] = CLAN.lstrip('#')
+        fetch.reset_mock()
+        await backfill_recent_wars(db, fetch=fetch, now=NOW + timedelta(days=2))
+        fetch.assert_not_awaited()
+        assert db.player_activity.rows == before
+        db.clans.rows['clan']['type'] = 'War'
+        fetch.side_effect = None
+        fetch.return_value = {'wars': []}
+        await backfill_recent_wars(db, fetch=fetch, now=NOW + timedelta(days=2))
+        fetch.assert_awaited_once_with(CLAN, days=60)
+        assert not (await store.get(PLAYER))['recent_wars']
+        assert not (await store.history_clans())[0].get('left_at')
+    asyncio.run(run())
+
+
+def test_removed_awaiting_clan_still_retires_actual_history_cache():
+    from utils.clan_directory import AWAITING
+    async def run():
+        db, _ = setup()
+        db.player_activity = ActivityCollection()
+        db.fwa_war_plans = Collection()
+        db.clans.rows['clan']['type'] = 'War'
+        store = PlayerActivityStore(db)
+        await store.record({'tag': PLAYER, 'attackWins': 1}, CLAN, now=NOW)
+        fetch = AsyncMock(return_value={'wars': []})
+        await backfill_recent_wars(db, fetch=fetch, now=NOW)
+        db.clans.rows['clan'].update(type=AWAITING, removed=True)
+        fetch.reset_mock()
+        later = NOW + timedelta(days=1)
+        await backfill_recent_wars(db, fetch=fetch, now=later)
+        fetch.assert_not_awaited()
+        assert (await store.history_clans())[0]['left_at'] == later
     asyncio.run(run())

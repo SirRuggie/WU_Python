@@ -11,6 +11,7 @@ here; a later brief calls start()/stop() from StartedEvent/StoppingEvent.
 """
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_tag, is_active_clan
 
 from utils.dashboard_urls import ASSIGNMENTS_URL, TASKS_URL, WARS_URL
 
@@ -338,6 +339,8 @@ async def _send_reminder_message(doc: dict, away: list[dict], *, expected_channe
     if expected_channel is not None and channel != expected_channel:
         raise ValueError("Return channel changed. Review again before sending.")
     clan_data = await mongo_client.clans.find_one({"tag": doc["clan_tag"]})
+    if not is_active_clan(clan_data):
+        raise ValueError("This clan is paused. Change its type before sending a reminder.")
     role_id = clan_data.get("role_id") if clan_data else None
 
     # Components V2 has a 40-component and an aggregate text budget.  One
@@ -434,6 +437,8 @@ def _stale_result() -> dict:
 async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = store.DEFAULT_SECTION, scheduled: bool = False, expected_channel=None) -> dict:
     """Send an away-players reminder for clan_tag's active saved list."""
     section = store.normalize_section(section)
+    if not await active_clan_tag(mongo_client, clan_tag):
+        return {**_REMIND_NOW_DEFAULTS, "error": "This clan is not active. No reminder was sent."}
     if await effective_reminder_channel(section) is None:
         return {**_REMIND_NOW_DEFAULTS, "error": "No reminder destination is configured."}
     doc = await store.get_active(mongo_client, clan_tag, section=section)
@@ -643,6 +648,8 @@ async def reminder_job(list_id) -> None:
             _remove_job(job_id)
             return
 
+        if not await active_clan_tag(mongo_client, doc["clan_tag"]):
+            return
         now = datetime.now(timezone.utc)
         if store._utc(doc["expires_at"]) <= now or _reminder_expired(doc["reminders"], now):
             await store.set_reminders(

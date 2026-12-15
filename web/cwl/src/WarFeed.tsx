@@ -17,6 +17,7 @@ export default function WarFeed({
   channels,
   active = true,
   disabled = false,
+  paused = false,
   onDirty,
   onBusy,
   onEditor,
@@ -25,6 +26,7 @@ export default function WarFeed({
   channels: AnnouncementChannel[];
   active?: boolean;
   disabled?: boolean;
+  paused?: boolean;
   onDirty: (dirty: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onEditor?: (editor: ReminderEditor | null) => void;
@@ -225,6 +227,7 @@ export default function WarFeed({
   return (
     <section className="war-reminders war-feed" aria-label="War feed settings">
       <div className="war-feed-heading">
+        {paused && data.settings.enabled && <span>Paused: Awaiting</span>}
         <Switch
           className="log-switch"
           checked={draft.enabled}

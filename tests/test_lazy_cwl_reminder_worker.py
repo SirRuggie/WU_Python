@@ -58,7 +58,8 @@ def setup(monkeypatch):
                      create_message=AsyncMock(return_value=NS(id=1))))
     client = NS(get_current_war=AsyncMock(return_value=raw))
     links = NS(linked_owners=AsyncMock(return_value={}))
-    args = (NS(),client,bot,links,dict(store.config),dict(tag='#P2Y',name='Lazy'))
+    mongo = NS(clans=NS(find_one=AsyncMock(return_value={'tag': '#P2Y', 'type': 'CWL'})))
+    args = (mongo,client,bot,links,dict(store.config),dict(tag='#P2Y',name='Lazy'))
     return store,war,raw,hosts,bot,links,args
 
 
@@ -126,7 +127,7 @@ def test_shared_transport_serializes_channels(setup,monkeypatch):
         return NS(id=len(sequence))
     bot.rest.create_message.side_effect=send
     ordinary_store=NS(get_settings=AsyncMock(return_value={**store.config,'enabled':True}),
-                      clan_exists=AsyncMock(return_value=True),claim_delivery=AsyncMock(return_value=True),
+                      clan_exists=AsyncMock(return_value=True),clan_active=AsyncMock(return_value=True),claim_delivery=AsyncMock(return_value=True),
                       finish_delivery=AsyncMock())
     config={**store.config,'_id':'#P2Y','audience':'remaining'}
     async def run():
@@ -149,7 +150,7 @@ def test_receipt_name_comes_from_validated_host_snapshot(setup):
 def test_ordinary_transport_preserves_receipt_fields(setup):
     store,war,raw,hosts,bot,links,args=setup
     ordinary_store=NS(get_settings=AsyncMock(return_value=store.config),
-                      clan_exists=AsyncMock(return_value=True),claim_delivery=AsyncMock(return_value=True),
+                      clan_exists=AsyncMock(return_value=True),clan_active=AsyncMock(return_value=True),claim_delivery=AsyncMock(return_value=True),
                       finish_delivery=AsyncMock())
     config={**store.config,'_id':'#P2Y','audience':'remaining'}
     asyncio.run(ordinary.send_occurrence(ordinary_store,bot,config,war,'60',{}))

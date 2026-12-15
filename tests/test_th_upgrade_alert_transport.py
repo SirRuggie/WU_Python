@@ -28,6 +28,9 @@ class Store:
     def nonce(event):
         return 'stable-fixture-nonce'
 
+    async def active_fwa_clan(self, clan_tag):
+        return {"tag": clan_tag, "type": "FWA"}
+
     async def event_enabled(self, event):
         return True
 
@@ -232,4 +235,48 @@ def test_confirmed_rejection_marks_failed(monkeypatch):
         worker.enqueue(event)
         await worker.tick()
         assert rest.create_message.await_count == 1
+    asyncio.run(check())
+
+
+def test_type_flip_during_preparation_does_not_claim_and_resumes(monkeypatch):
+    from utils.clan_directory import AWAITING, is_active_clan
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        row = {'type': 'FWA'}
+        async def active(_):
+            return row if is_active_clan(row) and row['type'] == 'FWA' else None
+        worker.store.active_fwa_clan = active
+        channel = rest.fetch_channel.return_value
+        async def flip_before_claim(*_):
+            row['type'] = AWAITING
+            return channel
+        rest.fetch_channel.side_effect = flip_before_claim
+        await worker.deliver(event, 0)
+        assert not worker.store.claims
+        rest.create_message.assert_not_awaited()
+        row['type'] = 'FWA'
+        rest.fetch_channel.side_effect = None
+        await worker.deliver(event, 0)
+        rest.create_message.assert_awaited_once()
+        assert len(worker.store.claims) == 1
+    asyncio.run(check())
+
+
+def test_type_flip_after_durable_claim_can_finish(monkeypatch):
+    from utils.clan_directory import AWAITING, is_active_clan
+    async def check():
+        worker, rest, event, _ = setup(monkeypatch)
+        row = {'type': 'FWA'}
+        async def active(_):
+            return row if is_active_clan(row) and row['type'] == 'FWA' else None
+        worker.store.active_fwa_clan = active
+        original = worker.store.claim
+        async def claim_then_flip(*args):
+            result = await original(*args)
+            row['type'] = AWAITING
+            return result
+        worker.store.claim = claim_then_flip
+        await worker.deliver(event, 0)
+        rest.create_message.assert_awaited_once()
+        assert len(worker.store.claims) == 1 and not worker.store.suppressed
     asyncio.run(check())

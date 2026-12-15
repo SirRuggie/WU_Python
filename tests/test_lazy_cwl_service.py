@@ -115,7 +115,9 @@ class FakeScheduler:
 
 def _fake_mongo(docs=(), clans=None):
     mongo = _Mongo(docs)
-    mongo.clans = _Collection(clans or [])
+    if clans is None:
+        clans = [{'_id': 'fixture-clan', 'tag': '#ABC', 'type': 'FWA'}]
+    mongo.clans = _Collection(clans)
     return mongo
 
 
@@ -1345,3 +1347,26 @@ def test_fwa_send_uses_current_links_and_drops_stale_mentions(monkeypatch):
     text = bot.rest.sent[0]["components"][0].components[8].content
     assert "<@444>" in text and "#UNLINKED" in text
     assert "<@222>" not in text and "<@333>" not in text and "#HOME" not in text
+
+
+def test_reminder_type_change_during_destination_lookup_blocks_send_and_resumes(monkeypatch):
+    from utils.clan_directory import AWAITING
+    doc = _list_doc('list-1', clan_tag='ABC', clan_name='Alpha')
+    clan = {'_id': 'c1', 'tag': '#ABC', 'type': 'FWA', 'role_id': '555'}
+    mongo = _fake_mongo([doc], clans=[clan])
+    bot = FakeBot()
+    _wire(monkeypatch, mongo=mongo, bot=bot, links={})
+    current = {'tag': '#ABC', 'type': 'FWA', 'role_id': '555'}
+    mongo.clans.find_one = AsyncMock(side_effect=lambda *_args, **_kwargs: dict(current))
+    async def destination(_section):
+        current['type'] = AWAITING
+        return 123456789
+    monkeypatch.setattr(service, 'effective_reminder_channel', destination)
+    away = [{'tag': '#P2', 'name': 'Two', 'discord_id': 123456789}]
+    with pytest.raises(ValueError, match='paused'):
+        asyncio.run(service._send_reminder_message(doc, away))
+    assert bot.rest.sent == []
+    current['type'] = 'FWA'
+    monkeypatch.setattr(service, 'effective_reminder_channel', AsyncMock(return_value=123456789))
+    asyncio.run(service._send_reminder_message(doc, away))
+    assert len(bot.rest.sent) == 1

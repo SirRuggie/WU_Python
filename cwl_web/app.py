@@ -1,3 +1,4 @@
+from utils.clan_directory import AWAITING, active_directory
 from utils import declaration_absence_marks, roster_player_marks
 from utils.clan_weights import source_weights, saved_sources, overlay_accounts
 from utils.cwl_dashboard_state import DashboardDurabilityError
@@ -680,7 +681,10 @@ async def lookup_clan(request):
         if getattr(exc, "status_code", None) == 404:
             _fail(404, "Clan not found")
         raise
-    return web.json_response({"tag": clan["tag"], "name": clan["name"]})
+    result = {"tag": clan["tag"], "name": clan["name"]}
+    if value in await _awaiting_hosts(request):
+        result["awaiting"] = True
+    return web.json_response(result)
 
 
 async def create_clan(request):
@@ -692,6 +696,8 @@ async def create_clan(request):
         value = tag(body.get("tag"))
     except ValueError:
         _fail(400, "Invalid clan tag")
+    if value in await _awaiting_hosts(request):
+        _fail(409, "This clan is not available as a hosting clan.")
     clan = await request.app["providers"].clan(value)
     after: object
     def _create_clan_transaction_1(db):
@@ -756,6 +762,8 @@ async def add_lineup(request):
         value = tag(body.get("tag"))
     except ValueError:
         _fail(400, "Invalid clan tag")
+    if value in await _awaiting_hosts(request):
+        _fail(409, "This hosting clan is unavailable. Refresh the roster.")
     clan: object
     def _add_lineup_transaction_1(db):
         nonlocal clan
@@ -798,7 +806,7 @@ async def remove_lineup(request):
 
 async def approved_clans(request):
     _require(request, "editor")
-    result = await request.app["providers"].family_clans()
+    result = await active_directory(request.app["providers"])
     await enrich_clan_metadata(request, result["clans"])
     return web.json_response(result)
 
@@ -1186,10 +1194,33 @@ def _rule_rows(db, sid):
     return result
 
 
+async def _awaiting_destination(request, value):
+    try:
+        value = tag(value)
+    except ValueError:
+        _fail(400, "Invalid hosting clan tag")
+    return value in await _awaiting_hosts(request)
+
+
+async def _awaiting_hosts(request):
+    family = await request.app["providers"].family_clans()
+    return {row["tag"] for row in family["clans"] if row.get("type") == AWAITING}
+
+
 async def roster(request):
     session = _require(request, "editor")
     sid = _sid(request)
+    clan_eligibility_unavailable = False
+    try:
+        excluded_clan_tags = await asyncio.wait_for(_awaiting_hosts(request), timeout=0.15)
+    except (ProviderUnavailable, TimeoutError):
+        # A directory outage must not hide saved roster/history rows. New
+        # placement suggestions remain unavailable until eligibility is known.
+        excluded_clan_tags = set()
+        clan_eligibility_unavailable = True
     leader_clans = await _store(request).run_tx(lambda db: _rule_rows(db, sid))
+    if clan_eligibility_unavailable:
+        excluded_clan_tags = {clan["tag"] for clan in leader_clans}
     leader_data = roster_leaders.cached_only(request, leader_clans)
     account: object
     result: object
@@ -1198,8 +1229,12 @@ async def roster(request):
         season = _season(db, sid)
         result = {"revision": _revision(db, sid), "accounts": _roster_rows(db, sid),
                   "clans": _rule_rows(db, sid),
+                  "clan_eligibility_unavailable": clan_eligibility_unavailable,
                   "undo": _current_undo(db, sid, session["user_id"]) if season["status"] == "draft" else None}
-        placements, blocked, _, _ = _auto_plan(db, sid, leaders=leader_data["leaders"])
+        placements, blocked, _, _ = _auto_plan(db, sid, leaders=leader_data["leaders"], excluded_clan_tags=excluded_clan_tags)
+        for clan in result["clans"]:
+            clan["awaiting"] = not clan_eligibility_unavailable and clan["tag"] in excluded_clan_tags
+            clan["eligibility_unavailable"] = clan_eligibility_unavailable
         reasons = {item["tag"]: item["reason"] for item in blocked}
         reasons.update({item["tag"]: "ready" for item in placements})
         for account in result["accounts"]:
@@ -1473,6 +1508,8 @@ async def bulk_assign_roster(request):
     if len(set(tags)) != len(tags):
         _fail(400, "Duplicate player tag")
     destination = body["assigned_clan_tag"]
+    if destination is not None and await _awaiting_destination(request, destination):
+        _fail(409, "This hosting clan is unavailable. Refresh the roster.")
     if destination is not None:
         try:
             destination = tag(destination)
@@ -1533,6 +1570,8 @@ async def bulk_assign_roster(request):
 async def update_roster_account(request):
     session = _require(request, "editor")
     body = await _json(request)
+    if body.get("assigned_clan_tag") is not None and await _awaiting_destination(request, body["assigned_clan_tag"]):
+        _fail(409, "This hosting clan is unavailable. Refresh the roster.")
     allowed = {"revision", "manual_weight", "weight_revision", "weight_storages", "assigned_clan_tag", "kept"}
     if not set(body) <= allowed or not (set(body) - {"revision"}):
         _fail(400, "Invalid roster update")
@@ -1642,6 +1681,7 @@ async def swap_roster(request):
     if left_tag == right_tag:
         _fail(400, "Select two different accounts")
     sid = _sid(request)
+    excluded_clan_tags = await _awaiting_hosts(request)
     revision: object
     def _swap_roster_transaction_1(db):
         nonlocal revision
@@ -1664,6 +1704,8 @@ async def swap_roster(request):
         if left_host == right_host:
             _fail(409, "Accounts must be in different hosting clans")
         for host in (left_host, right_host):
+            if host in excluded_clan_tags:
+                _fail(409, "This hosting clan is unavailable. Move the account out instead.")
             _require_active_destination(db, host)
         changes = []
         for player_tag, target in ((left_tag, right_host), (right_tag, left_host)):
@@ -1763,7 +1805,7 @@ async def undo_roster(request):
     return web.json_response({"revision": revision})
 
 
-def _auto_plan(db, sid, pool=None, leaders=None):
+def _auto_plan(db, sid, pool=None, leaders=None, excluded_clan_tags=()):
     accounts = _roster_rows(db, sid)
     clans = _rule_rows(db, sid)
     counts = {clan["tag"]: clan["assigned_count"] for clan in clans}
@@ -1783,7 +1825,7 @@ def _auto_plan(db, sid, pool=None, leaders=None):
 
     def eligible(account, clan):
         weight = account["effective_weight"]
-        return (not clan["archived"] and clan["pool"] == account["pool"]
+        return (not clan["archived"] and clan["tag"] not in excluded_clan_tags and clan["pool"] == account["pool"]
                 and clan["capacity"] in (15, 30)
                 and (clan["min_weight"] is None or weight >= clan["min_weight"])
                 and (clan["max_weight"] is None or weight <= clan["max_weight"]))
@@ -1797,7 +1839,7 @@ def _auto_plan(db, sid, pool=None, leaders=None):
     leader_notes = []
     for account in accounts:
         host = by_clan.get((leaders or {}).get(account["tag"]))
-        if (host and not host["archived"] and host["capacity"] in (15, 30)
+        if (host and not host["archived"] and host["tag"] not in excluded_clan_tags and host["capacity"] in (15, 30)
                 and host["pool"] == account["pool"]
                 and (pool is None or account["pool"] == pool)
                 and ((account["assigned_clan_tag"] is not None
@@ -1807,7 +1849,7 @@ def _auto_plan(db, sid, pool=None, leaders=None):
                                  "assigned_clan_tag": account["assigned_clan_tag"]})
     for account in candidates:
         host = by_clan.get((leaders or {}).get(account["tag"]))
-        if (not account["kept"] and host and not host["archived"]
+        if (not account["kept"] and host and not host["archived"] and host["tag"] not in excluded_clan_tags
                 and host["pool"] == account["pool"] and host["capacity"] in (15, 30)):
             destination = host["tag"]
             if counts[destination] >= host["capacity"]:
@@ -1909,11 +1951,11 @@ def _auto_plan(db, sid, pool=None, leaders=None):
     return result if leaders is None else (*result, leader_notes)
 
 
-def _requested_plan(db, sid, body, pool, leaders=None):
+def _requested_plan(db, sid, body, pool, leaders=None, excluded_clan_tags=()):
     if body.get("mode") != "balance":
         if body.get("mode") is not None:
             _fail(400, "Invalid placement mode")
-        return _auto_plan(db, sid, pool, leaders=leaders or {})
+        return _auto_plan(db, sid, pool, leaders=leaders or {}, excluded_clan_tags=excluded_clan_tags)
     from utils.cwl_balance import balance_accounts
     def tags_field(field):
         values = body.get(field)
@@ -1932,7 +1974,7 @@ def _requested_plan(db, sid, body, pool, leaders=None):
     accounts, clans = _roster_rows(db, sid), _rule_rows(db, sid)
     if not set(selected) <= {a['tag'] for a in accounts}:
         _fail(409, "Selected accounts changed. Refresh the roster.")
-    if not set(destinations) <= {c['tag'] for c in clans if not c['archived']}:
+    if not set(destinations) <= {c['tag'] for c in clans if not c['archived'] and c['tag'] not in excluded_clan_tags}:
         _fail(409, "Selected hosting clans changed. Refresh the roster.")
     placements, unassigned = balance_accounts(accounts, clans, selected, destinations, body.get("include_locked", False))
     return placements, unassigned, [], []
@@ -1959,6 +2001,7 @@ async def auto_preview(request):
     if pool not in (None, "main", "lazy"):
         _fail(400, "Select Main or Lazy CWL")
     sid = _sid(request)
+    excluded_clan_tags = await _awaiting_hosts(request)
     leader_data = await _request_leaders(request, sid, body, pool)
     placements: object
     revision: object
@@ -1971,7 +2014,7 @@ async def auto_preview(request):
         if season["status"] != "draft":
             _fail(423, "Season is archived")
         _check_revision(db, sid, body.get("revision"))
-        placements, unassigned, split, leader_notes = _requested_plan(db, sid, body, pool, leader_data["leaders"])
+        placements, unassigned, split, leader_notes = _requested_plan(db, sid, body, pool, leader_data["leaders"], excluded_clan_tags=excluded_clan_tags)
         revision = _revision(db, sid)
     await _store(request).run_tx(_auto_preview_transaction_1)
     return web.json_response({"revision": revision, "placements": placements, "unassigned": unassigned, "split": split,
@@ -1988,6 +2031,7 @@ async def auto_apply(request):
     if pool not in (None, "main", "lazy"):
         _fail(400, "Select Main or Lazy CWL")
     sid = _sid(request)
+    excluded_clan_tags = await _awaiting_hosts(request)
     leader_data = await _request_leaders(request, sid, body, pool)
     placements: object
     revision: object
@@ -1997,7 +2041,7 @@ async def auto_apply(request):
         if season["status"] != "draft":
             _fail(423, "Season is archived")
         _check_revision(db, sid, body.get("revision"))
-        placements, _, _, _ = _requested_plan(db, sid, body, pool, leader_data["leaders"])
+        placements, _, _, _ = _requested_plan(db, sid, body, pool, leader_data["leaders"], excluded_clan_tags=excluded_clan_tags)
         if submitted != placements:
             _fail(409, "The preview changed. Refresh before you apply.")
         changes = []

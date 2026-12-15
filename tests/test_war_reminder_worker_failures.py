@@ -17,6 +17,9 @@ class Store:
         self.status = {}
         self.exists = True
 
+    async def clan_active(self, tag):
+        return await self.clan_exists(tag)
+
     async def clan_exists(self, tag):
         return self.exists
 

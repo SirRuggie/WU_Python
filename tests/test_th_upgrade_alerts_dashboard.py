@@ -253,3 +253,37 @@ def test_shared_permission_gate_returns_session_and_scope_errors(fixture, monkey
         run(handler(request))
     assert error.value.status == status
     db.th_upgrade_alerts.create_index.assert_not_awaited()
+
+
+def test_awaiting_exact_logs_keep_summary_and_receipts_but_default_overview_hides(fixture):
+    from utils.clan_directory import AWAITING
+    request, db, _ = fixture
+    db.clans.rows[0]['type'] = AWAITING
+    default = json.loads(run(api.overview(request)).text)['clans']
+    assert '#P0Y' not in {row['tag'] for row in default}
+    request.query = {'clan_tag': '#P0Y'}
+    selected = json.loads(run(api.overview(request)).text)['clans']
+    assert len(selected) == 1 and selected[0]['type'] == AWAITING
+    assert selected[0]['last_alert']['state'] == 'sent'
+    assert json.loads(run(api.recent(request)).text)['alerts']
+    db.clans.insert_one.assert_not_awaited()
+    db.clans.update_one.assert_not_awaited()
+
+
+@pytest.mark.parametrize('value', ['', 'bad tag', '#bad!'])
+def test_exact_overview_tag_validation(fixture, value):
+    request, _, _ = fixture
+    request.query = {'clan_tag': value}
+    with pytest.raises(web.HTTPBadRequest):
+        run(api.overview(request))
+
+
+def test_exact_logs_never_include_an_unrelated_awaiting_clan(fixture):
+    from utils.clan_directory import AWAITING
+    request, db, _ = fixture
+    db.clans.rows[0]['type'] = AWAITING
+    request.query = {'clan_tag': '#Q2L'}
+    selected = json.loads(run(api.overview(request)).text)['clans']
+    assert [row['tag'] for row in selected] == ['#Q2L']
+    request.query = {'clan_tag': '#V0Y'}
+    assert json.loads(run(api.overview(request)).text)['clans'] == []

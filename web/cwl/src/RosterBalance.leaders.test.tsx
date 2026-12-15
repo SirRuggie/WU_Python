@@ -207,3 +207,66 @@ it("previews assigned leader notes with zero candidates and keeps Apply disabled
     apiMock.mockReset();
   }
 });
+
+it("disables new automatic placements while host eligibility is unknown", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  apiMock.mockReset().mockResolvedValue({ published: null });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const roster = {
+    revision: 7,
+    undo: null,
+    clan_eligibility_unavailable: true,
+    accounts: [
+      {
+        tag: "#A",
+        player_name: "Saved account",
+        pool: "main",
+        assigned_clan_tag: "#X",
+        effective_weight: 170000,
+        kept: false,
+      },
+    ],
+    clans: [
+      {
+        tag: "#X",
+        name: "Saved host",
+        pool: "main",
+        archived: false,
+        capacity: 15,
+        effective_capacity: 15,
+        eligibility_unavailable: true,
+      },
+    ],
+  } as RosterSnapshot;
+  try {
+    await act(async () =>
+      root.render(
+        <RosterBalance
+          roster={roster}
+          seasonId="1"
+          tags={["#A"]}
+          trigger={null}
+          automatic
+          pool="main"
+          onClose={() => {}}
+          onSaved={async () => {}}
+          onBusy={() => {}}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Hosting clans are unavailable");
+    const preview = [
+      ...host.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent?.trim() === "Preview placements")!;
+    expect(preview.disabled).toBe(true);
+    await act(async () => preview.click());
+    expect(apiMock.mock.calls.every(([, method]) => !method)).toBe(true);
+    expect(roster.accounts[0].assigned_clan_tag).toBe("#X");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    apiMock.mockReset();
+  }
+});

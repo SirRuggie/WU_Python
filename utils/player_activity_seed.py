@@ -39,7 +39,7 @@ async def fetch_battle_last_seen(http, player_tag, *, now=None):
     return max(values) if values else None
 
 
-async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout=120):
+async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout=120, paused_clan_tags=()):
     counts = {key: 0 for key in ('seeded', 'official_or_existing', 'unavailable', 'failed',
                                  'non_200', 'timeout', 'already_attempted', 'pending', 'retryable')}
     semaphore = asyncio.Semaphore(5)
@@ -78,7 +78,11 @@ async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout
             counts['retryable'] += 1
         await store.mark_seed_attempt(row['_id'], status, SEED_VERSION)
 
-    tasks = [asyncio.create_task(one(row)) for row in rows]
+    tasks = [
+        asyncio.create_task(one(row))
+        for row in rows
+        if row.get('current_clan_tag') not in paused_clan_tags
+    ]
     if tasks:
         try:
             done, pending = await asyncio.wait(tasks, timeout=timeout)
@@ -99,6 +103,9 @@ async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout
     return counts
 
 
-async def seed_from_clashking(store):
+async def seed_from_clashking(store, *, paused_clan_tags=()):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-        return await seed_players(store, lambda player: fetch_battle_last_seen(http, player))
+        return await seed_players(
+            store, lambda player: fetch_battle_last_seen(http, player),
+            paused_clan_tags=paused_clan_tags,
+        )

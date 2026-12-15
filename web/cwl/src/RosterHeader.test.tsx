@@ -222,3 +222,31 @@ it("keeps Auto-place reachable for a nonempty fully assigned pool so leader note
     render("main", "1", "June", [], { ...assignedRoster, accounts: [] }),
   ).not.toContain(">Auto-place</span>");
 });
+
+it("hides auto-place during unknown host eligibility without hiding saved account counts", () => {
+  const known = {
+    ...roster,
+    clans: [
+      {
+        tag: "#X",
+        name: "Host",
+        archived: false,
+        pool: "main",
+        capacity: 15,
+        effective_capacity: 15,
+        min_weight: null,
+        max_weight: null,
+        assigned_count: 1,
+      },
+    ],
+  } as RosterSnapshot;
+  expect(render("all", "1", "June", [], known)).toContain(
+    "<span>Auto-place</span>",
+  );
+  const html = render("all", "1", "June", [], {
+    ...known,
+    clan_eligibility_unavailable: true,
+  });
+  expect(html).not.toContain("<span>Auto-place</span>");
+  expect(html).toContain("<strong>3</strong> signups");
+});

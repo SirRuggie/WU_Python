@@ -5,6 +5,7 @@ operation. Bulk work is confined to the selected FWA or Main section;
 every operation that writes or sends has a review screen.
 """
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import logging
 import secrets
@@ -90,7 +91,7 @@ async def _allow(ctx, token: str | None) -> bool:
 
 
 async def _fwa_clans(mongo: MongoClient) -> list[dict]:
-    clans = await mongo.clans.find({"type": "FWA", "archived": {"$ne": True}, "removed": {"$ne": True}}).to_list(length=None)
+    clans = await mongo.clans.find(active_clan_query({"type": "FWA", "archived": {"$ne": True}, "removed": {"$ne": True}})).to_list(length=None)
     return sorted((c for c in clans if c.get("tag")), key=lambda c: c.get("name") or "")
 
 
@@ -111,7 +112,7 @@ def _section_buttons(token):
 async def _clans(mongo, token):
     if _section(token) == "FWA":
         return await _fwa_clans(mongo)
-    clans = await mongo.clans.find({"type": {"$ne": "FWA"}, "archived": {"$ne": True}, "removed": {"$ne": True}}).to_list(length=None)
+    clans = await mongo.clans.find(active_clan_query({"type": {"$ne": "FWA"}, "archived": {"$ne": True}, "removed": {"$ne": True}})).to_list(length=None)
     return sorted((c for c in clans if c.get("tag")), key=lambda c: c.get("name") or "")
 
 

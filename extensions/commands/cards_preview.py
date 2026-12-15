@@ -15,6 +15,7 @@ omitted, so the layout can be judged before the logic exists.
 """
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -267,7 +268,7 @@ async def _real_clans(mongo) -> list[dict]:
     """
     try:
         rows = await mongo.clans.find(
-            {}, {"tag": 1, "name": 1, "emoji": 1}
+            active_clan_query({}), {"tag": 1, "name": 1, "emoji": 1}
         ).to_list(length=50)
     except Exception:
         return []

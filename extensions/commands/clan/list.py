@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_query
 import uuid
 import hikari
 import lightbulb
@@ -43,7 +44,7 @@ class ListCommand(
         mongo: MongoClient = lightbulb.di.INJECTED,
     ) -> None:
         await ctx.defer(ephemeral=True)
-        clan_data = await mongo.clans.find().to_list(length=None)
+        clan_data = await mongo.clans.find(active_clan_query()).to_list(length=None)
         clans     = [Clan(data=d) for d in clan_data]
 
         options = []

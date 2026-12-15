@@ -181,3 +181,31 @@ def test_overview_preserves_actual_last_posted_separately_from_issue(setup):
     assert result['last_posted_at'] == at.isoformat()
     assert result['health']['label'] == 'Needs review'
     assert result['last_delivery']['status'] == 'uncertain'
+
+
+def test_awaiting_manual_test_is_rejected_before_claim_or_send(setup, monkeypatch):
+    from utils.clan_directory import AWAITING
+    import extensions.strike_notice_delivery as delivery
+    request, store, transport = setup
+    request.json.return_value['request_id'] = str(uuid4())
+    store.clan.return_value['type'] = AWAITING
+    sender = AsyncMock()
+    monkeypatch.setattr(delivery, 'send_http_test', sender)
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(request))
+    assert 'paused' in rejected.value.text
+    sender.assert_not_awaited()
+    assert transport.await_count == 1  # Destination authorization GET only.
+
+
+def test_paused_before_claim_returns_conflict_when_delivery_declines(setup, monkeypatch):
+    import extensions.strike_notice_delivery as delivery
+    request, store, transport = setup
+    request.json.return_value['request_id'] = str(uuid4())
+    sender = AsyncMock(return_value=None)
+    monkeypatch.setattr(delivery, 'send_http_test', sender)
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(request))
+    assert 'paused' in rejected.value.text
+    sender.assert_awaited_once()
+    assert transport.await_count == 1

@@ -1,3 +1,4 @@
+from utils.clan_directory import active_directory
 """Authenticated read-only clan activity, separate from personal unfinished tasks."""
 import asyncio
 import logging
@@ -18,7 +19,7 @@ async def build_snapshot(app, user_id, scope, kind):
     current_tags = set()
     candidates = {}
     if scope == 'family':
-        directory = await asyncio.wait_for(app['providers'].family_clans(), 10)
+        directory = await asyncio.wait_for(active_directory(app['providers']), 10)
         clans = {clan['tag']: clan['name'] for clan in directory['clans']}
     else:
         links = await asyncio.wait_for(app['providers'].linked_tags(user_id), 10)

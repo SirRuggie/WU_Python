@@ -3,6 +3,7 @@
 No startup indexes or expiry: the built-in unique _id is the duplicate guard.
 Status shares the settings document; scheduled/test receipts stay separate.
 """
+from utils.clan_directory import clan_rows, active_clan_query
 from datetime import datetime, timezone
 import hashlib
 import asyncio
@@ -164,12 +165,12 @@ class StrikeNoticeStore:
         return rows[0] if rows else None
 
     async def copy_targets(self):
-        clans = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+        clans = await clan_rows(self.db.clans)
         configs = {row['_id']: row for row in await self.settings.find({}).to_list(length=None)}
         return [(clan, configs.get(clan['tag'])) for clan in clans]
 
-    async def family_overview(self):
-        clans = await self.db.clans.find({}).sort('name', 1).to_list(length=None)
+    async def family_overview(self, *, clan_tag=None):
+        clans = await clan_rows(self.db.clans, exact_tag=clan_tag)
         configs = {row['_id']: row for row in await self.settings.find({}).to_list(length=None)}
         latest = {}
         tags = [clan['tag'] for clan in clans]

@@ -14,12 +14,27 @@ class Cursor:
         return self.rows if length is None else self.rows[:length]
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 class Clans:
     def __init__(self):
-        self.rows = [{'tag': '#2UVGQU9', 'type': 'FWA'}, {'tag': '#8GG82', 'type': 'Main'}]
+        self.rows = [{'tag': '#2UVGQU9', 'type': 'FWA'}, {'tag': '#8GG82', 'type': 'Main'}, {'tag': '#WAIT', 'type': 'Awaiting'}]
 
     def find(self, query, projection=None):
-        return Cursor([row for row in self.rows if not query or row['type'] == query['type']])
+        return Cursor([row for row in self.rows if _matches_clan_query(row, query)])
 
     async def find_one(self, query, projection=None):
         return next((row for row in self.rows if row['tag'] == query['tag']), None)

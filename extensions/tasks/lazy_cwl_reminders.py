@@ -1,3 +1,4 @@
+from utils.clan_directory import active_clan_tag
 """Global Lazy CWL attack reminders, using the existing Discord transport."""
 import asyncio
 import logging
@@ -25,6 +26,8 @@ FETCH_CONCURRENCY = 4
 async def scan_clan(db, client, bot, links, config, clan):
     store = LazyCwlReminderStore(db)
     tag = clan['tag']
+    if not await active_clan_tag(db, tag):
+        return
     send_config = {**config, '_id': tag, 'audience': 'remaining'}
 
     async def record(**values):
@@ -33,6 +36,8 @@ async def scan_clan(db, client, bot, links, config, clan):
             settings_version=config.get('version'), checked_at=datetime.now(timezone.utc), **values)
 
     async def still_current():
+        if not await active_clan_tag(db, tag):
+            return False
         hosts = await read_lazy_hosting_clans(db)
         if (hosts['season_id'] != config['_member_season_id']
                 or hosts['cycle'] != config['_member_cycle']

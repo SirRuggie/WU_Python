@@ -36,6 +36,21 @@ def registry_rows():
     return rows
 
 
+def _matches_clan_query(row, query):
+    for key, expected in query.items():
+        if key == '$and':
+            if not all(_matches_clan_query(row, part) for part in expected):
+                return False
+        elif isinstance(expected, dict):
+            if '$ne' in expected and row.get(key) == expected['$ne']:
+                return False
+            if '$in' in expected and row.get(key) not in expected['$in']:
+                return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+
 class Clans:
     def __init__(self, rows=None, error=None):
         self.rows = rows if rows is not None else registry_rows()
@@ -108,6 +123,7 @@ def test_one_query_filters_and_sorts_without_mutating_registry_rows():
     async def check():
         rows = list(reversed(registry_rows()))
         rows += [
+            {"name": "Paused", "tag": "#PPLLLLL", "type": "Awaiting"},
             {"name": "CWL", "tag": "#PPPPPPP", "type": "CWL"},
             {"name": "Archived", "tag": "#PYYYYYY", "type": "Tactical", "archived": True},
             {"name": "Removed", "tag": "#PQQQQQQ", "type": "FWA", "removed": True},
@@ -115,11 +131,12 @@ def test_one_query_filters_and_sorts_without_mutating_registry_rows():
         before = copy.deepcopy(rows)
         collection = Clans(rows)
         selected = await load_family_clans(SimpleNamespace(clans=collection))
-        assert collection.queries == [{
-            "type": {"$in": ["Tactical", "Flexible Fun", "FWA"]},
-            "archived": {"$ne": True},
-            "removed": {"$ne": True},
-        }]
+        assert len(collection.queries) == 1
+        query = collection.queries[0]
+        assert all(_matches_clan_query({'type': kind}, query) for kind in CLAN_TYPES)
+        assert not any(_matches_clan_query(row, query) for row in (
+            {'type': 'Awaiting'}, {'type': 'CWL'},
+            {'type': 'FWA', 'archived': True}, {'type': 'FWA', 'removed': True}))
         assert {kind: len(value) for kind, value in selected.items()} == dict.fromkeys(CLAN_TYPES, 10)
         assert selected["Tactical"][0]["name"] == "Tactical 01"
         assert selected["FWA"][-1]["name"] == "FWA 10"

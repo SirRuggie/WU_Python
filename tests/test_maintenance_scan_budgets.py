@@ -216,7 +216,10 @@ def test_fwa_autocomplete_preserves_role_in_selected_value(monkeypatch, preloade
     from extensions import autocomplete
 
     class Clans:
-        async def distinct(self, field):
+        async def distinct(self, field, query):
+            from utils.clan_directory import active_clan_query
+            assert field in {'type', 'th_attribute'}
+            assert query == active_clan_query()
             return []
 
         def find(self, query, fields):

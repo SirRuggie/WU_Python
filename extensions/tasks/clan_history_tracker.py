@@ -13,6 +13,7 @@ Mongo retention and query semantics live in utils.clan_history.
 """
 
 from __future__ import annotations
+from utils.clan_directory import active_clan_query
 import pymongo
 
 import asyncio
@@ -114,7 +115,7 @@ async def run_scan(mongo: MongoClient, coc_client: coc.Client) -> dict[str, int]
 
     with pymongo.timeout(30):
         clan_docs = await mongo.clans.find(
-            {"tag": {"$type": "string"}}, {"tag": 1}
+            active_clan_query({"tag": {"$type": "string"}}), {"tag": 1}
         ).to_list(length=None)
     clan_tags = list(dict.fromkeys(
         str(doc.get("tag", "")).strip().upper()

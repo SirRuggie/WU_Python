@@ -216,3 +216,34 @@ def test_single_part_footer_is_multipart_and_marker_never_reaches_discord(setup)
     assert 'footer' not in payload and 'embeds' not in payload and 'flags' not in payload
     assert payload['allowed_mentions'] == dict(parse=[], users=['123456789012345678'], roles=[], replied_user=False)
     assert [button['label'] for button in payload['components'][0]['components']] == ['My tasks', 'Wars']
+
+
+def test_awaiting_manual_test_is_rejected_before_claim_or_send(setup, monkeypatch):
+    from utils.clan_directory import AWAITING
+    req, coll, discord = setup
+    monkeypatch.setattr(api, 'clan', AsyncMock(return_value={'tag': '#P0LY', 'name': 'Kept', 'type': AWAITING}))
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(req))
+    assert 'paused' in rejected.value.text
+    coll.insert_one.assert_not_awaited()
+    coll.update_one.assert_not_awaited()
+    assert discord.await_count == 1  # Destination authorization GET only.
+
+
+def test_type_switch_during_message_preparation_stops_before_test_claim(setup, monkeypatch):
+    from utils.clan_directory import AWAITING
+    request, coll, discord = setup
+    current = {'tag': '#P0LY', 'name': 'Kept', 'type': 'FWA'}
+    reader = AsyncMock(side_effect=lambda *_args: dict(current))
+    monkeypatch.setattr(api, 'clan', reader)
+    async def prepare(*_args):
+        current['type'] = AWAITING
+        return [{'content': 'Fixture only'}]
+    monkeypatch.setattr(api, 'test_messages', prepare)
+    with pytest.raises(web.HTTPConflict) as rejected:
+        asyncio.run(api.test_send(request))
+    assert 'paused' in rejected.value.text
+    assert reader.await_count == 2
+    coll.insert_one.assert_not_awaited()
+    coll.update_one.assert_not_awaited()
+    assert discord.await_count == 1

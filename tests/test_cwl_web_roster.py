@@ -131,6 +131,8 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         data = await response.json()
         self.assertEqual(response.status, 200)
         self.assertTrue(data["metadata_updating"])
+        self.assertTrue(data["clan_eligibility_unavailable"])
+        self.assertTrue(all(row["eligibility_unavailable"] for row in data["clans"]))
         self.assertEqual(data["accounts"][0]["tag"], "#Q2Y")
         self.assertEqual(data["accounts"][0]["current_clan_status"], "unavailable")
         self.assertFalse(data["accounts"][0]["outside_family_and_hosts"])
@@ -153,7 +155,10 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["accounts"][0]["current_clan_status"], "current")
         self.providers.player.assert_awaited_once()
         self.providers.clan.assert_awaited_once()
-        self.providers.family_clans.assert_awaited_once()
+        # Three fresh bounded eligibility reads plus the shared background
+        # membership refresh; expensive location/league jobs still deduplicate.
+        self.assertEqual(self.providers.family_clans.await_count, 4)
+        self.assertFalse(data["clan_eligibility_unavailable"])
 
     async def test_outside_clan_highlight_requires_known_location_and_directory(self):
         from unittest.mock import AsyncMock
@@ -174,6 +179,17 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await flags())["#Q2Y"])
         self.providers.family_clans = AsyncMock(side_effect=ProviderUnavailable("offline"))
         self.assertFalse((await flags())["#Q2Y"])
+        with self.app["store"].tx() as db:
+            before_outage_read = [tuple(row) for row in db.execute("SELECT * FROM roster_entries")]
+        response = await self.call("GET", f"/seasons/{self.sid}/roster", self.owner)
+        self.assertEqual(response.status, 200)
+        outage = await response.json()
+        self.assertTrue(outage["clan_eligibility_unavailable"])
+        self.assertTrue(all(row["eligibility_unavailable"] for row in outage["clans"]))
+        self.assertTrue(all(not row["awaiting"] for row in outage["clans"]))
+        self.assertTrue(all(row["auto_placement_reason"] != "ready" for row in outage["accounts"]))
+        with self.app["store"].tx() as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM roster_entries")], before_outage_read)
         self.providers.family_clans = AsyncMock(return_value={"clans": [{"tag": "#R2Y"}]})
         self.app["roster_location_cache"].clear()
         self.providers.players["#Q2Y"]["current_clan_tag"] = None
@@ -1201,3 +1217,21 @@ class BalanceRequestTests(RosterTests):
         ]})
         self.assertEqual(await counts(), {'main': 0, 'lazy': 0})
         self.assertEqual(state(), before)
+
+
+def test_lookup_awaiting_flag_is_optional_and_true_only(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from cwl_web import app as api
+    from utils.clan_directory import AWAITING
+    async def run():
+        provider = SimpleNamespace(clan=AsyncMock(return_value={'tag': '#P2Y', 'name': 'Fixture'}),
+            family_clans=AsyncMock(return_value={'clans': [{'tag': '#P2Y', 'type': 'CWL'}]}))
+        request = SimpleNamespace(query={'tag': '#P2Y'}, app={'providers': provider})
+        monkeypatch.setattr(api, '_require', lambda *_: {})
+        assert json.loads((await api.lookup_clan(request)).text) == {'tag': '#P2Y', 'name': 'Fixture'}
+        provider.family_clans.return_value['clans'][0]['type'] = AWAITING
+        assert json.loads((await api.lookup_clan(request)).text) == {'tag': '#P2Y', 'name': 'Fixture', 'awaiting': True}
+    asyncio.run(run())
