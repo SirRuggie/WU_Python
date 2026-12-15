@@ -1,4 +1,4 @@
-import { seasonMonthLabel } from "./seasonLabels";
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
@@ -167,14 +167,7 @@ export default function MemberAssignments({
         </p>
       </CwlPageHeader>
       {steps}
-      {ended && (
-        <section className="card member-unpublished-status">
-          <h2>
-            {seasonMonthLabel(season!).replace(/\s+\d{4}$/, "")} CWL ended
-          </h2>
-          <p>Next signups open during Clan Games.</p>
-        </section>
-      )}
+      {ended && <MemberCwlEndedCard season={season!} />}
       {!seasonId && (
         <EmptyState
           title="No CWL season available"

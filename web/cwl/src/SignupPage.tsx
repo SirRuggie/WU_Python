@@ -1,4 +1,4 @@
-import { seasonMonthLabel } from "./seasonLabels";
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import HelpButton from "./HelpButton";
@@ -284,9 +284,12 @@ export default function SignupPage({
       )}
       {season && (
         <>
-          {!activeCompletion && loadingData && signupPanel === "register" && (
-            <p role="status">Loading linked accounts…</p>
-          )}
+          {!activeCompletion &&
+            !cwlEnded(season) &&
+            loadingData &&
+            signupPanel === "register" && (
+              <p role="status">Loading linked accounts…</p>
+            )}
           <MemberSeasonLine
             season={season}
             hideClosedStatus={
@@ -369,32 +372,31 @@ export default function SignupPage({
             </section>
           ) : (
             <>
-              {signupPanel === "register" && !memberSignupsOpen(season) && (
-                <section
-                  data-tour-target="signup-closed"
-                  className="card signup-closed-card"
-                  aria-label="Signup walkthrough"
-                >
-                  <h2>
-                    {cwlEnded(season)
-                      ? `${seasonMonthLabel(season).replace(/\s+\d{4}$/, "")} CWL ended`
-                      : "Signups closed"}
-                  </h2>
-                  <p>
-                    {cwlEnded(season)
-                      ? "Next signups open during Clan Games."
-                      : "View your saved signups or check your CWL clan. To make a change, ask staff for help."}
-                  </p>
-                  <div className="signup-action-buttons">
-                    <button onClick={() => changeSignupPanel("saved")}>
-                      My signups
-                    </button>
-                    <button onClick={() => changeView("assignments")}>
-                      My clan assignments
-                    </button>
-                  </div>
-                </section>
-              )}
+              {signupPanel === "register" &&
+                !memberSignupsOpen(season) &&
+                (cwlEnded(season) ? (
+                  <MemberCwlEndedCard season={season} />
+                ) : (
+                  <section
+                    data-tour-target="signup-closed"
+                    className="card signup-closed-card"
+                    aria-label="Signup walkthrough"
+                  >
+                    <h2>Signups closed</h2>
+                    <p>
+                      View your saved signups or check your CWL clan. To make a
+                      change, ask staff for help.
+                    </p>
+                    <div className="signup-action-buttons">
+                      <button onClick={() => changeSignupPanel("saved")}>
+                        My signups
+                      </button>
+                      <button onClick={() => changeView("assignments")}>
+                        My clan assignments
+                      </button>
+                    </div>
+                  </section>
+                ))}
               {signupPanel === "register" && memberSignupsOpen(season) && (
                 <div className="signup-flow">
                   {joinRequired && <ServerJoinNotice />}
@@ -871,6 +873,7 @@ export default function SignupPage({
                         signups={existing}
                         accounts={accounts}
                         editable={memberSignupsOpen(season)}
+                        historyOnly={cwlEnded(season)}
                         busy={pending || loadingData}
                         canMove={!loadingData && !accountError}
                         headingRef={registeredHeadingRef}

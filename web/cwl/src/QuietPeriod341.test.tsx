@@ -2,10 +2,11 @@
 import { act, createRef, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type Account, type Season, type Session } from "./api";
+import { type Account, type Season, type Session, type Signup } from "./api";
 import DashboardHome, { homeNextStep } from "./DashboardHome";
 import SignupPage from "./SignupPage";
 import MemberSignupStatus from "./MemberSignupStatus";
+import SavedSignups from "./SavedSignups";
 import MemberAssignments from "./MemberAssignments";
 import MemberSeasonLine from "./MemberSeasonLine";
 import { cwlEnded } from "./memberSeason";
@@ -267,7 +268,7 @@ it("replaces Home signup summary with a card containing only the ended heading a
 
 it("shows ended signup card and restores open controls for the next member season", async () => {
   await render(<SignupFixture season={quiet} />);
-  const card = host.querySelector(".signup-closed-card")!;
+  const card = host.querySelector(".member-cwl-ended")!;
   expect(card.querySelector("h2")?.textContent).toBe("December CWL ended");
   expect(card.querySelector("p")?.textContent).toBe(
     "Next signups open during Clan Games.",
@@ -324,7 +325,7 @@ it.each([[[]], [signups]])(
 it("keeps published assignment history and joining instructions below the ended heading", async () => {
   api.mockResolvedValue(assignment);
   await render(<MemberAssignments seasonId="1" seasons={[quiet]} />);
-  expect(host.querySelector(".member-unpublished-status h2")?.textContent).toBe(
+  expect(host.querySelector(".member-cwl-ended h2")?.textContent).toBe(
     "December CWL ended",
   );
   expect(host.textContent).toContain("Next signups open during Clan Games.");
@@ -464,7 +465,7 @@ it("lets ended-season state replace a stale successful signup completion for tha
     />,
   );
   expect(host.querySelector(".completion-card")).toBeNull();
-  expect(host.querySelector(".signup-closed-card h2")?.textContent).toBe(
+  expect(host.querySelector(".member-cwl-ended h2")?.textContent).toBe(
     "December CWL ended",
   );
   expect(host.textContent).toContain("Next signups open during Clan Games.");
@@ -487,4 +488,135 @@ it("keeps canonical waiting headings for an active season", async () => {
     ),
   ).toBe(true);
   expect(host.textContent).not.toContain("Unassigned accounts");
+});
+
+it("uses the same compact neutral ended card on Sign up, My signups and My clan assignments", async () => {
+  const cards: string[] = [];
+  await render(<SignupFixture season={quiet} />);
+  cards.push(host.querySelector(".member-cwl-ended")!.outerHTML);
+  await render(
+    <MemberSignupStatus
+      savedView
+      signups={signups}
+      accounts={accounts}
+      season={quiet}
+      published
+      onRemaining={noop}
+    />,
+  );
+  cards.push(host.querySelector(".member-cwl-ended")!.outerHTML);
+  expect(host.querySelector(".member-signup-success")).toBeNull();
+  expect(host.querySelector(".saved-view-summary")).toBeNull();
+  api.mockResolvedValue(assignment);
+  await render(<MemberAssignments seasonId="1" seasons={[quiet]} />);
+  cards.push(host.querySelector(".member-cwl-ended")!.outerHTML);
+  expect(new Set(cards).size).toBe(1);
+  expect(cards[0]).toContain('class="card member-cwl-ended"');
+  expect(cards[0]).toContain(
+    "<h2>December CWL ended</h2><p>Next signups open during Clan Games.</p>",
+  );
+});
+
+it("omits linked-account loading text on ended Sign up while keeping active loading feedback", async () => {
+  await render(
+    <SignupFixture season={quiet} overrides={{ loadingData: true }} />,
+  );
+  expect(host.textContent).not.toContain("Loading linked accounts");
+  expect(host.textContent).toContain("December CWL ended");
+  await render(
+    <SignupFixture season={newSeason} overrides={{ loadingData: true }} />,
+  );
+  expect(host.textContent).toContain("Loading linked accounts");
+});
+
+it("keeps historical signup rows while suppressing current eligibility and selection hints", async () => {
+  const historical = [
+    {
+      tag: "#SAVED",
+      player_name: "Historical warrior",
+      pool: "main",
+      signup_clan_name: "Original clan",
+      signup_clan_tag: "#ORIGINAL",
+    },
+    {
+      tag: "#MISSING",
+      player_name: "Missing linked warrior",
+      pool: "lazy",
+      signup_clan_tag: "#ARCHIVE",
+    },
+  ] as Signup[];
+  api.mockResolvedValue(assignment);
+  await render(
+    <SignupFixture
+      season={quiet}
+      overrides={{
+        signupPanel: "saved",
+        existing: historical,
+        accounts: [{ ...accounts[0], current_clan_type: "FWA" }],
+      }}
+    />,
+  );
+  expect(host.textContent).toContain("Historical warrior");
+  expect(host.textContent).toContain("#SAVED");
+  expect(host.textContent).toContain("Main CWL");
+  expect(host.textContent).toContain("Clan at signup: Original clan");
+  expect(host.textContent).toContain("Missing linked warrior");
+  expect(host.textContent).toContain("#ARCHIVE");
+  expect(host.querySelector(".saved-signup-card .inline-reason")).toBeNull();
+  expect(host.textContent).not.toContain("can only select Lazy CWL");
+  expect(host.textContent).not.toContain("Link needs checking");
+  expect(host.textContent).not.toContain(
+    "missing from the current linked-account list",
+  );
+  expect(host.querySelector(".saved-signup-toolbar")).toBeNull();
+  expect(host.querySelector(".registered-actions")).toBeNull();
+});
+
+it("removes stale selection appearance and current eligibility feedback when saved rows become history", async () => {
+  const historical = [
+    {
+      tag: "#SAVED",
+      player_name: "Historical warrior",
+      pool: "main",
+      signup_clan_name: "Original clan",
+    },
+  ] as Signup[];
+  const linked = [{ ...accounts[0], current_clan_type: "FWA" }];
+  const before = JSON.stringify({ historical, linked });
+  const save = vi.fn(async () => ({ saved: [], error: null }));
+  const fixture = (historyOnly: boolean) => (
+    <SavedSignups
+      signups={historical}
+      accounts={linked}
+      editable
+      historyOnly={historyOnly}
+      busy={false}
+      canMove
+      headingRef={{ current: null }}
+      onSave={save}
+      onDirty={noop}
+      onWithdraw={noop}
+    />
+  );
+  await render(fixture(false));
+  expect(host.textContent).toContain("can only select Lazy CWL");
+  const select = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Select accounts",
+  )!;
+  await act(async () => select.click());
+  const checkbox = host.querySelector<HTMLInputElement>(
+    '.saved-signup-card input[type="checkbox"]',
+  )!;
+  await act(async () => checkbox.click());
+  expect(host.querySelector(".account-selected")).not.toBeNull();
+  await render(fixture(true));
+  expect(host.querySelector(".account-selected")).toBeNull();
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(host.querySelector(".saved-signup-toolbar")).toBeNull();
+  expect(host.querySelector(".inline-reason")).toBeNull();
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.textContent).toContain("Historical warrior");
+  expect(host.textContent).toContain("Clan at signup: Original clan");
+  expect(JSON.stringify({ historical, linked })).toBe(before);
+  expect(save).not.toHaveBeenCalled();
 });

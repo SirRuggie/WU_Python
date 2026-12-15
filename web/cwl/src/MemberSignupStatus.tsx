@@ -1,4 +1,4 @@
-import { seasonMonthLabel } from "./seasonLabels";
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import { formatDateTime, formatNumber } from "./format";
 import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import { useEffect, useState } from "react";
@@ -128,6 +128,29 @@ export default function MemberSignupStatus({
   const signupDeadlineLine = signupCloseLine(season, now);
   const checkingAccounts =
     accountsLoading || (savedView && accounts === null && !accountsUnavailable);
+  if (ended)
+    return (
+      <MemberCwlEndedCard season={season!}>
+        {publicationUnavailable && (
+          <p role="alert">Clan assignments could not be checked.</p>
+        )}
+        {signups.length > 0 && !savedView && (
+          <ul>
+            {signups.map((signup) => (
+              <li key={signup.tag}>
+                {signup.player_name || signup.tag} ·{" "}
+                {signup.pool === "main" ? "Main CWL" : "Lazy CWL"}
+              </li>
+            ))}
+          </ul>
+        )}
+        {onRefresh && (
+          <button className="member-signup-refresh" onClick={onRefresh}>
+            Refresh
+          </button>
+        )}
+      </MemberCwlEndedCard>
+    );
   return (
     <div
       className={`member-signup-summary${savedView ? " saved-view-summary" : ""}`}
@@ -142,21 +165,15 @@ export default function MemberSignupStatus({
         }
       >
         <h2>
-          {ended
-            ? `${seasonMonthLabel(season!).replace(/\s+\d{4}$/, "")} CWL ended`
-            : publicationLoading
-              ? "Your saved signups"
-              : signups.length
-                ? partial
-                  ? "✓ You are signed up · Waiting for a clan"
-                  : signupHeading(signups.length, total)
-                : "You have not signed up any accounts yet."}
+          {publicationLoading
+            ? "Your saved signups"
+            : signups.length
+              ? partial
+                ? "✓ You are signed up · Waiting for a clan"
+                : signupHeading(signups.length, total)
+              : "You have not signed up any accounts yet."}
         </h2>
-        {ended && <p>Next signups open during Clan Games.</p>}
-        {ended && publicationUnavailable && (
-          <p role="alert">Clan assignments could not be checked.</p>
-        )}
-        {!ended && signups.length > 0 && (
+        {signups.length > 0 && (
           <p>
             {publicationLoading ? (
               "Checking clan assignments…"
@@ -221,8 +238,7 @@ export default function MemberSignupStatus({
             <ChevronRight size={16} aria-hidden="true" />
           </button>
         )}
-        {!ended &&
-          !signups.length &&
+        {!signups.length &&
           (open ? (
             <button onClick={onRemaining}>
               Sign up for CWL
