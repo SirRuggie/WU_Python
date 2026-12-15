@@ -15,6 +15,7 @@ type Props = {
   signups: Signup[];
   accounts: Account[];
   editable: boolean;
+  historyOnly?: boolean;
   busy: boolean;
   canMove: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -30,7 +31,8 @@ const poolName = (pool: Pool) => (pool === "main" ? "Main CWL" : "Lazy CWL");
 export default function SavedSignups({
   signups,
   accounts,
-  editable,
+  editable: canEdit,
+  historyOnly = false,
   busy,
   canMove,
   headingRef,
@@ -39,6 +41,7 @@ export default function SavedSignups({
   onWithdraw,
   onRefreshAccounts,
 }: Props) {
+  const editable = canEdit && !historyOnly;
   const [poolConfirmation, setPoolConfirmation] = useState<{
     rows: Signup[];
     pool: Pool;
@@ -48,9 +51,11 @@ export default function SavedSignups({
   const [tags, setTags] = useState<string[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [moves, setMoves] = useState<Record<string, Pool>>({});
-  useUnsavedWork(Object.keys(moves).length > 0, onDirty);
+  useUnsavedWork(!historyOnly && Object.keys(moves).length > 0, onDirty);
   const changes = signups
-    .filter((row) => moves[row.tag] && moves[row.tag] !== row.pool)
+    .filter(
+      (row) => !historyOnly && moves[row.tag] && moves[row.tag] !== row.pool,
+    )
     .map((signup) => ({ signup, destination: moves[signup.tag] }));
   const stage = (rows: Signup[], pool: Pool, confirmed = false) => {
     if (busy || !editable || !canMove) return;
@@ -96,6 +101,7 @@ export default function SavedSignups({
     });
   };
   const save = async () => {
+    if (historyOnly) return;
     const result = await onSave(changes);
     setSaveError(result.error);
     setMoves((current) =>
@@ -118,7 +124,7 @@ export default function SavedSignups({
     rows.every((row) => accounts.some((account) => account.tag === row.tag));
   return (
     <>
-      {poolConfirmation && (
+      {!historyOnly && poolConfirmation && (
         <PoolChangeDialog
           rows={poolConfirmation.rows.filter(
             (row) => row.pool !== poolConfirmation.pool,
@@ -131,8 +137,10 @@ export default function SavedSignups({
           }
         />
       )}
-      {fwaBlocked && <FwaSignupDialog onClose={() => setFwaBlocked(false)} />}
-      {saveError && (
+      {!historyOnly && fwaBlocked && (
+        <FwaSignupDialog onClose={() => setFwaBlocked(false)} />
+      )}
+      {!historyOnly && saveError && (
         <p className="notice error" role="alert">
           {saveError}
         </p>
@@ -223,7 +231,7 @@ export default function SavedSignups({
           )}
         </div>
       )}
-      {canMove && !busy && missingAccounts.length > 0 && (
+      {!historyOnly && canMove && !busy && missingAccounts.length > 0 && (
         <AttentionSummary
           items={[
             {
@@ -252,7 +260,7 @@ export default function SavedSignups({
       <div className="registered-grid">
         {signups.map((signup) => (
           <div
-            className={`card registered-card saved-signup-card ${moves[signup.tag] && moves[signup.tag] !== signup.pool ? "pool-change-pending" : selecting && tags.includes(signup.tag) ? "account-selected" : ""}`}
+            className={`card registered-card saved-signup-card ${!historyOnly && moves[signup.tag] && moves[signup.tag] !== signup.pool ? "pool-change-pending" : editable && selecting && tags.includes(signup.tag) ? "account-selected" : ""}`}
             key={signup.tag}
           >
             <div className="saved-signup-account">
@@ -295,14 +303,17 @@ export default function SavedSignups({
                     signup.signup_clan_tag ||
                     "Not available"}
                 </small>
-                {moves[signup.tag] && moves[signup.tag] !== signup.pool && (
-                  <p className="inline-reason pending-switch" role="status">
-                    <strong>Not saved</strong> — switching from{" "}
-                    {poolName(signup.pool)} to {poolName(moves[signup.tag])}.
-                    <small>Select Save changes to finish.</small>
-                  </p>
-                )}
-                {(moves[signup.tag] || signup.pool) === "main" &&
+                {!historyOnly &&
+                  moves[signup.tag] &&
+                  moves[signup.tag] !== signup.pool && (
+                    <p className="inline-reason pending-switch" role="status">
+                      <strong>Not saved</strong> — switching from{" "}
+                      {poolName(signup.pool)} to {poolName(moves[signup.tag])}.
+                      <small>Select Save changes to finish.</small>
+                    </p>
+                  )}
+                {!historyOnly &&
+                  (moves[signup.tag] || signup.pool) === "main" &&
                   accounts.find((account) => account.tag === signup.tag)
                     ?.current_clan_type === "FWA" && (
                     <p className="inline-reason">
@@ -310,7 +321,8 @@ export default function SavedSignups({
                       CWL.
                     </p>
                   )}
-                {canMove &&
+                {!historyOnly &&
+                  canMove &&
                   !busy &&
                   missingAccounts.some((row) => row.tag === signup.tag) && (
                     <p className="inline-reason">Link needs checking.</p>

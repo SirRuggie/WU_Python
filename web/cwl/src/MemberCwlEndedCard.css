@@ -1,0 +1,24 @@
+.member-cwl-ended {
+  margin: var(--wu-space-4) 0;
+  background: var(--wu-surface);
+  border-color: var(--wu-border);
+  color: var(--wu-text);
+}
+.member-cwl-ended h2 {
+  margin: 0 0 var(--wu-space-2);
+  color: var(--wu-text);
+  font-size: var(--wu-text-xl);
+  line-height: 1.2;
+  font-weight: var(--wu-weight-bold);
+  text-wrap: balance;
+}
+.member-cwl-ended p {
+  margin: 0;
+  color: var(--wu-text);
+  font-size: var(--wu-text-sm);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.member-cwl-ended p + p {
+  margin-top: var(--wu-space-2);
+}

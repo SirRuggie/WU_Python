@@ -1,3 +1,4 @@
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import HelpButton from "./HelpButton";
@@ -19,7 +20,7 @@ import SignupWalkthrough from "./SignupWalkthrough";
 import TownHallIcon from "./TownHallIcon";
 import type { DashboardView } from "./SidebarNavigation";
 import type { Account, Pool, Season, Signup } from "./api";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import type { Draft, SignupSelection, submittedSummary } from "./signup";
 import type { SignupMove } from "./signupMoves";
 
@@ -104,7 +105,7 @@ export default function SignupPage({
   accountError,
   accounts,
   accountsReady,
-  activeCompletion,
+  activeCompletion: completion,
   available,
   changeReviewStep,
   changeSignupPanel,
@@ -158,6 +159,7 @@ export default function SignupPage({
   joinRequired,
   steps,
 }: SignupPageProps) {
+  const activeCompletion = cwlEnded(season) ? null : completion;
   const focusNewAccount = useRef<number | null>(null);
   const accountList = useRef<HTMLDivElement | null>(null);
   const updatedAt = useRefreshTime(
@@ -282,9 +284,12 @@ export default function SignupPage({
       )}
       {season && (
         <>
-          {!activeCompletion && loadingData && signupPanel === "register" && (
-            <p role="status">Loading linked accounts…</p>
-          )}
+          {!activeCompletion &&
+            !cwlEnded(season) &&
+            loadingData &&
+            signupPanel === "register" && (
+              <p role="status">Loading linked accounts…</p>
+            )}
           <MemberSeasonLine
             season={season}
             hideClosedStatus={
@@ -367,27 +372,31 @@ export default function SignupPage({
             </section>
           ) : (
             <>
-              {signupPanel === "register" && !memberSignupsOpen(season) && (
-                <section
-                  data-tour-target="signup-closed"
-                  className="card signup-closed-card"
-                  aria-label="Signup walkthrough"
-                >
-                  <h2>Signups closed</h2>
-                  <p>
-                    View your saved signups or check your CWL clan. To make a
-                    change, ask staff for help.
-                  </p>
-                  <div className="signup-action-buttons">
-                    <button onClick={() => changeSignupPanel("saved")}>
-                      My signups
-                    </button>
-                    <button onClick={() => changeView("assignments")}>
-                      My clan assignments
-                    </button>
-                  </div>
-                </section>
-              )}
+              {signupPanel === "register" &&
+                !memberSignupsOpen(season) &&
+                (cwlEnded(season) ? (
+                  <MemberCwlEndedCard season={season} />
+                ) : (
+                  <section
+                    data-tour-target="signup-closed"
+                    className="card signup-closed-card"
+                    aria-label="Signup walkthrough"
+                  >
+                    <h2>Signups closed</h2>
+                    <p>
+                      View your saved signups or check your CWL clan. To make a
+                      change, ask staff for help.
+                    </p>
+                    <div className="signup-action-buttons">
+                      <button onClick={() => changeSignupPanel("saved")}>
+                        My signups
+                      </button>
+                      <button onClick={() => changeView("assignments")}>
+                        My clan assignments
+                      </button>
+                    </div>
+                  </section>
+                ))}
               {signupPanel === "register" && memberSignupsOpen(season) && (
                 <div className="signup-flow">
                   {joinRequired && <ServerJoinNotice />}
@@ -841,7 +850,7 @@ export default function SignupPage({
                       {loadingData && !existing.length && (
                         <p role="status">Checking linked accounts…</p>
                       )}
-                      {existing.length > 0 && (
+                      {(existing.length > 0 || cwlEnded(season)) && (
                         <SavedSignupStatus
                           signups={existing}
                           accounts={
@@ -864,6 +873,7 @@ export default function SignupPage({
                         signups={existing}
                         accounts={accounts}
                         editable={memberSignupsOpen(season)}
+                        historyOnly={cwlEnded(season)}
                         busy={pending || loadingData}
                         canMove={!loadingData && !accountError}
                         headingRef={registeredHeadingRef}

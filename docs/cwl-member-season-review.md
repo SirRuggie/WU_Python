@@ -25,6 +25,18 @@ season changes reset unfinished signup selections. Existing request identity and
 season guards reject stale account responses. Selection writes use a revision,
 CSRF and CWL staff authorization and retain an audit entry.
 
+## CWL quiet period
+
+When the member season has closed signups and its saved CWL group observations
+confirm the cycle ended, Home replaces its signup summary with “<Month> CWL
+ended” and “Next signups open during Clan Games.” My accounts remains visible.
+
+Sign up displays the same heading and line in its closed card. My signups and
+My clan assignments present saved signups, published assignments and joining
+instructions as history under that heading. The member season line shows
+“CWL ended.” The period ends when staff choose “Start <next month>” and the new
+member season becomes active.
+
 ## Storage migration
 
 One additive singleton `member_season` table is owned by `cwl_web.store.Store`.

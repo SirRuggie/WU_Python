@@ -1,3 +1,4 @@
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
@@ -9,7 +10,7 @@ import { visibleRefresh } from "./visibleRefresh";
 import CwlPageHeader from "./CwlPageHeader";
 import "./rosterUi/tokens.css";
 import "./MemberRefreshNote.css";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import {
   mergeAssignmentLocations,
   assignmentArrivalLabel,
@@ -110,6 +111,7 @@ export default function MemberAssignments({
     return visibleRefresh(() => load(true), 30000, { focus: true });
   }, [load, paused]);
   const season = seasons.find((item) => String(item.id) === seasonId);
+  const ended = cwlEnded(season);
   const groups = groupAssignments(data?.accounts || []);
   const awaiting = groups.find((group) => !group.clanTag)?.accounts.length || 0;
   const assignedGroups = groups.filter((group) => group.clanTag).length;
@@ -165,6 +167,7 @@ export default function MemberAssignments({
         </p>
       </CwlPageHeader>
       {steps}
+      {ended && <MemberCwlEndedCard season={season!} />}
       {!seasonId && (
         <EmptyState
           title="No CWL season available"
@@ -192,7 +195,9 @@ export default function MemberAssignments({
               line={
                 memberSignupsOpen(season)
                   ? "Select your accounts on Sign up."
-                  : "Signups are closed. Ask staff for help."
+                  : ended
+                    ? undefined
+                    : "Signups are closed. Ask staff for help."
               }
               action={
                 memberSignupsOpen(season) ? (
@@ -209,7 +214,11 @@ export default function MemberAssignments({
           )}
           {data.accounts.length > 0 && assignedGroups === 0 && (
             <section className="card member-unpublished-status">
-              <h2>Waiting for a clan</h2>
+              {ended ? (
+                <h2>Unassigned accounts</h2>
+              ) : (
+                <h2>Waiting for a clan</h2>
+              )}
               {memberDateLines(season, !!data.published, Date.now())
                 .slice(-1)
                 .map((line) => (
@@ -238,7 +247,7 @@ export default function MemberAssignments({
                 <div>
                   <strong>
                     Clan assignments
-                    {memberPlacementStatus(data) === "provisional"
+                    {!ended && memberPlacementStatus(data) === "provisional"
                       ? " · May change"
                       : ""}
                   </strong>
@@ -248,7 +257,11 @@ export default function MemberAssignments({
           )}
           {awaiting > 0 && assignedGroups > 0 && (
             <section className="card">
-              <h2>Waiting for a clan</h2>
+              {ended ? (
+                <h2>Unassigned accounts</h2>
+              ) : (
+                <h2>Waiting for a clan</h2>
+              )}
               {waitingList}
             </section>
           )}
@@ -258,7 +271,9 @@ export default function MemberAssignments({
                 {countLabel(data.accounts.length, "account")} ·{" "}
                 {countLabel(assignedGroups, "hosting clan")}
                 {awaiting
-                  ? ` · ${formatNumber(awaiting)} waiting for a clan`
+                  ? ended
+                    ? ` · ${formatNumber(awaiting)} unassigned`
+                    : ` · ${formatNumber(awaiting)} waiting for a clan`
                   : ""}
               </p>
               <p>✅ = in the right clan</p>
@@ -275,7 +290,8 @@ export default function MemberAssignments({
                         <div>
                           <h2>
                             {group.clanName}
-                            {group.clanTag &&
+                            {!ended &&
+                            group.clanTag &&
                             memberPlacementStatus(data) === "provisional"
                               ? " · May change"
                               : ""}
@@ -313,7 +329,7 @@ export default function MemberAssignments({
                           </a>
                         )}
                       </div>
-                      {!group.clanTag && (
+                      {!ended && !group.clanTag && (
                         <p className="member-awaiting-note">
                           Signed up · Waiting for a clan.
                         </p>

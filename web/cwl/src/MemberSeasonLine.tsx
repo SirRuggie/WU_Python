@@ -1,6 +1,6 @@
 import { formatDateTime } from "./format";
 import { seasonMonthLabel } from "./seasonLabels";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import type { Season } from "./api";
 
 export default function MemberSeasonLine({
@@ -25,7 +25,13 @@ export default function MemberSeasonLine({
   return (
     <p className="member-season-line">
       <strong>{seasonMonthLabel(season)}</strong>
-      {open ? " · Signups open" : hideClosedStatus ? "" : " · Signups closed"}
+      {cwlEnded(season)
+        ? " · CWL ended"
+        : open
+          ? " · Signups open"
+          : hideClosedStatus
+            ? ""
+            : " · Signups closed"}
       {open && date ? ` · closes ${date}` : ""}
     </p>
   );

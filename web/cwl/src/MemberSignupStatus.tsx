@@ -1,5 +1,6 @@
+import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import { formatDateTime, formatNumber } from "./format";
-import { memberSignupsOpen } from "./memberSeason";
+import { cwlEnded, memberSignupsOpen } from "./memberSeason";
 import { useEffect, useState } from "react";
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { Season } from "./api";
@@ -43,7 +44,13 @@ export function memberDateLines(
   published: boolean,
   now: number,
 ): string[] {
-  if (!season?.signup_deadline || !season.placements_by || published) return [];
+  if (
+    cwlEnded(season) ||
+    !season?.signup_deadline ||
+    !season.placements_by ||
+    published
+  )
+    return [];
   const deadline = Date.parse(season.signup_deadline),
     placement = Date.parse(season.placements_by);
   if (!Number.isFinite(deadline) || !Number.isFinite(placement)) return [];
@@ -103,6 +110,7 @@ export default function MemberSignupStatus({
   const total = accounts
     ? new Set([...accounts, ...signups].map((a) => a.tag)).size
     : null;
+  const ended = cwlEnded(season);
   const open = memberSignupsOpen(season);
   const waiting = signups.filter((s) => !s.assigned_clan_tag);
   const partial =
@@ -120,6 +128,29 @@ export default function MemberSignupStatus({
   const signupDeadlineLine = signupCloseLine(season, now);
   const checkingAccounts =
     accountsLoading || (savedView && accounts === null && !accountsUnavailable);
+  if (ended)
+    return (
+      <MemberCwlEndedCard season={season!}>
+        {publicationUnavailable && (
+          <p role="alert">Clan assignments could not be checked.</p>
+        )}
+        {signups.length > 0 && !savedView && (
+          <ul>
+            {signups.map((signup) => (
+              <li key={signup.tag}>
+                {signup.player_name || signup.tag} ·{" "}
+                {signup.pool === "main" ? "Main CWL" : "Lazy CWL"}
+              </li>
+            ))}
+          </ul>
+        )}
+        {onRefresh && (
+          <button className="member-signup-refresh" onClick={onRefresh}>
+            Refresh
+          </button>
+        )}
+      </MemberCwlEndedCard>
+    );
   return (
     <div
       className={`member-signup-summary${savedView ? " saved-view-summary" : ""}`}

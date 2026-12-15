@@ -555,10 +555,13 @@ async def seasons(request):
     if not _editor(request, session):
         rows = [row for row in rows if row['id'] == selection['season_id']]
     from .participation_sync import resolved_cwl_months
+    from .participation_display import cwl_ended_seasons
     months: object
+    ended: set[int]
     def _seasons_transaction_1(db):
-        nonlocal months
+        nonlocal months, ended
         months = resolved_cwl_months(db, [row['id'] for row in rows])
+        ended = cwl_ended_seasons(db, months)
     await _store(request).run_tx(_seasons_transaction_1)
     from .member_timing import seasons_timing
     timing = await seasons_timing(request, [row['id'] for row in rows])
@@ -567,7 +570,8 @@ async def seasons(request):
         from utils.home_roster_snapshots import get as home_snapshot
         with _store(request).read() as db:
             snapshots = {row['id']: home_snapshot(db, row['id']) for row in rows}
-    return web.json_response({"seasons": [_season_dict(row) | dates | {"cwl_month": months.get(row['id'])}
+    return web.json_response({"seasons": [_season_dict(row) | dates | {"cwl_month": months.get(row['id']),
+                                         "cwl_ended": row['id'] in ended}
                                          | ({"home_snapshot": snapshots[row['id']]} if row['id'] in snapshots else {})
                                          for row, dates in zip(rows, timing)], "member_season": selection})
 
