@@ -1057,14 +1057,14 @@
     flex: 1 0 100%;
   }
   .roster-ui.strike-activity-toolbar > .strike-clan-type {
-    flex: 1 1 auto;
-    width: 0;
-    min-width: 0;
+    flex: 0 0 auto;
+    width: max-content;
+    min-width: max-content;
   }
   .roster-ui.strike-activity-toolbar > .strike-clan-type > button {
-    flex: 1 1 0;
+    flex: 0 0 auto;
     min-width: 44px;
-    padding-inline: 0;
+    padding-inline: 4px;
     font-size: 12px;
   }
   .strike-activity-toolbar .strike-activity-filters-button,
@@ -1110,15 +1110,11 @@
 @media (max-width: 650px) {
   .strike-activity-toolbar .strike-clans-trigger {
     flex: 1 1 72px;
-    min-width: 0;
+    min-width: 44px;
     max-width: none;
     padding-inline: 2px;
     gap: 2px;
     font-size: 12px;
-  }
-  .roster-ui.strike-activity-toolbar > .strike-clan-type {
-    flex: 0 0 132px;
-    width: 132px;
   }
 }
 
@@ -1149,6 +1145,9 @@
 }
 
 @media (max-width: 389px) {
+  .roster-ui.strike-activity-toolbar > .strike-clan-type {
+    padding-inline: 4px;
+  }
   .strike-clans-trigger > span {
     display: -webkit-box;
     -webkit-box-orient: vertical;
