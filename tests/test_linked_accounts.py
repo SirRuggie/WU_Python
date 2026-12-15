@@ -314,7 +314,10 @@ def test_forty_six_accounts_use_three_complete_bounded_pages():
             if "custom_id" in node
         ]
         assert len(custom_ids) == len(set(custom_ids))
-        assert all(custom_id.count(":") == 3 for custom_id in custom_ids)
+        assert custom_ids.count("profile_roles:123") == 1
+        pagination_ids = [custom_id for custom_id in custom_ids
+                          if custom_id != "profile_roles:123"]
+        assert all(custom_id.count(":") == 3 for custom_id in pagination_ids)
         assert all(
             custom_id.partition(":")[0] in components.registered_functions
             for custom_id in custom_ids

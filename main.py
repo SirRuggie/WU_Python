@@ -149,6 +149,7 @@ async def on_starting(_: hikari.StartingEvent) -> None:
         "extensions.commands.setup",
         "extensions.context_menus.get_message_id",
         "extensions.context_menus.get_user_id",
+        "extensions.context_menus.member_cards",
         "extensions.tasks.band_monitor",
         "extensions.tasks.recruit_role_cleanup",
         "extensions.tasks.cwl_reminder",

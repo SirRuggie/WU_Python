@@ -29,8 +29,8 @@ from utils.constants import WU_GOLD, WU_RED
 from utils.dashboard_access import dashboard_role_grants
 from utils.info_channel_content import load_family_clans, InfoContentUnavailable
 from utils.mongo import MongoClient
-from utils import server_roles, town_halls
 from utils.role_permissions import role_is_self_selectable
+from utils.member_role_reads import role_choices as choices, role_snapshot
 
 _log = logging.getLogger(__name__)
 loader = lightbulb.Loader()
@@ -38,32 +38,32 @@ NO_MENTIONS = dict(user_mentions=False, role_mentions=False, mentions_everyone=F
 _locks = WeakValueDictionary()
 
 
+def message_components(message, *, error=False, title='Roles and clan links', buttons=None):
+    body = [Text(content=f'## {title}'), Text(content=message)]
+    if buttons is not None:
+        body.append(buttons)
+    body.append(Media(items=[MediaItem(media='assets/Red_Footer.png' if error else 'assets/Gold_Footer.png')]))
+    return [Container(accent_color=WU_RED if error else WU_GOLD, components=body)]
+
+
 async def private_message(ctx, message, *, error=False):
-    await ctx.respond(components=[Container(accent_color=WU_RED if error else WU_GOLD,
-        components=[Text(content='## Roles and clan links'), Text(content=message),
-                    Media(items=[MediaItem(media='assets/Gold_Footer.png')])])],
+    await ctx.respond(components=message_components(message, error=error),
         ephemeral=True, **NO_MENTIONS)
 
 
 async def fresh_context(bot, guild_id, user_id):
     """REST-only hierarchy and member snapshot; never a cached full-role write."""
     me = bot.get_me()
-    guild, roles, member, own = await asyncio.gather(
-        bot.rest.fetch_guild(guild_id), bot.rest.fetch_roles(guild_id),
-        bot.rest.fetch_member(guild_id, user_id), bot.rest.fetch_member(guild_id, me.id))
-    by_id = {int(role.id): role for role in roles}
+    guild, snapshot, own = await asyncio.gather(
+        bot.rest.fetch_guild(guild_id), role_snapshot(bot.rest, guild_id, user_id),
+        bot.rest.fetch_member(guild_id, me.id))
+    by_id, member = snapshot
+    if member is None:
+        raise ValueError('Member is no longer in this server.')
     adapted = SimpleNamespace(id=int(guild.id), owner_id=int(guild.owner_id),
         get_role=lambda role_id: by_id.get(int(role_id)),
         get_member=lambda member_id: own if int(member_id) == int(me.id) else None)
     return adapted, by_id, member
-
-
-async def choices(mongo, guild_id, kind):
-    if kind == 'th':
-        return [dict(role_id=item['role_id'], label=f"TH{item['level']}",
-                     short_line='', level=item['level'], emoji=item['emoji'])
-                for item in await town_halls.role_choices(mongo, guild_id)]
-    return await server_roles.panel_roles(mongo, guild_id)
 
 
 async def private_roles(ctx, mongo, bot, *, edit=False, result=None, error=False):
@@ -76,13 +76,9 @@ async def private_roles(ctx, mongo, bot, *, edit=False, result=None, error=False
     offered = {'th': [], 'server': []}
     town_hall_ids = set()
     for kind, heading in [('th', 'Town Hall levels'), ('server', 'Server roles')]:
-        rows = await choices(mongo, guild_id, kind)
+        rows = await choices(mongo, guild_id, kind, town_hall_ids=town_hall_ids)
         if kind == 'th':
             town_hall_ids = {row['role_id'] for row in rows}
-        else:
-            # Even if configuration changes between the two reads, this reply
-            # must never display the same role in both independent menus.
-            rows = [row for row in rows if row['role_id'] not in town_hall_ids]
         rows = [row for row in rows
                 if role_is_self_selectable(guild, bot, roles.get(int(row['role_id'])))
                 and row['role_id'] not in protected]

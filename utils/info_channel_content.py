@@ -14,6 +14,11 @@ from utils.info_channel_defaults import ABOUT_US_COPY, FAMILY_RULES, WU_FAQ_QUES
 
 
 CLAN_TYPES = tuple(kind for kind in REGISTRY_CLAN_TYPES if kind in {"Tactical", "Flexible Fun", "FWA"})
+ACTIVE_CLAN_QUERY = {
+    "type": {"$in": [*CLAN_TYPES, "CWL", "Awaiting"]},
+    "archived": {"$ne": True},
+    "removed": {"$ne": True},
+}
 TEXT_LIMIT = 4000
 _TAG = re.compile(r"#[0289PYLQGRJCUV]{3,16}\Z")
 _MANUAL_CLAN_LINE = re.compile(
@@ -89,11 +94,7 @@ def validate_fields(fields: Sequence[str], expected: int, label: str) -> None:
 async def load_family_clans(mongo, *, include_cwl=False, require_nonempty=True) -> dict[str, list[dict[str, str]]]:
     """Fetch a single consistent list for both the displayed lines and counts."""
     kinds = (*CLAN_TYPES, "CWL") if include_cwl else CLAN_TYPES
-    query = {
-        "type": {"$in": list(kinds)},
-        "archived": {"$ne": True},
-        "removed": {"$ne": True},
-    }
+    query = {**ACTIVE_CLAN_QUERY, "type": {"$in": list(kinds)}}
     try:
         rows = await mongo.clans.find(query).to_list(length=None)
     except (PyMongoError, OSError, TimeoutError) as error:
@@ -133,6 +134,24 @@ async def load_family_clans(mongo, *, include_cwl=False, require_nonempty=True) 
             "An active clan list is empty. Check all three clan types in the registry before posting."
         )
     return groups
+
+
+async def active_clan_role_ids(mongo):
+    """Family role membership includes Awaiting; malformed role fields are skipped."""
+    rows = await mongo.clans.find(ACTIVE_CLAN_QUERY).to_list(length=None)
+    order = {kind: index for index, kind in enumerate(ACTIVE_CLAN_QUERY['type']['$in'])}
+    valid = [row for row in rows if isinstance(row, Mapping)
+             and row.get('type') in order and not row.get('archived') and not row.get('removed')]
+    valid.sort(key=lambda row: (order[row['type']], str(row.get('name', '')).casefold(), str(row.get('tag', ''))))
+    result = []
+    for row in valid:
+        for key in ('role_id', 'leader_role_id'):
+            value = row.get(key)
+            text = str(value)
+            if (not isinstance(value, bool) and re.fullmatch(r'[1-9][0-9]{0,19}', text)
+                    and int(text) < 2**64 and text not in result):
+                result.append(text)
+    return result
 
 
 def _count_kind(description: str) -> str | None:

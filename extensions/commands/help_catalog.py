@@ -17,6 +17,7 @@ HELP_CATEGORIES = {
             ("/help", "Open this command guide."),
             ("/ping", "Check whether the bot is online and responding."),
             ("/profile", "Show a Discord user and their linked Clash accounts."),
+            ("/roles", "Show a member's server roles."),
             ("/cards", "Update your card collection and find family trade matches."),
             ("/todo", "Show what your linked Clash accounts still need to do."),
             ("/clear-my-dms", "Delete this bot's past messages from your private DM."),
@@ -24,8 +25,8 @@ HELP_CATEGORIES = {
         ],
         "notes": [
             "Use the Roles and clan links channel to manage your roles and open clan links.",
-            "Right-click a user → **Apps → Get User ID** to copy their Discord ID.",
-            "Right-click a message → **Apps → Get Message ID** to copy its ID.",
+            "Open a user's menu → **Apps** → **View roles**, **View accounts** or **Get User ID**.",
+            "Open a message's menu → **Apps** → **Get Message ID**.",
         ],
     },
     "roles": {

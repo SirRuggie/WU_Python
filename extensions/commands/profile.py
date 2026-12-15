@@ -31,7 +31,8 @@ from hikari.impl import (
 from extensions.commands import linked_accounts
 from extensions.components import register_action
 from utils import recruit_links
-from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD
+from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD, NO_MENTIONS
+from utils.mongo import MongoClient
 from utils.member_events import safe_text
 
 loader = lightbulb.Loader()
@@ -124,7 +125,7 @@ def _stamp(value: datetime | None) -> str | None:
     return f"<t:{int(value.timestamp())}:D>"
 
 
-def _header_text(identity: Identity) -> str:
+def header_text(identity: Identity) -> str:
     # Display names can hold characters that stop Discord rendering a masked
     # link, so the name is plain text and the link sits on the username
     # (Discord usernames are only a-z, 0-9, "_" and ".").
@@ -141,7 +142,7 @@ def _header_text(identity: Identity) -> str:
     return "\n".join(lines)
 
 
-def _header(identity: Identity, content: str) -> Section | Text:
+def header(identity: Identity, content: str) -> Section | Text:
     text = Text(content=content)
     if not identity.avatar_url:
         return text
@@ -167,6 +168,7 @@ def _buttons(user_id: int, page: int, pages: int, mode: str) -> ActionRow:
         ])
     row.append(Button(style=style, custom_id=f"profile_refresh:{user_id}:{page}:{mode}",
                       label="Refresh"))
+    row.append(Button(style=style, custom_id=f"profile_roles:{user_id}", label="Roles"))
     return ActionRow(components=row)
 
 
@@ -176,7 +178,7 @@ def render_profile(
 ) -> list[Container]:
     """One Components V2 card: identity, separator, linked accounts."""
     title = f"{NEW_WARRIOR_TITLE}\n<@&{NEW_WARRIOR_PING_ROLE_ID}>" if mode == MODE_ALERT else ""
-    header = _header_text(identity)
+    identity_text = header_text(identity)
     notes = "\n".join(linked_accounts.account_notes(data))
     if data.entries:
         heading = (
@@ -189,11 +191,11 @@ def render_profile(
         heading = "## Linked Accounts\nNo linked accounts\n-# Not linked in ClashKing or ClashPerk."
     # Discord limits the text of all Text Displays in one message together.
     budget = MESSAGE_TEXT_LIMIT - TEXT_SAFETY_MARGIN - sum(
-        linked_accounts.text_units(part) for part in (title, header, notes, heading))
+        linked_accounts.text_units(part) for part in (title, identity_text, notes, heading))
     page, pages, blocks = linked_accounts.page_window(data, page, budget=budget)
 
     body: list = [Text(content=title)] if title else []
-    body.extend([_header(identity, header), Separator(divider=True), Text(content=heading)])
+    body.extend([header(identity, identity_text), Separator(divider=True), Text(content=heading)])
     body.extend(Text(content=block) for block in blocks)
     if notes:
         if data.entries:
@@ -204,6 +206,14 @@ def render_profile(
     return [Container(accent_color=WU_GOLD, components=body)]
 
 
+def parse_user_id(text: str) -> int | None:
+    if (not isinstance(text, str) or not text or len(text) > 20
+            or not text.isascii() or not text.isdigit()):
+        return None
+    value = int(text)
+    return value if 0 < value < 2**64 else None
+
+
 def parse_action(action_id: str) -> tuple[int, int, str] | None:
     """``<user_id>:<page>[:<mode>]``; old ``user_accounts_page`` ids have no mode."""
     parts = action_id.split(":")
@@ -211,11 +221,8 @@ def parse_action(action_id: str) -> tuple[int, int, str] | None:
         return None
     target, page = parts[0], parts[1]
     mode = parts[2] if len(parts) == 3 else MODE_PROFILE
-    if (not target or len(target) > 20 or not target.isascii() or not target.isdigit()
-            or mode not in (MODE_PROFILE, MODE_ALERT)):
-        return None
-    user_id = int(target)
-    if not 0 < user_id < 2**64:
+    user_id = parse_user_id(target)
+    if user_id is None or mode not in (MODE_PROFILE, MODE_ALERT):
         return None
     try:
         page_number = int(page)
@@ -274,6 +281,21 @@ async def profile_refresh_handler(
     **_kwargs,
 ):
     return await _render_action(ctx, action_id, coc_client, force=True)
+
+
+@register_action("profile_roles", preload_state=False, no_return=True)
+@lightbulb.di.with_di
+async def profile_roles_handler(
+    ctx: lightbulb.components.MenuContext, action_id: str,
+    mongo: MongoClient = lightbulb.di.INJECTED,
+    bot: hikari.GatewayBot = lightbulb.di.INJECTED, **_kwargs,
+):
+    from extensions.commands.member_roles import show_roles, _reply
+    user_id = parse_user_id(action_id)
+    if user_id is None:
+        await _reply(ctx, text="Run /roles again.")
+        return
+    await show_roles(ctx, user_id, mongo, bot)
 
 
 @loader.command

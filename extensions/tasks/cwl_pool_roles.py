@@ -20,6 +20,9 @@ from utils.manage_web_worker import queue_lock
 loader = lightbulb.Loader()
 log = logging.getLogger(__name__)
 driver = None
+_settings_cache = None
+_settings_cache_at = 0.0
+_settings_lock = asyncio.Lock()
 
 
 class RolePermissionMissing(Exception):
@@ -48,6 +51,25 @@ async def bridge(action, **payload):
                 return await response.json()
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         raise BridgeUnavailable("CWL role bridge unavailable") from exc
+
+
+async def configured_roles():
+    """Read-only bridge settings, cached for at most sixty seconds."""
+    global _settings_cache, _settings_cache_at
+    async with _settings_lock:
+        if _settings_cache is not None and time.monotonic() - _settings_cache_at < 60:
+            return dict(_settings_cache)
+        result = await bridge("settings")
+        if not isinstance(result, dict) or set(result) != {"main", "lazy"}:
+            raise BridgeUnavailable("CWL role settings unavailable")
+        for value in result.values():
+            if value is not None and (
+                not isinstance(value, str) or not value.isascii() or not value.isdigit()
+                or not 0 < int(value) < 2**64
+            ):
+                raise BridgeUnavailable("CWL role settings unavailable")
+        _settings_cache, _settings_cache_at = dict(result), time.monotonic()
+        return dict(result)
 
 
 async def safe_role(bot, role_id):

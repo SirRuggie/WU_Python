@@ -11,6 +11,11 @@ CLANS_URL = DASHBOARD_ORIGIN + "/clans"
 STRIKES_URL = DASHBOARD_ORIGIN + "/strikes"
 
 
+def member_panel_url(user_id) -> str | None:
+    """Dashboard Members panel for one member."""
+    return f"{DASHBOARD_ORIGIN}/server/members?member={user_id}" if DASHBOARD_ORIGIN else None
+
+
 def member_history_url(user_id) -> str | None:
     """Dashboard moderation history page for one member; None without a base."""
     if not DASHBOARD_ORIGIN:

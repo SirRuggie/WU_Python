@@ -33,3 +33,4 @@ MAX_OPPONENT_NAME_LENGTH = 50
 FWA_WAR_BASE = {}
 
 FWA_ACTIVE_WAR_BASE = {}
+NO_MENTIONS = {'user_mentions': False, 'role_mentions': False, 'mentions_everyone': False}

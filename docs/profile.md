@@ -33,7 +33,9 @@ the alert (Ruggie, 2026-11-10).
    20 rows per page.
 4. Notes: incomplete list (a provider did not answer), profiles not loaded,
    tags with no player profile, Clash maintenance.
-5. Buttons: ◀ Page n/N ▶ (only with more than one page) and Refresh.
+5. Buttons: ◀ Page n/N ▶ (only with more than one page), Refresh and Roles.
+   The paged row has exactly five buttons, Discord’s row limit. Roles opens a
+   new ephemeral roles card for this profile’s user in both profile and alert modes.
 
 Empty states:
 
@@ -85,3 +87,10 @@ bypass it. `/manage-links` clears it for the affected users
 - A link lookup failure still posts the alert with the incomplete note. A send
   failure is logged and never retried, because Discord may already have
   accepted it. The join log and profile listeners are separate and unaffected.
+
+## Private account entry point
+
+The user Apps item **View accounts** opens this same profile card privately.
+The member roles card’s **Accounts** button also creates a new private reply.
+The public `/profile` command keeps its existing visibility. See
+[member-roles-card.md](member-roles-card.md) for the roles card and its access rules.

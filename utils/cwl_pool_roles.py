@@ -246,6 +246,15 @@ def audit(db, pool, action, details, *, role_id=None, user_id=None, actor_id=Non
     )
 
 
+def configured_role_ids(db):
+    """Read the two configured pool roles without touching worker progress."""
+    result = {"main": None, "lazy": None}
+    for row in db.execute("SELECT pool,role_id FROM cwl_pool_role_settings"):
+        if row["pool"] in result:
+            result[row["pool"]] = str(row["role_id"]) if row["role_id"] else None
+    return result
+
+
 def snapshot(db):
     result = []
     for row in db.execute("SELECT * FROM cwl_pool_role_settings ORDER BY pool"):

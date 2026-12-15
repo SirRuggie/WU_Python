@@ -68,6 +68,7 @@ before changing durable documentation.
 
 - [profile.md](profile.md) — `/profile` and the staff New Warrior join alert:
   card layout, merged ClashKing + ClashPerk links, paging, Refresh, failure accounting.
+- [member-roles-card.md](member-roles-card.md) — private member roles, registry groups and account links.
 
 - [clash-of-cards.md](clash-of-cards.md) — `/cards`, the 60-card catalog,
   exception-only update flow, durable inventory shape, freshness rules,
