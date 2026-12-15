@@ -1,3 +1,5 @@
+import HelpButton from "./HelpButton";
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import CwlPageHeader from "./CwlPageHeader";
 import { useState } from "react";
 import { parsePageParam, replacePageParam } from "./pageUrlState";
@@ -26,6 +28,12 @@ export default function ModerationWorkspace({
     () => section !== "history",
   );
   const timeline = !!memberId && section === "history";
+  const [activityRefresh, setActivityRefresh] =
+    useState<RefreshControlProps | null>(null);
+
+  const [timelineRefresh, setTimelineRefresh] =
+    useState<RefreshControlProps | null>(null);
+  const activeRefresh = timeline ? timelineRefresh : activityRefresh;
 
   // Invites and Log channels share one settings load and draft; each tab
   // saves only its own fields.
@@ -46,9 +54,29 @@ export default function ModerationWorkspace({
       aria-labelledby="moderation-title"
     >
       <CwlPageHeader
+        help={
+          <HelpButton title="About Moderation">
+            <p>
+              <strong>Activity</strong> Review recorded member events and their
+              details.
+            </p>
+            <p>
+              <strong>Invites</strong> Review invite tracking and saved invite
+              settings.
+            </p>
+            <p>
+              <strong>Log channels</strong> Select where each notice is posted,
+              then save.
+            </p>
+          </HelpButton>
+        }
         title={<h1 id="moderation-title">Moderation</h1>}
         description="Review member events and configure where notices are posted."
-      />
+      >
+        {section === "history" && activeRefresh && (
+          <RefreshControl {...activeRefresh} />
+        )}
+      </CwlPageHeader>
       <SectionTabs
         id="moderation-sections"
         className="moderation-sections section-tabs--flow"
@@ -68,12 +96,14 @@ export default function ModerationWorkspace({
           <MemberActivityHistory
             active={section === "history" && !timeline}
             onViewMember={onMemberRoute}
+            onRefreshControl={setActivityRefresh}
           />
         </div>
         {timeline && (
           <MemberTimeline
             key={memberId}
             userId={memberId}
+            onRefreshControl={setTimelineRefresh}
             onBack={() => onMemberRoute?.("")}
           />
         )}

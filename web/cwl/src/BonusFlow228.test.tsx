@@ -1057,9 +1057,24 @@ describe("phone layout", () => {
       ),
     );
     await act(async () => trigger().click());
-    return items;
+    return {
+      ...items,
+      Refresh: host.querySelector<HTMLButtonElement>(
+        '.cwl-page-header [aria-label="Refresh"]',
+      )!.disabled,
+    };
   };
   const select = async (label: string) => {
+    if (label === "Refresh") {
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '.cwl-page-header [aria-label="Refresh"]',
+          )!
+          .click(),
+      );
+      return;
+    }
     await act(async () => trigger().click());
     const item = [
       ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
@@ -1086,7 +1101,7 @@ describe("phone layout", () => {
   const reads = () =>
     api.mock.calls.filter((call) => call[0] === "/seasons/1/bonus-raffle")
       .length;
-  it("the month line ⋯ menu holds both refresh actions", async () => {
+  it("the header owns read Refresh while the month menu keeps Check Clash now", async () => {
     await mount();
     expect(host.querySelector(".bonus-context p")?.textContent).toBe(
       "November 2026 · Clash not checked yet",

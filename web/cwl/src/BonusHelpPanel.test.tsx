@@ -149,7 +149,7 @@ it.each(["results", "rules", "draw", "approve", "announce"])(
     ).toHaveLength(1);
     const title = host.querySelector("h1")!;
     expect(
-      title.parentElement?.classList.contains("cwl-page-header-title"),
+      title.parentElement?.classList.contains("cwl-page-header-heading"),
     ).toBe(true);
     expect(title.nextElementSibling).toBe(help());
     expect(help().title).toBe("How bonuses work");

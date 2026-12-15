@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { clearSnapshots } from "./snapshotCache";
 import { clearStartOperation } from "./seasonStartRecovery";
 import { sortSignupAccounts } from "./signup";
@@ -180,6 +181,8 @@ function App() {
   const [view, setView] = useState<View>(entryTarget.view);
   const [townHallPath, setTownHallPath] = useState(entryTarget.townHallPath);
   const [rosterBusy, setRosterBusy] = useState(false);
+  const [reminderRefreshControl, setReminderRefreshControl] =
+    useState<RefreshControlProps | null>(null);
   const [declarationRefreshControl, setDeclarationRefreshControl] =
     useState<RefreshControlProps | null>(null);
   const [reminderDirty, setReminderDirty] = useState(false);
@@ -372,6 +375,7 @@ function App() {
   }, []);
 
   const seasonRequest = useRef(0);
+  const [seasonsUpdatedAt, setSeasonsUpdatedAt] = useState<number | null>(null);
   const loadSeasons = useCallback(async () => {
     const requestId = ++seasonRequest.current;
     setSeasonsLoading(true);
@@ -382,6 +386,7 @@ function App() {
       }>("/seasons");
       if (requestId !== seasonRequest.current) return;
       setSeasons(result.seasons);
+      setSeasonsUpdatedAt(Date.now());
       setSeasonsKnown(true);
       setMemberSeason(result.member_season);
       if (
@@ -2374,7 +2379,25 @@ function App() {
               )}
               {view === "reminders" && session.can_edit && (
                 <>
-                  <CwlPageHeader title={<h1>Signup reminders</h1>}>
+                  <CwlPageHeader
+                    title={<h1>Signup reminders</h1>}
+                    help={
+                      <HelpButton title="About Signup reminders">
+                        <p>
+                          <strong>Messages</strong> Select a saved message to
+                          review its destination and text.
+                        </p>
+                        <p>
+                          <strong>Schedule</strong> Review when each reminder is
+                          due.
+                        </p>
+                        <p>
+                          <strong>Save</strong> Save your edits before
+                          activating the schedule.
+                        </p>
+                      </HelpButton>
+                    }
+                  >
                     <RosterMenu
                       label="Season"
                       value={seasonId}
@@ -2396,6 +2419,9 @@ function App() {
                         })),
                       ]}
                     />
+                    {seasonId && reminderRefreshControl && (
+                      <RefreshControl {...reminderRefreshControl} />
+                    )}
                   </CwlPageHeader>
                   {seasonId ? (
                     <ReminderWorkspace
@@ -2403,6 +2429,7 @@ function App() {
                       seasonId={seasonId}
                       archived={season?.status === "archived"}
                       onDirty={setReminderDirty}
+                      onRefreshControl={setReminderRefreshControl}
                     />
                   ) : (
                     <p>Select a season to manage its reminders.</p>
@@ -2592,7 +2619,25 @@ function App() {
               )}
               {view === "assignments" && !seasonsKnown && (
                 <>
-                  <CwlPageHeader title={<h1>My clan assignments</h1>} />
+                  <CwlPageHeader
+                    title={<h1>My clan assignments</h1>}
+                    help={
+                      <HelpButton title="About My clan assignments">
+                        <p>
+                          <strong>Accounts</strong> Review your accounts grouped
+                          by assigned clan.
+                        </p>
+                        <p>
+                          <strong>Status</strong> Assignments follow the current
+                          published roster.
+                        </p>
+                        <p>
+                          <strong>Updates</strong> Refresh to read the latest
+                          available assignment state.
+                        </p>
+                      </HelpButton>
+                    }
+                  />
                   {memberSteps}
                   <p role="status">
                     {seasonError
@@ -2775,6 +2820,7 @@ function App() {
                   seasons={seasons}
                   memberSeason={memberSeason}
                   onRefresh={loadSeasons}
+                  updatedAt={seasonsUpdatedAt}
                   onBusy={setRosterBusy}
                   onDirty={setCwlDirty}
                   onSeasonChange={(id) => {

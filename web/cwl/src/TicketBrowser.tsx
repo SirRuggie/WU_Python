@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { searchInputProps } from "./inputProps";
 import EmptyState from "./EmptyState";
 import { formatDateTime, formatNumber } from "./format";
@@ -259,6 +260,22 @@ export default function TicketBrowser() {
     return (
       <section className="ticket-browser">
         <CwlPageHeader
+          help={
+            <HelpButton title="About Tickets">
+              <p>
+                <strong>Search</strong> Find a ticket by member, ticket number
+                or player tag.
+              </p>
+              <p>
+                <strong>Filters</strong> Limit the list by ticket type, status
+                and dates.
+              </p>
+              <p>
+                <strong>Conversation</strong> Select a ticket to review its
+                messages and flags.
+              </p>
+            </HelpButton>
+          }
           title={
             <h1 ref={heading} tabIndex={-1}>
               Tickets
@@ -271,6 +288,22 @@ export default function TicketBrowser() {
   return (
     <section className="ticket-browser">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Tickets">
+            <p>
+              <strong>Search</strong> Find a ticket by member, ticket number or
+              player tag.
+            </p>
+            <p>
+              <strong>Filters</strong> Limit the list by ticket type, status and
+              dates.
+            </p>
+            <p>
+              <strong>Conversation</strong> Select a ticket to review its
+              messages and flags.
+            </p>
+          </HelpButton>
+        }
         title={
           <h1 ref={heading} tabIndex={-1}>
             Tickets
@@ -285,21 +318,23 @@ export default function TicketBrowser() {
           onRefresh={() => setReload((n) => n + 1)}
         />
       </CwlPageHeader>
-      <div className="ticket-filters">
-        <label>
-          Find a ticket
-          <input
-            {...searchInputProps}
-            type="search"
-            placeholder="Member, ticket # or player tag"
-            maxLength={80}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-      </div>
       <ListToolbar
         className="ticket-toolbar"
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find a ticket"
+                {...searchInputProps}
+                type="search"
+                placeholder="Member, ticket # or player tag"
+                maxLength={80}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+          </div>
+        }
         scope={
           scopeItems.length > 1 ? (
             <SectionTabs

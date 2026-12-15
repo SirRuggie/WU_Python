@@ -420,7 +420,11 @@ it("finds a clan by name and keeps the placeholder with an ellipsis", async () =
   await render();
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   expect(input.placeholder).toBe("Clan name, tag or channel…");
-  expect(host.textContent).toContain("Find a clan");
+  expect(input.getAttribute("aria-label")).toBe("Find a clan");
+  expect(input.closest("label")).toBeNull();
+  expect(
+    host.querySelector(".overview-tools")?.firstElementChild?.contains(input),
+  ).toBe(true);
 });
 
 it("renders maintenance as a gold status in the shared desktop/mobile record without an error switch", async () => {

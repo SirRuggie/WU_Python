@@ -1,3 +1,5 @@
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { parsePageParam, replacePageParam } from "./pageUrlState";
 import LoadError from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
@@ -259,6 +261,13 @@ export default function ClanManagement({
     [reminderDirty, setReminderDirty] = useState(false);
   const clanDirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   const dirty = clanDirty || reminderDirty || feedDirty || strikeNoticeDirty;
+  const [directoryUpdatedAt, setDirectoryUpdatedAt] = useState<number | null>(
+    null,
+  );
+  const [historyRefreshControl, setHistoryRefreshControl] =
+    useState<RefreshControlProps | null>(null);
+  const [logsRefreshControl, setLogsRefreshControl] =
+    useState<RefreshControlProps | null>(null);
   async function load(refresh = false) {
     const edit = editGeneration.current,
       turn = ++loadGeneration.current;
@@ -267,6 +276,7 @@ export default function ClanManagement({
       if (turn !== loadGeneration.current || edit !== editGeneration.current)
         return;
       setData(result);
+      setDirectoryUpdatedAt(Date.now());
       setDirectoryError("");
       if (initialClanPending.current) {
         const target = result.clans.find(
@@ -731,6 +741,20 @@ export default function ClanManagement({
   return (
     <section className="clan-management">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Family clans">
+            <p>
+              <strong>Clans</strong> Select a clan to review its saved settings.
+            </p>
+            <p>
+              <strong>Features</strong> Review reminders, feeds and alerts for
+              the clan.
+            </p>
+            <p>
+              <strong>Save</strong> Review your edits, then save the clan.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Family clans</h1>}
         description="Set up each clan, its war reminders and live war feed."
       >
@@ -759,6 +783,28 @@ export default function ClanManagement({
         >
           + Add clan
         </button>
+        {view === "logs" ? (
+          logsRefreshControl && <RefreshControl {...logsRefreshControl} />
+        ) : view === "history" ? (
+          historyRefreshControl && <RefreshControl {...historyRefreshControl} />
+        ) : view === "clans" ? (
+          <RefreshControl
+            updatedAt={directoryUpdatedAt}
+            busy={directoryLoading}
+            disabled={disabled}
+            onRefresh={async () => {
+              if (!saved) return load();
+              if (
+                !clanDirty ||
+                (await confirmAction(
+                  "Discard clan details and load current settings? Other section edits stay.",
+                ))
+              )
+                return run(() => load(true));
+            }}
+            showRefresh={!directoryError}
+          />
+        ) : null}
       </CwlPageHeader>
       <SectionTabs
         id="family-clan-views"
@@ -784,6 +830,7 @@ export default function ClanManagement({
               channelsReady={channelsReady && !choicesError}
               choicesError={choicesError}
               onRetryChoices={() => void loadChoices()}
+              onRefreshControl={setLogsRefreshControl}
               canViewWarPlans={canViewWarPlans}
               onOpenFwaPointsSettings={onOpenFwaPointsSettings}
               returnTag={overviewReturnTag}
@@ -805,7 +852,10 @@ export default function ClanManagement({
         view === "feed" ||
         view === "upgrades" ||
         view === "logs" ? null : view === "history" ? (
-          <ClanHistory onRestored={() => void load()} />
+          <ClanHistory
+            onRestored={() => void load()}
+            onRefreshControl={setHistoryRefreshControl}
+          />
         ) : (
           <>
             <LoadError message={error} />
@@ -998,28 +1048,29 @@ export default function ClanManagement({
                     </nav>
                   )}
                   <CwlPageHeader
+                    help={
+                      <HelpButton title="About Family clans">
+                        <p>
+                          <strong>Clans</strong> Select a clan to review its
+                          saved settings.
+                        </p>
+                        <p>
+                          <strong>Features</strong> Review reminders, feeds and
+                          alerts for the clan.
+                        </p>
+                        <p>
+                          <strong>Save</strong> Review your edits, then save the
+                          clan.
+                        </p>
+                      </HelpButton>
+                    }
                     title={
                       <h2 ref={headingRef} tabIndex={-1}>
                         {draft.name}
                       </h2>
                     }
                     description={draft.tag}
-                  >
-                    <button
-                      disabled={disabled}
-                      onClick={async () => {
-                        if (
-                          !clanDirty ||
-                          (await confirmAction(
-                            "Discard clan details and load current settings? Other section edits stay.",
-                          ))
-                        )
-                          void run(() => load(true));
-                      }}
-                    >
-                      Refresh
-                    </button>
-                  </CwlPageHeader>
+                  ></CwlPageHeader>
                   <ClanSettingsNavigation
                     sections={sections}
                     value={section}

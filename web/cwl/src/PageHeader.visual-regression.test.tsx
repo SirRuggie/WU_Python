@@ -22,34 +22,43 @@ const header = renderToStaticMarkup(
   />,
 );
 
-for (const sharedLast of [false, true]) {
-  it(`keeps desktop subtitles on an explicit row with shared CSS ${sharedLast ? "last" : "first"}`, () => {
-    const window = new Window({ width: 1440 });
-    try {
-      const order = sharedLast ? [...styles.slice(1), styles[0]] : styles;
-      window.document.head.innerHTML = order
-        .map((css) => `<style>${css}</style>`)
-        .join("");
-      for (const root of [
-        "clan-management",
-        "ticket-workspace",
-        "staff-overview",
-        "dashboard-issues",
-      ]) {
-        window.document.body.innerHTML = `<div class="shell"><main><section class="${root}">${header}</section></main></div>`;
-        const title = window.document.querySelector(".cwl-page-header-title")!;
-        const description = window.document.querySelector(
-          ".cwl-page-header-description",
-        )!;
-        expect(window.getComputedStyle(title).display).toBe("grid");
-        expect(window.getComputedStyle(description).gridColumn).toBe("1 / -1");
-        expect(window.getComputedStyle(description).maxWidth).toBe("700px");
+for (const width of [360, 1440])
+  for (const sharedLast of [false, true]) {
+    it(`keeps ${width}px subtitles separate from adjacent title/help with shared CSS ${sharedLast ? "last" : "first"}`, () => {
+      const window = new Window({ width });
+      try {
+        const order = sharedLast ? [...styles.slice(1), styles[0]] : styles;
+        window.document.head.innerHTML = order
+          .map((css) => `<style>${css}</style>`)
+          .join("");
+        for (const root of [
+          "clan-management",
+          "ticket-workspace",
+          "staff-overview",
+          "dashboard-issues",
+        ]) {
+          window.document.body.innerHTML = `<div class="shell"><main><section class="${root}">${header}</section></main></div>`;
+          const title = window.document.querySelector(
+            ".cwl-page-header-title",
+          )!;
+          const description = window.document.querySelector(
+            ".cwl-page-header-description",
+          )!;
+          const heading = title.querySelector(".cwl-page-header-heading")!;
+          expect(window.getComputedStyle(title).display).toBe("block");
+          expect(window.getComputedStyle(heading).display).toBe("grid");
+          expect(heading.querySelector("h1")?.nextElementSibling).toBe(
+            heading.querySelector(".page-help-trigger"),
+          );
+          expect(description.parentElement).toBe(title);
+          expect(description.previousElementSibling).toBe(heading);
+          expect(window.getComputedStyle(description).maxWidth).toBe("700px");
+        }
+      } finally {
+        window.happyDOM.abort();
       }
-    } finally {
-      window.happyDOM.abort();
-    }
-  });
-}
+    });
+  }
 
 it("keeps both phone page identities visible and help available without unclipping the search label", () => {
   const window = new Window({ width: 360 });

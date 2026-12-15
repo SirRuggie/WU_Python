@@ -29,7 +29,6 @@
   }
 }
 @media (max-width: 650px) {
-  .refresh-status-prefix,
   .refresh-interval {
     display: none;
   }

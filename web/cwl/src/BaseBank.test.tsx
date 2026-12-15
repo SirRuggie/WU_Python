@@ -272,7 +272,9 @@ it("distinguishes empty, unavailable and signed-out states", async () => {
   expect(host.textContent).toContain("Could not load Base bank");
   mock.api.mockRejectedValue(new ApiError("Permission lost", 403));
   await act(async () =>
-    host.querySelector<HTMLButtonElement>("button")!.click(),
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Try again")!
+      .click(),
   );
   await flush();
   expect(host.textContent).toContain("Sign in again");

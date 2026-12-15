@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import {
   clearStartOperation,
   readStartOperation,
@@ -10,6 +11,7 @@ import {
   seasonMonth,
   seasonMonthLabel,
 } from "./seasonLabels";
+import RefreshControl from "./RefreshControl";
 import CwlPageHeader from "./CwlPageHeader";
 import CwlNextLink from "./CwlNextLink";
 import useSignupAction from "./useSignupAction";
@@ -44,6 +46,7 @@ type Props = {
   memberSeason: SeasonState["member_season"];
   onSeasonChange: (id: string) => void;
   onRefresh: () => Promise<void>;
+  updatedAt?: number | null;
   onClans?: () => void;
   onBusy: (value: boolean) => void;
   onDirty?: (value: boolean) => void;
@@ -55,6 +58,7 @@ export default function SeasonsPage({
   memberSeason,
   onSeasonChange,
   onRefresh,
+  updatedAt = null,
   onClans,
   onBusy,
   onDirty,
@@ -275,14 +279,29 @@ export default function SeasonsPage({
   }
   return (
     <section className="roster-ui seasons-page">
-      <CwlPageHeader title={<h1>Seasons</h1>}>
-        <Button
-          variant="secondary"
-          disabled={working}
-          onClick={() => void retryRefresh()}
-        >
-          Refresh
-        </Button>
+      <CwlPageHeader
+        help={
+          <HelpButton title="About Seasons">
+            <p>
+              <strong>Member season</strong> Select the season shown to members.
+            </p>
+            <p>
+              <strong>Lifecycle</strong> Review readiness before opening or
+              finishing a season.
+            </p>
+            <p>
+              <strong>Older seasons</strong> Select an earlier season to review
+              its saved state.
+            </p>
+          </HelpButton>
+        }
+        title={<h1>Seasons</h1>}
+      >
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={working}
+          onRefresh={retryRefresh}
+        />
       </CwlPageHeader>
       <LoadError
         message={error || readError}

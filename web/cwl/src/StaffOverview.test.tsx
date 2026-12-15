@@ -109,7 +109,7 @@ it("marks only the pending refresh and blocks a second native click", async () =
   try {
     await act(async () => root.render(<StaffOverview onNavigate={vi.fn()} />));
     const refresh = host.querySelector<HTMLButtonElement>(
-      ".cwl-page-header button",
+      ".cwl-page-header [aria-label=Refresh]",
     )!;
     expect(refresh.getAttribute("aria-label")).toBe("Refresh");
     expect(refresh.disabled).toBe(true);

@@ -468,10 +468,14 @@ it("replaces the member list and search with review and restores them on Back", 
   await click("Review nicknames");
   expect(host.querySelector(".members-list")).toBeNull();
   expect(document.body.textContent).not.toContain("Search members");
-  expect(document.body.textContent).toContain("Find a person");
+  expect(
+    document.querySelector('input[aria-label="Find a person"]'),
+  ).not.toBeNull();
   await click("Back to members");
   expect(host.querySelector(".members-list")).not.toBeNull();
-  expect(document.body.textContent).toContain("Find a person");
+  expect(
+    document.querySelector('input[aria-label="Find a person"]'),
+  ).not.toBeNull();
 });
 it("opens the nickname help from the header and not from the ⋯ menu", async () => {
   transport.mockResolvedValue(directory);

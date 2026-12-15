@@ -4,6 +4,8 @@ import TownHallRecords from "./TownHallRecords";
 import FwaPointsPage from "./fwaPoints/FwaPointsPage";
 import { replacePageParam } from "./pageUrlState";
 import LoadError from "./LoadError";
+import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import CwlPageHeader from "./CwlPageHeader";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
 import ServerSettingsIndex from "./ServerSettingsIndex";
@@ -111,6 +113,9 @@ export default function ServerManagement({
   const [failedTownHallIcon, setFailedTownHallIcon] = useState<string | null>(
     null,
   );
+  const [returnRefreshControl, setReturnRefreshControl] =
+    useState<RefreshControlProps | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
   const writing = useRef(false),
     indexTrigger = useRef<HTMLButtonElement | null>(null),
@@ -162,7 +167,10 @@ export default function ServerManagement({
     setError("");
     api<{ sections: ManagementSection[] }>("/manage")
       .then((result) => {
-        if (alive) setSections(result.sections);
+        if (alive) {
+          setSections(result.sections);
+          setUpdatedAt(Date.now());
+        }
       })
       .catch((error) => {
         if (alive) setError(message(error));
@@ -301,6 +309,7 @@ export default function ServerManagement({
         loadPointsList ? pointsRoot : endpoint(section),
       );
       if (turn !== sequence.current) return;
+      setUpdatedAt(Date.now());
       if (loadPointsList) {
         const records = result.documents || [];
         const settings = records.find((record) => record.id === "settings");
@@ -731,7 +740,22 @@ export default function ServerManagement({
         help={
           area === "cwl-returns" && !selected ? (
             <span ref={setHelpSlot} className="page-help-slot" />
-          ) : undefined
+          ) : (
+            <HelpButton title="About server settings">
+              <p>
+                <strong>Areas</strong> Select a settings area to review its
+                saved controls.
+              </p>
+              <p>
+                <strong>Changes</strong> Review destinations and values in the
+                editor.
+              </p>
+              <p>
+                <strong>Save</strong> Save deliberate edits from the current
+                settings page.
+              </p>
+            </HelpButton>
+          )
         }
       >
         {selected && (
@@ -741,15 +765,25 @@ export default function ServerManagement({
                 ← {areaInfo?.title || "All settings"}
               </button>
             )}
-            <button
-              disabled={busy || !!statusUrl}
-              onClick={() =>
-                void open(selected, true, true, false, !!fwaPoints)
-              }
-            >
-              Refresh
-            </button>
+            <RefreshControl
+              updatedAt={updatedAt}
+              busy={busy}
+              disabled={!!statusUrl}
+              onRefresh={() => open(selected, true, true, false, !!fwaPoints)}
+            />
           </div>
+        )}
+        {area === "cwl-returns" && !selected && returnRefreshControl && (
+          <RefreshControl {...returnRefreshControl} />
+        )}
+        {area !== "cwl-returns" && !selected && (
+          <RefreshControl
+            updatedAt={updatedAt}
+            busy={busy}
+            disabled={!!statusUrl}
+            onRefresh={() => setCatalogAttempt((value) => value + 1)}
+            showRefresh={!error}
+          />
         )}
       </CwlPageHeader>
       <LoadError
@@ -810,6 +844,7 @@ export default function ServerManagement({
             onDirty={setReturnDirty}
             onOpen={(section) => void open(section)}
             helpSlot={helpSlot}
+            onRefreshControl={setReturnRefreshControl}
           />
         </div>
       )}

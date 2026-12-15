@@ -1,3 +1,6 @@
+import ListToolbar from "./rosterUi/ListToolbar";
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import { formatDateTime } from "./format";
@@ -61,6 +64,7 @@ export default function AccessSettings({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const updatedAt = useRefreshTime(loading, !!data, error);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<Grant | null>(null);
   const [editing, setEditing] = useState(false);
@@ -258,18 +262,37 @@ export default function AccessSettings({
     <div className={`access-workspace ${editing ? "access-editing" : ""}`}>
       {confirmation}
       <CwlPageHeader
+        help={
+          <HelpButton title="About Staff access">
+            <p>
+              <strong>Entries</strong> Select a person or role to review their
+              access.
+            </p>
+            <p>
+              <strong>Permissions</strong> Select the areas they can manage.
+            </p>
+            <p>
+              <strong>Save</strong> Review your changes, then save access.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Staff access</h1>}
         description="Select a person or role, select what they can do, then save."
-      />
+      >
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={loading}
+          disabled={busy}
+          onRefresh={refreshAccess}
+          showRefresh={!error}
+        />
+      </CwlPageHeader>
       <div className="access-toolbar">
         <span>
           {data
             ? `${data.grants.length} access entries · ${data.owners.length} protected owners`
             : "Staff permissions"}
         </span>
-        <button disabled={busy || loading} onClick={refreshAccess}>
-          Refresh access
-        </button>
       </div>
       <LoadError
         message={error}
@@ -296,16 +319,22 @@ export default function AccessSettings({
             >
               + Add access
             </button>
-            <label>
-              Find existing access
-              <input
-                {...searchInputProps}
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Name, username or ID"
-              />
-            </label>
+            <ListToolbar
+              search={
+                <div className="roster-ui roster-ui-input">
+                  <div className="roster-ui-input-control">
+                    <input
+                      aria-label="Find existing access"
+                      {...searchInputProps}
+                      type="search"
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Name, username or ID"
+                    />
+                  </div>
+                </div>
+              }
+            />
             {!matches.length && (
               <p>
                 {data.grants.length

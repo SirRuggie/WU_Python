@@ -1,3 +1,9 @@
+import ListToolbar from "./rosterUi/ListToolbar";
+import RefreshControl, {
+  type RefreshControlProps,
+  useRefreshTime,
+} from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { formatDate } from "./format";
 import { identifierInputProps, searchInputProps } from "./inputProps";
 import { useEffect, useState } from "react";
@@ -42,8 +48,10 @@ function day(at: string | null) {
 }
 export default function ClanHistory({
   onRestored,
+  onRefreshControl,
 }: {
   onRestored: () => void;
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
 }) {
   const [query, setQuery] = useState(""),
     [kind, setKind] = useState("all"),
@@ -56,6 +64,7 @@ export default function ClanHistory({
     [review, setReview] = useState(""),
     [confirmTag, setConfirmTag] = useState(""),
     [refresh, setRefresh] = useState(0);
+  const updatedAt = useRefreshTime(loading, !!data, error);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -81,6 +90,16 @@ export default function ClanHistory({
       clearTimeout(timer);
     };
   }, [query, kind, page, refresh]);
+  useEffect(() => {
+    onRefreshControl?.({
+      updatedAt,
+      busy: loading,
+      disabled: busy,
+      onRefresh: () => setRefresh((v) => v + 1),
+      showRefresh: !error,
+    });
+  }, [onRefreshControl, updatedAt, loading, busy, error]);
+  useEffect(() => () => onRefreshControl?.(null), [onRefreshControl]);
   async function restore(event: Event) {
     setBusy(true);
     setError("");
@@ -103,50 +122,76 @@ export default function ClanHistory({
   return (
     <section aria-label="Clan settings history" className="clan-history">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Clan history">
+            <p>
+              <strong>History</strong> Review earlier saved clan settings.
+            </p>
+            <p>
+              <strong>Details</strong> Select an entry to inspect its changes.
+            </p>
+            <p>
+              <strong>Restore</strong> Review the confirmation before restoring
+              a removed clan.
+            </p>
+          </HelpButton>
+        }
         title={<h2>History</h2>}
         description="Review earlier clan settings or restore a removed clan."
       >
-        <button
-          disabled={busy || loading}
-          onClick={() => setRefresh((v) => v + 1)}
-        >
-          Refresh history
-        </button>
-      </CwlPageHeader>
-      <div className="clan-history-filters">
-        <label>
-          Find a clan
-          <input
-            {...searchInputProps}
-            type="search"
-            placeholder="Clan name or tag"
+        {!onRefreshControl && (
+          <RefreshControl
+            updatedAt={updatedAt}
+            busy={loading}
             disabled={busy}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setPage(0);
-            }}
+            onRefresh={() => setRefresh((v) => v + 1)}
+            showRefresh={!error}
           />
-        </label>
-        <label>
-          Show
-          <select
-            disabled={busy}
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value);
-              setPage(0);
-            }}
-          >
-            <option value="all">All changes</option>
-            <option value="settings">Clan settings</option>
-            <option value="reminders">War reminders</option>
-            <option value="added">Added clans</option>
-            <option value="restored">Restored clans</option>
-            <option value="removed">Removed clans</option>
-          </select>
-        </label>
-      </div>
+        )}
+      </CwlPageHeader>
+      <ListToolbar
+        className="clan-history-filters"
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find a clan"
+                {...searchInputProps}
+                type="search"
+                placeholder="Clan name or tag"
+                disabled={busy}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(0);
+                }}
+              />
+            </div>
+          </div>
+        }
+        scope={
+          <>
+            <label>
+              Show
+              <select
+                disabled={busy}
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="all">All changes</option>
+                <option value="settings">Clan settings</option>
+                <option value="reminders">War reminders</option>
+                <option value="added">Added clans</option>
+                <option value="restored">Restored clans</option>
+                <option value="removed">Removed clans</option>
+              </select>
+            </label>
+          </>
+        }
+      />
       <p className="small">
         Confirmed changes show what changed; older entries show saved settings.
         For reminder sends, open War reminders and expand Delivery history.

@@ -55,14 +55,6 @@
 .participation-capture-warning .participation-inline-action {
   vertical-align: baseline;
 }
-.participation-toolbar {
-  display: grid;
-  gap: var(--wu-space-2);
-  margin: var(--wu-space-3) 0;
-}
-.participation-toolbar label {
-  min-width: 0;
-}
 .participation-list-toolbar {
   flex-wrap: nowrap;
   align-items: center;
@@ -255,10 +247,6 @@
   .participation-capture {
     padding: var(--wu-space-1) var(--wu-space-1) var(--wu-space-1)
       var(--wu-space-3);
-  }
-  /* Search and Sort stay on one row down to 320 px; the select text truncates. */
-  .participation-toolbar {
-    grid-template-columns: minmax(0, 1fr) minmax(120px, 44%);
   }
 }
 @media (max-width: 480px) {

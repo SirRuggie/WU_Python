@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
@@ -469,62 +470,71 @@ export default function ImageCollection({
             </button>
           </section>
         )}
-        <div className="gallery-filters">
-          <label>
-            Find an image
-            <input
-              {...searchInputProps}
-              type="search"
-              value={query}
-              onChange={async (e) => {
-                const value = e.currentTarget.value;
-                if (!(await guard())) return;
-                setEditing(null);
-                setQuery(value);
-              }}
-              placeholder="Name, category or command"
-            />
-          </label>
-          <label>
-            Category
-            <select
-              disabled={busy}
-              value={folder}
-              onChange={async (e) => {
-                const value = e.currentTarget.value;
-                if (!(await guard())) return;
-                setEditing(null);
-                setFolder(value);
-                setSelected([]);
-              }}
-            >
-              <option value="*">All images</option>
-              {folders.map((value) => (
-                <option key={value}>{value}</option>
-              ))}
-              <option value="">Unsorted</option>
-            </select>
-          </label>
-          <label>
-            Status
-            <select
-              disabled={busy}
-              value={filter}
-              onChange={async (e) => {
-                const value = e.currentTarget.value;
-                if (!(await guard())) return;
-                setEditing(null);
-                setFilter(value);
-                setSelected([]);
-              }}
-            >
-              <option value="active">Available</option>
-              <option value="used">Used by commands</option>
-              <option value="unused">No command use</option>
-              <option value="archived">Archived</option>
-            </select>
-          </label>
-        </div>
+        <ListToolbar
+          className="gallery-filters"
+          search={
+            <div className="roster-ui roster-ui-input">
+              <div className="roster-ui-input-control">
+                <input
+                  aria-label="Find an image"
+                  {...searchInputProps}
+                  type="search"
+                  value={query}
+                  onChange={async (e) => {
+                    const value = e.currentTarget.value;
+                    if (!(await guard())) return;
+                    setEditing(null);
+                    setQuery(value);
+                  }}
+                  placeholder="Name, category or command"
+                />
+              </div>
+            </div>
+          }
+          scope={
+            <>
+              <label>
+                Category
+                <select
+                  disabled={busy}
+                  value={folder}
+                  onChange={async (e) => {
+                    const value = e.currentTarget.value;
+                    if (!(await guard())) return;
+                    setEditing(null);
+                    setFolder(value);
+                    setSelected([]);
+                  }}
+                >
+                  <option value="*">All images</option>
+                  {folders.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                  <option value="">Unsorted</option>
+                </select>
+              </label>
+              <label>
+                Status
+                <select
+                  disabled={busy}
+                  value={filter}
+                  onChange={async (e) => {
+                    const value = e.currentTarget.value;
+                    if (!(await guard())) return;
+                    setEditing(null);
+                    setFilter(value);
+                    setSelected([]);
+                  }}
+                >
+                  <option value="active">Available</option>
+                  <option value="used">Used by commands</option>
+                  <option value="unused">No command use</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </label>
+            </>
+          }
+        />
         {selected.length > 0 && (
           <section className="gallery-bulk" aria-label="Move selected images">
             <strong>{selected.length} selected</strong>

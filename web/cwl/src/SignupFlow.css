@@ -90,7 +90,8 @@
 }
 
 .signup-account-search {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--wu-space-1);
   margin-block: var(--wu-space-4);
 }

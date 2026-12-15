@@ -55,7 +55,9 @@ it("opens the single Band monitor section directly, with no back link to a one-i
     ).toBe(true);
     expect(host.querySelector("h1")?.textContent).toBe("Band monitor");
     expect(host.textContent).not.toContain("← Band monitor");
-    expect(host.textContent).toContain("Refresh");
+    expect(
+      host.querySelector('.cwl-page-header [aria-label="Refresh"]'),
+    ).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

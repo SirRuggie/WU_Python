@@ -280,18 +280,6 @@
   gap: var(--wu-space-1) var(--wu-space-2);
   min-width: 0;
 }
-.declaration-search .roster-ui-input > label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.declaration-search .roster-ui-input input {
-  width: 100%;
-  margin-top: 0;
-}
 .declaration-filter-fields {
   display: grid;
   gap: var(--wu-space-3);

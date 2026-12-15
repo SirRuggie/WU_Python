@@ -1,3 +1,4 @@
+import HelpButton from "../HelpButton";
 import RefreshControl from "../RefreshControl";
 import CwlPageHeader from "../CwlPageHeader";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
@@ -33,11 +34,35 @@ export default function EventsWorkspace({
   return (
     <section className="clan-activity-workspace events-workspace page-wide">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Events">
+            <p>
+              <strong>Schedule</strong> Review current and upcoming clan events.
+            </p>
+            <p>
+              <strong>Times</strong> Use your selected time zone for event
+              times.
+            </p>
+            <p>
+              <strong>Raid activity</strong> Review available progress for the
+              current raid weekend.
+            </p>
+          </HelpButton>
+        }
         title={<h1>Events</h1>}
         description={
           <>What’s live and what’s next. Times shown in {zoneName}.</>
         }
       >
+        <RefreshControl
+          updatedAt={data?.checked_at || null}
+          busy={busy}
+          onRefresh={refresh}
+          intervalSeconds={60}
+          paused={paused}
+          onPauseChange={onPauseChange}
+          showRefresh={!error}
+        />
         <label className="activity-timezone">
           <input
             type="checkbox"
@@ -150,6 +175,22 @@ export default function EventsWorkspace({
       </details>
       <section className="clan-event-status" aria-labelledby="clan-raids-title">
         <CwlPageHeader
+          help={
+            <HelpButton title="About Events">
+              <p>
+                <strong>Schedule</strong> Review current and upcoming clan
+                events.
+              </p>
+              <p>
+                <strong>Times</strong> Use your selected time zone for event
+                times.
+              </p>
+              <p>
+                <strong>Raid activity</strong> Review available progress for the
+                current raid weekend.
+              </p>
+            </HelpButton>
+          }
           title={<h2 id="clan-raids-title">Clan raid activity</h2>}
           description={
             <>
@@ -172,15 +213,6 @@ export default function EventsWorkspace({
               </select>
             </label>
           )}
-          <RefreshControl
-            updatedAt={data?.checked_at || null}
-            busy={busy}
-            onRefresh={refresh}
-            intervalSeconds={60}
-            paused={paused}
-            onPauseChange={onPauseChange}
-            showRefresh={!error}
-          />
         </CwlPageHeader>
         <ClanActivityStatus
           error={error}

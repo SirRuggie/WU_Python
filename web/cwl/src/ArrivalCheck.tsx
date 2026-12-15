@@ -782,17 +782,17 @@ export default function ArrivalCheck({
                   <Button onClick={pingAttention.reveal}>View error</Button>
                 </p>
               )}
-              <div className="declaration-search">
-                <Input
-                  label="Find a player or clan"
-                  type="search"
-                  placeholder="Player name, tag or clan"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
               <ListToolbar
                 className="declaration-toolbar"
+                search={
+                  <Input
+                    aria-label="Find a player or clan"
+                    type="search"
+                    placeholder="Player name, tag or clan"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                }
                 scope={
                   <SectionTabs
                     mode="segmented"

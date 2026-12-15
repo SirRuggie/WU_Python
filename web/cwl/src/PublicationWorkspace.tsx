@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
@@ -465,6 +466,21 @@ export default function PublicationWorkspace({
       )}
 
       <CwlPageHeader
+        help={
+          <HelpButton title="About Finalize roster">
+            <p>
+              <strong>Review</strong> Check assignments and blocking issues.
+            </p>
+            <p>
+              <strong>Publish</strong> Confirm publication when the roster is
+              ready.
+            </p>
+            <p>
+              <strong>Announcements</strong> Review the saved destination and
+              message before sending.
+            </p>
+          </HelpButton>
+        }
         title={
           <h1 ref={pageHeading} tabIndex={-1}>
             {step === "announce" ? "Announcements" : "Finalize roster"}

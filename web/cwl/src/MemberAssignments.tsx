@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
@@ -127,6 +128,22 @@ export default function MemberAssignments({
   return (
     <div className="member-assignments roster-ui">
       <CwlPageHeader
+        help={
+          <HelpButton title="About My clan assignments">
+            <p>
+              <strong>Accounts</strong> Review your accounts grouped by assigned
+              clan.
+            </p>
+            <p>
+              <strong>Status</strong> Assignments follow the current published
+              roster.
+            </p>
+            <p>
+              <strong>Updates</strong> Refresh to read the latest available
+              assignment state.
+            </p>
+          </HelpButton>
+        }
         title={<h1>My clan assignments</h1>}
         description="Your accounts, grouped by assigned clan."
       >

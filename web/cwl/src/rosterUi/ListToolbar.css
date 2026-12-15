@@ -157,3 +157,19 @@
     white-space: nowrap;
   }
 }
+
+/* Page list searches share the Build roster search row. */
+.list-toolbar:has(> .roster-ui-input) {
+  flex-wrap: wrap;
+}
+.list-toolbar > .roster-ui-input > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 650px) {
+  .list-toolbar > .roster-ui-input {
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+  }
+}

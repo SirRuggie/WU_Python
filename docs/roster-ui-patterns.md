@@ -352,7 +352,7 @@ right and bottom borders. Primary section-tab underlines retain their existing
 edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
-- Pattern D keeps full-width search above the controls where the page uses a search field. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Optional slots do not introduce a sort where none exists.
+- Pattern D puts search first in the toolbar row and gives it the free width; at 650 px or less search takes row 1 and the controls row 2. Search has no visible label; it keeps an aria-label and placeholder. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Optional slots do not introduce a sort where none exists.
 - Every tab and chip rail scrolls inside its own strip and fades the edge that hides items (`useChoiceRail`, `has-horizontal-fades`). The page never scrolls sideways at 320, 360 and 390px.
 - Targets are at least 44px high.
 - Groups keep `aria-pressed` buttons in a named group. Only Clan settings uses the full ARIA tab pattern with arrow keys. Do not add `role="tab"` without that keyboard behavior (see `dashboard-interaction-standard.md`).
@@ -1076,7 +1076,9 @@ not establish a real phone touch result.
 - **One page header.** Every page uses `CwlPageHeader` (title, optional help,
   optional description, actions, pickers). At 650 px or less the title takes its
   own row and buttons and pickers wrap below it; at 480 px or less a season or
-  pool picker takes the full row.
+  pool picker takes the full row. Every page shows the ? help trigger next to the title.
+  Pages with live data show 'Updated h:mm' and the icon Refresh at the right of the
+  header; Refresh appears nowhere else.
 - **LoadError.** One block for "this section could not load": message, optional
   note, copyable `Reference:` and "Try again". It takes several messages from one
   failure (each keeps its own reference). Show it for a failed read. Keep the muted

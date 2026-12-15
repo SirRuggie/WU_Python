@@ -110,13 +110,6 @@
   color: var(--wu-text-muted);
   font-size: var(--wu-text-sm);
 }
-.return-overview .return-search-line {
-  margin: var(--wu-space-2) 0;
-}
-.return-search-line .members-more-filters summary {
-  display: flex;
-  align-items: center;
-}
 .return-overview .return-clan-name {
   min-height: 44px;
 }
@@ -136,12 +129,6 @@
   text-underline-offset: 3px;
 }
 
-.return-search-line {
-  display: block;
-}
-.return-search-line > label {
-  width: 100%;
-}
 .return-list-toolbar {
   margin-block: var(--wu-space-2);
 }

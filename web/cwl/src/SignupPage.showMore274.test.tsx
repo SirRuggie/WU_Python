@@ -215,6 +215,27 @@ it("real App resets Show more on search, pool and account refresh without droppi
     )!;
     await act(async () => all.click());
     expect(host.textContent).toContain("23 selected");
+    await act(async () => named("Continue").click());
+    const review = host.querySelector(
+      '[aria-label="Review selected accounts"]',
+    )!;
+    expect(review).not.toBeNull();
+    const reviewReads = vi.mocked(api).mock.calls.length;
+    const headerRefresh = host.querySelector<HTMLButtonElement>(
+      '.cwl-page-header [aria-label="Refresh accounts"]',
+    )!;
+    expect(headerRefresh.disabled).toBe(true);
+    await act(async () => headerRefresh.click());
+    expect(vi.mocked(api).mock.calls.length).toBe(reviewReads);
+    expect(
+      host.querySelector('[aria-label="Review selected accounts"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      [...review.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent?.includes("Back"))!
+        .click(),
+    );
+    expect(host.textContent).toContain("23 selected");
     await act(async () => more().click());
     expect(rows()).toHaveLength(20);
     const search = host.querySelector<HTMLInputElement>(
@@ -263,7 +284,13 @@ it("real App resets Show more on search, pool and account refresh without droppi
     expect(host.textContent).toContain("0 selected");
     await act(async () => more().click());
     expect(rows()).toHaveLength(20);
-    await act(async () => named("Refresh accounts").click());
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.cwl-page-header [aria-label="Refresh accounts"]',
+        )!
+        .click(),
+    );
     await settle();
     expect(rows()).toHaveLength(10);
     expect(

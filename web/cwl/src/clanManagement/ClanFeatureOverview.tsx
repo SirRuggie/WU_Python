@@ -4,7 +4,8 @@ import FilterChips from "../FilterChips";
 import { relativeTime } from "../commandTime";
 import { countdown } from "../activity/calendar";
 import { useClock } from "../activity/useClock";
-import { RefreshButton } from "../RefreshControl";
+import { RefreshButton, type RefreshControlProps } from "../RefreshControl";
+import ListToolbar from "../rosterUi/ListToolbar";
 import { searchInputProps } from "../inputProps";
 import { formatDateTime, formatTime } from "../format";
 import LoadError from "../LoadError";
@@ -63,6 +64,7 @@ export type OverviewProps = {
   onListStateChange?: (state: OverviewListState) => void;
   onVisibleClans?: (clans: Clan[]) => void;
   onLoaded?: () => void;
+  onRefreshControl?: (control: RefreshControlProps | null) => void;
   editorHref?: (clan: Clan, setUp?: boolean) => string;
 };
 export type OverviewFeature<S extends OverviewSettings> = {
@@ -101,6 +103,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
   onListStateChange,
   onVisibleClans,
   onLoaded,
+  onRefreshControl,
   editorHref,
 }: OverviewProps & { feature: OverviewFeature<S> }) {
   const now = useClock();
@@ -554,6 +557,16 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       ? deliveryCounts(data?.counts)
       : null;
   const checkedAt = Date.parse(data?.generated_at || "");
+  useEffect(() => {
+    if (!onRefreshControl || !active) return;
+    onRefreshControl({
+      updatedAt: data?.generated_at || null,
+      busy: loading,
+      onRefresh: () => load(),
+      showRefresh: !error,
+    });
+    return () => onRefreshControl(null);
+  }, [onRefreshControl, active, data?.generated_at, loading, error, load]);
   const next = feature.statusChips
     ? nextReminder(
         rows,
@@ -599,35 +612,45 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
       ) : (
         <>
           {feature.renderSummary?.(data)}
-          <div className="overview-tools">
-            {feature.statusChips && (
-              <RefreshButton
-                busy={loading}
-                onRefresh={load}
-                label={
-                  feature.slug === "war-reminders"
-                    ? "Refresh reminder summaries"
-                    : `Refresh ${feature.noun} summaries`
-                }
-              />
-            )}
-            <label>
-              Find a clan
-              <input
-                {...searchInputProps}
-                type="search"
-                value={query}
-                placeholder="Clan name, tag or channel…"
-                onChange={(e) => updateList(e.target.value, filters)}
-              />
-            </label>
-            <button
-              aria-haspopup="dialog"
-              onClick={(event) => setPanelTrigger(event.currentTarget)}
-            >
-              Filters{activeChips.length ? ` · ${activeChips.length}` : ""}
-            </button>
-          </div>
+          <ListToolbar
+            className="overview-tools"
+            search={
+              <div className="roster-ui roster-ui-input">
+                <div className="roster-ui-input-control">
+                  <input
+                    aria-label="Find a clan"
+                    {...searchInputProps}
+                    type="search"
+                    value={query}
+                    placeholder="Clan name, tag or channel…"
+                    onChange={(e) => updateList(e.target.value, filters)}
+                  />
+                </div>
+              </div>
+            }
+            filters={
+              <button
+                aria-haspopup="dialog"
+                onClick={(event) => setPanelTrigger(event.currentTarget)}
+              >
+                Filters{activeChips.length ? ` · ${activeChips.length}` : ""}
+              </button>
+            }
+            actions={
+              feature.statusChips &&
+              !onRefreshControl && (
+                <RefreshButton
+                  busy={loading}
+                  onRefresh={load}
+                  label={
+                    feature.slug === "war-reminders"
+                      ? "Refresh reminder summaries"
+                      : `Refresh ${feature.noun} summaries`
+                  }
+                />
+              )
+            }
+          />
           {panelTrigger && (
             <ReminderOverviewFilters
               rows={rows}

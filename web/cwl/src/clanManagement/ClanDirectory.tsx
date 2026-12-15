@@ -1,3 +1,4 @@
+import ListToolbar from "../rosterUi/ListToolbar";
 import { useEffect, useMemo, useRef } from "react";
 import { searchInputProps } from "../inputProps";
 import LoadError from "../LoadError";
@@ -114,19 +115,27 @@ export default function ClanDirectory<T extends Row>({
       aria-label="Family clan directory"
       aria-busy={loading}
     >
-      <label>
-        Find a clan
-        <input
-          {...searchInputProps}
-          ref={search}
-          type="search"
-          placeholder="Name, tag or type"
-          value={query}
-          disabled={disabled}
-          onChange={(event) => onQuery(event.target.value)}
-        />
-      </label>
-      <ClanCategories clans={clans} value={clanType} onChange={onType} />
+      <ListToolbar
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find a clan"
+                {...searchInputProps}
+                ref={search}
+                type="search"
+                placeholder="Name, tag or type"
+                value={query}
+                disabled={disabled}
+                onChange={(event) => onQuery(event.target.value)}
+              />
+            </div>
+          </div>
+        }
+        scope={
+          <ClanCategories clans={clans} value={clanType} onChange={onType} />
+        }
+      />
       {loading && !clans.length ? <p role="status">Loading clans…</p> : null}
       <LoadError message={error} onRetry={onRetry} />
       {error && clans.length > 0 && (

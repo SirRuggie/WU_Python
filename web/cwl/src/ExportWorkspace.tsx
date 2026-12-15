@@ -1,3 +1,5 @@
+import RefreshControl, { useRefreshTime } from "./RefreshControl";
+import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import LoadError from "./LoadError";
 import FilterChips from "./FilterChips";
@@ -176,6 +178,7 @@ export default function ExportWorkspace({
     setKind(next);
     setBasis("published");
   };
+  const updatedAt = useRefreshTime(previewLoading, !!preview, previewError);
   const context = `${seasonId}|${kind}|${kind === "accounts" ? basis : "current"}`;
   const displayedPreview = previewFor === context ? preview : null;
   const currentPublication =
@@ -192,6 +195,21 @@ export default function ExportWorkspace({
   return (
     <div className="export-workspace">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Exports and history">
+            <p>
+              <strong>Season</strong> Select the season to review.
+            </p>
+            <p>
+              <strong>Export</strong> Review the available export before
+              downloading it.
+            </p>
+            <p>
+              <strong>History</strong> Inspect saved roster and publication
+              records.
+            </p>
+          </HelpButton>
+        }
         className="export-page-head"
         title={<h1>Exports &amp; history</h1>}
       >
@@ -207,6 +225,13 @@ export default function ExportWorkspace({
               label: seasonMonthLabel(season),
             })),
           ]}
+        />
+        <RefreshControl
+          updatedAt={updatedAt}
+          busy={previewLoading}
+          disabled={!seasonId}
+          onRefresh={() => setAttempt((value) => value + 1)}
+          showRefresh={!previewError}
         />
       </CwlPageHeader>
       {!seasonId && (

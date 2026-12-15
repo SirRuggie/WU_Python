@@ -17,8 +17,8 @@
   min-height: 44px;
 }
 .gallery-filters {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--wu-space-3);
   margin: var(--wu-space-4) 0;
 }
@@ -136,12 +136,6 @@
   --action-panel-width: 900px;
 }
 @media (max-width: 650px) {
-  .gallery-filters {
-    grid-template-columns: 1fr 1fr;
-  }
-  .gallery-filters > label:first-child {
-    grid-column: 1/-1;
-  }
   .gallery-bulk label {
     flex-basis: 100%;
   }

@@ -1,7 +1,4 @@
-.server-settings-index > label {
-  display: grid;
-  gap: var(--wu-space-2);
-  max-width: 560px;
+.server-settings-index > .list-toolbar {
   margin: var(--wu-space-4) 0 var(--wu-space-5);
 }
 .server-settings-index input {

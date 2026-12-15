@@ -1,3 +1,5 @@
+import RefreshControl, { type RefreshControlProps } from "../RefreshControl";
+import HelpButton from "../HelpButton";
 import LoadError from "../LoadError";
 import CwlPageHeader from "../CwlPageHeader";
 import { Ban, TriangleAlert } from "lucide-react";
@@ -69,17 +71,22 @@ export default function WorldClocksWorkspace({
   const [section, setSection] = useState<Section>("clocks");
   const [data, setData] = useState<WorldClocksData | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusChannel, setFocusChannel] = useState(false);
   const [adding, setAdding] = useState(false);
   const dirtyParts = useRef(new Map<string, boolean>());
+  const [hasDirty, setHasDirty] = useState(false);
   const loadSeq = useRef(0);
 
   const setDirty = useCallback(
     (key: string, dirty: boolean) => {
       dirtyParts.current.set(key, dirty);
-      onDirty?.([...dirtyParts.current.values()].some(Boolean));
+      const changed = [...dirtyParts.current.values()].some(Boolean);
+      setHasDirty(changed);
+      onDirty?.(changed);
     },
     [onDirty],
   );
@@ -98,10 +105,12 @@ export default function WorldClocksWorkspace({
 
   const load = useCallback(async (message = "") => {
     const seq = ++loadSeq.current;
+    setLoading(true);
     try {
       const result = await api<WorldClocksData>(API_BASE);
       if (seq !== loadSeq.current) return; // A newer load won; ignore this stale response.
       setData(result);
+      setUpdatedAt(Date.now());
       setLoadError("");
       setNotice(message);
     } catch (reason) {
@@ -111,6 +120,8 @@ export default function WorldClocksWorkspace({
           ? reason.message
           : "World clocks are unavailable.",
       );
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, []);
 
@@ -132,7 +143,15 @@ export default function WorldClocksWorkspace({
   if (!data)
     return (
       <section className="world-clocks" aria-labelledby="world-clocks-title">
-        <Header />
+        <Header
+          refresh={{
+            updatedAt,
+            busy: loading,
+            disabled: hasDirty,
+            onRefresh: () => load(),
+            showRefresh: !loadError,
+          }}
+        />
         {loadError ? (
           <LoadError message={loadError} onRetry={() => void load()} />
         ) : (
@@ -155,7 +174,15 @@ export default function WorldClocksWorkspace({
 
   return (
     <section className="world-clocks" aria-labelledby="world-clocks-title">
-      <Header />
+      <Header
+        refresh={{
+          updatedAt,
+          busy: loading,
+          disabled: hasDirty,
+          onRefresh: () => load(),
+          showRefresh: !loadError,
+        }}
+      />
       <SectionTabs
         id="world-clock-sections"
         className="world-clock-sections section-tabs--flow"
@@ -331,11 +358,27 @@ export default function WorldClocksWorkspace({
   );
 }
 
-function Header() {
+function Header({ refresh }: { refresh: RefreshControlProps }) {
   return (
     <CwlPageHeader
+      help={
+        <HelpButton title="About World clocks">
+          <p>
+            <strong>Clocks</strong> Review voice channels that display local
+            times.
+          </p>
+          <p>
+            <strong>Time zones</strong> Select the time zone for each clock.
+          </p>
+          <p>
+            <strong>Save</strong> Review the channel and format, then save.
+          </p>
+        </HelpButton>
+      }
       title={<h1 id="world-clocks-title">World clocks</h1>}
       description="Voice channel names that show local times."
-    />
+    >
+      <RefreshControl {...refresh} />
+    </CwlPageHeader>
   );
 }

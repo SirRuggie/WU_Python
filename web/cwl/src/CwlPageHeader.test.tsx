@@ -71,3 +71,18 @@ it("moves a season picker to its own row at 480px and narrower", () => {
       new RegExp(`${picker.replace(".", "\\.")}[^{]*\\{[^}]*flex:\\s*1 0 100%`),
     );
 });
+
+it("keeps a descriptive header outside the title/help sizing row", () => {
+  const html = renderToStaticMarkup(
+    <CwlPageHeader
+      title={<h1>Ticket settings</h1>}
+      help={<button className="page-help-trigger">?</button>}
+      description="Manage the destinations and behavior for this dashboard section."
+    >
+      <button>Refresh</button>
+    </CwlPageHeader>,
+  );
+  expect(html).toContain(
+    '<div class="cwl-page-header-heading"><h1>Ticket settings</h1><button class="page-help-trigger">?</button></div><p class="cwl-page-header-description">',
+  );
+});

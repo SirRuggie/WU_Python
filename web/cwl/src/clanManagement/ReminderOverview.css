@@ -14,11 +14,6 @@
   gap: var(--wu-space-3);
   margin: var(--wu-space-3) 0;
 }
-.overview-tools > label {
-  flex: 1;
-  min-width: 0;
-  max-width: 480px;
-}
 .overview-tools input {
   width: 100%;
   min-height: 44px;
@@ -138,9 +133,6 @@
   .overview-row {
     gap: var(--wu-space-2);
     padding: var(--wu-space-2);
-  }
-  .overview-tools > label {
-    max-width: none;
   }
 }
 .upgrade-recent {

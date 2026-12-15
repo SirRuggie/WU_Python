@@ -1,3 +1,4 @@
+import ListToolbar from "./rosterUi/ListToolbar";
 import { searchInputProps } from "./inputProps";
 import { useRef, useState } from "react";
 import type { ManagementSection } from "./serverManagement";
@@ -23,17 +24,23 @@ export default function ApplicationSettingsIndex({
   const groups = applicationSteps(sections, query);
   return (
     <div className="application-index">
-      <label>
-        Find an application setting
-        <input
-          {...searchInputProps}
-          ref={search}
-          type="search"
-          value={query}
-          onChange={(event) => onQuery(event.target.value)}
-          placeholder="Messages, questions, channels…"
-        />
-      </label>
+      <ListToolbar
+        search={
+          <div className="roster-ui roster-ui-input">
+            <div className="roster-ui-input-control">
+              <input
+                aria-label="Find an application setting"
+                {...searchInputProps}
+                ref={search}
+                type="search"
+                value={query}
+                onChange={(event) => onQuery(event.target.value)}
+                placeholder="Messages, questions, channels…"
+              />
+            </div>
+          </div>
+        }
+      />
       <p className="small">
         Select an area, then the item to edit. Saving a message does not publish
         it.

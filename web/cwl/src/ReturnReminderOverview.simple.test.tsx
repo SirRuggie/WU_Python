@@ -44,7 +44,11 @@ const button = (label: string) =>
   [
     ...document.querySelectorAll(".return-selection-bar button"),
     ...document.querySelectorAll("button"),
-  ].find((node) => node.textContent?.trim() === label)!;
+  ].find(
+    (node) =>
+      node.textContent?.trim() === label ||
+      node.getAttribute("aria-label") === label,
+  )!;
 async function press(element: Element) {
   await act(async () => {
     element.dispatchEvent(
@@ -188,15 +192,24 @@ it.each([500, 401, 403])(
     expect(host.textContent).toContain("Every hour");
     expect(host.textContent).toContain(captureMonth());
     expect(host.querySelectorAll(".return-row-actions button")).toHaveLength(2);
+    const updated = host.querySelector(".refresh-control")?.textContent;
+    expect(updated).toContain("Updated ");
+    expect(updated).not.toContain("—");
     fail = true;
     await click("Refresh");
     if (status === 500) {
       expect(host.textContent).toContain("Showing the last loaded overview.");
+      expect(host.querySelector(".refresh-control")?.textContent).toBe(updated);
       expect(
         (host.querySelector("fieldset") as HTMLFieldSetElement).disabled,
       ).toBe(false);
       expect(host.querySelector('[aria-label="Select A"]')).toBeTruthy();
-    } else expect(host.querySelectorAll(".return-clan-row")).toHaveLength(0);
+    } else {
+      expect(host.querySelectorAll(".return-clan-row")).toHaveLength(0);
+      expect(host.querySelector(".refresh-control")?.textContent).toContain(
+        "Not updated",
+      );
+    }
   },
 );
 it.each([

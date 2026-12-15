@@ -1,3 +1,4 @@
+import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
 import { formatTime } from "./format";
 import { searchInputProps } from "./inputProps";
@@ -586,6 +587,22 @@ export default function DashboardHome(props: Props) {
     return (
       <div className="dashboard-home">
         <CwlPageHeader
+          help={
+            <HelpButton title="About Home">
+              <p>
+                <strong>Accounts</strong> Review your linked accounts and
+                current clans.
+              </p>
+              <p>
+                <strong>CWL</strong> Follow the current season action for your
+                accounts.
+              </p>
+              <p>
+                <strong>Activity</strong> Review tasks, wars and strike status
+                from this page.
+              </p>
+            </HelpButton>
+          }
           title={
             <h1>Hey, {session.user.display_name || session.user.username}</h1>
           }
@@ -601,6 +618,22 @@ export default function DashboardHome(props: Props) {
   return (
     <div className="dashboard-home">
       <CwlPageHeader
+        help={
+          <HelpButton title="About Home">
+            <p>
+              <strong>Accounts</strong> Review your linked accounts and current
+              clans.
+            </p>
+            <p>
+              <strong>CWL</strong> Follow the current season action for your
+              accounts.
+            </p>
+            <p>
+              <strong>Activity</strong> Review tasks, wars and strike status
+              from this page.
+            </p>
+          </HelpButton>
+        }
         title={
           <h1>Hey, {session.user.display_name || session.user.username}</h1>
         }
