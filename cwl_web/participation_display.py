@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import json
 
 from utils.cwl_participation_status import (
-    ParticipationEvidence, effective_participation_status,
+    ParticipationEvidence, effective_participation_status, saved_final_group_wars,
 )
 
 
@@ -48,12 +48,12 @@ def participation_evidence(db, season_id, cycle, *, now=None, accounts=()):
     checked = settings['last_checked_at'] if settings else None
     recent = _recent(checked, now)
     groups = db.execute(
-        'SELECT clan_tag,state,war_tags_json,observed_at FROM participation_group_observations '
+        'SELECT * FROM participation_group_observations '
         'WHERE season_id=? AND cycle=?', (season_id, cycle),
     ).fetchall()
     wars = {}
     for row in db.execute(
-        'SELECT war_tag,clan_tag,state,ended,observed_at FROM participation_war_observations '
+        'SELECT * FROM participation_war_observations '
         'WHERE season_id=? AND cycle=?', (season_id, cycle),
     ):
         wars[(row['war_tag'], row['clan_tag'])] = row
@@ -105,12 +105,21 @@ def participation_evidence(db, season_id, cycle, *, now=None, accounts=()):
                 active_current = active_current and fresh_fetch
                 if group_checked and not fresh_fetch:
                     failure = 'war_unavailable'
+        final_saved = bool(
+            any(account.get('assigned_clan_tag') == clan
+                    and account.get('source_warning') == 'Final results saved'
+                    and account.get('source_complete') for account in accounts)
+            and group['season'] == cycle
+            and saved_final_group_wars(group, wars, clan)
+        )
+        if final_saved:
+            failure = None
         result[clan] = ParticipationEvidence(
             group_state=group['state'], group_current=group_current,
             active_wars_current=recent and active_current,
             finalized_wars_usable=final_usable,
             round_number=round_number, failure_reason=failure if recent else None,
-            last_check_failed=bool(failure),
+            last_check_failed=bool(failure), final_results_saved=final_saved,
         )
     # A matching captured account can confirm an initial group failure even
     # when no group observation has ever been saved. A new/unchecked signup

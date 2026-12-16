@@ -55,6 +55,15 @@ captured final wars may already be cached in the older format. The December
 preview can read missing details while Clash still serves those wars. Preview
 reads do not update the cache.
 
+## After Clash retires a finished league group
+
+**Final results saved** means Clash no longer serves that league group and the
+dashboard already has a finished group and complete final war observations for
+the clan and selected month. The refresh keeps the saved scores and captured
+war evidence. It shows no refresh failure for that clan. The same rule applies
+to Main and Lazy. Missing observations and other provider failures still show
+the warning.
+
 ## One-time December evidence capture
 
 `tools/capture_cwl_wars.py --season 2026-12` is a dry run unless

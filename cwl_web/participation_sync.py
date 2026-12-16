@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from aiohttp import web
 
 from utils.cwl_working_roster import working_accounts, account_token
-from utils.cwl_participation_status import ended_group_clans
+from utils.cwl_participation_status import ended_group_clans, saved_final_group_wars, saved_war_members
 from utils.cwl_bonus_allowance import AllowanceStore
 from .providers import (
     ProviderUnavailable,
@@ -654,7 +654,11 @@ def _aggregate_for_account(
         if state == "PREPARATION":
             preparing = True
             continue
-        members = json.loads(war["attacks_json"])
+        members = saved_war_members(war)
+        if members is None:
+            missing = True
+            all_ended = False
+            continue
         member = members.get(identity["tag"])
         if (
             member
@@ -838,10 +842,12 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
         cached_fetches: object
         cached_groups: object
         captured_scores: object
+        cached_wars: object
         def _sync_season_transaction_3(db):
-            nonlocal cached_fetches, cached_groups, captured_scores
+            nonlocal cached_fetches, cached_groups, captured_scores, cached_wars
             captured_scores = AllowanceStore(db, season_id, cycle).captured_wars()
             cached_groups = _group_rows(db, season_id, cycle)
+            cached_wars = _war_rows(db, season_id, cycle)
             cached_fetches = {
                 row["war_tag"]: row
                 for row in db.execute(
@@ -851,8 +857,22 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                 ).fetchall()
             }
         await store.run_tx(_sync_season_transaction_3)
+        absent_404_clans = {
+            item['tag'] for item in fetch_diagnostics
+            if item['phase'] == 'group' and item['http_status'] == 404
+        }
+        final_clans = {
+            clan for clan, error in waiting_candidates.items()
+            if error == 'no_group' and clan in absent_404_clans
+            and cycle <= datetime.now(timezone.utc).strftime('%Y-%m')
+            and cached_groups.get(clan) is not None
+            and cached_groups[clan]['season'] == cycle
+            and saved_final_group_wars(cached_groups[clan], cached_wars, clan)
+        }
         all_tags = set()
         for clan_tag in clans:
+            if clan_tag in final_clans:
+                continue
             fresh = next((row for row in groups_to_write if row[0] == clan_tag), None)
             if fresh:
                 rounds = fresh[2]
@@ -1097,7 +1117,7 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                 if _upcoming_cycle(cycle)
                 and not _clan_month_evidence(db, season_id, cycle, clan)
             }
-            for clan in sorted(waiting_candidates.keys() - waiting_clans):
+            for clan in sorted(waiting_candidates.keys() - waiting_clans - final_clans):
                 reason = (
                     "season_older"
                     if waiting_candidates[clan] == "season_older"
@@ -1119,6 +1139,19 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                     identity
                 ):
                     prior = None  # Never retain another assignment's cached totals.
+                if identity['assigned_clan_tag'] in final_clans:
+                    # Refresh metadata only. Captured scores, identities, roster
+                    # token and observation times remain their saved evidence.
+                    if prior is not None and prior['complete']:
+                        db.execute(
+                            "UPDATE participation_source_results SET warning='Final results saved' "
+                            "WHERE season_id=? AND cycle=? AND tag=?",
+                            (season_id, cycle, player_tag),
+                        )
+                        statuses.add('final_saved')
+                    else:
+                        statuses.add('partial')
+                    continue
                 values = _aggregate_for_account(
                     identity,
                     group_rows.get(identity["assigned_clan_tag"]),
@@ -1239,7 +1272,7 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
             elif failures or "stale" in statuses:
                 overall = "stale" if group_rows else "unavailable"
                 warning = "Some Clash CWL data could not be refreshed; cached results are marked stale"
-            elif statuses == {"complete"}:
+            elif statuses and statuses <= {"complete", "final_saved"}:
                 overall, warning = "complete", None
             elif "partial" in statuses or "no_data" in statuses:
                 overall, warning = "partial", "CWL observations are incomplete"
@@ -1263,7 +1296,7 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                     stamp,
                     (
                         stamp
-                        if fresh_groups
+                        if (fresh_groups or final_clans)
                         and clans
                         and (fresh_wars or not all_tags)
                         and (not failures)
