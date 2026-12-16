@@ -92,6 +92,7 @@ class PlayerOwners:
     conflicts: tuple[str, ...] = ()
     unavailable: tuple[str, ...] = ()
     provider_owners: dict[str, dict[str, str]] = field(default_factory=dict)
+    multiple_provider_owners: tuple[str, ...] = ()
 
 
 async def resolve_players(player_tags: list[str]) -> PlayerOwners:
@@ -128,4 +129,6 @@ async def resolve_players(player_tags: list[str]) -> PlayerOwners:
         provider_owners={tag: {provider: next(iter(ids)) for provider, ids in candidates.items()
                                if len(ids) == 1}
                          for tag, candidates in provider_owners.items()},
+        multiple_provider_owners=tuple(sorted(tag for tag, candidates in provider_owners.items()
+                                              if any(len(ids) > 1 for ids in candidates.values()))),
     )

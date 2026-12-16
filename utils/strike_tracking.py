@@ -21,6 +21,7 @@ FINAL_GRACE = timedelta(seconds=60)
 DEFERRED_LIMIT = 20
 DEFERRED_REASONS = {
     'Discord roles unavailable': 'roles_unavailable',
+    'Link conflict · several owners': 'multiple_provider_owners',
     'Earlier captured war pending': 'earlier_war',
     'Account link providers unavailable': 'links_unavailable',
     'Account links unavailable': 'links_unavailable',

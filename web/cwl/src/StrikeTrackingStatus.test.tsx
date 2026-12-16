@@ -468,3 +468,86 @@ it("shows resolved owner names safely apart from deferred counts", async () => {
   expect(list.textContent).not.toContain("987654321987654321");
   expect(host.textContent).not.toContain("accounts need review");
 });
+
+it("keeps the header compact and opens one full-column account panel with an honest account count", async () => {
+  const header = document.createElement("div");
+  const content = document.createElement("div");
+  host.append(header, content);
+  const rows = [
+    {
+      ...statusRows[1],
+      deferred_accounts: 3,
+      deferred_details: [
+        {
+          player_tag: "#P2Y",
+          player_name: "<script>unsafe</script>",
+          reason: "multiple_provider_owners",
+          war_end: "2026-12-15T12:00:00Z",
+        },
+      ],
+    },
+  ];
+  transport.mockResolvedValue({ clans: rows });
+  const view = (target: HTMLElement) => (
+    <StrikeTrackingStatus
+      canRetry
+      compact
+      portalTarget={header}
+      contentTarget={target}
+    />
+  );
+  await act(async () => root.render(view(content)));
+  const button = header.querySelector("button")!;
+  const panel = content.querySelector("section")!;
+  expect(button.textContent).toBe("3 accounts need review");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(button.getAttribute("aria-controls")).toBe(panel.id);
+  expect(panel.hidden).toBe(true);
+  expect(header.querySelector("li")).toBeNull();
+  expect(content.querySelector("li")).toBeNull();
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(panel.hidden).toBe(false);
+  expect(
+    content.querySelectorAll('[aria-label="Accounts needing review"]'),
+  ).toHaveLength(1);
+  expect(content.textContent).toContain("Link conflict · several owners");
+  expect(content.querySelector("script")).toBeNull();
+  expect(header.querySelector("li")).toBeNull();
+  const replacement = document.createElement("div");
+  host.append(replacement);
+  await act(async () => root.render(view(replacement)));
+  expect(replacement.querySelector("section")!.hidden).toBe(false);
+  expect(content.querySelector("section")).toBeNull();
+  expect(
+    replacement.querySelectorAll('[aria-label="Accounts needing review"]'),
+  ).toHaveLength(1);
+  expect(transport).toHaveBeenCalledTimes(1);
+  await act(async () => header.querySelector("button")!.click());
+  expect(replacement.querySelector("section")!.hidden).toBe(true);
+  expect(replacement.querySelector("li")).toBeNull();
+  await act(async () => header.querySelector("button")!.click());
+  expect(replacement.querySelector("li")!.textContent).toContain("#P2Y");
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an informational compact status with one Show accounts button when no accounts defer", async () => {
+  const header = document.createElement("div");
+  const content = document.createElement("div");
+  host.append(header, content);
+  transport.mockResolvedValue({ clans: [statusRows[0]] });
+  await act(async () =>
+    root.render(
+      <StrikeTrackingStatus
+        canRetry={false}
+        compact
+        portalTarget={header}
+        contentTarget={content}
+      />,
+    ),
+  );
+  expect(header.textContent).toContain("1 clan on track");
+  expect(header.querySelectorAll("button")).toHaveLength(1);
+  expect(header.querySelector("button")!.textContent).toBe("Show accounts");
+  expect(content.querySelector("section")!.hidden).toBe(true);
+});

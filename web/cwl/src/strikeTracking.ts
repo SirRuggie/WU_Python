@@ -159,6 +159,8 @@ export function trackingIssues(clan: ClanTracking): string {
 
 export function deferredReasonLabel(reason: string): string {
   switch (reason) {
+    case "multiple_provider_owners":
+      return "Link conflict · several owners";
     case "roles_unavailable":
       return "Discord roles unavailable";
     case "earlier_war":

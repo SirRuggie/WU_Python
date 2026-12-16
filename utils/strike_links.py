@@ -36,6 +36,8 @@ async def choose_owner(guild_id, player, links, role_resolver):
     if player not in getattr(links, 'conflicts', ()):
         owner = _member_id(owners.get(player))
         return StrikeOwner(owner, 'linked' if owner is not None else 'unlinked')
+    if player in getattr(links, 'multiple_provider_owners', ()):
+        return StrikeOwner(None, 'unknown', 'multiple_provider_owners', pending=True)
     per_provider = getattr(links, 'provider_owners', {}).get(player, {})
     candidates = {label: _member_id(per_provider.get(provider))
                   for label, provider in (('clashking', 'ClashKing'), ('clashperk', 'ClashPerk'))}

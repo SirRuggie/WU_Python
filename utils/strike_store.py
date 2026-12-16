@@ -1294,7 +1294,8 @@ class StrikeService:
         normalized = recruit_links.PlayerOwners(
             owners={tag(key): value for key, value in owners.items()},
             conflicts=tuple(tag(item) for item in getattr(found, 'conflicts', ())),
-            provider_owners={tag(key): value for key, value in getattr(found, 'provider_owners', {}).items()})
+            provider_owners={tag(key): value for key, value in getattr(found, 'provider_owners', {}).items()},
+            multiple_provider_owners=tuple(tag(player) for player in getattr(found, 'multiple_provider_owners', ())))
         return {player: await choose_owner(guild_id, player, normalized, self.role_resolver)
                 for player in tags}
 
@@ -1428,7 +1429,8 @@ class StrikeService:
             missed = 2 - member['attacks']
             row_id = f'war:{int(guild_id)}:{key}:{player}'
             identity = resolved[player]
-            reason = 'Discord roles unavailable' if identity.pending else None
+            reason = (('multiple_provider_owners' if identity.reason == 'multiple_provider_owners'
+                       else 'Discord roles unavailable') if identity.pending else None)
             owner = identity.member_id
             exemption = None
             if not neutral and reason is None and (missed or check_all):
@@ -1486,9 +1488,12 @@ class StrikeService:
             except Exception:
                 decisions = {player: StrikeOwner(None, 'unknown', 'link_unavailable')
                              for player in missing}
-            if any(decision.pending for decision in decisions.values()):
-                raise RuntimeError('Discord roles unavailable; war scan deferred.')
             resolved.update(decisions)
+        # Preview caches may contain decisions from a regular war for the same account.
+        if any(resolved[player].reason == 'multiple_provider_owners' for player in tags):
+            raise RuntimeError('Link conflict · several owners; war scan deferred.')
+        if any(resolved[player].pending for player in tags):
+            raise RuntimeError('Discord roles unavailable; war scan deferred.')
         ended = stamp(war['end_time'])
         key = cwl_war_key(war)
         rows = []

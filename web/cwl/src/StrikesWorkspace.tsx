@@ -112,6 +112,9 @@ export default function StrikesWorkspace({
   const [activityRefreshControl, setActivityRefreshControl] =
     useState<RefreshControlProps | null>(null);
   const [trackingSlot, setTrackingSlot] = useState<HTMLDivElement | null>(null);
+  const [trackingContent, setTrackingContent] = useState<HTMLDivElement | null>(
+    null,
+  );
   // A tab the viewer cannot see falls back to the first visible tab.
   const initialTab = () => {
     const wanted = parsePageParam("strikes", "tab", window.location.search);
@@ -577,6 +580,7 @@ export default function StrikesWorkspace({
             compact
             canRetry={access.add}
             portalTarget={trackingSlot}
+            contentTarget={trackingContent}
           />
         )}
       </div>
@@ -726,6 +730,7 @@ export default function StrikesWorkspace({
                   })
                 }
                 trackingSlotRef={setTrackingSlot}
+                trackingContentRef={setTrackingContent}
                 onRefreshControl={setActivityRefreshControl}
                 overviewActions={[
                   ...(access.add

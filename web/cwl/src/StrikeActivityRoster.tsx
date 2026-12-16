@@ -89,6 +89,7 @@ export default function StrikeActivityRoster({
   onDenied,
   overviewActions,
   trackingSlotRef,
+  trackingContentRef,
   detailSlot,
   onSlotChoose,
   onRefreshControl,
@@ -99,6 +100,7 @@ export default function StrikeActivityRoster({
   detailSlot?: ReactNode;
   onSlotChoose?: (account: ActivityAccount) => void;
   trackingSlotRef?: (slot: HTMLDivElement | null) => void;
+  trackingContentRef?: (slot: HTMLDivElement | null) => void;
   state?: string;
   canManage?: boolean;
   selectionReset?: number;
@@ -604,6 +606,10 @@ export default function StrikeActivityRoster({
           </div>
         </div>
       </div>
+      <div
+        className="strike-activity-tracking-content"
+        ref={trackingContentRef}
+      />
       <SectionTabs
         mode="segmented"
         className="strike-activity-tabs section-tabs--flow"
