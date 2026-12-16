@@ -162,6 +162,126 @@ async def policy(request):
     return participation_json_response(request, result)
 
 
+def _main_rules_context(db, sid, clan_tag):
+    from .app import _fail
+    view = _state(db, sid)
+    if view['cycle'] != '2026-12':
+        _fail(400, 'Preview new rules is available for December 2026 Main CWL only')
+    accounts = [a for a in view['accounts']
+                if a['pool'] == 'main' and a['assigned_clan_tag'] == clan_tag]
+    if not accounts:
+        _fail(400, 'Select a Main clan from this season')
+    group = db.execute(
+        'SELECT state,war_tags_json FROM participation_group_observations '
+        'WHERE season_id=? AND cycle=? AND clan_tag=?',
+        (sid, view['cycle'], clan_tag),
+    ).fetchone()
+    rounds = json.loads(group['war_tags_json']) if group else []
+    group_tags = {value for row in rounds for value in row if value != '#0'}
+    war_tags = []
+    for row in db.execute(
+        'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+        'WHERE season_id=? AND cycle=? ORDER BY war_tag', (sid, view['cycle']),
+    ):
+        evidence = json.loads(row['evidence_json'])
+        if row['war_tag'] in group_tags and any(side.get('tag') == clan_tag for side in evidence.get('sides', [])):
+            war_tags.append(row['war_tag'])
+    round_matches = [[tag for tag in row if tag in war_tags] for row in rounds]
+    rounds_complete = (all(len(row) == 1 for row in round_matches)
+                       and len(war_tags) == len(rounds))
+    if len(war_tags) > 28:
+        _fail(409, 'Saved war evidence is inconsistent. Review the season results')
+    observations = {
+        row['war_tag']: {'ended': bool(row['ended']), 'members': json.loads(row['attacks_json'])}
+        for row in db.execute(
+            'SELECT war_tag,ended,attacks_json FROM participation_war_observations '
+            'WHERE season_id=? AND cycle=? AND clan_tag=?', (sid, view['cycle'], clan_tag),
+        )
+    }
+    saved = AllowanceStore(db, sid, view['cycle']).saved_war_details()
+    context = {
+        'view': view, 'war_tags': war_tags, 'observations': observations,
+        'saved': {tag: saved[tag] for tag in war_tags if tag in saved},
+        'expected_wars': len(rounds) if group and group['state'] == 'ENDED' and rounds_complete else 0,
+    }
+    return context
+
+
+async def main_rules_preview(request):
+    """Re-read saved December war tags without changing any durable state."""
+    from .app import _require, _owner, _sid, _store, _fail, request_scopes
+    from .providers import ProviderUnavailable, tag as normalize_tag
+    from utils.cwl_bonus_allowance import final_war_details
+    from utils.cwl_main_bonus_preview import preview_main_rules
+    actor = _require(request, 'editor')
+    if not _owner(actor) and 'cwl_bonuses' not in request_scopes(request, actor['user_id']):
+        _fail(403, 'Bonuses access required')
+    if set(request.query) != {'clan_tag'} or len(request.query.getall('clan_tag')) != 1:
+        _fail(400, 'Select a Main clan')
+    try:
+        clan_tag = normalize_tag(request.query['clan_tag'])
+    except (ValueError, TypeError):
+        _fail(400, 'Select a valid Main clan')
+    sid = _sid(request)
+    store = _store(request)
+    with store.read() as db:
+        context = _main_rules_context(db, sid, clan_tag)
+    fingerprint = _json_context_hash(context)
+    semaphore = asyncio.Semaphore(3)
+
+    async def one(war_tag):
+        async with semaphore:
+            try:
+                war = await asyncio.wait_for(request.app['providers'].league_war(war_tag), timeout=10)
+                if not isinstance(war, dict) or war.get('tag') != war_tag:
+                    return war_tag, None
+                if war.get('season') not in (None, '', '2026-12'):
+                    return war_tag, None
+                if not any(isinstance(war.get(key), dict) and war[key].get('tag') == clan_tag
+                           for key in ('clan', 'opponent')):
+                    return war_tag, None
+                return war_tag, final_war_details(war)
+            except (ProviderUnavailable, ValueError, KeyError, TypeError, TimeoutError):
+                return war_tag, None
+
+    tasks = [asyncio.create_task(one(tag)) for tag in context['war_tags']]
+    try:
+        if tasks:
+            await asyncio.wait(tasks, timeout=45)
+        fetched = [(tag, task.result()[1] if task.done() and not task.cancelled() else None)
+                   for tag, task in zip(context['war_tags'], tasks)]
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+    wars, unavailable = {}, []
+    for war_tag, war in fetched:
+        if war is None:
+            unavailable.append({'war_tag': war_tag, 'message': 'War data no longer available'})
+            war = context['saved'].get(war_tag)
+        if war is not None:
+            if not war.get('complete') and war_tag in context['saved']:
+                war = context['saved'][war_tag]
+            wars[war_tag] = war
+    # Fetching can overlap a roster or result edit. Return a fresh review instead
+    # of presenting eligibility against two different staff states.
+    with store.read() as db:
+        if _json_context_hash(_main_rules_context(db, sid, clan_tag)) != fingerprint:
+            _fail(409, 'Results or roster changed while loading. Open the preview again')
+    result = preview_main_rules(
+        season_id=sid, view=context['view'], clan_tag=clan_tag,
+        war_tags=context['war_tags'], wars=wars, observations=context['observations'],
+        expected_wars=context['expected_wars'], unavailable_wars=unavailable,
+    )
+    return web.json_response(result)
+
+
+def _json_context_hash(context):
+    return hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+
+
 async def preview(request):
     from .app import _require, _sid, _store, _json, _fail
     _require(request, 'editor')
@@ -478,7 +598,8 @@ async def manual_candidates(request):
 def routes():
     from .app import API
     base = API + '/seasons/{season_id}/bonus-raffle'
-    return [web.patch(base + '/account-review', account_review),
+    return [web.get(base + '/main-rules-preview', main_rules_preview),
+            web.patch(base + '/account-review', account_review),
             web.get(base + '/clan-rep-members', clan_rep_members),
             web.post(base + '/rep-accounts', rep_accounts),
             web.patch(base + '/rep-accounts', rep_accounts),

@@ -29,6 +29,7 @@ import BonusStepBar, { bonusStepHref } from "./BonusStepBar";
 import BonusCandidateReview from "./BonusCandidateReview";
 import BonusStepPanel from "./BonusStepPanel";
 import BonusResultsStep from "./BonusResultsStep";
+import BonusMainRulesPreview from "./BonusMainRulesPreview";
 import BonusRulesStep from "./BonusRulesStep";
 import BonusAddCandidate from "./BonusAddCandidate";
 import BonusDrawStep from "./BonusDrawStep";
@@ -1107,6 +1108,13 @@ export default function BonusWorkspace({
                 aria-busy={busy}
               >
                 <h2 className="bonus-clan-heading">{selectedClan.name}</h2>
+                {canManage && pool === "main" && data.cycle === "2026-12" && (
+                  <BonusMainRulesPreview
+                    key={`${seasonId}:${clanTag}`}
+                    seasonId={seasonId}
+                    clanTag={clanTag}
+                  />
+                )}
                 {panel(
                   "results",
                   <BonusResultsStep

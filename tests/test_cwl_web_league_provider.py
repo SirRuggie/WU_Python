@@ -91,7 +91,10 @@ class LeagueProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["team_size"], 15)
         self.assertEqual(result["clan"]["stars"], 40)
         self.assertEqual(result["clan"]["destruction"], 92.5)
-        self.assertEqual(result["clan"]["members"][0]["attacks"], [{"stars": 2}, {"stars": 3}])
+        self.assertEqual(result["clan"]["members"][0]["attacks"], [
+            {"stars": stars, "destruction_percentage": None, "defender_tag": None,
+             "defender_map_position": None} for stars in (2, 3)
+        ])
         self.assertEqual(result["clan"]["members"][1]["attacks"], [])
         self.assertEqual(result["opponent"]["members"][0]["attacks"], [])
         self.assertEqual(calls[0][0], "https://api.clashofclans.com/v1/clanwarleagues/wars/%23C2Y")

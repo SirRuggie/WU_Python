@@ -4,6 +4,7 @@ from utils.clan_directory import active_directory
 
 import asyncio
 import json
+import math
 import os
 import re
 import time
@@ -579,7 +580,18 @@ class LiveProviders:
                         stars = attack.get("stars") if isinstance(attack, dict) else None
                         if type(stars) is not int or not 0 <= stars <= 3:
                             raise ProviderUnavailable("Invalid Clash league-war attack")
-                        normalized.append({"stars": stars})
+                        destruction = attack.get("destructionPercentage")
+                        if (type(destruction) not in (int, float)
+                                or not math.isfinite(destruction)
+                                or not 0 <= destruction <= 100):
+                            destruction = None
+                        try:
+                            defender_tag = tag(attack.get("defenderTag"))
+                        except ValueError:
+                            defender_tag = None
+                        normalized.append({"stars": stars,
+                                           "destruction_percentage": destruction,
+                                           "defender_tag": defender_tag})
                     attacks = normalized
                 opponent_attacks = member.get("opponentAttacks")
                 if opponent_attacks is not None and (type(opponent_attacks) is not int or opponent_attacks < 0):
@@ -587,12 +599,22 @@ class LiveProviders:
                 th = member.get("townhallLevel")
                 if th is not None and type(th) is not int:
                     raise ProviderUnavailable("Invalid Clash league-war town hall")
+                position = member.get("mapPosition")
+                if type(position) is not int or not 1 <= position <= (team_size or 50):
+                    position = None
                 result_members.append({"tag": member_tag, "name": member["name"],
+                                       "map_position": position,
                                        "town_hall": th, "attacks": attacks,
                                        "opponent_attacks": opponent_attacks})
             result[side] = {"tag": side_tag, "name": value["name"], "members": result_members,
                             "stars": value.get("stars"), "destruction": value.get("destructionPercentage")}
         result["checked_at"] = datetime.now(timezone.utc).isoformat()
+        for side, opposite in (("clan", "opponent"), ("opponent", "clan")):
+            members = result[opposite]["members"]
+            positions = {member["tag"]: member["map_position"] for member in members}
+            for member in result[side]["members"]:
+                for attack in member["attacks"] or []:
+                    attack["defender_map_position"] = positions.get(attack["defender_tag"])
         return result
 
 
