@@ -18,17 +18,25 @@ export const dateText = (value?: string | null) =>
     : "—";
 export const importStorageKey = (userId: string) =>
   `wu:strikes:import:${userId}`;
+export const importDayOptions = [3, 7, 14, 30, 60] as const;
+export const isImportDays = (value: unknown): value is number =>
+  typeof value === "number" && importDayOptions.some((days) => days === value);
 export function savedImport(userId: string): ImportDraft {
   try {
     const value = JSON.parse(
       sessionStorage.getItem(importStorageKey(userId)) || "{}",
     );
     return {
+      days: isImportDays(value.days) ? value.days : 7,
+      previewDays: isImportDays(value.previewDays) ? value.previewDays : 60,
       job:
         value.job &&
         typeof value.job.job_id === "string" &&
         ["preview", "apply"].includes(value.job.phase)
-          ? value.job
+          ? {
+              ...value.job,
+              days: isImportDays(value.job.days) ? value.job.days : 60,
+            }
           : null,
       preview:
         value.preview &&

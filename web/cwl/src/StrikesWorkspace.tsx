@@ -260,6 +260,9 @@ export default function StrikesWorkspace({
   const [removeReason, setRemoveReason] = useState("");
   const [settings, setSettings] = useState<Settings | null>(null);
   const {
+    days,
+    setDays,
+    previewDays,
     preview,
     setPreview,
     selectedWars,
@@ -840,6 +843,9 @@ export default function StrikesWorkspace({
 
         {tab === "settings" && access.add && (
           <StrikesImportPanel
+            days={days}
+            onDaysChange={setDays}
+            previewDays={previewDays}
             open={importOpen}
             onToggle={setImportOpen}
             busy={busy}

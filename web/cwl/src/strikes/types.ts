@@ -153,13 +153,20 @@ export type ImportResult = {
   deferred_count?: number;
   deferred_accounts?: DeferredAccount[];
 };
-export type ActiveImportJob = { job_id: string; phase: "preview" | "apply" };
+export type ActiveImportJob = {
+  job_id: string;
+  phase: "preview" | "apply";
+  days?: number;
+};
 export type ImportDraft = {
+  days?: number;
+  previewDays?: number | null;
   job: ActiveImportJob | null;
   preview: ImportPreview | null;
   excluded: string[];
 };
 export type ImportWar = {
+  clan_tag?: string;
   war_key: string;
   war_type: "regular" | "cwl";
   clan_name: string;
@@ -185,6 +192,7 @@ export type ImportPreview = {
   deferred_accounts?: DeferredAccount[];
   deferred_count?: number;
   coverage: {
+    clan_tag?: string;
     clan_name: string;
     earliest?: string;
     latest?: string;
