@@ -30,14 +30,22 @@ The control rechecks Administrator permission, panel ownership and expected
 config revision. Only the explicit setter changes the switch. Deployment does
 not enable it; Ruggie enables it after reviewing one war cycle.
 
-After catch-up stores a verdict, Blacklisted takes precedence, otherwise Win or
-Lose is selected. Unknown and an explicitly non-FWA opponent (Mismatch) go to
-the reps. The verdict must be `caught_up`, match the exact current CoC war key,
+After catch-up stores a positive blacklist verdict, Blacklisted takes precedence
+even when the opponent is not an active FWA clan. Automatic delivery reads the
+bound CoC opponent's current blacklist entry once. A present entry is eligible
+when `classification` is missing or is exactly `FWA Blacklisted` or
+`Cross-League Blacklisted`. Other labels route to the reps with
+**Blacklist: <classification>**. A missing entry or failed read also routes to
+the reps. With Auto-post Off, an otherwise eligible Blacklisted verdict shows
+**Auto-post is off**. Otherwise Win or Lose is selected, and an explicitly
+non-FWA opponent without a positive blacklist verdict remains Mismatch.
+Unknown and Mismatch go to the reps. The verdict must be `caught_up`, match the exact current CoC war key,
 and the official war must be preparing or in battle. Existing receipts prevent
 automatic posts. A failed blacklist read stores `opponent_blacklist_known: false`;
 a negative or legacy negative without known provenance never enables automatic
 Win/Lose. It routes to the rep alert as Unknown. A recorded positive blacklist
-result remains authoritative. Missing clan role/channel and unavailable war data fail closed.
+result remains authoritative for the verdict, while the current entry's label
+still gates automatic delivery. Missing clan role/channel and unavailable war data fail closed.
 The catch-up deadline remains 45 minutes. Terminal failed, gave_up or error
 for the same current war adds **Page not updated**, without using an older
 verdict's mismatch flag.

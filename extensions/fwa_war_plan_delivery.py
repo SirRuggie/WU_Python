@@ -15,6 +15,7 @@ from urllib.parse import quote
 from extensions.components import register_action
 from utils.constants import WU_GOLD
 from utils.emoji import Emojis
+from utils.fwa_blacklist import auto_post_policy
 from utils.fwa_war_plan_auto import WarPlanAutomationStore, binding_key, cycle_key, war_token
 from utils.fwa_war_plan_service import (GUILD, REP_CHANNEL, REP_ROLE, UNKNOWN,
     WarPlanPostingService, safe, same_war)
@@ -422,17 +423,27 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
     reason = 'Page not updated' if failure or record_key != key else 'Unknown'
     if delivery and delivery.get('state') == 'claimed':
         reason = UNKNOWN
-    if not failure and record_key == key and rec.get('opponent_active_fwa') is False:
+    positive_blacklist = rec.get('opponent_blacklisted') is True
+    outcome = 'blacklisted' if positive_blacklist else rec.get('our_outcome')
+    blacklist_eligible, blacklist_label = True, None
+    if not failure and record_key == key and rec.get('status') == 'caught_up' and positive_blacklist:
+        try:
+            blacklist_eligible, blacklist_label = await auto_post_policy(mongo, binding['opponent_tag'])
+        except Exception:
+            blacklist_eligible = False
+    if (not failure and record_key == key and not positive_blacklist
+            and rec.get('opponent_active_fwa') is False):
         reason = 'Mismatch'
     if delivery and delivery.get('state') == 'claimed':
         reason = UNKNOWN
     blacklist_known = (rec.get('opponent_blacklisted') is True or
         (rec.get('opponent_blacklisted') is False and rec.get('opponent_blacklist_known') is True))
-    outcome = 'blacklisted' if rec.get('opponent_blacklisted') is True else rec.get('our_outcome')
     eligible = (blacklist_known and not failure and rec.get('status') == 'caught_up' and record_key == key
                 and (not current_key or current_key == key)
                 and war.state in ('preparation', 'inWar')
-                and rec.get('opponent_active_fwa') is not False
+                and (outcome == 'blacklisted' or rec.get('opponent_active_fwa') is not False)
+                and (outcome != 'blacklisted' or positive_blacklist)
+                and blacklist_eligible
                 and outcome in ('win', 'lose', 'blacklisted'))
     if eligible and config.get('auto_post_enabled', False) is True:
         try:
@@ -456,8 +467,11 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
             reason = 'Plan not posted. Check the current war, template and clan channel.'
     elif eligible and not (delivery and delivery.get('state') == 'claimed'):
         reason = 'Auto-post is off'
-    if battle and war.state == 'inWar':
+    if (battle and war.state == 'inWar'
+            and not (eligible and outcome == 'blacklisted' and reason == 'Auto-post is off')):
         reason = 'Battle day started' + ('. ' + UNKNOWN if delivery and delivery.get('state') == 'claimed' else '')
+    if blacklist_label is not None and not (delivery and delivery.get('state') == 'claimed'):
+        reason = 'Blacklist: ' + blacklist_label
     fresh = await mongo.clans.find_one({'tag': raw['tag']})
     if not is_active_clan(fresh) or fresh.get('type') != 'FWA':
         return
