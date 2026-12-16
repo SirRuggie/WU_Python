@@ -378,6 +378,10 @@ captured by this monitor are labeled `Clash API`. Older automatic ClashKing
 records retain the honest `ClashKing (legacy)` label. The existing ledger's
 `source` values (`war`, `cwl`, and manual) keep their original meaning.
 
+A full pass limits each clan's catch-up to one older held war and
+90 s, and runs due final checks between clans, so a recently ended war never waits behind another clan's backlog.
+Member lookups are cached for 10 minutes.
+
 Each full poll checks every tracked clan's current war with the bot's existing
 official API client. Preparation and in-war observations are stored in Mongo as
 snapshots keyed by clan tag, opponent tag, and end time, matching the ledger war

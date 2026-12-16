@@ -66,6 +66,9 @@ def health(config, status, delivery, now):
     checked = (status or {}).get('checked_at')
     if not checked or not -60 <= (utc(now) - utc(checked)).total_seconds() <= 1500:
         return 'pending', 'Awaiting check', 'Waiting for the automatic strike monitor.'
+    catching_up = (status or {}).get('catching_up')
+    if type(catching_up) is int and catching_up > 0:
+        return 'tracking', f'Catching up: {catching_up} older wars', 'Older captured wars are being finalized in order.'
     return 'tracking', 'Monitoring', (status or {}).get('detail') or 'No new strikes to post.'
 
 
@@ -116,9 +119,10 @@ class StrikeNoticeStore:
             pass
         return await self.get_settings(clan_tag)
 
-    async def record_check(self, clan_tag, *, detail='No new strikes to post.', error=None, now=None):
+    async def record_check(self, clan_tag, *, detail='No new strikes to post.', error=None, now=None, catching_up=0):
         await self.settings.update_one({'_id': tag(clan_tag)}, {'$set': {
-            'checked_at': now or datetime.now(timezone.utc), 'detail': detail, 'error': error}}, upsert=True)
+            'checked_at': now or datetime.now(timezone.utc), 'detail': detail, 'error': error,
+            'catching_up': max(0, int(catching_up))}}, upsert=True)
 
     @staticmethod
     def problem_key(event_key):
@@ -138,7 +142,7 @@ class StrikeNoticeStore:
 
     async def get_status(self, clan_tag):
         row = await self.get_settings(clan_tag) or {}
-        result = {key: row.get(key) for key in ('checked_at', 'detail', 'error', 'last_posted_at')}
+        result = {key: row.get(key) for key in ('checked_at', 'detail', 'error', 'last_posted_at', 'catching_up')}
         problems = row.get('delivery_problems') or {}
         result['delivery_problem'] = next(iter(problems.values()), row.get('delivery_problem'))
         return result

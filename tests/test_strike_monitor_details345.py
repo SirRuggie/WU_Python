@@ -24,6 +24,9 @@ def test_scan_names_safe_reason_counts_and_passes_details_to_tracking(monkeypatc
                                            'resolved_conflicts': resolved}),
     )
     owner = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+
         ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
         snapshot_key=lambda *_: 'key', snapshot=AsyncMock(return_value={'seen_active': True}),
         observe=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),

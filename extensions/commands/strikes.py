@@ -103,6 +103,27 @@ async def roles(guild_id: int, member_id: int, bot: hikari.GatewayBot):
                              in_server=True, display_name=display_name)
 
 
+class MonitorRoles:
+    """Cache confirmed membership within one running monitor."""
+    def __init__(self, bot):
+        self.bot = bot
+        self.cache = {}
+        self.lock = asyncio.Lock()
+
+    async def __call__(self, guild_id, member_id):
+        key = int(guild_id), int(member_id)
+        async with self.lock:
+            now = time.monotonic()
+            self.cache = {key: value for key, value in self.cache.items() if value[0] > now}
+            cached = self.cache.get(key)
+            if cached is not None:
+                return cached[1]
+            result = await roles(*key, self.bot)
+            if result is not None:
+                self.cache[key] = time.monotonic() + 600, result
+            return result
+
+
 def service(mongo, bot):
     return StrikeService(mongo, role_resolver=lambda guild, member: roles(guild, member, bot))
 
@@ -793,7 +814,8 @@ async def _warm_weight_cache(mongo):
         pass
 
 
-async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, deferred_details=None, resolved_conflicts=None):
+async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, deferred_details=None,
+                               resolved_conflicts=None, already_observed=False):
     """Only a previously observed, complete official final may write records."""
     if war.get('state') != 'warEnded':
         return 0, 0, 0, 0
@@ -802,7 +824,7 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
         # The current endpoint may still show a war that ended before this
         # monitor was deployed. Do not report or backfill that historical gap.
         return 0, 0, 0, 0
-    snapshot = await tracking.observe(guild_id, war)
+    snapshot = prior if already_observed else await tracking.observe(guild_id, war)
     if snapshot.get('status') in ('finalized', 'incomplete', 'abandoned', 'resolved'):
         return 0, 0, 0, 0
     if not snapshot.get('seen_active'):
@@ -908,11 +930,16 @@ def _log_scan_failure(error, *, clan_tag=None):
 
 
 async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.Client,
-                    *, clan_tags: set[str] | None = None, ended_cache=None):
+                    *, clan_tags: set[str] | None = None, ended_cache=None,
+                    monitor_state=None, due_only=False, due_selection=None):
     if ended_cache is not None and ended_cache.get('__client__') is not coc_client:
         ended_cache.clear()
         ended_cache['__client__'] = coc_client
+    if monitor_state is None:
+        monitor_state = {'roles': MonitorRoles(bot), 'backlog_attempted': set()}
+    monitor_state.setdefault('due_checked_clans', set())
     store = service(mongo, bot)
+    store.role_resolver = monitor_state['roles']
     tracking = StrikeTracking(mongo)
     notices = None
     try:
@@ -929,21 +956,52 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
     with pymongo.timeout(30):
         clans = await mongo.clans.find(active_clan_query({'tag': {'$type': 'string'}}), {'tag': 1}).to_list(length=None)
     tracked_tags = {tag(clan['tag']) for clan in clans}
-    # Awaiting allowlist: persisted clan membership preserves existing observing
-    # war snapshots while the active scanner is paused. Only document removal
-    # authorizes abandonment; Awaiting/archived/removed flags do not erase history.
-    with pymongo.timeout(30):
-        stored_clans = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1}).to_list(length=None)
-    stored_tags = {tag(clan['tag']) for clan in stored_clans}
-    for removed in await tracking.abandon_untracked(WARRIORS_UNITED_GUILD_ID, stored_tags):
-        print(f'[strikes] stopped tracking removed clan {removed}')
     league_cache = {}
     checked = finalized_total = 0
     successful = set()
     forbidden_results = []
+    if due_only and due_selection is None:
+        async with asyncio.timeout(30):
+            due_selection = await tracking.due_selection(
+                WARRIORS_UNITED_GUILD_ID, tracked_tags if clan_tags is None else tracked_tags & clan_tags)
+
+    async def check_due():
+        try:
+            async with asyncio.timeout(30):
+                selection = await tracking.due_selection(WARRIORS_UNITED_GUILD_ID)
+            due = {clan: item for clan, item in selection.items() if item['due']}
+            if due:
+                due_success = await scan_once(
+                    mongo, bot, coc_client, clan_tags=set(due), ended_cache=ended_cache,
+                    monitor_state=monitor_state, due_only=True, due_selection=due)
+                successful.difference_update(due)
+                successful.update(due_success or set())
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            _log_scan_failure(error)
+
+    if not due_only:
+        await check_due()
+        # Awaiting allowlist: persisted clan membership preserves existing observing
+        # war snapshots while the active scanner is paused. Only document removal
+        # authorizes abandonment; Awaiting/archived/removed flags do not erase history.
+        with pymongo.timeout(30):
+            stored_clans = await mongo.clans.find({'tag': {'$type': 'string'}}, {'tag': 1}).to_list(length=None)
+        stored_tags = {tag(clan['tag']) for clan in stored_clans}
+        for removed in await tracking.abandon_untracked(WARRIORS_UNITED_GUILD_ID, stored_tags):
+            print(f'[strikes] stopped tracking removed clan {removed}')
     for clan in clans:
+        if not due_only:
+            await check_due()
         clan_tag = tag(clan['tag'])
         if clan_tags is not None and clan_tag not in clan_tags:
+            continue
+        if not due_only and clan_tag in monitor_state['due_checked_clans']:
+            continue
+        selected = (due_selection or {}).get(clan_tag, {
+            'pending': [], 'newest': None, 'blocked': False})
+        if due_only and selected['blocked']:
             continue
         if notices is not None:
             try:
@@ -958,10 +1016,12 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         regular_count = cwl_count = deferred_count = skipped_count = 0
         deferred_details = []
         resolved_conflicts = []
-        attempted_finals = set()
         problem = None
         current_state = 'unknown'
         private = False
+        clan_started = time.monotonic()
+        backlog_finalized = backlog_remaining = new_finalized = 0
+        backlog_hold = False
         try:
             started = await tracking.begin(WARRIORS_UNITED_GUILD_ID, clan_tag, token=attempt_token)
             try:
@@ -979,6 +1039,9 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 problem = 'Clan roster unavailable'
                 print(f'[strikes] roster refresh deferred for {clan_tag}')
             current_keys = set()
+            final_wars = {}
+            observed_finals = set()
+            failed_final_observations = set()
             regular_ok = league_ok = False
             try:
                 current = await coc_client.get_clan_war(clan_tag)
@@ -990,14 +1053,13 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 if observed:
                     current_keys.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                     if observed['state'] == 'warEnded':
-                        attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
-                        r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices,
-                            deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
-                        regular_count += r
-                        cwl_count += c
-                        deferred_count += d
-                        skipped_count += s
+                        key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
+                        final_wars[key] = observed
+                        failed_final_observations.add(key)
+                        if await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed):
+                            await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                            observed_finals.add(key)
+                        failed_final_observations.discard(key)
                     else:
                         await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
             except coc.PrivateWarLog as error:
@@ -1021,14 +1083,13 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 for observed in league_wars:
                     current_keys.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                     if observed['state'] == 'warEnded':
-                        attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
-                        r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices,
-                            deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
-                        regular_count += r
-                        cwl_count += c
-                        deferred_count += d
-                        skipped_count += s
+                        key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
+                        final_wars[key] = observed
+                        failed_final_observations.add(key)
+                        if await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed):
+                            await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                            observed_finals.add(key)
+                        failed_final_observations.discard(key)
                     else:
                         await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
             except asyncio.CancelledError:
@@ -1040,46 +1101,127 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
             if regular_ok and league_ok:
                 skipped_count += await tracking.abandon_older(
                     WARRIORS_UNITED_GUILD_ID, clan_tag, current_keys)
-            # A final payload survives a restart or a subsequent prep war when
-            # link/role resolution was unavailable on its first processing pass.
-            for saved in await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag):
-                if saved['_id'] in attempted_finals:
+            # Persist current finals first, then process the oldest held final
+            # before the newest one so account streak ordering stays durable.
+            current_final_keys = set(final_wars)
+            catchup_deadline = asyncio.get_running_loop().time() + 90
+            if due_only:
+                pending, newest = selected['pending'], selected['newest']
+            else:
+                async with asyncio.timeout_at(catchup_deadline):
+                    pending = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                    newest = await tracking.newest_ended(WARRIORS_UNITED_GUILD_ID, clan_tag)
+            final_wars = {key: war for key, war in {
+                **{row['_id']: row['war'] for row in pending}, **final_wars
+            }.items() if key not in failed_final_observations}
+            ended_times = [utc(war['end_time']) for war in final_wars.values()]
+            if newest is not None:
+                ended_times.append(utc(newest['end_time']))
+            newest_end = max(ended_times, default=None)
+            held = {row['_id']: row for row in pending}
+            oldest_held = next((row['_id'] for row in pending
+                                if newest_end is not None and utc(row['war']['end_time']) < newest_end), None)
+            if oldest_held is None:
+                oldest_held = next((key for key, war in sorted(
+                    final_wars.items(), key=lambda item: (utc(item[1]['end_time']), item[0]))
+                    if newest_end is not None and utc(war['end_time']) < newest_end), None)
+            attempted_backlog = None
+            for key, war in sorted(final_wars.items(), key=lambda item: (utc(item[1]['end_time']), item[0])):
+                saved = held.get(key)
+                due_at = saved.get('next_check_at') if saved else None
+                if key not in current_final_keys and due_at is not None and utc(due_at) > datetime.now(timezone.utc):
                     continue
-                due_at = saved.get('next_check_at')
-                if due_at is not None and utc(due_at) > datetime.now(timezone.utc):
-                    continue
+                backlog = newest_end is not None and utc(war['end_time']) < newest_end
+                if backlog:
+                    if due_only or key != oldest_held or clan_tag in monitor_state['backlog_attempted']:
+                        continue
+                    monitor_state['backlog_attempted'].add(clan_tag)
+                    if key in held:
+                        attempted_backlog = war
+                else:
+                    try:
+                        if due_only:
+                            still_held = pending
+                        else:
+                            async with asyncio.timeout_at(catchup_deadline):
+                                still_held = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                    except TimeoutError:
+                        problem = problem or 'War processing failed'
+                        backlog_hold = True
+                        continue
+                    if any(utc(row['war']['end_time']) < utc(war['end_time']) for row in still_held):
+                        backlog_hold = True
+                        continue
                 try:
-                    r, c, d, s = await _finish_official_war(
-                        tracking, store, WARRIORS_UNITED_GUILD_ID, saved['war'], notices=notices,
-                        deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
+                    if backlog:
+                        async with asyncio.timeout_at(catchup_deadline):
+                            r, c, d, s = await _finish_official_war(
+                                tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices,
+                                deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
+                                already_observed=key in observed_finals)
+                    else:
+                        r, c, d, s = await _finish_official_war(
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices,
+                            deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
+                            already_observed=key in observed_finals)
                     regular_count += r
                     cwl_count += c
                     deferred_count += d
                     skipped_count += s
+                    if backlog:
+                        backlog_finalized += r + c
+                    else:
+                        new_finalized += r + c
+                except TimeoutError:
+                    # Any durable rows remain committed. The existing idempotent
+                    # finalization can resume on a later pass.
+                    problem = problem or 'War processing failed'
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:
                     _log_scan_failure(error, clan_tag=clan_tag)
                     problem = 'War processing failed'
-            if problem or deferred_count or not regular_ok or not league_ok:
+            remaining = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
+            if attempted_backlog is not None:
+                completed = await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, attempted_backlog)
+                if completed and completed.get('status') == 'finalized':
+                    backlog_finalized = max(1, backlog_finalized)
+            backlog_remaining = sum(newest_end is not None and utc(row['war']['end_time']) < newest_end
+                                    for row in remaining)
+            earlier_only = bool(deferred_details) and all(
+                row.get('reason') == 'Earlier captured war pending' for row in deferred_details)
+            if problem or (deferred_count and not earlier_only) or not regular_ok or not league_ok:
                 await tracking.defer_due(WARRIORS_UNITED_GUILD_ID, clan_tag)
             await tracking.finish(WARRIORS_UNITED_GUILD_ID, clan_tag, started_at=started,
                                   regular_wars=regular_count, cwl_wars=cwl_count,
                                   deferred_accounts=deferred_count, skipped_wars=skipped_count,
                                   error=problem, current_war_state=current_state,
-                                  private=private, deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
+                                  private=private, deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
+                                  backlog_remaining=backlog_remaining,
+                                  backlog_finalized=backlog_finalized, backlog_hold=backlog_hold,
+                                  count_pass=not due_only)
             if deferred_details:
                 print(f'[strikes] deferred: {deferred_log(deferred_details)}')
             if notices is not None:
                 try:
-                    await notices.store.record_check(clan_tag, error=(problem or
-                        ('Unresolved accounts' if deferred_count else 'War log private' if private else None)))
+                    catchup = await tracking.catching_up(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                    await notices.store.record_check(
+                        clan_tag, catching_up=catchup,
+                        error=(problem or ('Unresolved accounts' if deferred_count and not catchup
+                                           else 'War log private' if private
+                                           else 'Earlier captured war pending' if backlog_remaining and not catchup
+                                           else None)))
                 except asyncio.CancelledError:
                     raise
                 except Exception:
                     logging.getLogger(__name__).warning('Strike notice status unavailable')
-            if not problem and not deferred_count and not private:
+            if not problem and not deferred_count and not private and not backlog_hold and not backlog_remaining:
                 successful.add(clan_tag)
+            print(f'[strikes] clan {clan_tag}: finalized new={new_finalized} '
+                  f'finalized backlog={backlog_finalized} backlog remaining={backlog_remaining} '
+                  f'seconds={time.monotonic() - clan_started:.2f}')
+            if due_only:
+                monitor_state['due_checked_clans'].add(clan_tag)
             checked += 1
             finalized_total += regular_count + cwl_count
         except asyncio.CancelledError:
@@ -1105,6 +1247,11 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 raise
             except Exception as tracking_error:
                 _log_scan_failure(tracking_error, clan_tag=clan_tag)
+            print(f'[strikes] clan {clan_tag}: finalized new={new_finalized} '
+                  f'finalized backlog={backlog_finalized} backlog remaining={backlog_remaining} '
+                  f'seconds={time.monotonic() - clan_started:.2f}')
+            if due_only:
+                monitor_state['due_checked_clans'].add(clan_tag)
             # A bad payload or failed clan must not starve the remaining clans.
             continue
     full_coverage = clan_tags is None or tracked_tags <= clan_tags
@@ -1113,7 +1260,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
             await tracking.finish(WARRIORS_UNITED_GUILD_ID, clan_tag, started_at=started,
                                   error='Clash API key/IP rejected', current_war_state='private')
     successful.difference_update(clan for clan, _ in forbidden_results)
-    if clan_tags is None:
+    if clan_tags is None and not due_only:
         await _warm_weight_cache(mongo)
     if checked:
         rows = await tracking.rows(WARRIORS_UNITED_GUILD_ID,
@@ -1127,12 +1274,16 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
 async def loop(mongo, bot, coc_client):
     tracking = StrikeTracking(mongo)
     ended_cache = {}
+    monitor_state = {'roles': MonitorRoles(bot), 'backlog_attempted': set()}
     next_full = 0.0
     while True:
         try:
             if time.monotonic() >= next_full:
                 pending = await tracking.pending(WARRIORS_UNITED_GUILD_ID)
-                successful = await scan_once(mongo, bot, coc_client, ended_cache=ended_cache)
+                monitor_state['backlog_attempted'].clear()
+                monitor_state.setdefault('due_checked_clans', set()).clear()
+                successful = await scan_once(mongo, bot, coc_client, ended_cache=ended_cache,
+                                             monitor_state=monitor_state)
                 for row in pending:
                     if row['clan_tag'] not in (successful or set()):
                         continue
@@ -1141,11 +1292,14 @@ async def loop(mongo, bot, coc_client):
                 next_full = time.monotonic() + POLL_SECONDS
             else:
                 pending = await tracking.pending(WARRIORS_UNITED_GUILD_ID)
-                due = await tracking.due_clans(WARRIORS_UNITED_GUILD_ID)
+                async with asyncio.timeout(30):
+                    selection = await tracking.due_selection(WARRIORS_UNITED_GUILD_ID)
+                due = {clan for clan, item in selection.items() if item['due']}
                 if pending or due:
                     wanted = {row['clan_tag'] for row in pending} | due
                     successful = await scan_once(mongo, bot, coc_client, clan_tags=wanted,
-                                    ended_cache=ended_cache)
+                                    ended_cache=ended_cache, monitor_state=monitor_state,
+                                    due_only=True, due_selection=selection)
                     for row in pending:
                         if row['clan_tag'] not in (successful or set()):
                             continue
