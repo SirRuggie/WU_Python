@@ -36,8 +36,23 @@ def render_notice(event, rows, *, test=False):
     lines = []
     for row in rows:
         member = row.get('member_id')
-        linked = isinstance(member, (int, str)) and str(member).isdigit() and int(member) > 0
-        ping = f'<@{int(member)}>' if linked and not test else ('Sample member' if test else 'Not linked · no ping')
+        disputed = row.get('link_status') == 'disputed' or row.get('link_reason') == 'owner_conflict'
+        linked = not disputed and isinstance(member, (int, str)) and str(member).isdigit() and int(member) > 0
+        if disputed:
+            ping = 'Disputed link · no ping'
+        elif row.get('link_status') == 'resolved_conflict':
+            owner = str(row.get('link_owner_name') or 'Member')
+            if owner.isdigit():
+                owner = 'Member'
+            ping = 'Link conflict · used ' + safe(owner, 80)
+            if linked and not test:
+                ping += f' <@{int(member)}>'
+        elif test:
+            ping = 'Sample member'
+        elif linked:
+            ping = f'<@{int(member)}>'
+        else:
+            ping = 'Not linked · no ping'
         th = row.get('town_hall')
         emoji = (town_hall_emoji(th) or f'TH{th}') if strict_int(th) and 1 <= th <= 99 else 'TH unknown'
         count = row.get('active_strikes', 0)
@@ -68,5 +83,8 @@ def sample_notice(clan):
              'clan_name': clan.get('name'), 'opponent_name': 'Sample opponent',
              'war_end': datetime(2026, 1, 1, tzinfo=timezone.utc)}
     rows = [{'player_tag': '#P2Y', 'player_name': 'Sample account', 'town_hall': 16,
-             'member_id': None, 'active_strikes': 2}]
+             'member_id': None, 'active_strikes': 2},
+            {'player_tag': '#P2Q', 'player_name': 'Sample conflict account', 'town_hall': 17,
+             'member_id': 42, 'link_status': 'resolved_conflict', 'link_reason': 'in_server',
+             'link_owner_name': 'Sample clan member', 'active_strikes': 1}]
     return event, rows

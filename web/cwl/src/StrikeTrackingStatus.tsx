@@ -1,10 +1,11 @@
 import { countLabel } from "./countLabel";
 import { formatDateTime } from "./format";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError } from "./api";
 import {
   currentWarStateLabel,
+  deferredReasonLabel,
   displayTrackingStatus,
   needsReviewCount,
   trackingIssues,
@@ -26,12 +27,15 @@ export default function StrikeTrackingStatus({
   canRetry,
   compact = false,
   portalTarget = null,
+  contentTarget = null,
 }: {
   canRetry: boolean;
   compact?: boolean;
   portalTarget?: HTMLElement | null;
+  contentTarget?: HTMLElement | null;
 }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const disclosureRef = useRef<HTMLDetailsElement>(null);
   const [clans, setClans] = useState<ClanTracking[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,6 +142,121 @@ export default function StrikeTrackingStatus({
   const tone = error ? "warning" : summary.tone;
   // A native toggle may still be queued when the portal target changes.
   const disclosureOpen = disclosureRef.current?.open ?? open;
+  const body = (
+    <div className="strikes-tracking-body">
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+          <button type="button" onClick={() => void load(true)}>
+            Retry
+          </button>
+        </div>
+      )}
+      {retryError && (
+        <div className="notice error" role="alert">
+          {retryError}
+        </div>
+      )}
+      {!loading && !error && clans.length === 0 && <p>No clan checks yet.</p>}
+      {!error &&
+        clans.map((item) => {
+          const status = displayTrackingStatus(item);
+          return (
+            <div className="strikes-tracking-clan" key={item.clan_tag}>
+              <div className="strikes-tracking-clan-heading">
+                <strong>{item.clan_name || item.clan_tag}</strong>
+                <span className={`strikes-tracking-state ${status}`}>
+                  {trackingStatusLabel(status)}
+                </span>
+              </div>
+              <div className="strikes-tracking-facts">
+                <small>
+                  Last war recorded{" "}
+                  <strong>{when(item.latest_recorded_war_at)}</strong>
+                </small>
+                <small>
+                  Current war{" "}
+                  <strong>
+                    {currentWarStateLabel(item.current_war_state)}
+                  </strong>
+                </small>
+              </div>
+              <small>
+                Checked {when(item.last_checked_at)} · Last successful{" "}
+                {when(item.last_success_at)}
+              </small>
+              {item.deferred_accounts || item.skipped_wars ? (
+                <small>{trackingIssues(item)}</small>
+              ) : null}
+              {!!item.deferred_details?.length && (
+                <ul aria-label="Accounts needing review">
+                  {item.deferred_details.slice(0, 20).map((account, index) => (
+                    <li
+                      key={`${account.player_tag}:${account.war_end}:${index}`}
+                    >
+                      <strong>
+                        {account.player_name} · {account.player_tag}
+                      </strong>
+                      {" · "}
+                      {deferredReasonLabel(account.reason)}
+                      {" · War ended "}
+                      {when(account.war_end)}
+                    </li>
+                  ))}
+                  {(item.deferred_accounts || 0) >
+                    Math.min(item.deferred_details.length, 20) && (
+                    <li>
+                      Showing {Math.min(item.deferred_details.length, 20)} of{" "}
+                      {item.deferred_accounts} accounts needing review.
+                    </li>
+                  )}
+                </ul>
+              )}
+              {!!item.resolved_conflicts?.length && (
+                <ul aria-label="Resolved account links">
+                  {item.resolved_conflicts.slice(0, 20).map((account) => (
+                    <li key={`${account.player_tag}:${account.war_end}`}>
+                      <strong>
+                        {account.player_name} · {account.player_tag}
+                      </strong>
+                      {" · Link conflict · used "}
+                      {account.link_owner_name || "Owner unavailable"}
+                      {" · War ended "}
+                      {when(account.war_end)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {item.error && (
+                <small className="strikes-tracking-error">{item.error}</small>
+              )}
+              {canRetry && status !== "healthy" && status !== "idle" && (
+                <button
+                  aria-busy={
+                    (!item.retry_pending && busyClan === item.clan_tag) ||
+                    undefined
+                  }
+                  type="button"
+                  disabled={!!busyClan || item.retry_pending}
+                  onClick={() => void retry(item.clan_tag)}
+                >
+                  {item.retry_pending
+                    ? "Retry queued"
+                    : busyClan === item.clan_tag
+                      ? "Queuing…"
+                      : "Retry"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      {!error && slow > 0 && (
+        <small className="strikes-tracking-slow">
+          {countLabel(slow, "clan")} scanned late
+        </small>
+      )}
+    </div>
+  );
   const disclosure = (
     <details
       className={`card strikes-tracking ${tone}`}
@@ -166,81 +285,49 @@ export default function StrikeTrackingStatus({
                 : summary.label}
         </strong>
       </summary>
-      <div className="strikes-tracking-body">
-        {error && (
-          <div className="notice error" role="alert">
-            {error}
-            <button type="button" onClick={() => void load(true)}>
-              Retry
-            </button>
-          </div>
-        )}
-        {retryError && (
-          <div className="notice error" role="alert">
-            {retryError}
-          </div>
-        )}
-        {!loading && !error && clans.length === 0 && <p>No clan checks yet.</p>}
-        {!error &&
-          clans.map((item) => {
-            const status = displayTrackingStatus(item);
-            return (
-              <div className="strikes-tracking-clan" key={item.clan_tag}>
-                <div className="strikes-tracking-clan-heading">
-                  <strong>{item.clan_name || item.clan_tag}</strong>
-                  <span className={`strikes-tracking-state ${status}`}>
-                    {trackingStatusLabel(status)}
-                  </span>
-                </div>
-                <div className="strikes-tracking-facts">
-                  <small>
-                    Last war recorded{" "}
-                    <strong>{when(item.latest_recorded_war_at)}</strong>
-                  </small>
-                  <small>
-                    Current war{" "}
-                    <strong>
-                      {currentWarStateLabel(item.current_war_state)}
-                    </strong>
-                  </small>
-                </div>
-                <small>
-                  Checked {when(item.last_checked_at)} · Last successful{" "}
-                  {when(item.last_success_at)}
-                </small>
-                {item.deferred_accounts || item.skipped_wars ? (
-                  <small>{trackingIssues(item)}</small>
-                ) : null}
-                {item.error && (
-                  <small className="strikes-tracking-error">{item.error}</small>
-                )}
-                {canRetry && status !== "healthy" && status !== "idle" && (
-                  <button
-                    aria-busy={
-                      (!item.retry_pending && busyClan === item.clan_tag) ||
-                      undefined
-                    }
-                    type="button"
-                    disabled={!!busyClan || item.retry_pending}
-                    onClick={() => void retry(item.clan_tag)}
-                  >
-                    {item.retry_pending
-                      ? "Retry queued"
-                      : busyClan === item.clan_tag
-                        ? "Queuing…"
-                        : "Retry"}
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        {!error && slow > 0 && (
-          <small className="strikes-tracking-slow">
-            {countLabel(slow, "clan")} scanned late
-          </small>
-        )}
-      </div>
+      {body}
     </details>
   );
+  if (compact && contentTarget) {
+    const accountCount = clans.reduce(
+      (total, item) => total + (item.deferred_accounts || 0),
+      0,
+    );
+    const toggle = (
+      <div className="strikes-tracking-compact">
+        <small>
+          {loading ? "Checking…" : error ? "Status unavailable" : summary.label}
+        </small>
+        <button
+          type="button"
+          className="strikes-tracking-accounts-toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {accountCount
+            ? countLabel(accountCount, "account needs", "accounts need") +
+              " review"
+            : "Show accounts"}
+        </button>
+      </div>
+    );
+    return (
+      <>
+        {portalTarget ? createPortal(toggle, portalTarget) : toggle}
+        {createPortal(
+          <section
+            id={panelId}
+            className="strikes-tracking-account-panel"
+            aria-label="Tracking accounts"
+            hidden={!open}
+          >
+            {open && body}
+          </section>,
+          contentTarget,
+        )}
+      </>
+    );
+  }
   return portalTarget ? createPortal(disclosure, portalTarget) : disclosure;
 }

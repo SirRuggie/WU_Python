@@ -409,3 +409,145 @@ it("shows slow clans as muted text inside the details, only when there are some"
   expect(host.textContent).toContain("1 clan scanned late");
   expect(host.textContent).not.toContain("1 clans scanned late");
 });
+
+it("shows bounded escaped deferred names, tags, reasons and dates without owner IDs", async () => {
+  transport.mockResolvedValue({
+    clans: [
+      {
+        ...statusRows[1],
+        deferred_accounts: 24,
+        deferred_details: Array.from({ length: 24 }, (_, index) => ({
+          player_tag: "#P2Y" + index,
+          player_name: '<img src=x onerror="bad()">',
+          reason: index ? "earlier_war" : "roles_unavailable",
+          war_end: "2026-12-15T12:00:00Z",
+          member_id: "987654321987654321",
+        })),
+      },
+    ],
+  });
+  await render(false);
+  const list = host.querySelector('[aria-label="Accounts needing review"]')!;
+  expect(list.querySelectorAll("li")).toHaveLength(21);
+  expect(list.querySelector("img")).toBeNull();
+  expect(list.textContent).toContain('<img src=x onerror="bad()">');
+  expect(list.textContent).toContain("#P2Y0");
+  expect(list.textContent).toContain("Discord roles unavailable");
+  expect(list.textContent).toContain("Earlier captured war pending");
+  expect(list.textContent).toContain("Showing 20 of 24 accounts");
+  expect(list.textContent).not.toContain("987654321987654321");
+});
+
+it("shows resolved owner names safely apart from deferred counts", async () => {
+  transport.mockResolvedValue({
+    clans: [
+      {
+        ...statusRows[0],
+        deferred_accounts: 0,
+        resolved_conflicts: [
+          {
+            player_tag: "#P2Y",
+            player_name: "Fixture player",
+            link_reason: "in_server",
+            link_owner_name: '<img src=x onerror="bad()">',
+            war_end: "2026-12-15T12:00:00Z",
+            member_id: "987654321987654321",
+            link_candidates: { clashperk: "999999999999999999" },
+          },
+        ],
+      },
+    ],
+  });
+  await render(false);
+  const list = host.querySelector('[aria-label="Resolved account links"]')!;
+  expect(list.textContent).toContain(
+    'Link conflict · used <img src=x onerror="bad()">',
+  );
+  expect(list.textContent).toContain("Fixture player · #P2Y");
+  expect(list.querySelector("img")).toBeNull();
+  expect(list.textContent).not.toContain("987654321987654321");
+  expect(host.textContent).not.toContain("accounts need review");
+});
+
+it("keeps the header compact and opens one full-column account panel with an honest account count", async () => {
+  const header = document.createElement("div");
+  const content = document.createElement("div");
+  host.append(header, content);
+  const rows = [
+    {
+      ...statusRows[1],
+      deferred_accounts: 3,
+      deferred_details: [
+        {
+          player_tag: "#P2Y",
+          player_name: "<script>unsafe</script>",
+          reason: "multiple_provider_owners",
+          war_end: "2026-12-15T12:00:00Z",
+        },
+      ],
+    },
+  ];
+  transport.mockResolvedValue({ clans: rows });
+  const view = (target: HTMLElement) => (
+    <StrikeTrackingStatus
+      canRetry
+      compact
+      portalTarget={header}
+      contentTarget={target}
+    />
+  );
+  await act(async () => root.render(view(content)));
+  const button = header.querySelector("button")!;
+  const panel = content.querySelector("section")!;
+  expect(button.textContent).toBe("3 accounts need review");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(button.getAttribute("aria-controls")).toBe(panel.id);
+  expect(panel.hidden).toBe(true);
+  expect(header.querySelector("li")).toBeNull();
+  expect(content.querySelector("li")).toBeNull();
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(panel.hidden).toBe(false);
+  expect(
+    content.querySelectorAll('[aria-label="Accounts needing review"]'),
+  ).toHaveLength(1);
+  expect(content.textContent).toContain("Link conflict · several owners");
+  expect(content.querySelector("script")).toBeNull();
+  expect(header.querySelector("li")).toBeNull();
+  const replacement = document.createElement("div");
+  host.append(replacement);
+  await act(async () => root.render(view(replacement)));
+  expect(replacement.querySelector("section")!.hidden).toBe(false);
+  expect(content.querySelector("section")).toBeNull();
+  expect(
+    replacement.querySelectorAll('[aria-label="Accounts needing review"]'),
+  ).toHaveLength(1);
+  expect(transport).toHaveBeenCalledTimes(1);
+  await act(async () => header.querySelector("button")!.click());
+  expect(replacement.querySelector("section")!.hidden).toBe(true);
+  expect(replacement.querySelector("li")).toBeNull();
+  await act(async () => header.querySelector("button")!.click());
+  expect(replacement.querySelector("li")!.textContent).toContain("#P2Y");
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an informational compact status with one Show accounts button when no accounts defer", async () => {
+  const header = document.createElement("div");
+  const content = document.createElement("div");
+  host.append(header, content);
+  transport.mockResolvedValue({ clans: [statusRows[0]] });
+  await act(async () =>
+    root.render(
+      <StrikeTrackingStatus
+        canRetry={false}
+        compact
+        portalTarget={header}
+        contentTarget={content}
+      />,
+    ),
+  );
+  expect(header.textContent).toContain("1 clan on track");
+  expect(header.querySelectorAll("button")).toHaveLength(1);
+  expect(header.querySelector("button")!.textContent).toBe("Show accounts");
+  expect(content.querySelector("section")!.hidden).toBe(true);
+});

@@ -32,7 +32,7 @@ def candidate(body):
 def receipt_public(row):
     if row is None:
         return None
-    state = row.get('state') if row.get('state') in ('sent', 'failed', 'claimed', 'uncertain') else 'uncertain'
+    state = row.get('state') if row.get('state') in ('sent', 'failed', 'claimed', 'uncertain', 'skipped') else 'uncertain'
     destination = snowflake(row.get('channel_id'))
     ids = [valid for item in row.get('message_ids', []) if (valid := snowflake(item))]
     urls = [f'https://discord.com/channels/{GUILD_ID}/{destination}/{item}' for item in ids] if destination else []

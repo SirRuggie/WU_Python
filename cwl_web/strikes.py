@@ -22,6 +22,7 @@ from .strike_activity_cache import changing_observations
 from utils import recruit_links
 from utils.strike_store import StrikeConflict, StrikeService, utc
 from utils.strike_tracking import StrikeTracking
+from utils.strike_links import StrikeMemberRoles
 from utils.replacement_filters import parse_weight, compact_weight
 from utils.replacement_view import member_slot_tags
 
@@ -95,10 +96,13 @@ async def service(request, db):
         if member_id not in role_cache:
             try:
                 member = await shared.discord(request, 'GET', f'/guilds/{guild_id}/members/{member_id}')
-                role_cache[member_id] = member.get('roles', [])
+                user = member.get('user') or {}
+                display_name = member.get('nick') or user.get('global_name') or user.get('username') or ''
+                role_cache[member_id] = StrikeMemberRoles(member.get('roles', []),
+                                                         in_server=True, display_name=display_name)
             except web.HTTPNotFound:
                 # Confirmed departed Discord members have no server roles.
-                role_cache[member_id] = []
+                role_cache[member_id] = StrikeMemberRoles(in_server=False)
             except web.HTTPException:
                 role_cache[member_id] = None
         return role_cache[member_id]
@@ -322,14 +326,26 @@ async def my_strikes(request):
     })
 
 
+def public_owner_name(value):
+    """Expose a bounded human label without falling back to a Discord ID."""
+    if not isinstance(value, str):
+        return 'Owner unavailable'
+    name = ''.join(character for character in value if character.isprintable()).strip()[:120]
+    if not name or (name.isascii() and name.isdigit() and 15 <= len(name) <= 22):
+        return 'Owner unavailable'
+    return name
+
+
 def entry(row, clans, profile=None):
     profile = profile or {}
     current_tag = profile.get('current_clan_tag')
     kind = row.get('kind')
+    disputed = row.get('link_status') == 'disputed' or row.get('link_reason') == 'owner_conflict'
     return {'id': row['_id'], 'player_tag': row['player_tag'], 'player_name': row.get('player_name') or row['player_tag'],
-            'discord_id': str(row['member_id']) if row.get('member_id') else None,
-            'link_status': row.get('link_status') or ('linked' if row.get('member_id') else 'unlinked'),
-            'discord_name': None, 'current_clan_tag': current_tag,
+            'discord_id': str(row['member_id']) if row.get('member_id') and not disputed else None,
+            'link_status': 'disputed' if disputed else row.get('link_status') or ('linked' if row.get('member_id') else 'unlinked'),
+            'discord_name': None, 'link_owner_name': public_owner_name(row.get('link_owner_name')),
+            'current_clan_tag': current_tag,
             'current_clan_name': profile.get('current_clan_name') or clans.get(current_tag),
             'war_clan_tag': row.get('clan_tag'), 'war_clan_name': row.get('clan_name') or clans.get(row.get('clan_tag')),
             'war_key': row.get('war_key'), 'war_type': row.get('war_type') or 'regular',
@@ -1228,9 +1244,13 @@ async def _preview_work(app, actor_id, days, actor=None):
                     'attacks_used': row.get('attacks_used'),
                     'discord_id': str(row['member_id']) if row.get('member_id') else None,
                     'link_status': row.get('link_status') or ('linked' if row.get('member_id') else 'unlinked'),
+                    'link_owner_name': (public_owner_name(row.get('link_owner_name'))
+                                        if row.get('link_status') == 'resolved_conflict' else None),
                     'will_strike': row['kind'] == 'strike',
                     'exempt': row['kind'] == 'exempt', 'duplicate': bool(row.get('existing'))}
-                   for row in result['items'] if row.get('missed_attacks') or row.get('kind') == 'cwl']
+                   for row in result['items']
+                   if row.get('missed_attacks') or row.get('kind') == 'cwl'
+                   or (row.get('kind') == 'completed' and row.get('link_status') == 'resolved_conflict')]
         deferred = result.get('deferred_accounts', [])
         for item in coverage:
             item['deferred_accounts'] = sum(1 for row in deferred if row['clan_tag'] == item['clan_tag'])

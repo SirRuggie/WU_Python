@@ -394,56 +394,65 @@ def test_link_provider_outage_still_defers_entire_war_without_guessing_unlinked(
     asyncio.run(run())
 
 
-def test_conflict_only_defers_that_missed_account_and_retry_is_idempotent():
+def test_conflict_records_disputed_missed_account_and_retry_is_idempotent():
     async def run():
         mongo = Mongo()
         disputed = True
         async def links(tags):
             if disputed:
-                return PlayerOwners(owners={}, conflicts=('#8GG82',))
+                return PlayerOwners(owners={}, conflicts=('#8GG82',),
+                                    provider_owners={'#8GG82': {'ClashKing': '123', 'ClashPerk': '456'}})
             return PlayerOwners(owners={})
         candidate = war()
         candidate['members'].append({'tag': '#8GG82', 'name': 'Other', 'attacks': 0})
-        ledger = StrikeService(mongo, link_resolver=links)
+        async def roles(*args):
+            return []
+        ledger = StrikeService(mongo, link_resolver=links, role_resolver=roles)
         first = await ledger.process_war(123, candidate)
-        assert first['strikes'] == 1 and first['deferred_count'] == 1
-        assert first['deferred_accounts'][0]['reason'] == 'Account owner conflict'
-        assert {row['player_tag'] for row in mongo.strike_records.rows.values()} == {'#PC9YGL0JL'}
+        assert first['strikes'] == 2 and first['deferred_count'] == 0
+        rows = {row['player_tag']: row for row in mongo.strike_records.rows.values()}
+        assert set(rows) == {'#PC9YGL0JL', '#8GG82'}
+        assert rows['#8GG82']['member_id'] == 456
+        assert rows['#8GG82']['link_status'] == 'resolved_conflict'
+        assert rows['#8GG82']['link_reason'] == 'clashperk_preferred'
         disputed = False
         retry = await ledger.process_war(123, candidate)
-        assert retry['applied'] == 1 and retry['existing'] == 1
+        assert retry['applied'] == 0 and retry['existing'] == 2
         assert retry['deferred_count'] == 0
         assert len(mongo.strike_records.rows) == 2
     asyncio.run(run())
 
 
-def test_apply_never_promotes_account_deferred_in_preview():
+def test_disputed_import_is_approved_and_deduplicated_after_link_resolution():
     async def run():
         mongo = Mongo()
         mongo.strike_imports = Collection()
         disputed = True
         async def links(tags):
             if disputed:
-                return PlayerOwners(owners={}, conflicts=('#8GG82',))
+                return PlayerOwners(owners={}, conflicts=('#8GG82',),
+                                    provider_owners={'#8GG82': {'ClashKing': '123', 'ClashPerk': '456'}})
             return PlayerOwners(owners={})
         candidate = war()
         candidate['members'].append({'tag': '#8GG82', 'name': 'Other', 'attacks': 0})
-        ledger = StrikeService(mongo, link_resolver=links)
+        async def roles(*args):
+            return []
+        ledger = StrikeService(mongo, link_resolver=links, role_resolver=roles)
         preview = await ledger.preview_import(123, [candidate], actor_id=789)
-        assert [row['player_tag'] for row in preview['items']] == ['#PC9YGL0JL']
-        assert preview['items'][0]['link_status'] == 'unlinked'
-        assert preview['deferred_count'] == 1
-        assert preview['deferred_accounts'][0]['player_tag'] == '#8GG82'
-        assert len(mongo.strike_imports.rows[preview['preview_id']]['approved_rows']) == 1
+        items = {row['player_tag']: row for row in preview['items']}
+        assert set(items) == {'#PC9YGL0JL', '#8GG82'}
+        assert items['#PC9YGL0JL']['link_status'] == 'unlinked'
+        assert items['#8GG82']['link_status'] == 'resolved_conflict'
+        assert preview['deferred_count'] == 0
+        assert len(mongo.strike_imports.rows[preview['preview_id']]['approved_rows']) == 2
         disputed = False
         applied = await ledger.apply_import(123, preview['preview_id'], 789)
-        assert applied['applied'] == 1 and applied['deferred_count'] == 1
-        assert 'new preview' in applied['deferred_accounts'][0]['reason']
-        assert {row['player_tag'] for row in mongo.strike_records.rows.values()} == {'#PC9YGL0JL'}
+        assert applied['applied'] == 2 and applied['deferred_count'] == 0
+        assert {row['player_tag'] for row in mongo.strike_records.rows.values()} == {'#PC9YGL0JL', '#8GG82'}
         second = await ledger.preview_import(123, [candidate], actor_id=789)
-        assert [row['player_tag'] for row in second['items']] == ['#8GG82']
+        assert second['items'] == []
         retry = await ledger.apply_import(123, second['preview_id'], 789)
-        assert retry['applied'] == 1
+        assert retry['applied'] == 0
         assert len(mongo.strike_records.rows) == 2
     asyncio.run(run())
 

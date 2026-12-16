@@ -245,7 +245,7 @@ navigation because this origin memory is not persisted.
 
 Leave starts when approved and resumes tracking at **00:00 UTC on the selected date**. All currently linked accounts are selected initially; staff can uncheck individual accounts.
 
-The FWA Rep role `769130325460254740` exempts only in FWA clans. In other clans a double miss is a strike. The FWA Rep account list is for bonuses only. Staff can configure exempt roles in Exempt roles. Current role membership is used for imports; historical role membership cannot be reconstructed. Missed attacks for exempt accounts are recorded without adding a strike. Unknown roles or conflicting/unavailable links defer processing.
+The FWA Rep role `769130325460254740` exempts only in FWA clans. In other clans a double miss is a strike. The FWA Rep account list is for bonuses only. Staff can configure exempt roles in Exempt roles. Current role membership is used for imports; historical role membership cannot be reconstructed. Missed attacks for exempt accounts are recorded without adding a strike. Unknown roles or unavailable link providers defer processing. Once a conflict is resolved, the chosen owner receives the normal role exemption and leave checks.
 
 Discord commands use Components V2 responses: `/strikes view`, `/strikes add`,
 `/strikes remove`, and `/strikes replacements [member]`. The replacements reply
@@ -306,7 +306,7 @@ Deploy through the normal bot and dashboard services. Restart the existing bot s
 
 Archived wars are best effort, not a guaranteed 60-day history. A current roster refresh is required before replacement candidates appear. Discord display and live provider behavior still need a production smoke check after release; local UI checks use fixture data.
 
-Import eligibility is account-based. Both ClashKing and ClashPerk are checked; an account with no owner in either successful result can receive a strike and displays Not linked. Conflicting owners or failed role checks defer only that account into Needs review, without writing a ledger record. A confirmed Discord member-not-found response means no current server roles; other Discord errors remain unknown. Provider-wide link outages still defer affected wars, preserving role exclusions. Deferred accounts must be checked again in a fresh preview before import; applying an older preview never adds newly resolved accounts without review.
+Import eligibility is account-based. Both ClashKing and ClashPerk are checked; an account with no owner in either successful result can receive a strike and displays Not linked. Conflicting owners never hold a war: the strike monitor uses the owner who is in the server, otherwise the ClashPerk owner. Failed role checks still defer that account. A confirmed Discord member-not-found response means no current server roles; other Discord errors remain unknown. Provider-wide link outages still defer affected wars, preserving role exclusions. Deferred accounts must be checked again in a fresh preview before import; applying an older preview never adds newly resolved accounts without review.
 
 CWL wars are recorded separately as informational history. They show each account's single attack used or missed, and are labeled CWL · No strikes. They never add active strikes, strike totals, expiry penalties, or replacement priority. Regular wars still require an explicit two-attack limit. CWL history is visible through Find war and All records, while the default active-strike view stays unchanged. CWL records use separate IDs and are safe to load repeatedly.
 

@@ -18,6 +18,71 @@ SCAN_INTERVAL = timedelta(minutes=10)
 ERROR_LIMIT = 5
 FINAL_GRACE = timedelta(seconds=60)
 
+DEFERRED_LIMIT = 20
+DEFERRED_REASONS = {
+    'Discord roles unavailable': 'roles_unavailable',
+    'Link conflict · several owners': 'multiple_provider_owners',
+    'Earlier captured war pending': 'earlier_war',
+    'Account link providers unavailable': 'links_unavailable',
+    'Account links unavailable': 'links_unavailable',
+}
+
+
+def deferred_summary(accounts):
+    """Persist bounded public facts and count only recognized reason categories."""
+    details, counts = [], {}
+    for account in accounts or ():
+        if not isinstance(account, dict):
+            continue
+        raw_reason = account.get('reason')
+        raw_reason = raw_reason if isinstance(raw_reason, str) else ''
+        reason = (raw_reason if raw_reason in DEFERRED_REASONS.values() else
+                  DEFERRED_REASONS.get(raw_reason, 'unresolved'))
+        counts[reason] = counts.get(reason, 0) + 1
+        if len(details) >= DEFERRED_LIMIT:
+            continue
+        try:
+            player = tag(account.get('player_tag'))
+            ended = account.get('war_end')
+            ended = utc(ended) if isinstance(ended, datetime) else None
+        except (TypeError, ValueError):
+            continue
+        name = account.get('player_name')
+        name = ''.join(c for c in name if c.isprintable())[:120] if isinstance(name, str) else player
+        details.append({'player_tag': player, 'player_name': name or player,
+                        'reason': reason, 'war_end': ended})
+    return details, counts
+
+
+def deferred_log(accounts):
+    """A monitor line contains safe aggregate reason codes, never player identities."""
+    _, counts = deferred_summary(accounts)
+    return ' '.join(f'{reason}={counts[reason]}' for reason in sorted(counts))
+
+
+def resolved_summary(accounts):
+    """Keep the most recent twenty chooser facts without provider or Discord IDs."""
+    unique = {}
+    for account in accounts or ():
+        if not isinstance(account, dict) or account.get('link_reason') not in ('in_server', 'clashperk_preferred'):
+            continue
+        try:
+            player = tag(account.get('player_tag'))
+            ended = utc(account['war_end'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        name = account.get('player_name')
+        name = ''.join(c for c in name if c.isprintable())[:120] if isinstance(name, str) else player
+        owner = account.get('link_owner_name')
+        owner = ''.join(c for c in owner if c.isprintable()).strip()[:120] if isinstance(owner, str) else ''
+        if not owner or (owner.isascii() and owner.isdigit() and 15 <= len(owner) <= 22):
+            owner = 'Owner unavailable'
+        unique[player, ended] = {'player_tag': player, 'player_name': name or player,
+                                 'war_end': ended, 'link_owner_name': owner,
+                                 'link_reason': account['link_reason']}
+    return sorted(unique.values(), key=lambda account: (account['war_end'], account['player_tag']),
+                  reverse=True)[:DEFERRED_LIMIT]
+
 
 def safe_error(error: Exception | str) -> str:
     """Do not persist upstream exception bodies, URLs, or credentials."""
@@ -302,8 +367,9 @@ class StrikeTracking:
             rows = await self.mongo.strike_war_snapshots.find(
                 {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
                  'status': 'observing'}).to_list(length=None)
-        return [row for row in rows if row['war'].get('state') == 'warEnded'
-                and row['war'].get('complete') and row.get('seen_active')]
+        pending = [row for row in rows if row['war'].get('state') == 'warEnded'
+                   and row['war'].get('complete') and row.get('seen_active')]
+        return sorted(pending, key=lambda row: (utc(row['war']['end_time']), row['_id']))
 
     async def due_clans(self, guild_id: int, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
@@ -364,8 +430,9 @@ class StrikeTracking:
     async def finish(self, guild_id: int, clan_tag: str, *, started_at: str,
                      regular_wars=0, cwl_wars=0, deferred_accounts=0,
                      skipped_wars=0, error: str | None = None,
-                     current_war_state='unknown', private=False):
+                     current_war_state='unknown', private=False, deferred_details=None, resolved_conflicts=None):
         now = datetime.now(timezone.utc)
+        details, reasons = deferred_summary(deferred_details)
         partial = bool(error or deferred_accounts or skipped_wars or private or
                        current_war_state == 'unknown')
         status = 'needs_review' if partial else 'healthy'
@@ -373,6 +440,7 @@ class StrikeTracking:
                   'completed_scan_token': started_at,
                   'regular_wars': regular_wars, 'cwl_wars': cwl_wars,
                   'deferred_accounts': deferred_accounts, 'skipped_wars': skipped_wars,
+                  'deferred_details': details, 'deferred_reasons': reasons,
                   'current_war_state': 'private' if private else current_war_state,
                   'error': safe_error(error) if error else ('Unresolved accounts' if deferred_accounts else
                            'Incomplete war data' if skipped_wars else
@@ -381,7 +449,10 @@ class StrikeTracking:
             update['last_success_at'] = now
         key = self.key(guild_id, clan_tag)
         # The token keeps an older overlapping attempt from replacing a newer check.
-        previous = await self.mongo.strike_tracking.find_one({'_id': key}, {'error_history': 1}) or {}
+        previous = await self.mongo.strike_tracking.find_one(
+            {'_id': key}, {'error_history': 1, 'resolved_conflicts': 1}) or {}
+        update['resolved_conflicts'] = resolved_summary(
+            list(previous.get('resolved_conflicts') or []) + list(resolved_conflicts or []))
         if partial and update['error']:
             history = list(previous.get('error_history') or [])[-(ERROR_LIMIT - 1):]
             history.append({'at': now, 'error': update['error']})
@@ -474,6 +545,9 @@ class StrikeTracking:
                            'regular_wars': item.get('regular_wars', 0),
                            'cwl_wars': item.get('cwl_wars', 0),
                            'deferred_accounts': item.get('deferred_accounts', 0),
+                           'deferred_details': deferred_summary(
+                               (item.get('deferred_details') or [])[:DEFERRED_LIMIT])[0],
+                           'resolved_conflicts': resolved_summary(item.get('resolved_conflicts')),
                            'skipped_wars': item.get('skipped_wars', 0),
                            'error': item.get('error'),
                            'error_history': list(item.get('error_history') or [])[-ERROR_LIMIT:],

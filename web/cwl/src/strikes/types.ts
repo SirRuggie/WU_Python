@@ -19,6 +19,7 @@ export type Entry = {
   discord_id?: string | null;
   discord_name?: string | null;
   link_status?: string | null;
+  link_owner_name?: string | null;
   current_clan_name?: string | null;
   current_clan_tag?: string | null;
   war_clan_name?: string | null;
@@ -124,6 +125,7 @@ export type ImportEntry = {
   attacks_per_member?: number | null;
   discord_id?: string | null;
   link_status?: string | null;
+  link_owner_name?: string | null;
   exempt?: boolean;
   duplicate?: boolean;
 };

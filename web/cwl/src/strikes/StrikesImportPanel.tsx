@@ -153,6 +153,12 @@ export default function StrikesImportPanel({
                           variant="compact"
                         />
                       </small>
+                      {item.link_status === "resolved_conflict" && (
+                        <span>
+                          Link conflict · used{" "}
+                          {item.link_owner_name || "Owner unavailable"}
+                        </span>
+                      )}
                       <span>
                         {isCwlRecord(item)
                           ? `CWL · ${item.duplicate ? "Already recorded" : item.attacks_used === 0 || item.missed_attacks > 0 ? "Attack missed" : "Attack used"} · No strikes`
@@ -219,7 +225,9 @@ export default function StrikesImportPanel({
               >
                 {busy || importJob?.phase === "apply"
                   ? "Importing…"
-                  : `Add ${strikeCountLabel(importStrikes, "strike")}`}
+                  : importStrikes
+                    ? `Add ${strikeCountLabel(importStrikes, "strike")}`
+                    : `Save ${strikeCountLabel(importSelected.length, "record")}`}
               </button>
             </div>
           </>

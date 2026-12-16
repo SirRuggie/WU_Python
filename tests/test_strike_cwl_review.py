@@ -65,8 +65,11 @@ def test_cwl_zero_strikes_and_retry_idempotency_even_with_conflicted_owner():
     async def run():
         db = Mongo()
         async def links(tags):
-            return PlayerOwners(owners={PLAYER_ONE: '456'}, conflicts=(PLAYER_ZERO,))
-        service = StrikeService(db, link_resolver=links)
+            return PlayerOwners(owners={PLAYER_ONE: '456'}, conflicts=(PLAYER_ZERO,),
+                                provider_owners={PLAYER_ZERO: {'ClashKing': '123', 'ClashPerk': '789'}})
+        async def roles(*args):
+            return []
+        service = StrikeService(db, link_resolver=links, role_resolver=roles)
         row = normalize_cwl(raw_cwl(), CLAN)
         first = await service.process_cwl_war(123, row)
         second = await service.process_cwl_war(123, row)
@@ -74,8 +77,9 @@ def test_cwl_zero_strikes_and_retry_idempotency_even_with_conflicted_owner():
         assert second['records'] == 0 and second['existing'] == 2
         saved = {item['player_tag']: item for item in db.strike_records.rows.values()}
         assert set(saved) == {PLAYER_ZERO, PLAYER_ONE}
-        assert saved[PLAYER_ZERO]['link_status'] == 'unknown'
-        assert saved[PLAYER_ZERO]['link_reason'] == 'owner_conflict'
+        assert saved[PLAYER_ZERO]['member_id'] == 789
+        assert saved[PLAYER_ZERO]['link_status'] == 'resolved_conflict'
+        assert saved[PLAYER_ZERO]['link_reason'] == 'clashperk_preferred'
         assert saved[PLAYER_ZERO]['attacks_used'] == 0
         assert saved[PLAYER_ZERO]['missed_attacks'] == 1
         assert saved[PLAYER_ONE]['member_id'] == 456

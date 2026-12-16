@@ -314,3 +314,82 @@ def test_review_resolution_requires_an_actual_review_hold():
             await tracking.resolve_review(GUILD, row['war_key'], 1, 'No hold exists', 123)
         assert row == before
     asyncio.run(run())
+
+
+def test_deferred_details_are_bounded_safe_and_reason_counts_cover_all_accounts():
+    from utils.strike_tracking import deferred_log
+    async def run():
+        tracking, collection = service()
+        token = await tracking.begin(1, '#P2Y')
+        ended = datetime.now(timezone.utc)
+        details = [
+            {'player_tag': '#P2Y', 'player_name': '<script>name</script>\n' + 'x' * 150,
+             'member_id': 987654321987654321, 'reason': 'Discord roles unavailable', 'war_end': ended}
+            for _ in range(23)
+        ] + [{'player_tag': '#P2Y', 'player_name': 'Earlier player',
+              'reason': 'Earlier captured war pending', 'war_end': ended}]
+        await tracking.finish(1, '#P2Y', started_at=token, deferred_accounts=24,
+                              deferred_details=details, current_war_state='inWar')
+        stored = collection.rows[tracking.key(1, '#P2Y')]
+        assert len(stored['deferred_details']) == 20
+        assert stored['deferred_reasons'] == {'roles_unavailable': 23, 'earlier_war': 1}
+        assert len(stored['deferred_details'][0]['player_name']) == 120
+        assert set(stored['deferred_details'][0]) == {'player_tag', 'player_name', 'reason', 'war_end'}
+        assert deferred_log(details) == 'earlier_war=1 roles_unavailable=23'
+        public = (await tracking.rows(1, [{'tag': '#P2Y'}]))[0]
+        assert public['deferred_details'] == stored['deferred_details']
+        token = await tracking.begin(1, '#P2Y')
+        await tracking.finish(1, '#P2Y', started_at=token, current_war_state='notInWar')
+        assert collection.rows[tracking.key(1, '#P2Y')]['deferred_details'] == []
+        assert collection.rows[tracking.key(1, '#P2Y')]['deferred_reasons'] == {}
+    asyncio.run(run())
+
+
+def test_legacy_tracking_rows_have_empty_deferred_details_and_no_untrusted_reason():
+    from utils.strike_tracking import deferred_summary
+    async def run():
+        tracking, _ = await checked_row('inWar', deferred_accounts=2)
+        row = (await tracking.rows(1, [{'tag': '#P2Y'}]))[0]
+        assert row['deferred_details'] == []
+    asyncio.run(run())
+    details, reasons = deferred_summary([
+        {'player_tag': '#P2Y', 'player_name': 'Player', 'reason': 'https://secret.invalid/token'},
+        {'player_tag': 'bad', 'player_name': 'Discard', 'reason': 'Discord roles unavailable'},
+    ])
+    assert details == [{'player_tag': '#P2Y', 'player_name': 'Player', 'reason': 'unresolved', 'war_end': None}]
+    assert reasons == {'unresolved': 1, 'roles_unavailable': 1}
+
+
+def test_recent_resolved_conflicts_are_bounded_deduplicated_and_survive_idle_scans():
+    async def run():
+        tracking, collection = service()
+        ended = datetime.now(timezone.utc)
+        facts = [{'player_tag': '#P2Y', 'player_name': 'Player',
+                  'link_owner_name': 'Fixture owner', 'link_reason': 'in_server',
+                  'war_end': ended - timedelta(hours=index),
+                  'member_id': 123456789123456789,
+                  'link_candidates': {'clashperk': 999999999999999999}}
+                 for index in range(24)]
+        token = await tracking.begin(1, '#P2Y')
+        await tracking.finish(1, '#P2Y', started_at=token, current_war_state='notInWar',
+                              resolved_conflicts=facts + [facts[0]])
+        row = collection.rows[tracking.key(1, '#P2Y')]
+        saved = row['resolved_conflicts']
+        assert len(saved) == 20
+        assert saved[0]['war_end'] == ended
+        assert set(saved[0]) == {'player_tag', 'player_name', 'war_end', 'link_reason', 'link_owner_name'}
+        token = await tracking.begin(1, '#P2Y')
+        await tracking.finish(1, '#P2Y', started_at=token, current_war_state='notInWar')
+        public = (await tracking.rows(1, [{'tag': '#P2Y'}]))[0]
+        assert public['resolved_conflicts'] == saved
+        assert public['deferred_accounts'] == 0 and public['deferred_details'] == []
+        changed = {**facts[0], 'link_owner_name': 'New chosen name', 'link_reason': 'clashperk_preferred'}
+        token = await tracking.begin(1, '#P2Y')
+        await tracking.finish(1, '#P2Y', started_at=token, current_war_state='notInWar',
+                              resolved_conflicts=[changed])
+        row = collection.rows[tracking.key(1, '#P2Y')]
+        assert len(row['resolved_conflicts']) == 20
+        assert row['resolved_conflicts'][0]['link_owner_name'] == 'New chosen name'
+        assert row['resolved_conflicts'][0]['link_reason'] == 'clashperk_preferred'
+        assert '999999999999999999' not in str(row['resolved_conflicts'])
+    asyncio.run(run())

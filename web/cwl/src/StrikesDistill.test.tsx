@@ -51,7 +51,29 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 const tracking = () =>
-  host.querySelector<HTMLDetailsElement>("details.strikes-tracking")!;
+  host.querySelector<HTMLElement>(
+    ".strikes-tracking-account-panel, details.strikes-tracking",
+  )!;
+const trackingOpen = () =>
+  tracking() instanceof HTMLDetailsElement
+    ? (tracking() as HTMLDetailsElement).open
+    : !tracking().hidden;
+const overviewTracking = () => {
+  const toggle = host.querySelector<HTMLButtonElement>(
+    ".strike-activity-tracking-slot .strikes-tracking-accounts-toggle",
+  )!;
+  expect(toggle).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe(String(trackingOpen()));
+  expect(toggle.getAttribute("aria-controls")).toBe(tracking().id);
+  expect(
+    tracking().closest(".strike-activity-tracking-content"),
+  ).not.toBeNull();
+  expect(host.querySelectorAll(".strikes-tracking-account-panel")).toHaveLength(
+    1,
+  );
+  expect(host.querySelector("details.strikes-tracking")).toBeNull();
+  return toggle;
+};
 const readCount = () =>
   transport.mock.calls.filter(([path]) => path === "/strikes/tracking").length;
 const postCount = () =>
@@ -151,39 +173,35 @@ it.each(["success", "error"])(
       root.render(<StrikesWorkspace permissions={[]} isOwner userId="1" />),
     );
     expect(readCount()).toBe(1);
-    expect(host.querySelectorAll(".strikes-tracking")).toHaveLength(1);
-    expect(tracking().closest(".strike-activity-tracking-slot")).not.toBeNull();
+    expect(trackingOpen()).toBe(false);
+    const toggle = overviewTracking();
+    expect(tracking().querySelector(".strikes-tracking-body")).toBeNull();
     expect(
       host.querySelector(".strikes-navigation .strikes-tracking"),
     ).toBeNull();
-    expect(tracking().open).toBe(false);
-    const oldDisclosure = tracking();
-    // Model the browser's queued toggle: navigation can precede its delivery.
-    oldDisclosure.addEventListener(
-      "toggle",
-      (event) => event.stopImmediatePropagation(),
-      { once: true, capture: true },
-    );
     await act(async () => {
-      oldDisclosure.querySelector("summary")!.click();
+      toggle.click();
       host.querySelector<HTMLButtonElement>(".strike-activity-row")!.click();
     });
     expect(tracking().closest(".strikes-navigation")).not.toBeNull();
-    expect(tracking().open).toBe(true);
+    expect(trackingOpen()).toBe(true);
     expect(
       tracking().querySelector(".strikes-tracking-body")?.textContent,
     ).toContain("Local Alpha");
-    // A late toggle from the detached portal DOM must not close the new one.
+    const oldDisclosure = tracking() as HTMLDetailsElement;
+    expect(oldDisclosure.tagName).toBe("DETAILS");
+    expect(readCount()).toBe(1);
+    expect(postCount()).toBe(0);
+    await clickText("← Players");
+    overviewTracking();
+    expect(trackingOpen()).toBe(true);
+    // A late native toggle from the detached detail view cannot close the overview.
     await act(async () => {
       oldDisclosure.open = false;
       oldDisclosure.dispatchEvent(new Event("toggle"));
     });
-    expect(tracking().open).toBe(true);
-    expect(readCount()).toBe(1);
-    expect(postCount()).toBe(0);
-    await clickText("← Players");
-    expect(tracking().closest(".strike-activity-tracking-slot")).not.toBeNull();
-    expect(tracking().open).toBe(true);
+    overviewTracking();
+    expect(trackingOpen()).toBe(true);
     await clickText("Retry", tracking());
     expect(postCount()).toBe(1);
     expect(tracking().textContent).toContain("Queuing…");
@@ -193,7 +211,7 @@ it.each(["success", "error"])(
     );
     expect(host.querySelectorAll(".strikes-tracking")).toHaveLength(1);
     expect(tracking().closest(".strikes-navigation")).not.toBeNull();
-    expect(tracking().open).toBe(true);
+    expect(trackingOpen()).toBe(true);
     expect(tracking().textContent).toContain("Queuing…");
     expect(
       [...tracking().querySelectorAll("button")].every((node) => node.disabled),
@@ -202,14 +220,14 @@ it.each(["success", "error"])(
     expect(postCount()).toBe(1);
 
     await clickText("← Players");
-    expect(tracking().closest(".strike-activity-tracking-slot")).not.toBeNull();
-    expect(tracking().open).toBe(true);
+    overviewTracking();
+    expect(trackingOpen()).toBe(true);
     expect(tracking().textContent).toContain("Queuing…");
     expect(readCount()).toBe(1);
     expect(postCount()).toBe(1);
     await act(async () => finish!());
     expect(tracking().textContent).not.toContain("Queuing…");
-    expect(tracking().open).toBe(true);
+    expect(trackingOpen()).toBe(true);
     if (outcome === "error") {
       expect(tracking().textContent).toContain("Retry fixture failed");
       expect(readCount()).toBe(1);

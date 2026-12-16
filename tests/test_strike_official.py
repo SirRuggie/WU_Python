@@ -378,3 +378,36 @@ def test_saved_final_replays_after_bson_timezone_loss():
         assert await _finish_official_war(owner, store, GUILD, stored_final) == (0, 0, 0, 0)
         store.process_war.assert_awaited_once()
     asyncio.run(run())
+
+
+def test_monitor_passes_deferred_account_details_without_finalizing():
+    async def run():
+        owner = tracking()
+        active = normalize(real_war('inWar'), CLAN)
+        final = normalize(real_war('warEnded', end=active['end_time']), CLAN)
+        await owner.observe(GUILD, active)
+        detail = {'player_tag': PLAYER, 'player_name': 'Fixture player',
+                  'reason': 'Discord roles unavailable', 'war_end': final['end_time']}
+        ledger = SimpleNamespace(process_war=AsyncMock(return_value={
+            'deferred_count': 1, 'deferred_accounts': [detail]}))
+        details = []
+        assert await _finish_official_war(owner, ledger, GUILD, final,
+                                          deferred_details=details) == (0, 0, 1, 0)
+        assert details == [detail]
+        assert (await owner.snapshot(GUILD, final))['status'] == 'observing'
+    asyncio.run(run())
+
+
+def test_pending_monitor_finals_are_oldest_first_after_restart():
+    async def run():
+        owner = tracking()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        ends = [now - timedelta(days=days) for days in (1, 4, 2, 3)]
+        for ended in ends:
+            active = normalize(real_war('inWar', end=ended), CLAN)
+            await owner.observe(GUILD, active)
+            await owner.observe(GUILD, {**active, 'state': 'warEnded'})
+        restarted = StrikeTracking(owner.mongo)
+        pending = await restarted.pending_finals(GUILD, CLAN)
+        assert [row['war']['end_time'] for row in pending] == sorted(ends)
+    asyncio.run(run())

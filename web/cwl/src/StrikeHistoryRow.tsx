@@ -91,6 +91,16 @@ export default function StrikeHistoryRow({
             <Icon size={13} aria-hidden="true" />
             {statusText(item)}
           </span>
+          {item.link_status === "disputed" && (
+            <span> · Disputed link · no ping</span>
+          )}
+          {item.link_status === "resolved_conflict" && (
+            <span>
+              {" "}
+              · Link conflict · used{" "}
+              {item.link_owner_name || "Owner unavailable"}
+            </span>
+          )}
           {item.status === "active" && item.kind === "strike" && (
             <span title={validExpiry ? formatDateTime(validExpiry) : undefined}>
               {" · "}

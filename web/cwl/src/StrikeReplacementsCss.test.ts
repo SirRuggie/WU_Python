@@ -41,17 +41,31 @@ it("keeps compact recruit controls in two columns and limits phone results", () 
   expect(block(phone, ".strike-slot-results")).toMatch(/max-height:\s*55dvh/);
 });
 
-it("styles the Tracking status as a gold text link, not a bordered chip", () => {
-  const summary = block(
-    roster,
-    ".strike-activity-status .strikes-tracking > summary",
+it("keeps the compact Tracking toggle gold and the status muted without a bordered chip", () => {
+  const toggle = block(roster, ".strikes-tracking-accounts-toggle");
+  expect(toggle).toMatch(/border:\s*0/);
+  expect(toggle).not.toMatch(/border-radius:\s*999px/);
+  expect(toggle).toMatch(/color:\s*var\(--wu-accent\)/);
+  expect(toggle).toMatch(/background:\s*transparent/);
+  expect(toggle).toMatch(/min-height:\s*44px/);
+  expect(block(roster, ".strikes-tracking-compact small")).toMatch(
+    /color:\s*var\(--wu-text-muted\)/,
   );
-  expect(summary).toMatch(/border:\s*0/);
-  expect(summary).not.toMatch(/border-radius:\s*999px/);
-  expect(summary).toMatch(/color:\s*var\(--wu-text-muted\)/);
   expect(
-    block(roster, ".strike-activity-status .strikes-tracking > summary.review"),
-  ).toMatch(/color:\s*var\(--wu-accent\)/);
+    block(roster, ".strikes-tracking-accounts-toggle:focus-visible"),
+  ).toMatch(/outline:\s*2px solid var\(--wu-accent\)/);
+  expect(
+    block(roster, ".strikes-tracking-account-panel .strikes-tracking-clan"),
+  ).toMatch(/width:\s*100%/);
+  expect(block(roster, ".strikes-tracking-account-panel li")).toMatch(
+    /width:\s*100%/,
+  );
+  expect(block(roster, ".strikes-tracking-account-panel[hidden]")).toMatch(
+    /display:\s*none/,
+  );
+  expect(roster).toMatch(
+    /\.strike-activity-tracking-content:not\(\s*:has\(> \.strikes-tracking-account-panel:not\(\[hidden\]\)\)\s*\),\s*\.strikes-tracking-account-panel\[hidden\]\s*\{\s*display:\s*none/,
+  );
 });
 
 it("gives the native selects an explicit background and text colour from tokens", () => {
