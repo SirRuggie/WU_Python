@@ -172,7 +172,40 @@ it("cached display names remain immediate while batch profiles resolve", async (
   expect(transport).not.toHaveBeenCalled();
 });
 
-it("a supplied profile from another owner cannot label this account",async()=>{
- await act(async()=>root.render(<DiscordIdentity userId={id} resolvedMember={{...profile,id:"223456789012345678"}}/>));
- expect(host.textContent).not.toContain("Example member");expect(host.querySelector("img")).toBeNull();expect(host.textContent).toContain("Discord member unavailable");
+it("a supplied profile from another owner cannot label this account", async () => {
+  await act(async () =>
+    root.render(
+      <DiscordIdentity
+        userId={id}
+        resolvedMember={{ ...profile, id: "223456789012345678" }}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain("Example member");
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.textContent).toContain("Discord member unavailable");
+});
+
+it("disputed identities suppress a stale owner and all contact and profile lookups", async () => {
+  await act(async () =>
+    root.render(
+      <DiscordIdentity
+        userId={id}
+        resolvedMember={profile}
+        linkStatus="disputed"
+        diagnostics
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Disputed link · no ping");
+  expect(host.textContent).not.toContain(id);
+  expect(host.textContent).not.toContain(profile.display_name);
+  expect(host.querySelector("a")).toBeNull();
+  expect(host.querySelector("details")).toBeNull();
+  expect(transport).not.toHaveBeenCalled();
+  await act(async () =>
+    root.render(<DiscordIdentity userId={id} linkStatus="disputed" />),
+  );
+  await flush();
+  expect(transport).not.toHaveBeenCalled();
 });

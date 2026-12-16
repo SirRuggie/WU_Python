@@ -13,6 +13,7 @@ from utils.strike_retention_policy import RECORD_DAYS
 NOTICE_RECOVERY_TIMEOUT = 10.0
 NOTICE_RECOVERY_PASS_TIMEOUT = 5.0
 NOTICE_RECOVERY_BATCH = 20
+NOTICE_FINALIZATION_WINDOW = timedelta(hours=6)
 
 
 class StrikeNoticeService:
@@ -29,8 +30,30 @@ class StrikeNoticeService:
                 'settings_version': config.get('version', 0),
                 'prepared_at': datetime.now(timezone.utc)}
 
+    @staticmethod
+    def _finalized_late(war, finalized_at):
+        ended = war.get('end_time')
+        return (isinstance(ended, datetime) and isinstance(finalized_at, datetime) and
+                utc(finalized_at) > utc(ended) + NOTICE_FINALIZATION_WINDOW)
+
+    async def _skip_late(self, tracking, snapshot):
+        notice = snapshot.get('strike_notice') or {}
+        event = notice.get('event') or self._event(snapshot['guild_id'], snapshot['war'], {})
+        receipt = await self.store.skip(event, detail='Finalized late')
+        if receipt is None:
+            return
+        if receipt['state'] == 'skipped':
+            await self.store.record_check(event['clan_tag'], detail='Finalized late')
+            await self.store.clear_delivery_problem(event['clan_tag'],
+                self.store.key(event['guild_id'], event['war_key']))
+        # A permanent claim or an uncertain delivery wins the event identity.
+        # Retain that receipt for review instead of reclassifying a possible POST.
+        await tracking.notice_done(snapshot['_id'])
+
     async def prepare(self, tracking, strikes, guild_id, war):
         if not is_active_clan(await self.store.clan(war['clan_tag'])):
+            return
+        if self._finalized_late(war, datetime.now(timezone.utc)):
             return
         config = await self.store.get_settings(war['clan_tag']) or {}
         now = datetime.now(timezone.utc)
@@ -111,6 +134,9 @@ class StrikeNoticeService:
                 not snapshot.get('strike_notice_enrolled')):
             return
         if not is_active_clan(await self.store.clan(snapshot['war']['clan_tag'])):
+            return
+        if self._finalized_late(snapshot['war'], snapshot.get('finalized_at')):
+            await self._skip_late(tracking, snapshot)
             return
         if not snapshot.get('strike_notice'):
             config = await self._recovery_settings(tracking, snapshot)

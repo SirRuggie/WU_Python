@@ -91,6 +91,7 @@ class PlayerOwners:
     owners: dict[str, str] = field(default_factory=dict)
     conflicts: tuple[str, ...] = ()
     unavailable: tuple[str, ...] = ()
+    provider_owners: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 async def resolve_players(player_tags: list[str]) -> PlayerOwners:
@@ -104,7 +105,7 @@ async def resolve_players(player_tags: list[str]) -> PlayerOwners:
         *(call(player_tags=sorted(wanted)) for call in providers.values()),
         return_exceptions=True,
     )
-    owners, unavailable = {}, []
+    owners, unavailable, provider_owners = {}, [], {}
     for provider, rows in zip(providers, results):
         if rows is None or isinstance(rows, Exception):
             unavailable.append(provider)
@@ -119,8 +120,12 @@ async def resolve_players(player_tags: list[str]) -> PlayerOwners:
                     unavailable.append(provider)
                 continue
             owners.setdefault(tag, set()).add(str(int(owner)))
+            provider_owners.setdefault(tag, {}).setdefault(provider, set()).add(str(int(owner)))
     return PlayerOwners(
         owners={tag: next(iter(ids)) for tag, ids in owners.items() if len(ids) == 1},
         conflicts=tuple(sorted(tag for tag, ids in owners.items() if len(ids) > 1)),
         unavailable=tuple(unavailable),
+        provider_owners={tag: {provider: next(iter(ids)) for provider, ids in candidates.items()
+                               if len(ids) == 1}
+                         for tag, candidates in provider_owners.items()},
     )

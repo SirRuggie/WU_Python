@@ -12,7 +12,7 @@ from bson.int64 import Int64
 
 from extensions.commands.strikes import _finish_official_war
 from extensions.strike_notice_delivery import send_notice, send_test
-from tests.test_strike_streaks import setup, capture, war, GUILD, CLAN, PLAYER
+from tests.test_strike_streaks import setup, war as streak_war, GUILD, CLAN, PLAYER
 from tests.test_strike_ux_backend import Collection as BaseCollection
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.discord_components import payload_budget
@@ -25,6 +25,24 @@ from utils.strike_tracking import StrikeTracking
 CHANNEL = '123456789012345678'
 OTHER = '#PC9YGL0JQ'
 NOW = datetime.now(timezone.utc)
+
+
+def war(index, attacks=2):
+    # Notice eligibility fixtures finalize soon after the war. Old-war cases
+    # below set their end explicitly and exercise the late-finalization rule.
+    return {**streak_war(index, attacks), 'end_time': NOW - timedelta(hours=2) + timedelta(minutes=index)}
+
+
+async def capture(db, store, index, attacks=2, *, apply=True):
+    item = war(index, attacks)
+    from utils.strike_store import war_key
+    key = f'{GUILD}:{war_key(item)}'
+    db.strike_war_snapshots.rows[key] = {
+        '_id': key, 'guild_id': GUILD, 'status': 'observing', 'seen_active': True,
+        'war_key': war_key(item), 'end_time': item['end_time'], 'war': item}
+    if apply:
+        return await store.process_war(GUILD, item, official_capture=True)
+    return item
 
 
 class Collection(BaseCollection):
@@ -193,10 +211,11 @@ def test_fresh_cohort_survives_partial_attempts_excludes_import_duplicate():
         tracking = StrikeTracking(db)
         item = await capture(db, strikes, 1, attacks=0, apply=False)
         item['members'].append({'tag': OTHER, 'attacks': 0})
-        strikes.link_resolver = AsyncMock(return_value=PlayerOwners(owners={}, unavailable=(), conflicts=(OTHER,)))
+        strikes.link_resolver = AsyncMock(return_value=PlayerOwners(owners={OTHER: 19}, unavailable=(), conflicts=()))
+        strikes.role_resolver = AsyncMock(side_effect=RuntimeError('fixture role outage'))
         result = await strikes.process_war(GUILD, item, official_capture=True)
         assert result['strikes'] == 1 and result['deferred_count'] == 1
-        strikes.link_resolver = AsyncMock(return_value=PlayerOwners(owners={}, unavailable=(), conflicts=()))
+        strikes.role_resolver = AsyncMock(return_value=[])
         result = await strikes.process_war(GUILD, item, official_capture=True)
         assert result['strikes'] == 1 and result['existing'] == 1
         assert len(await strikes.official_strike_cohort(GUILD, item)) == 2
@@ -1008,7 +1027,9 @@ def test_enrolled_deferred_31_day_war_has_recovery_window_from_finalization():
         assert snapshot['purge_after'] >= snapshot['finalized_at'] + timedelta(days=30)
         assert snapshot['purge_after'] > datetime.now(timezone.utc)
         await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
-        assert send.await_count == 1
+        send.assert_not_awaited()
+        assert (await store.latest_delivery(CLAN))['state'] == 'skipped'
+        assert (await store.latest_delivery(CLAN))['detail'] == 'Finalized late'
         # Existing non-enrolled retention stays anchored to war end.
         other = item | {'opponent_tag': '#8GG9'}
         other_key = f'{GUILD}:{war_key(other)}'
@@ -1177,7 +1198,7 @@ def test_retained_marker_does_not_misreport_purged_old_cohort_as_zero_strikes():
         tracking = StrikeTracking(db)
         item = bson_copy(war(1, attacks=0) | {'end_time': datetime.now(timezone.utc) - timedelta(days=91)})
         from utils.strike_store import war_key
-        lower = bson_copy(datetime.now(timezone.utc) - timedelta(days=2))
+        lower = bson_copy(item['end_time'] + timedelta(hours=1))
         await enable(store)
         store.settings.rows[CLAN].update(bson_copy({
             'enabled_since': lower - timedelta(days=1),
@@ -1185,7 +1206,8 @@ def test_retained_marker_does_not_misreport_purged_old_cohort_as_zero_strikes():
         identity = f'{GUILD}:{war_key(item)}'
         db.strike_war_snapshots.rows[identity] = bson_copy({'_id': identity, 'guild_id': GUILD,
             'clan_tag': CLAN, 'war_key': war_key(item), 'war': item, 'status': 'finalized',
-            'strike_notice_enrolled': True, 'strike_notice_done': False, 'finalized_at': lower,
+            'strike_notice_enrolled': True, 'strike_notice_done': False,
+            'finalized_at': item['end_time'] + timedelta(hours=1),
             'finalization_confirmed_at': lower + timedelta(milliseconds=2),
             'purge_after': lower + timedelta(days=30)})
         send = AsyncMock()

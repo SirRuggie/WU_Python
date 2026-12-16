@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { api, ApiError } from "./api";
 import {
   currentWarStateLabel,
+  deferredReasonLabel,
   displayTrackingStatus,
   needsReviewCount,
   trackingIssues,
@@ -211,6 +212,47 @@ export default function StrikeTrackingStatus({
                 {item.deferred_accounts || item.skipped_wars ? (
                   <small>{trackingIssues(item)}</small>
                 ) : null}
+                {!!item.deferred_details?.length && (
+                  <ul aria-label="Accounts needing review">
+                    {item.deferred_details
+                      .slice(0, 20)
+                      .map((account, index) => (
+                        <li
+                          key={`${account.player_tag}:${account.war_end}:${index}`}
+                        >
+                          <strong>
+                            {account.player_name} · {account.player_tag}
+                          </strong>
+                          {" · "}
+                          {deferredReasonLabel(account.reason)}
+                          {" · War ended "}
+                          {when(account.war_end)}
+                        </li>
+                      ))}
+                    {(item.deferred_accounts || 0) >
+                      Math.min(item.deferred_details.length, 20) && (
+                      <li>
+                        Showing {Math.min(item.deferred_details.length, 20)} of{" "}
+                        {item.deferred_accounts} accounts needing review.
+                      </li>
+                    )}
+                  </ul>
+                )}
+                {!!item.resolved_conflicts?.length && (
+                  <ul aria-label="Resolved account links">
+                    {item.resolved_conflicts.slice(0, 20).map((account) => (
+                      <li key={`${account.player_tag}:${account.war_end}`}>
+                        <strong>
+                          {account.player_name} · {account.player_tag}
+                        </strong>
+                        {" · Link conflict · used "}
+                        {account.link_owner_name || "Owner unavailable"}
+                        {" · War ended "}
+                        {when(account.war_end)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {item.error && (
                   <small className="strikes-tracking-error">{item.error}</small>
                 )}

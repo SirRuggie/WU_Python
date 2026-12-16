@@ -409,3 +409,62 @@ it("shows slow clans as muted text inside the details, only when there are some"
   expect(host.textContent).toContain("1 clan scanned late");
   expect(host.textContent).not.toContain("1 clans scanned late");
 });
+
+it("shows bounded escaped deferred names, tags, reasons and dates without owner IDs", async () => {
+  transport.mockResolvedValue({
+    clans: [
+      {
+        ...statusRows[1],
+        deferred_accounts: 24,
+        deferred_details: Array.from({ length: 24 }, (_, index) => ({
+          player_tag: "#P2Y" + index,
+          player_name: '<img src=x onerror="bad()">',
+          reason: index ? "earlier_war" : "roles_unavailable",
+          war_end: "2026-12-15T12:00:00Z",
+          member_id: "987654321987654321",
+        })),
+      },
+    ],
+  });
+  await render(false);
+  const list = host.querySelector('[aria-label="Accounts needing review"]')!;
+  expect(list.querySelectorAll("li")).toHaveLength(21);
+  expect(list.querySelector("img")).toBeNull();
+  expect(list.textContent).toContain('<img src=x onerror="bad()">');
+  expect(list.textContent).toContain("#P2Y0");
+  expect(list.textContent).toContain("Discord roles unavailable");
+  expect(list.textContent).toContain("Earlier captured war pending");
+  expect(list.textContent).toContain("Showing 20 of 24 accounts");
+  expect(list.textContent).not.toContain("987654321987654321");
+});
+
+it("shows resolved owner names safely apart from deferred counts", async () => {
+  transport.mockResolvedValue({
+    clans: [
+      {
+        ...statusRows[0],
+        deferred_accounts: 0,
+        resolved_conflicts: [
+          {
+            player_tag: "#P2Y",
+            player_name: "Fixture player",
+            link_reason: "in_server",
+            link_owner_name: '<img src=x onerror="bad()">',
+            war_end: "2026-12-15T12:00:00Z",
+            member_id: "987654321987654321",
+            link_candidates: { clashperk: "999999999999999999" },
+          },
+        ],
+      },
+    ],
+  });
+  await render(false);
+  const list = host.querySelector('[aria-label="Resolved account links"]')!;
+  expect(list.textContent).toContain(
+    'Link conflict · used <img src=x onerror="bad()">',
+  );
+  expect(list.textContent).toContain("Fixture player · #P2Y");
+  expect(list.querySelector("img")).toBeNull();
+  expect(list.textContent).not.toContain("987654321987654321");
+  expect(host.textContent).not.toContain("accounts need review");
+});

@@ -26,7 +26,8 @@ from utils.component_state import get_state, insert_state, update_state
 from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD, WU_RED
 from utils.mongo import MongoClient
 from utils.strike_store import STRIKE_DAYS, StrikeService, tag, utc
-from utils.strike_tracking import StrikeTracking
+from utils.strike_tracking import StrikeTracking, deferred_log
+from utils.strike_links import StrikeMemberRoles
 from utils.strike_retention_policy import RECORD_DAYS
 from utils.strike_official import normalize as normalize_official_war
 from utils.replacement_filters import parse_weight, compact_weight
@@ -93,10 +94,13 @@ async def roles(guild_id: int, member_id: int, bot: hikari.GatewayBot):
         member = await bot.rest.fetch_member(guild_id, member_id)
     except hikari.NotFoundError:
         # A confirmed absent member has no roles in this server.
-        return []
+        return StrikeMemberRoles(in_server=False)
     except hikari.HTTPError:
         return None
-    return [int(item) for item in member.role_ids]
+    display_name = (getattr(member, 'display_name', None) or getattr(member, 'nickname', None)
+                    or getattr(member, 'global_name', None) or getattr(member, 'username', None) or '')
+    return StrikeMemberRoles((int(item) for item in member.role_ids),
+                             in_server=True, display_name=display_name)
 
 
 def service(mongo, bot):
@@ -789,7 +793,7 @@ async def _warm_weight_cache(mongo):
         pass
 
 
-async def _finish_official_war(tracking, store, guild_id, war, *, notices=None):
+async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, deferred_details=None, resolved_conflicts=None):
     """Only a previously observed, complete official final may write records."""
     if war.get('state') != 'warEnded':
         return 0, 0, 0, 0
@@ -815,6 +819,10 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None):
     if war['type'] == 'regular' and war['attacks_per_member'] == 2:
         result = await store.process_war(guild_id, war, official_capture=True)
         deferred = result.get('deferred_count', 0)
+        if deferred_details is not None:
+            deferred_details.extend(result.get('deferred_accounts') or [])
+        if resolved_conflicts is not None:
+            resolved_conflicts.extend(result.get('resolved_conflicts') or [])
         if deferred:
             return 0, 0, deferred, 0
         if notices is not None:
@@ -948,6 +956,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         attempted_at = datetime.now(timezone.utc)
         attempt_token = uuid.uuid4().hex
         regular_count = cwl_count = deferred_count = skipped_count = 0
+        deferred_details = []
+        resolved_conflicts = []
         attempted_finals = set()
         problem = None
         current_state = 'unknown'
@@ -982,7 +992,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if observed['state'] == 'warEnded':
                         attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                         r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices)
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices,
+                            deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
                         regular_count += r
                         cwl_count += c
                         deferred_count += d
@@ -1012,7 +1023,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if observed['state'] == 'warEnded':
                         attempted_finals.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
                         r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices)
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, observed, notices=notices,
+                            deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
                         regular_count += r
                         cwl_count += c
                         deferred_count += d
@@ -1038,7 +1050,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     continue
                 try:
                     r, c, d, s = await _finish_official_war(
-                        tracking, store, WARRIORS_UNITED_GUILD_ID, saved['war'], notices=notices)
+                        tracking, store, WARRIORS_UNITED_GUILD_ID, saved['war'], notices=notices,
+                        deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
                     regular_count += r
                     cwl_count += c
                     deferred_count += d
@@ -1054,7 +1067,9 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                                   regular_wars=regular_count, cwl_wars=cwl_count,
                                   deferred_accounts=deferred_count, skipped_wars=skipped_count,
                                   error=problem, current_war_state=current_state,
-                                  private=private)
+                                  private=private, deferred_details=deferred_details, resolved_conflicts=resolved_conflicts)
+            if deferred_details:
+                print(f'[strikes] deferred: {deferred_log(deferred_details)}')
             if notices is not None:
                 try:
                     await notices.store.record_check(clan_tag, error=(problem or

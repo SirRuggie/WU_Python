@@ -82,7 +82,8 @@ async def send_notice(store, rest, event, rows, *, test=False, request_id=None, 
             if not await _current(store, event, test):
                 return await store.finish(key, 'failed', ids, detail='Settings changed before the next part; delivery stopped.')
             allowed = {int(row['member_id']) for row in rows
-                if isinstance(row.get('member_id'), (int, str)) and str(row['member_id']).isdigit()
+                if row.get('link_status') != 'disputed' and row.get('link_reason') != 'owner_conflict'
+                and isinstance(row.get('member_id'), (int, str)) and str(row['member_id']).isdigit()
                 and int(row['member_id']) > 0}
             content = str(serialize_notice([part]))
             present = {int(value) for value in re.findall(r'<@(\d+)>', content)}

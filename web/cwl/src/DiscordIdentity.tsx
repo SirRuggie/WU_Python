@@ -45,7 +45,8 @@ export default function DiscordIdentity({
   const [failed, setFailed] = useState(false);
   const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const validId = !!userId && /^\d{15,22}$/.test(userId);
+  const disputed = linkStatus === "disputed" || linkStatus === "conflict";
+  const validId = !disputed && !!userId && /^\d{15,22}$/.test(userId);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -87,15 +88,17 @@ export default function DiscordIdentity({
   const Root = variant === "compact" ? "span" : "section";
   if (
     linkStatus &&
-    ["conflict", "unknown", "pending", "unlinked"].includes(linkStatus)
+    ["disputed", "conflict", "unknown", "pending", "unlinked"].includes(
+      linkStatus,
+    )
   )
     return (
       <Root
         className={`roster-discord-identity discord-identity-${variant} ${className}`}
       >
         <small>
-          {linkStatus === "conflict"
-            ? "Discord link needs review"
+          {disputed
+            ? "Disputed link · no ping"
             : linkStatus === "unlinked"
               ? "No Discord account linked"
               : "Discord member unavailable"}

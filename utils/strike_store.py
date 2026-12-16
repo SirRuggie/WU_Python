@@ -24,6 +24,7 @@ from utils import recruit_links
 from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
 from utils.ints import strict_int
+from utils.strike_links import StrikeOwner, choose_owner
 
 DEFAULT_EXEMPT_ROLES = (FWA_REP_ROLE_ID,)
 NEUTRAL_KINDS = ('no_attack', 'mismatch', 'plan_neutral')
@@ -1235,16 +1236,18 @@ class StrikeService:
 
     async def _exemption(self, guild_id: int, player: str, member_id: int | None,
                          occurred_at: datetime, roles: set[int], *, leave_cache=None,
-                         fwa_rep_allowed=True) -> str | None:
+                         fwa_rep_allowed=True, resolved_roles=None) -> str | None:
         if member_id is None:
             return None
         if roles:
-            if self.role_resolver is None:
-                return 'pending_role_check'
-            try:
-                found = await self.role_resolver(int(guild_id), int(member_id))
-            except Exception:
-                return 'pending_role_check'
+            found = resolved_roles
+            if found is None:
+                if self.role_resolver is None:
+                    return 'pending_role_check'
+                try:
+                    found = await self.role_resolver(int(guild_id), int(member_id))
+                except Exception:
+                    return 'pending_role_check'
             if found is None:
                 return 'pending_role_check'
             matched = {int(item) for item in found} & roles
@@ -1280,7 +1283,7 @@ class StrikeService:
             return 'leave'
         return None
 
-    async def _resolve_members(self, tags: list[str]) -> tuple[dict[str, int], set[str]]:
+    async def _resolve_members(self, guild_id: int, tags: list[str]):
         found = await self.link_resolver(tags)
         owners = getattr(found, 'owners', None)
         if owners is None:
@@ -1288,8 +1291,12 @@ class StrikeService:
         if getattr(found, 'unavailable', ()):
             # A partial link result may hide a role-exempt owner.
             raise RuntimeError('Account links unavailable; war scan deferred.')
-        conflicts = set(getattr(found, 'conflicts', ()))
-        return {tag(key): int(value) for key, value in owners.items()}, {tag(item) for item in conflicts}
+        normalized = recruit_links.PlayerOwners(
+            owners={tag(key): value for key, value in owners.items()},
+            conflicts=tuple(tag(item) for item in getattr(found, 'conflicts', ())),
+            provider_owners={tag(key): value for key, value in getattr(found, 'provider_owners', {}).items()})
+        return {player: await choose_owner(guild_id, player, normalized, self.role_resolver)
+                for player in tags}
 
     async def preview_import(self, guild_id: int, wars: list[dict], actor_id: int = 0,
                              *, cwl_wars=()) -> dict:
@@ -1316,7 +1323,8 @@ class StrikeService:
                 continue
             report['wars'] += 1
             accepted.append(war)
-            missed_rows = [row for row in rows if row['kind'] != 'completed']
+            missed_rows = [row for row in rows
+                           if row['kind'] != 'completed' or row.get('link_status') == 'resolved_conflict']
             existing_ids = set()
             if missed_rows:
                 existing = await self.mongo.strike_records.find(
@@ -1406,16 +1414,10 @@ class StrikeService:
         settings = await self.settings(guild_id)
         members = war['members']
         tags = [tag(member['tag']) for member in members]
-        if owner_cache is None:
-            owners, conflicts = await self._resolve_members(tags)
-        else:
-            missing = [player for player in tags if player not in owner_cache]
-            if missing:
-                resolved, disputed = await self._resolve_members(missing)
-                for player in missing:
-                    owner_cache[player] = (resolved.get(player), player in disputed)
-            owners = {player: owner_cache[player][0] for player in tags if owner_cache[player][0] is not None}
-            conflicts = {player for player in tags if owner_cache[player][1]}
+        resolved = {} if owner_cache is None else owner_cache
+        missing = [player for player in tags if player not in resolved]
+        if missing:
+            resolved.update(await self._resolve_members(guild_id, missing))
 
         exempt_roles = {int(item) for item in settings['exempt_role_ids']}
         ended = stamp(war['end_time'])
@@ -1425,15 +1427,15 @@ class StrikeService:
             player = tag(member['tag'])
             missed = 2 - member['attacks']
             row_id = f'war:{int(guild_id)}:{key}:{player}'
-            reason = 'Account owner conflict' if not neutral and player in conflicts and (missed or check_all) else None
-            owner = owners.get(player)
-            if not neutral and player in conflicts and not missed and not check_all:
-                continue
+            identity = resolved[player]
+            reason = 'Discord roles unavailable' if identity.pending else None
+            owner = identity.member_id
             exemption = None
-            if not neutral and (missed or check_all) and reason is None:
+            if not neutral and reason is None and (missed or check_all):
                 exemption = await self._exemption(
                     guild_id, player, owner, ended, exempt_roles, leave_cache=leave_cache,
-                    fwa_rep_allowed=not rules334 or registered.get('type') == 'FWA')
+                    fwa_rep_allowed=not rules334 or registered.get('type') == 'FWA',
+                    resolved_roles=identity.roles)
                 if exemption == 'pending_role_check':
                     reason = 'Discord roles unavailable'
             if reason is not None:
@@ -1451,7 +1453,10 @@ class StrikeService:
                 kind = 'plan_neutral'
             rows.append({'_id': row_id,
                          'guild_id': int(guild_id), 'player_tag': player,
-                         'member_id': owner, 'link_status': 'linked' if owner is not None else 'unlinked',
+                         'member_id': owner,
+                         'link_status': identity.status, 'link_reason': identity.reason,
+                         'link_candidates': identity.candidates,
+                         'link_owner_name': identity.display_name,
                          'player_name': member.get('name') or player,
                          'clan_tag': clan, 'clan_name': war.get('clan_name'),
                          'opponent_tag': tag(war['opponent_tag']),
@@ -1477,33 +1482,25 @@ class StrikeService:
         missing = [player for player in tags if player not in resolved]
         if missing:
             try:
-                found = await self.link_resolver(missing)
-                owners = getattr(found, 'owners', None)
-                unavailable = getattr(found, 'unavailable', ())
-                conflicts = {tag(value) for value in getattr(found, 'conflicts', ())}
-                if owners is None or unavailable:
-                    raise RuntimeError('Account link providers unavailable.')
-                for player in missing:
-                    if player in conflicts:
-                        resolved[player] = (None, 'unknown', 'owner_conflict')
-                    elif player in owners:
-                        resolved[player] = (int(owners[player]), 'linked', None)
-                    else:
-                        resolved[player] = (None, 'unlinked', None)
+                decisions = await self._resolve_members(guild_id, missing)
             except Exception:
-                for player in missing:
-                    resolved[player] = (None, 'unknown', 'link_unavailable')
+                decisions = {player: StrikeOwner(None, 'unknown', 'link_unavailable')
+                             for player in missing}
+            if any(decision.pending for decision in decisions.values()):
+                raise RuntimeError('Discord roles unavailable; war scan deferred.')
+            resolved.update(decisions)
         ended = stamp(war['end_time'])
         key = cwl_war_key(war)
         rows = []
         for member in war['members']:
             player = tag(member['tag'])
-            owner, link_status, link_reason = resolved[player]
+            identity = resolved[player]
             used = member['attacks']
             rows.append({'_id': f'cwl:{int(guild_id)}:{key}:{player}',
                          'guild_id': int(guild_id), 'player_tag': player,
-                         'member_id': owner, 'link_status': link_status,
-                         'link_reason': link_reason,
+                         'member_id': identity.member_id, 'link_status': identity.status,
+                         'link_reason': identity.reason, 'link_candidates': identity.candidates,
+                         'link_owner_name': identity.display_name,
                          'player_name': member.get('name') or player,
                          'clan_tag': clan, 'clan_name': war.get('clan_name'),
                          'opponent_tag': tag(war['opponent_tag']),
@@ -1674,6 +1671,7 @@ class StrikeService:
                                     check_all=official_capture, rule_context=rule_context,
                                     rules334=not (rule_context or {}).get('legacy', False))
         applied = existing = strikes = 0
+        resolved_conflicts = []
         for row in rows:
             if official_capture and row['kind'] not in NEUTRAL_KINDS:
                 row['streak_eligible'] = True
@@ -1687,16 +1685,64 @@ class StrikeService:
                 strikes += row['kind'] == 'strike'
             except DuplicateKeyError:
                 existing += 1
+                if official_capture and row.get('link_status') in ('linked', 'unlinked', 'resolved_conflict'):
+                    exact_event = {
+                        '_id': row['_id'], 'guild_id': int(guild_id), 'war_key': row['war_key'],
+                        'kind': 'strike', 'source': 'war', 'capture_source': 'clash_api',
+                        'import_id': {'$exists': False},
+                        'official_capture_token': f'notice-v1:{int(guild_id)}:{war_key(war)}',
+                    }
+                    committed = await self.mongo.strike_records.find_one(exact_event)
+                    if committed is not None and (
+                            row.get('member_id') != committed.get('member_id')
+                            or row.get('link_status') != committed.get('link_status')
+                            or row.get('link_status') == 'resolved_conflict'
+                            or row['kind'] != committed['kind']
+                            or row['exemption'] != committed.get('exemption')
+                            or committed.get('notice_owner_suppressed') is True):
+                        # Compare the effective identity to avoid overwriting a concurrent retry.
+                        prior_identity = {field: committed.get(field) for field in ('member_id', 'link_status')}
+                        if row['kind'] == committed['kind'] and row['exemption'] == committed.get('exemption'):
+                            identity = {field: row[field] for field in (
+                                'member_id', 'link_status', 'link_reason', 'link_candidates', 'link_owner_name')}
+                            if committed.get('link_status') == 'resolved_conflict' and row['link_status'] != 'resolved_conflict':
+                                # Retain the prior private conflict fact without displaying it as
+                                # the current effective owner or exposing candidates in notices.
+                                audit = list(committed.get('link_conflict_audit') or [])
+                                fact = {field: committed.get(field) for field in (
+                                    'member_id', 'link_reason', 'link_candidates', 'link_owner_name')}
+                                if fact not in audit:
+                                    audit.append(fact)
+                                identity['link_conflict_audit'] = audit
+                            await self.mongo.strike_records.update_one(
+                                {**exact_event, **prior_identity, 'exemption': row['exemption']},
+                                {'$set': identity, '$unset': {'notice_owner_suppressed': ''}})
+                        else:
+                            # Preserve applied ledger/streak events, and notify neither owner.
+                            await self.mongo.strike_records.update_one({**exact_event, **prior_identity}, {
+                                '$set': {'notice_owner_suppressed': True}})
             if official_capture:
                 saved = await self.mongo.strike_records.find_one({'_id': row['_id']})
+                if saved.get('link_status') == 'resolved_conflict':
+                    resolved_conflicts.append({
+                        'player_tag': saved['player_tag'], 'player_name': saved['player_name'],
+                        'war_end': saved['occurred_at'], 'link_owner_name': saved.get('link_owner_name') or 'Member',
+                        'link_reason': saved.get('link_reason')})
                 # Never convert an imported/legacy row into a new streak event.
                 if saved.get('kind') not in NEUTRAL_KINDS and saved.get('streak_eligible') is True and saved.get('capture_source') == 'clash_api' and not saved.get('import_id'):
                     if not await self._count_streak(saved):
-                        deferred.append({'player_tag': row['player_tag'],
+                        deferred.append({'row_id': row['_id'],
+                                         'player_tag': row['player_tag'],
+                                         'player_name': row['player_name'],
+                                         'clan_tag': row['clan_tag'],
+                                         'clan_name': row.get('clan_name'),
+                                         'war_end': row['occurred_at'],
+                                         'missed_attacks': row['missed_attacks'],
                                          'reason': 'Earlier captured war pending'})
         return {'applied': applied, 'existing': existing,
                 'strikes': strikes, 'war_key': war_key(war),
-                'deferred_accounts': deferred, 'deferred_count': len(deferred)}
+                'deferred_accounts': deferred, 'deferred_count': len(deferred),
+                'resolved_conflicts': resolved_conflicts}
 
     async def official_strike_cohort(self, guild_id, war, *, as_of=None, through=None, include_totals=True):
         """Only rows first inserted by this official capture, across partial retries."""
@@ -1709,7 +1755,10 @@ class StrikeService:
         }).sort('player_tag', 1).to_list(length=None)
         result = []
         for row in rows:
-            item = {key: row.get(key) for key in ('player_tag', 'player_name', 'member_id', 'town_hall')}
+            if row.get('notice_owner_suppressed') is True:
+                continue
+            item = {key: row.get(key) for key in ('player_tag', 'player_name', 'member_id',
+                                                'link_status', 'link_reason', 'link_owner_name', 'town_hall')}
             if include_totals:
                 item['active_strikes'] = await self._notice_active_total(
                     guild_id, row['player_tag'], as_of or datetime.now(timezone.utc), through=through)

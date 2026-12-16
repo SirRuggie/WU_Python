@@ -10,7 +10,7 @@ A gold Components V2 card lists only accounts first given a new automatic strike
 by that war, including strikes inserted during earlier partial processing attempts.
 Each row shows its account, Town Hall, zero attacks used, and active strike total
 when finalization prepared the notice. Linked members can be mentioned once across
-all parts. Unlinked accounts display **Not linked · no ping**. External names are
+all parts. Unlinked accounts display **Not linked · no ping**. A resolved link conflict shows **Link conflict · used <owner>**. Only the chosen owner can be mentioned. External names are
 escaped. Roles and everyone are never mentioned. The link opens the member's
 **My strikes** card on Home. Parts are measured against Discord's component and
 UTF-16 text limits; every part carries the gold footer.
@@ -19,6 +19,9 @@ One-missed-attack history, exemptions, neutral wars, deferred accounts, manual
 strikes, imported rows and existing un-attributed duplicates are excluded. A war
 with zero eligible new strikes posts nothing and still updates the last check.
 CWL league wars never post. Removing a strike later does not edit or delete a post.
+A war finalized more than six hours after its end records a skipped notice with
+the reason **Finalized late**. Clan logs shows that outcome in history without
+raising a problem. No notice is sent.
 
 ## Finalization and restart contract
 
@@ -122,8 +125,8 @@ enrolled snapshots retain at least the existing 30-day recovery window from
 finalization (the later of the existing end-based expiry and finalized time plus
 30 days), so an older deferred war cannot immediately lose its marker. Historical
 non-enrolled retention remains unchanged; this scoped extension needs release
-review. Pending envelopes are not a second delivery receipt. If a very late final
-outlives the retained ledger cohort, recovery records Needs review rather than
+review. Pending envelopes are not a second delivery receipt. If a timely finalization outlives
+the retained ledger cohort during recovery, recovery records Needs review rather than
 misreporting missing rows as zero strikes. Unresolved deliveries remain visible in Clan logs even
 if a later war posts successfully.
 

@@ -210,6 +210,21 @@ class StrikeNoticeStore:
             return None
         return row
 
+    async def skip(self, event, *, detail):
+        """Record an unsent terminal outcome without replacing an existing claim."""
+        now = datetime.now(timezone.utc)
+        key = self.key(event['guild_id'], event['war_key'])
+        row = {'_id': key, 'clan_tag': tag(event['clan_tag']), 'guild_id': int(event['guild_id']),
+               'war_key': event['war_key'], 'channel_id': str(event.get('channel_id') or ''),
+               'state': 'skipped', 'message_ids': [], 'listed_player_tags': [], 'rows': [],
+               'event': event, 'test': False, 'actor_id': None, 'detail': detail, 'reason': detail,
+               'attempt_at': now, 'finished_at': now}
+        try:
+            await self.deliveries.insert_one(row)
+        except DuplicateKeyError:
+            return await self.get_delivery(key)
+        return row
+
     async def needs_review(self, event, rows, detail):
         receipt = await self.claim(event, rows)
         key = self.key(event['guild_id'], event['war_key'])

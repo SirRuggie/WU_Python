@@ -170,14 +170,15 @@ def test_official_retry_freezes_clan_type_and_plan(monkeypatch):
         db.clans.rows['clan']['type'] = 'FWA'
         db.fwa_war_plans = Collection()
         db.strike_settings.rows[str(GUILD)]['exempt_role_ids'] = [FWA_REP_ROLE_ID]
-        service.role_resolver = AsyncMock(return_value=[FWA_REP_ROLE_ID])
+        service.role_resolver = AsyncMock(side_effect=lambda guild, member: [FWA_REP_ROLE_ID] if member == 9 else [])
         outcome = AsyncMock(return_value=('win', 'fixture win'))
         monkeypatch.setattr(WarPlanStore, 'outcome', outcome)
-        service.link_resolver = AsyncMock(return_value=PlayerOwners(owners={OTHER: 9}, unavailable=(), conflicts=(PLAYER,)))
+        service.link_resolver = AsyncMock(return_value=PlayerOwners(owners={OTHER: 9}, unavailable=(), conflicts=(PLAYER,),
+            provider_owners={PLAYER: {'ClashKing': '10', 'ClashPerk': '11'}}))
         item = await capture(db, service, 1, attacks=0, apply=False)
         item['members'].append({'tag': OTHER, 'attacks': 0})
         first = await service.process_war(GUILD, item, official_capture=True)
-        assert first['deferred_count'] == 1
+        assert first['deferred_count'] == 0 and first['strikes'] == 1
         snapshot = next(iter(db.strike_war_snapshots.rows.values()))
         assert set(snapshot['strike_rule_context']) == {'clan_type', 'outcome', 'plan_reason', 'legacy'}
         prior = deepcopy(db.strike_records.rows)
@@ -185,8 +186,14 @@ def test_official_retry_freezes_clan_type_and_plan(monkeypatch):
         db.clans.rows['clan']['type'] = 'CWL'
         service.link_resolver = AsyncMock(return_value=PlayerOwners(owners={}, unavailable=(), conflicts=()))
         second = await service.process_war(GUILD, item, official_capture=True)
-        assert second['strikes'] == 1 and outcome.await_count == 1
-        assert all(db.strike_records.rows[key] == row for key, row in prior.items())
+        assert second['strikes'] == 0 and second['existing'] == 2 and outcome.await_count == 1
+        metadata = {'member_id', 'link_status', 'link_reason', 'link_candidates', 'link_owner_name', 'link_conflict_audit'}
+        assert all({key: value for key, value in db.strike_records.rows[row_id].items() if key not in metadata}
+                   == {key: value for key, value in row.items() if key not in metadata}
+                   for row_id, row in prior.items())
+        current = db.strike_records.rows[f'war:{GUILD}:{war_key(item)}:{PLAYER}']
+        assert current['member_id'] is None and current['link_status'] == 'unlinked'
+        assert current['link_conflict_audit'][0]['link_candidates'] == {'clashking': 10, 'clashperk': 11}
         assert db.strike_records.rows[f'war:{GUILD}:{war_key(item)}:{PLAYER}']['kind'] == 'strike'
     asyncio.run(run())
 
