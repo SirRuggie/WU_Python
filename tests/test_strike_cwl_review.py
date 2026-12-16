@@ -130,17 +130,17 @@ def test_cwl_import_requires_preview_approval_and_stays_view_only_on_retry():
         assert {item['capture_source'] for item in first['items']} == {'clashking_import'}
         ids = {item['player_tag']: item['_id'] for item in first['items']}
         imported = await service.apply_import(123, first['preview_id'], 789,
-                                              excluded_keys=[ids[PLAYER_ONE]])
+                                              excluded_keys=[ids[PLAYER_ONE]], war_keys=[war['war_key'] for war in first['war_list']])
         assert imported['applied'] == imported['cwl_records'] == 1
         assert imported['cwl_missed'] == 1 and imported['strikes'] == 0
         assert {item['player_tag'] for item in db.strike_records.rows.values()} == {PLAYER_ZERO}
         retried = await service.apply_import(123, first['preview_id'], 789,
-                                             excluded_keys=[ids[PLAYER_ONE]])
+                                             excluded_keys=[ids[PLAYER_ONE]], war_keys=[war['war_key'] for war in first['war_list']])
         assert retried['applied'] == retried['cwl_records'] == 0
         assert retried['existing'] == 1
         second = await service.preview_import(123, [], actor_id=789, cwl_wars=[row])
         assert second['cwl_records'] == 1 and second['existing'] == 1
-        backfill = await service.apply_import(123, second['preview_id'], 789)
+        backfill = await service.apply_import(123, second['preview_id'], 789, war_keys=[war['war_key'] for war in second['war_list']])
         assert backfill['applied'] == 1 and backfill['strikes'] == 0
         assert backfill['duplicates'] == 1
         assert len(db.strike_records.rows) == 2
@@ -166,7 +166,7 @@ def test_cwl_apply_does_not_add_unapproved_new_roster_member():
         # never shown to staff. Validation itself is tested separately.
         stored = db.strike_imports.rows[preview['preview_id']]['cwl_wars'][0]
         stored['members'].append({'tag': '#VGRJ2', 'name': 'New', 'attacks': 0})
-        applied = await service.apply_import(123, preview['preview_id'], 789)
+        applied = await service.apply_import(123, preview['preview_id'], 789, war_keys=[war['war_key'] for war in preview['war_list']])
         assert applied['applied'] == 2 and applied['strikes'] == 0
         assert {item['player_tag'] for item in db.strike_records.rows.values()} == {PLAYER_ZERO, PLAYER_ONE}
     asyncio.run(run())

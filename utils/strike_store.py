@@ -119,6 +119,16 @@ def war_key(war: dict) -> str:
     return f'{clan}:{opponent}:{ended}'
 
 
+
+def import_war_key(war: dict) -> str:
+    return cwl_war_key(war) if war.get('type') == 'cwl' else war_key(war)
+
+
+def import_entry_visible(row: dict) -> bool:
+    return bool(row.get('missed_attacks') or row.get('kind') == 'cwl'
+                or (row.get('kind') == 'completed' and row.get('link_status') == 'resolved_conflict'))
+
+
 def validate_war(war: dict, *, now: datetime | None = None) -> None:
     if war.get('type') != 'regular' or war.get('state') != 'warEnded':
         raise ValueError('Only ended regular wars are eligible.')
@@ -1305,11 +1315,33 @@ class StrikeService:
         now = datetime.now(timezone.utc)
         report = {'wars': 0, 'strikes': 0, 'missed': 0, 'exempt': 0,
                   'cwl_wars': 0, 'cwl_records': 0, 'cwl_missed': 0,
-                  'existing': 0, 'skipped': [], 'items': [], 'deferred_accounts': []}
+                  'existing': 0, 'skipped': [], 'items': [], 'deferred_accounts': [], 'war_list': []}
         accepted, accepted_cwl = [], []
         seen_rows = set()
         owner_cache = {}
         leave_cache = {}
+        seen_wars = set()
+
+        def war_summary(war, rows, existing_ids):
+            key = import_war_key(war)
+            counts = {'strikes': 0, 'exempt': 0, 'history_only': 0, 'duplicates': 0,
+                      'records': 0, 'grouped_records': 0}
+            for row in rows:
+                if row['_id'] in existing_ids or row['_id'] in seen_rows:
+                    counts['duplicates'] += 1
+                    continue
+                counts['records'] += 1
+                category = 'strikes' if row['kind'] == 'strike' else 'exempt' if row['kind'] == 'exempt' else 'history_only'
+                counts[category] += 1
+                counts['grouped_records'] += not import_entry_visible(row)
+            report['war_list'].append({
+                'war_key': key, 'war_type': war['type'],
+                'clan_name': war.get('clan_name') or war['clan_tag'],
+                'opponent_name': war.get('opponent_name') or war['opponent_tag'],
+                'war_end': stamp(war['end_time']), **counts,
+            })
+            return key
+
         for war in wars:
             try:
                 validate_war(war, now=now)
@@ -1322,6 +1354,10 @@ class StrikeService:
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
                 report['skipped'].append({'war': str(war.get('clan_tag', '?')), 'reason': str(error)})
                 continue
+            key = import_war_key(war)
+            if key in seen_wars:
+                continue
+            seen_wars.add(key)
             report['wars'] += 1
             accepted.append(war)
             missed_rows = [row for row in rows
@@ -1333,7 +1369,9 @@ class StrikeService:
                     {'_id': 1},
                 ).to_list(length=None)
                 existing_ids = {row['_id'] for row in existing}
+            key = war_summary(war, missed_rows, existing_ids)
             for row in missed_rows:
+                row['war_key'] = key
                 if row['_id'] in existing_ids or row['_id'] in seen_rows:
                     report['existing'] += 1
                     continue
@@ -1358,12 +1396,18 @@ class StrikeService:
                 report['skipped'].append({'war': str(war.get('clan_tag', '?')),
                                           'reason': str(error), 'war_type': 'cwl'})
                 continue
+            key = import_war_key(war)
+            if key in seen_wars:
+                continue
+            seen_wars.add(key)
             report['cwl_wars'] += 1
             accepted_cwl.append(war)
             existing = await self.mongo.strike_records.find(
                 {'_id': {'$in': [row['_id'] for row in rows]}}, {'_id': 1}).to_list(length=None)
             existing_ids = {row['_id'] for row in existing}
+            key = war_summary(war, rows, existing_ids)
             for row in rows:
+                row['war_key'] = key
                 if row['_id'] in existing_ids or row['_id'] in seen_rows:
                     report['existing'] += 1
                     continue
@@ -1371,11 +1415,14 @@ class StrikeService:
                 report['items'].append({**row, 'status': 'recorded'})
                 report['cwl_records'] += 1
                 report['cwl_missed'] += row['missed_attacks']
+        report['war_list'].sort(key=lambda row: (row['war_end'], row['war_key']), reverse=True)
         preview_id = uuid4().hex
         await self.mongo.strike_imports.insert_one({
             '_id': preview_id, 'guild_id': int(guild_id), 'actor_id': int(actor_id),
             'created_at': now, 'expires_at': now + timedelta(hours=24),
             'wars': accepted, 'cwl_wars': accepted_cwl,
+            'war_keys': [row['war_key'] for row in report['war_list']],
+            'approved_row_wars': {row['_id']: row['war_key'] for row in report['items']},
             'approved_rows': {item['_id']: item['kind'] for item in report['items']},
             'approved_neutral_reasons': {item['_id']: item.get('neutral_reason') for item in report['items']},
             'deferred_rows': {item['row_id']: item['reason'] for item in report['deferred_accounts']},
@@ -1822,18 +1869,34 @@ class StrikeService:
             count += 1
         return count
 
-    async def apply_import(self, guild_id: int, preview_id: str, actor_id: int,
-                           excluded_keys=()) -> dict:
+    async def validate_import_selection(self, guild_id: int, preview_id: str, actor_id: int,
+                                        war_keys) -> dict:
         now = datetime.now(timezone.utc)
         preview = await self.mongo.strike_imports.find_one({
             '_id': str(preview_id), 'guild_id': int(guild_id),
             'actor_id': int(actor_id), 'expires_at': {'$gt': now}})
-        if preview is None:
+        if (preview is None or preview.get('guild_id') != int(guild_id)
+                or preview.get('actor_id') != int(actor_id)
+                or utc(preview['expires_at']) <= now):
             raise ValueError('Import preview expired or belongs to another staff member.')
+        if not isinstance(preview.get('war_keys'), list) or not isinstance(preview.get('approved_row_wars'), dict):
+            raise ValueError('Create a new preview.')
+        if (not isinstance(war_keys, list) or not 1 <= len(war_keys) <= 500
+                or any(not isinstance(key, str) or not 1 <= len(key) <= 250 for key in war_keys)
+                or not set(war_keys) <= set(preview['war_keys'])):
+            raise ValueError('Select wars to import.')
+        return preview
+
+    async def apply_import(self, guild_id: int, preview_id: str, actor_id: int,
+                           excluded_keys=(), *, war_keys=None) -> dict:
+        preview = await self.validate_import_selection(guild_id, preview_id, actor_id, war_keys)
+        now = datetime.now(timezone.utc)
+        selected = set(war_keys)
         excluded = set(excluded_keys)
         approved = preview['approved_rows']
         if not excluded <= set(approved):
             raise ValueError('Excluded incident is not in this preview.')
+        excluded = {key for key in excluded if preview['approved_row_wars'].get(key) in selected}
         results = {'wars': 0, 'cwl_wars': 0, 'cwl_records': 0, 'cwl_missed': 0,
                    'applied': 0, 'existing': 0, 'strikes': 0,
                    'excluded': len(excluded), 'skipped': [], 'deferred_accounts': []}
@@ -1842,6 +1905,8 @@ class StrikeService:
         owner_cache = {}
         leave_cache = {}
         for war in preview['wars']:
+            if import_war_key(war) not in selected:
+                continue
             try:
                 validate_war(war, now=now)
                 if stamp(war['end_time']) < cutoff:
@@ -1895,6 +1960,8 @@ class StrikeService:
                     results['existing'] += 1
         cwl_owner_cache = {}
         for war in preview.get('cwl_wars', ()):
+            if import_war_key(war) not in selected:
+                continue
             try:
                 validate_cwl_war(war, now=now)
                 if stamp(war['end_time']) < cutoff:

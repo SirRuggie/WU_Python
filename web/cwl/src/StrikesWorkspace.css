@@ -1206,3 +1206,40 @@
     row-gap: 0;
   }
 }
+
+.strikes-import-war {
+  min-width: 0;
+  padding: var(--wu-space-3);
+}
+.strikes-import-war-select {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wu-space-3);
+  min-height: 44px;
+  cursor: pointer;
+}
+.strikes-import-war-select input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 12px 0;
+}
+.strikes-import-war-select > span {
+  display: grid;
+  gap: var(--wu-space-1);
+  min-width: 0;
+  padding: var(--wu-space-2) 0;
+  overflow-wrap: anywhere;
+}
+.strikes-import-war-records > summary {
+  min-height: 44px;
+  padding: var(--wu-space-3) 0;
+  cursor: pointer;
+}
+.strikes-import-war-records .strikes-import-row {
+  margin-top: var(--wu-space-2);
+}
+.strikes-import-grouped {
+  padding: var(--wu-space-2);
+  color: var(--wu-text-muted);
+}

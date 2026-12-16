@@ -212,7 +212,7 @@ async def _import_rechecks_role_and_honors_preview_exclusions():
     first = await service.preview_import(123, [war()], actor_id=789)
     assert first['strikes'] == 1
     current_roles.append(778899)
-    applied = await service.apply_import(123, first['preview_id'], 789)
+    applied = await service.apply_import(123, first['preview_id'], 789, war_keys=[war['war_key'] for war in first['war_list']])
     assert applied['strikes'] == 0
     assert next(iter(mongo.strike_records.rows.values()))['kind'] == 'exempt'
 
@@ -221,7 +221,7 @@ async def _import_rechecks_role_and_honors_preview_exclusions():
     second = await service.preview_import(123, [war()], actor_id=789)
     excluded = [second['items'][0]['_id']]
     result = await service.apply_import(123, second['preview_id'], 789,
-                                        excluded_keys=excluded)
+                                        excluded_keys=excluded, war_keys=[war['war_key'] for war in second['war_list']])
     assert result['applied'] == 0
     assert mongo.strike_records.rows == {}
 
@@ -363,7 +363,7 @@ async def _import_caches_leave_reads_per_run_but_rechecks_before_apply():
         'starts_at': now - timedelta(hours=4), 'updated_at': now - timedelta(hours=4),
         'until': now + timedelta(days=1), 'account_tags': ['#PC9YGL0JL'],
     }
-    applied = await service.apply_import(123, preview['preview_id'], 789)
+    applied = await service.apply_import(123, preview['preview_id'], 789, war_keys=[war['war_key'] for war in preview['war_list']])
     assert applied['applied'] == 2
     assert applied['strikes'] == 0
     assert mongo.strike_leaves.reads == 2
@@ -446,12 +446,12 @@ def test_disputed_import_is_approved_and_deduplicated_after_link_resolution():
         assert preview['deferred_count'] == 0
         assert len(mongo.strike_imports.rows[preview['preview_id']]['approved_rows']) == 2
         disputed = False
-        applied = await ledger.apply_import(123, preview['preview_id'], 789)
+        applied = await ledger.apply_import(123, preview['preview_id'], 789, war_keys=[war['war_key'] for war in preview['war_list']])
         assert applied['applied'] == 2 and applied['deferred_count'] == 0
         assert {row['player_tag'] for row in mongo.strike_records.rows.values()} == {'#PC9YGL0JL', '#8GG82'}
         second = await ledger.preview_import(123, [candidate], actor_id=789)
         assert second['items'] == []
-        retry = await ledger.apply_import(123, second['preview_id'], 789)
+        retry = await ledger.apply_import(123, second['preview_id'], 789, war_keys=[war['war_key'] for war in second['war_list']])
         assert retry['applied'] == 0
         assert len(mongo.strike_records.rows) == 2
     asyncio.run(run())

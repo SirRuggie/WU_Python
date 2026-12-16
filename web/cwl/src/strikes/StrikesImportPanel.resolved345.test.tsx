@@ -11,9 +11,23 @@ const preview: ImportPreview = {
   complete_wars: 1,
   incomplete_wars: 0,
   coverage: [],
+  wars: [
+    {
+      war_key: "regular-one",
+      war_type: "regular",
+      clan_name: "Fixture clan",
+      opponent_name: "Opponent",
+      war_end: "2026-12-15T12:00:00Z",
+      strikes: 0,
+      exempt: 0,
+      history_only: 1,
+      duplicates: 0,
+    },
+  ],
   entries: [
     {
       key: "completed-conflict",
+      war_key: "regular-one",
       player_tag: "#P2Y",
       player_name: "Completed player",
       clan_name: "Fixture clan",
@@ -33,6 +47,7 @@ const apply = vi.fn();
 const requestPreview = vi.fn();
 
 function Review() {
+  const [selectedWars, setSelectedWars] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
   return (
     <StrikesImportPanel
@@ -41,6 +56,8 @@ function Review() {
       busy={false}
       importJob={null}
       preview={preview}
+      selectedWars={selectedWars}
+      setSelectedWars={setSelectedWars}
       excluded={excluded}
       setExcluded={setExcluded}
       jobRetryPaused={false}
@@ -68,7 +85,12 @@ afterEach(async () => {
 it("reviews a resolved completed account as history only and excludes it before explicit apply", async () => {
   await act(async () => root.render(<Review />));
   expect(host.textContent).toContain(
-    "0 strikes to 0 accounts · 1 history-only record",
+    "0 strikes to 0 accounts · 0 history-only records",
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLInputElement>(".strikes-import-war-select input")!
+      .click(),
   );
   const row = host.querySelector(".strikes-import-row")!;
   expect(row.textContent).toContain("Completed player");

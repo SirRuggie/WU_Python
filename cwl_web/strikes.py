@@ -4,6 +4,7 @@ from __future__ import annotations
 from utils.clan_directory import active_clan_query
 
 import asyncio
+import json
 import aiohttp
 from datetime import datetime, timezone
 from functools import wraps
@@ -20,7 +21,7 @@ from . import server_management as shared
 from .providers import ProviderUnavailable, tag
 from .strike_activity_cache import changing_observations
 from utils import recruit_links
-from utils.strike_store import StrikeConflict, StrikeService, utc
+from utils.strike_store import StrikeConflict, StrikeService, import_entry_visible, utc
 from utils.strike_tracking import StrikeTracking
 from utils.strike_links import StrikeMemberRoles
 from utils.replacement_filters import parse_weight, compact_weight
@@ -1235,7 +1236,7 @@ async def _preview_work(app, actor_id, days, actor=None):
         coverage = [item for _regular, _cwl, item in reports]
         result = await ledger.preview_import(GUILD_ID, wars, actor_id, cwl_wars=cwl_wars)
         names = {row['tag']: row['name'] for row in clans}
-        entries = [{'key': row['_id'], 'player_tag': row['player_tag'], 'player_name': row.get('player_name') or row['player_tag'],
+        entries = [{'key': row['_id'], 'war_key': row['war_key'], 'player_tag': row['player_tag'], 'player_name': row.get('player_name') or row['player_tag'],
                     'clan_name': names.get(row.get('clan_tag'), row.get('clan_tag')), 'war_end': public(row['occurred_at']),
                     'missed_attacks': row.get('missed_attacks'),
                     'kind': row.get('kind'), 'source': row.get('source'),
@@ -1249,14 +1250,13 @@ async def _preview_work(app, actor_id, days, actor=None):
                     'will_strike': row['kind'] == 'strike',
                     'exempt': row['kind'] == 'exempt', 'duplicate': bool(row.get('existing'))}
                    for row in result['items']
-                   if row.get('missed_attacks') or row.get('kind') == 'cwl'
-                   or (row.get('kind') == 'completed' and row.get('link_status') == 'resolved_conflict')]
+                   if import_entry_visible(row)]
         deferred = result.get('deferred_accounts', [])
         for item in coverage:
             item['deferred_accounts'] = sum(1 for row in deferred if row['clan_tag'] == item['clan_tag'])
             item['processing_skipped_wars'] = sum(1 for row in result.get('skipped', [])
                                                   if row.get('war') == item['clan_tag'])
-        return {'preview_id': result['preview_id'], 'summary': result['summary'], 'wars_scanned': sum(item['source_count'] for item in coverage),
+        return {'preview_id': result['preview_id'], 'wars': public(result['war_list']), 'summary': result['summary'], 'wars_scanned': sum(item['source_count'] for item in coverage),
                 'complete_wars': result['wars'] + result.get('cwl_wars', 0),
                 'regular_wars': result['wars'], 'cwl_wars': result.get('cwl_wars', 0),
                 'cwl_records': result.get('cwl_records', 0), 'cwl_missed': result.get('cwl_missed', 0),
@@ -1265,14 +1265,14 @@ async def _preview_work(app, actor_id, days, actor=None):
                 'deferred_count': len(deferred), 'skipped_war_details': result.get('skipped', [])}
 
 
-async def _apply_work(app, actor_id, preview_id, exclusions, actor=None):
+async def _apply_work(app, actor_id, preview_id, exclusions, war_keys, actor=None):
     background = SimpleNamespace(app=app)
     async with shared.mongo(background) as db:
         if actor is not None and not await shared.allowed(actor, 'strikes_add', db, write=True):
             raise ValueError('Strike access changed. Start again from the dashboard.')
         ledger = await service(background, db)
         async with changing_observations(app, GUILD_ID):
-            result = await ledger.apply_import(GUILD_ID, preview_id, actor_id, excluded_keys=exclusions)
+            result = await ledger.apply_import(GUILD_ID, preview_id, actor_id, excluded_keys=exclusions, war_keys=war_keys)
     return {'applied': result['applied'], 'strikes': result.get('strikes', 0),
             'added_strikes': result['added_strikes'], 'history_only': result['history_only'],
             'duplicates': result['duplicates'], 'excluded': result.get('excluded', 0),
@@ -1301,9 +1301,13 @@ async def import_preview(request):
 
 @endpoint(scope='strikes_add')
 async def import_apply(request):
-    data = await body(request, {'preview_id', 'excluded_keys'})
+    data = await body(request, {'preview_id', 'excluded_keys', 'war_keys'})
     preview_id = data.get('preview_id')
     exclusions = data.get('excluded_keys', [])
+    war_keys = data.get('war_keys')
+    if (not isinstance(war_keys, list) or not 1 <= len(war_keys) <= 500
+            or any(not isinstance(key, str) or not 1 <= len(key) <= 250 for key in war_keys)):
+        raise ValueError('Select wars to import.')
     if not isinstance(preview_id, str) or not 1 <= len(preview_id) <= 160:
         raise ValueError('Create an import preview first.')
     if not isinstance(exclusions, list) or len(exclusions) > 10000 or any(not isinstance(value, str) or len(value) > 250 for value in exclusions):
@@ -1313,10 +1317,14 @@ async def import_apply(request):
     actor = getattr(request, 'get', lambda *_: None)('manage_identity')
     actor = dict(actor) if actor is not None else None
     exclusions = sorted(set(exclusions))
-    fingerprint = preview_id + ':' + '|'.join(exclusions)
+    war_keys = sorted(set(war_keys))
+    fingerprint = json.dumps([preview_id, war_keys, exclusions], separators=(',', ':'))
     app = request.app
+    async with shared.mongo(request) as db:
+        ledger = await service(request, db)
+        await ledger.validate_import_selection(GUILD_ID, preview_id, actor_id, war_keys)
     row = await _start_job(app, actor_id, 'apply', fingerprint,
-                           lambda: _apply_work(app, actor_id, preview_id, exclusions, actor))
+                           lambda: _apply_work(app, actor_id, preview_id, exclusions, war_keys, actor))
     return web.json_response({'job_id': row['job_id'], 'status': row['status']}, status=202)
 
 
