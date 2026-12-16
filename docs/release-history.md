@@ -1,5 +1,7 @@
 # Release and rollback history
 
+- December 16, 2026 — strike import war filter (352), PR [#512](https://github.com/SirRuggie/WU_Python/pull/512), merged revision `d358b391808df48cf3dcb666e33f5ae9a44ec6a3`. Shaka reported release tag `import-war-filter-352-1`, public entry `assets/index-6l1yf-b5.js` matching the reviewed build (SHA-256 `476173069df4a38f0a14b0b2dbd51330db4c1e13ccf08b55bec66731aa5ebd16`), protected counts matching exactly before and after, and no import run.
+
 ## CWL announcement images follow Publish (309) — December 1, 2026
 
 Released PR [#462](https://github.com/SirRuggie/WU_Python/pull/462), merged
