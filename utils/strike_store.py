@@ -16,7 +16,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 import pymongo
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import AutoReconnect, DuplicateKeyError, ExecutionTimeout, NetworkTimeout, WTimeoutError
 
 from utils.strike_retention_policy import RECORD_DAYS
 from utils.constants import FWA_REP_ROLE_ID
@@ -1417,7 +1417,7 @@ class StrikeService:
                 report['cwl_missed'] += row['missed_attacks']
         report['war_list'].sort(key=lambda row: (row['war_end'], row['war_key']), reverse=True)
         preview_id = uuid4().hex
-        await self.mongo.strike_imports.insert_one({
+        preview = {
             '_id': preview_id, 'guild_id': int(guild_id), 'actor_id': int(actor_id),
             'created_at': now, 'expires_at': now + timedelta(hours=24),
             'wars': accepted, 'cwl_wars': accepted_cwl,
@@ -1426,7 +1426,18 @@ class StrikeService:
             'approved_rows': {item['_id']: item['kind'] for item in report['items']},
             'approved_neutral_reasons': {item['_id']: item.get('neutral_reason') for item in report['items']},
             'deferred_rows': {item['row_id']: item['reason'] for item in report['deferred_accounts']},
-        })
+        }
+        try:
+            with pymongo.timeout(90):
+                await self.mongo.strike_imports.insert_one(preview)
+        except (NetworkTimeout, ExecutionTimeout, WTimeoutError, AutoReconnect) as error:
+            try:
+                with pymongo.timeout(30):
+                    saved = await self.mongo.strike_imports.find_one({'_id': preview_id}, {'_id': 1})
+            except Exception:
+                raise error
+            if saved is None:
+                raise
         return {**report, 'deferred_count': len(report['deferred_accounts']), 'preview_id': preview_id,
                 'summary': {'strikes': report['strikes'],
                             'accounts': len({row['player_tag'] for row in report['items'] if row['kind'] == 'strike'}),

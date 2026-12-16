@@ -205,6 +205,21 @@ def _maintenance_contexts():
 
 
 CONTEXTS = _maintenance_contexts()
+PREVIEW_IMPORT = next(
+    node for node in ast.walk(ast.parse((ROOT / 'utils/strike_store.py').read_text(encoding='utf-8')))
+    if isinstance(node, ast.AsyncFunctionDef) and node.name == 'preview_import'
+)
+
+
+def _preview_save_operation(path, context):
+    if (path == 'utils/strike_store.py'
+            and PREVIEW_IMPORT.lineno < context.lineno <= PREVIEW_IMPORT.end_lineno):
+        return ast.unparse(context.body[0].value.value.func)
+    return None
+
+
+def _expected_budget(path, context):
+    return 90 if _preview_save_operation(path, context) == 'self.mongo.strike_imports.insert_one' else 30
 
 
 def test_maintenance_scopes_contain_one_mongo_unit_and_no_workflow_or_task():
@@ -212,7 +227,7 @@ def test_maintenance_scopes_contain_one_mongo_unit_and_no_workflow_or_task():
     assert len(ADAPTER_PATHS) == len(set(ADAPTER_PATHS))
     for path, context in CONTEXTS:
         assert len(context.items[0].context_expr.args) == 1
-        assert context.items[0].context_expr.args[0].value == 30
+        assert context.items[0].context_expr.args[0].value == _expected_budget(path, context)
         assert len(context.body) == 1
         nodes = list(ast.walk(context.body[0]))
         assert not any(isinstance(node, (ast.For, ast.AsyncFor, ast.While)) for node in nodes)
@@ -227,12 +242,23 @@ def test_maintenance_scopes_contain_one_mongo_unit_and_no_workflow_or_task():
                 assert path == "extensions/tasks/band_sync_ical.py" and operation.id == "factory"
         else:
             assert isinstance(operation, ast.Attribute)
-            assert operation.attr in {"create_index", "delete_many", "to_list", "find"}
+            preview_operation = _preview_save_operation(path, context)
+            if preview_operation is not None:
+                assert preview_operation in {
+                    'self.mongo.strike_imports.insert_one',
+                    'self.mongo.strike_imports.find_one',
+                }
+            else:
+                assert operation.attr in {"create_index", "delete_many", "to_list", "find"}
         assert not any(
             isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr in {"create_task", "add_job", "sleep", "create_message", "delete_message"}
             for node in nodes
         )
+    assert [
+        _preview_save_operation(path, context)
+        for path, context in CONTEXTS if _preview_save_operation(path, context) is not None
+    ] == ['self.mongo.strike_imports.insert_one', 'self.mongo.strike_imports.find_one']
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -285,8 +311,9 @@ def test_real_driver_budget_overrides_default_then_restores_without_task_leak(pa
         assert _csot.get_timeout() is None
 
     asyncio.run(scenario())
-    assert [value[1] for value in observations] == [10, 30, 10]
-    assert observations[1][2] > 10
+    expected_budget = _expected_budget(path, context)
+    assert [value[1] for value in observations] == [10, expected_budget, 10]
+    assert expected_budget - 1 < observations[1][2] <= expected_budget
 
 
 @pytest.mark.parametrize("failing_index", [None, 2])
