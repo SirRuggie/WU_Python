@@ -167,12 +167,12 @@ def test_import_uses_receipts_without_rewriting_existing_rows(outcome, expected)
         if outcome: await record(store, current, outcome)
         preview = await service.preview_import(GUILD, [current], 9)
         assert preview['strikes'] == expected
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['strikes'] == expected and result['applied'] == 1
         saved = dict(next(iter(db.strike_records.rows.values())))
         await record(store, current, 'win', message=2, posted_at=current['end_time']-timedelta(minutes=1))
         later = await service.preview_import(GUILD, [current], 9)
-        await service.apply_import(GUILD, later['preview_id'], 9)
+        await service.apply_import(GUILD, later['preview_id'], 9, war_keys=[war['war_key'] for war in later['war_list']])
         assert next(iter(db.strike_records.rows.values())) == saved
     asyncio.run(run())
 
@@ -185,7 +185,7 @@ def test_changed_mismatch_preview_requires_new_review():
         await record(store, current)
         preview = await service.preview_import(GUILD, [current], 9)
         await record(store, current, 'win', message=2, posted_at=current['end_time']-timedelta(minutes=1))
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['applied'] == 0 and not db.strike_records.rows
         assert result['deferred_accounts'][0]['reason'] == 'War plan changed; create a new preview'
     asyncio.run(run())

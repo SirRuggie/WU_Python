@@ -112,6 +112,7 @@ export type War = {
 export type Settings = StrikeSettings;
 export type ImportEntry = {
   key: string;
+  war_key?: string;
   player_tag: string;
   player_name: string;
   clan_name: string;
@@ -158,7 +159,21 @@ export type ImportDraft = {
   preview: ImportPreview | null;
   excluded: string[];
 };
+export type ImportWar = {
+  war_key: string;
+  war_type: "regular" | "cwl";
+  clan_name: string;
+  opponent_name: string;
+  war_end: string;
+  strikes: number;
+  exempt: number;
+  history_only: number;
+  duplicates: number;
+  records?: number;
+  grouped_records?: number;
+};
 export type ImportPreview = {
+  wars?: ImportWar[];
   preview_id: string;
   wars_scanned: number;
   complete_wars: number;

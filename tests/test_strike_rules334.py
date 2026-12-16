@@ -158,7 +158,7 @@ def test_strike_capture_and_import_do_not_read_sqlite_or_import_rep_list(monkeyp
         assert (await capture(db, service, 1, attacks=0))['strikes'] == 1
         preview = await service.preview_import(GUILD, [war(2, attacks=0)], 9)
         assert preview['strikes'] == 1
-        assert (await service.apply_import(GUILD, preview['preview_id'], 9))['strikes'] == 1
+        assert (await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']]))['strikes'] == 1
         context = next(iter(db.strike_war_snapshots.rows.values()))['strike_rule_context']
         assert set(context) == {'clan_type', 'outcome', 'plan_reason', 'legacy'}
     asyncio.run(run())
@@ -257,13 +257,13 @@ def test_import_uses_new_rules_and_preview_apply_parity(monkeypatch, clan_type, 
         preview = await service.preview_import(GUILD, [war(1, attacks=0)], 9)
         assert preview['deferred_count'] == 0 and len(preview['items']) == 1
         assert preview['items'][0]['kind'] == kind
-        applied = await service.apply_import(GUILD, preview['preview_id'], 9)
+        applied = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert applied['applied'] == 1 and applied['strikes'] == preview['strikes'] == (kind == 'strike')
         row = next(iter(db.strike_records.rows.values()))
         assert row['kind'] == kind and row['exemption'] == exemption
         assert not row.get('streak_eligible') and not db.strike_profiles.rows
         before = deepcopy(db.strike_records.rows)
-        await service.apply_import(GUILD, preview['preview_id'], 9)
+        await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert db.strike_records.rows == before
     asyncio.run(run())
 
@@ -282,7 +282,7 @@ def test_import_unknown_roles_are_visible_and_never_write_strikes(outage_phase):
             service.role_resolver = AsyncMock(return_value=[])
         else:
             service.role_resolver = AsyncMock(return_value=None)
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['deferred_count'] == 1 and result['strikes'] == 0
         assert not db.strike_records.rows
     asyncio.run(run())
@@ -307,7 +307,7 @@ def test_import_drift_cannot_promote_reviewed_neutral_or_exempt_row(monkeypatch,
         db.clans.rows['clan']['type'] = 'Tactical'
         outcome.return_value = ('win', 'changed')
         service.role_resolver = AsyncMock(return_value=[])
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['strikes'] == 0
         assert not any(row['kind'] == 'strike' for row in db.strike_records.rows.values())
         assert result['deferred_count'] == (drift != 'role')
@@ -325,7 +325,7 @@ def test_import_neutral_reason_or_disposition_drift_requires_fresh_preview(monke
         monkeypatch.setattr(WarPlanStore, 'outcome', outcome)
         preview = await service.preview_import(GUILD, [war(1, attacks=0)], 9)
         outcome.return_value = (after, 'after')
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['deferred_count'] == 1 and result['applied'] == 0
         assert result['deferred_accounts'][0]['reason'] == 'War plan changed; create a new preview'
         assert not db.strike_records.rows

@@ -51,7 +51,10 @@ def test_completed_war_is_not_labeled_one_missed():
 
 def test_import_apply_returns_numeric_skipped_count():
     class Ledger:
-        async def apply_import(self, guild_id, preview_id, actor_id, excluded_keys=()):
+        async def validate_import_selection(self, guild_id, preview_id, actor_id, war_keys):
+            assert war_keys == ['war1']
+
+        async def apply_import(self, guild_id, preview_id, actor_id, excluded_keys=(), *, war_keys=None):
             assert guild_id == strikes.GUILD_ID
             assert preview_id == 'preview1234567890'
             assert actor_id == 123
@@ -64,7 +67,7 @@ def test_import_apply_returns_numeric_skipped_count():
         assert section == 'strikes_add'
 
     async def request_body(request, allowed):
-        return {'preview_id': 'preview1234567890', 'excluded_keys': ['row1']}
+        return {'preview_id': 'preview1234567890', 'excluded_keys': ['row1'], 'war_keys': ['war1']}
 
     async def fake_service(request, db):
         return Ledger()
@@ -260,7 +263,7 @@ def test_preview_api_separates_deferred_accounts_from_skipped_wars():
 
     class Ledger:
         async def preview_import(self, guild_id, wars, actor_id, *, cwl_wars=()):
-            return {'preview_id': 'id123', 'wars': 1, 'items': [],
+            return {'preview_id': 'id123', 'wars': 1, 'war_list': [], 'items': [],
                     'summary': {'strikes': 0, 'accounts': 0, 'history_only': 0},
                     'existing': 0, 'deferred_accounts': [deferred],
                     'skipped': [{'war': '#2UVGQU9', 'reason': 'Account links unavailable'}]}

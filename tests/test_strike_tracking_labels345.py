@@ -41,7 +41,7 @@ def test_import_review_exposes_resolved_completed_rows_with_safe_owner_facts():
 
     ended = datetime.now(timezone.utc)
     resolved = {
-        '_id': 'completed-conflict', 'player_tag': '#P2Y', 'player_name': 'Completed player',
+        '_id': 'completed-conflict', 'war_key': 'fixture-war', 'player_tag': '#P2Y', 'player_name': 'Completed player',
         'clan_tag': '#P2G', 'occurred_at': ended, 'missed_attacks': 0, 'kind': 'completed',
         'source': 'war', 'member_id': 123456789123456789, 'link_status': 'resolved_conflict',
         'link_reason': 'in_server', 'link_owner_name': '<b>Chosen member</b>',
@@ -49,7 +49,7 @@ def test_import_review_exposes_resolved_completed_rows_with_safe_owner_facts():
     }
     ordinary = {**resolved, '_id': 'ordinary-completed', 'player_tag': '#P2L',
                 'link_status': 'linked', 'link_reason': None}
-    result = {'preview_id': 'unchanged-preview-token', 'wars': 1, 'items': [resolved, ordinary],
+    result = {'preview_id': 'unchanged-preview-token', 'wars': 1, 'war_list': [], 'items': [resolved, ordinary],
               'summary': {'strikes': 0, 'accounts': 0, 'history_only': 1},
               'existing': 0, 'deferred_accounts': [], 'skipped': []}
     ledger = SimpleNamespace(preview_import=AsyncMock(return_value=result))

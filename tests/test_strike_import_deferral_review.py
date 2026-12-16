@@ -50,15 +50,15 @@ def test_per_account_conflict_and_role_outage_do_not_block_genuinely_unlinked_mi
         assert len(approved) == 2
 
         status.update(disputed=False, roles_up=True)
-        applied = await ledger.apply_import(123, first['preview_id'], 999)
+        applied = await ledger.apply_import(123, first['preview_id'], 999, war_keys=[war['war_key'] for war in first['war_list']])
         assert applied['applied'] == 2 and applied['strikes'] == 2
         assert applied['deferred_count'] == 1
         assert {row['player_tag'] for row in db.strike_records.rows.values()} == {A, B}
 
         second = await ledger.preview_import(123, [current_war], actor_id=999)
         assert second['strikes'] == 1 and second['existing'] == 2
-        once = await ledger.apply_import(123, second['preview_id'], 999)
-        twice = await ledger.apply_import(123, second['preview_id'], 999)
+        once = await ledger.apply_import(123, second['preview_id'], 999, war_keys=[war['war_key'] for war in second['war_list']])
+        twice = await ledger.apply_import(123, second['preview_id'], 999, war_keys=[war['war_key'] for war in second['war_list']])
         assert once['applied'] == 1 and twice['applied'] == 0
         assert len(db.strike_records.rows) == 3
     asyncio.run(run())
@@ -100,14 +100,14 @@ def test_conflicted_import_records_chosen_owner_with_normal_kind(attacks, kind):
         row = preview['items'][0]
         assert row['kind'] == kind and row['member_id'] == 456
         assert row['link_status'] == 'resolved_conflict' and row['link_reason'] == 'clashperk_preferred'
-        applied = await ledger.apply_import(123, preview['preview_id'], 999)
+        applied = await ledger.apply_import(123, preview['preview_id'], 999, war_keys=[war['war_key'] for war in preview['war_list']])
         assert applied['deferred_count'] == 0 and applied['applied'] == 1
         stored = next(iter(db.strike_records.rows.values()))
         assert stored['kind'] == kind and stored['member_id'] == 456
         assert stored['link_status'] == 'resolved_conflict' and stored['link_reason'] == 'clashperk_preferred'
         assert not stored.get('streak_eligible') and not stored.get('streak_receipt')
         assert await db.strike_profiles.find_one({'_id': '123:' + A}) is None
-        assert (await ledger.apply_import(123, preview['preview_id'], 999))['applied'] == 0
+        assert (await ledger.apply_import(123, preview['preview_id'], 999, war_keys=[war['war_key'] for war in preview['war_list']]))['applied'] == 0
         assert all(call.args[2] == 456 for call in ledger._exemption.await_args_list)
     asyncio.run(run())
 
@@ -124,7 +124,7 @@ def test_ordinary_completed_import_stays_outside_the_history_only_preview():
         preview = await ledger.preview_import(123, [item], actor_id=999)
         assert preview['wars'] == 1 and preview['deferred_count'] == 0
         assert preview['items'] == [] and preview['summary']['history_only'] == 0
-        assert (await ledger.apply_import(123, preview['preview_id'], 999))['applied'] == 0
+        assert (await ledger.apply_import(123, preview['preview_id'], 999, war_keys=[war['war_key'] for war in preview['war_list']]))['applied'] == 0
         assert db.strike_records.rows == {}
     asyncio.run(run())
 
@@ -147,7 +147,7 @@ def test_completed_conflict_history_row_respects_explicit_import_exclusion():
         row = preview['items'][0]
         assert row['kind'] == 'completed' and preview['summary']['history_only'] == 1
         assert db.strike_imports.rows[preview['preview_id']]['approved_rows'] == {row['_id']: 'completed'}
-        result = await ledger.apply_import(123, preview['preview_id'], 999, excluded_keys=[row['_id']])
+        result = await ledger.apply_import(123, preview['preview_id'], 999, excluded_keys=[row['_id']], war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['applied'] == 0 and result['excluded'] == 1
         assert db.strike_records.rows == {} and db.strike_profiles.rows == {}
     asyncio.run(run())

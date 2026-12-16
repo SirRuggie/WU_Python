@@ -372,6 +372,7 @@ it.each([1, 2])(
       ...Array(count).fill(false),
     ].map((will_strike, i) => ({
       key: `entry${i}`,
+      war_key: "war-one",
       player_tag: `#P${i}Y`,
       player_name: "Aspen",
       clan_name: "Oak",
@@ -384,6 +385,19 @@ it.each([1, 2])(
       JSON.stringify({
         preview: {
           preview_id: "preview",
+          wars: [
+            {
+              war_key: "war-one",
+              war_type: "regular",
+              clan_name: "Oak",
+              opponent_name: "Elm",
+              war_end: "2026-10-01T00:00:00Z",
+              strikes: count,
+              exempt: 0,
+              history_only: count,
+              duplicates: 0,
+            },
+          ],
           wars_scanned: 3,
           complete_wars: count,
           incomplete_wars: count,
@@ -417,6 +431,15 @@ it.each([1, 2])(
     });
     await render(<StrikesWorkspace permissions={[]} isOwner userId="1" />);
     await settle();
+    expect(
+      host.querySelector<HTMLButtonElement>(".strikes-import-apply button")
+        ?.disabled,
+    ).toBe(true);
+    await act(async () =>
+      host
+        .querySelector<HTMLInputElement>(".strikes-import-war-select input")!
+        .click(),
+    );
     expect(countText(host)).toMatch(
       new RegExp(
         "\\b" +
@@ -448,7 +471,7 @@ it.each([1, 2])(
     );
     const boxes = [
       ...host.querySelectorAll<HTMLInputElement>(
-        ".strikes-import-review input[type=checkbox]",
+        ".strikes-import-row input[type=checkbox]",
       ),
     ];
     await act(async () => boxes.slice(count).forEach((box) => box.click()));
@@ -461,9 +484,12 @@ it.each([1, 2])(
     );
 
     expect(host.textContent).toContain("ClashKing (import)");
-    await click(`Add ${count} ${count === 1 ? "strike" : "strikes"}`);
+    await click(
+      `Import ${count} ${count === 1 ? "strike" : "strikes"} · ${count} ${count === 1 ? "record" : "records"}`,
+    );
     expect(transport).toHaveBeenCalledWith("/strikes/import/apply", "POST", {
       preview_id: "preview",
+      war_keys: ["war-one"],
       excluded_keys: entries.slice(count).map((entry) => entry.key),
     });
     expect(host.textContent).toContain(

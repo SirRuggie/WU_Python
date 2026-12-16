@@ -262,6 +262,8 @@ export default function StrikesWorkspace({
   const {
     preview,
     setPreview,
+    selectedWars,
+    setSelectedWars,
     excluded,
     setExcluded,
     importJob,
@@ -843,6 +845,8 @@ export default function StrikesWorkspace({
             busy={busy}
             importJob={importJob}
             preview={preview}
+            selectedWars={selectedWars}
+            setSelectedWars={setSelectedWars}
             excluded={excluded}
             setExcluded={setExcluded}
             jobRetryPaused={jobRetryPaused}

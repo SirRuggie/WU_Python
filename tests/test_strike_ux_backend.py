@@ -407,7 +407,7 @@ def test_import_summary_matches_apply_and_reports_actual_race_outcome(race):
         elif race == 'exempt':
             current_roles.append(778899)
         exclusions = [strike['_id']] if race == 'excluded' else []
-        result = await store.apply_import(1, preview['preview_id'], 9, excluded_keys=exclusions)
+        result = await store.apply_import(1, preview['preview_id'], 9, excluded_keys=exclusions, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['added_strikes'] == (1 if race == 'none' else 0)
         assert result['history_only'] == (2 if race == 'exempt' else 1)
         assert result['duplicates'] == (1 if race == 'duplicate' else 0)
@@ -675,11 +675,11 @@ def test_reimport_counts_candidates_already_present_at_preview_once():
                'members': [{'tag': '#P2Y', 'name': 'Strike', 'attacks': 0},
                            {'tag': '#G2Y', 'name': 'History', 'attacks': 1}]}
         preview = await store.preview_import(1, [war], actor_id=9)
-        first = await store.apply_import(1, preview['preview_id'], 9)
+        first = await store.apply_import(1, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert first['applied'] == 2
         before = deepcopy(db.strike_records.rows)
         repeat = await store.preview_import(1, [war, war], actor_id=9)
-        result = await store.apply_import(1, repeat['preview_id'], 9)
+        result = await store.apply_import(1, repeat['preview_id'], 9, war_keys=[war['war_key'] for war in repeat['war_list']])
         assert result['duplicates'] == 2
         assert result['applied'] == result['added_strikes'] == 0
         assert db.strike_records.rows == before

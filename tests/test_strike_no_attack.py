@@ -49,7 +49,7 @@ def test_import_no_war_opponent_counts_normally():
         item['opponent_tag'] = '#2CYVV92R'
         preview = await service.preview_import(GUILD, [item], 9)
         assert preview['strikes'] == 1
-        result = await service.apply_import(GUILD, preview['preview_id'], 9)
+        result = await service.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         assert result['strikes'] == 1 and result['applied'] == 1
     asyncio.run(run())
 

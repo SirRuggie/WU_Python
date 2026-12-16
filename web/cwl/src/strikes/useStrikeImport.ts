@@ -32,6 +32,7 @@ export default function useStrikeImport({
   refreshHistory: () => Promise<void>;
 }) {
   const [preview, setPreview] = useState<ImportPreview | null>(initial.preview);
+  const [selectedWars, setSelectedWars] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>(initial.excluded);
   const [importJob, setImportJob] = useState<ActiveImportJob | null>(
     initial.job,
@@ -66,6 +67,7 @@ export default function useStrikeImport({
         if (controller.signal.aborted) return;
         if (importJob.phase === "preview") {
           setPreview(result as ImportPreview);
+          setSelectedWars([]);
           setExcluded([]);
           setNotice("Preview ready.");
         } else {
@@ -95,7 +97,8 @@ export default function useStrikeImport({
     jobRetryPaused,
   ]);
   const startImportPreview = async () => {
-    if (mutation.current) return;
+    if (mutation.current || importJob) return;
+    setSelectedWars([]);
     mutation.current = true;
     setBusy(true);
     setError("");
@@ -111,6 +114,7 @@ export default function useStrikeImport({
         setImportJob({ job_id: result.job_id, phase: "preview" });
       } else {
         setPreview(result as ImportPreview);
+        setSelectedWars([]);
         setExcluded([]);
         setNotice("Preview ready.");
       }
@@ -122,7 +126,8 @@ export default function useStrikeImport({
     }
   };
   const startImportApply = async () => {
-    if (!preview || mutation.current) return;
+    if (!preview || !selectedWars.length || importJob || mutation.current)
+      return;
     mutation.current = true;
     setBusy(true);
     setError("");
@@ -131,7 +136,11 @@ export default function useStrikeImport({
       const result = await api<ImportResult | StrikeImportJob<ImportResult>>(
         "/strikes/import/apply",
         "POST",
-        { preview_id: preview.preview_id, excluded_keys: excluded },
+        {
+          preview_id: preview.preview_id,
+          war_keys: selectedWars,
+          excluded_keys: excluded,
+        },
       );
       if (isStrikeImportJob(result)) {
         setJobRetryPaused(false);
@@ -157,6 +166,8 @@ export default function useStrikeImport({
   return {
     preview,
     setPreview,
+    selectedWars,
+    setSelectedWars,
     excluded,
     setExcluded,
     importJob,

@@ -559,7 +559,7 @@ def test_recovery_preserves_original_totals_after_later_manual_import_and_remova
         await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
         await strikes.add_manual(GUILD, PLAYER, 'later manual', 9)
         preview = await strikes.preview_import(GUILD, [war(-2, attacks=0)], 9)
-        await strikes.apply_import(GUILD, preview['preview_id'], 9)
+        await strikes.apply_import(GUILD, preview['preview_id'], 9, war_keys=[war['war_key'] for war in preview['war_list']])
         await strikes.revoke(GUILD, prior['_id'], 9, 'later removal')
         assert (await strikes.history(GUILD, player_tag=PLAYER, status='active'))['total'] == 3
         await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
