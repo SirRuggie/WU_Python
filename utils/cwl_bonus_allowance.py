@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS bonus_allowance_wars (
  war_tag TEXT NOT NULL, evidence_json TEXT NOT NULL,
  PRIMARY KEY(season_id,cycle,war_tag)
 );
+CREATE TABLE IF NOT EXISTS bonus_main_war_details (
+ season_id INTEGER NOT NULL REFERENCES seasons(id), cycle TEXT NOT NULL,
+ war_tag TEXT NOT NULL, evidence_json TEXT NOT NULL,
+ PRIMARY KEY(season_id,cycle,war_tag)
+);
 '''
 
 
@@ -60,6 +65,88 @@ def final_war(war):
     return {'team_size': size, 'sides': sides}
 
 
+def final_war_details(war):
+    """Normalize final lineups for Main rules; unknown attack fields stay unknown.
+
+    This also accepts injected provider fixtures. Defender positions are always
+    resolved from the other lineup, never trusted from an attack's cached value.
+    The read-only December preview can use incomplete results to explain checks.
+    Only a complete result is suitable for durable capture.
+    """
+    if not isinstance(war, dict) or war.get('state') not in ('ENDED', 'warEnded'):
+        return None
+    size = war.get('team_size')
+    if type(size) is not int or size not in (15, 30):
+        return None
+    result = {'state': 'ENDED', 'team_size': size, 'complete': True}
+    for key in ('clan', 'opponent'):
+        side = war.get(key)
+        if (not isinstance(side, dict) or not _valid_tag(side.get('tag'))
+                or not isinstance(side.get('members'), list)):
+            return None
+        members = []
+        for member in side['members']:
+            if not isinstance(member, dict) or not _valid_tag(member.get('tag')):
+                return None
+            position = member.get('map_position')
+            if type(position) is not int or not 1 <= position <= size:
+                position = None
+            attacks = member.get('attacks')
+            normalized = None
+            if isinstance(attacks, list):
+                normalized = []
+                for attack in attacks:
+                    if not isinstance(attack, dict):
+                        return None
+                    stars = attack.get('stars')
+                    if type(stars) is not int or not 0 <= stars <= 3:
+                        stars = None
+                    destruction = attack.get('destruction_percentage')
+                    if (type(destruction) not in (int, float)
+                            or not math.isfinite(destruction)
+                            or not 0 <= destruction <= 100):
+                        destruction = None
+                    defender = attack.get('defender_tag')
+                    normalized.append({'stars': stars,
+                                       'destruction_percentage': destruction,
+                                       'defender_tag': defender if _valid_tag(defender) else None})
+            members.append({'tag': member['tag'], 'name': member.get('name'),
+                            'map_position': position, 'attacks': normalized})
+        tags = [member['tag'] for member in members]
+        positions = [member['map_position'] for member in members]
+        if len(tags) != len(set(tags)):
+            return None
+        # A duplicate map position makes both affected positions unknown. A
+        # partial lineup cannot prove that an absent account was benched.
+        duplicates = {position for position in positions if positions.count(position) > 1}
+        for member in members:
+            if member['map_position'] in duplicates:
+                member['map_position'] = None
+        if len(members) != size or any(member['map_position'] is None for member in members):
+            result['complete'] = False
+        result[key] = {'tag': side['tag'], 'name': side.get('name'), 'members': members}
+    if result['clan']['tag'] == result['opponent']['tag']:
+        return None
+    if {member['tag'] for member in result['clan']['members']} & {
+            member['tag'] for member in result['opponent']['members']}:
+        return None
+    for key, opposite in (('clan', 'opponent'), ('opponent', 'clan')):
+        positions = {member['tag']: member['map_position'] for member in result[opposite]['members']}
+        for member in result[key]['members']:
+            if member['attacks'] is None:
+                result['complete'] = False
+                continue
+            for attack in member['attacks']:
+                attack['defender_map_position'] = positions.get(attack['defender_tag'])
+                if any(value is None for value in attack.values()):
+                    result['complete'] = False
+    return result
+
+
+def _valid_tag(value):
+    return isinstance(value, str) and re.fullmatch(r'#[0289PYLQGRJCUV]{3,15}', value) is not None
+
+
 class AllowanceStore:
     def __init__(self, db, sid, cycle):
         self.db, self.sid, self.cycle = db, sid, cycle
@@ -76,11 +163,32 @@ class AllowanceStore:
                             (self.sid, self.cycle, clan_tag, league, stamp))
 
     def capture_war(self, war_tag, war):
+        details = final_war_details(war)
+        if (details is not None and details['complete'] and _valid_tag(war_tag)
+                and war.get('tag', war_tag) == war_tag):
+            # A partial reply must never erase a previously complete lineup.
+            self.db.execute('INSERT INTO bonus_main_war_details VALUES (?,?,?,?) '
+                            'ON CONFLICT(season_id,cycle,war_tag) DO UPDATE SET evidence_json=excluded.evidence_json',
+                            (self.sid, self.cycle, war_tag, json.dumps(details, sort_keys=True)))
         evidence = final_war(war)
         if evidence is not None:
             self.db.execute('INSERT INTO bonus_allowance_wars VALUES (?,?,?,?) '
                             'ON CONFLICT(season_id,cycle,war_tag) DO UPDATE SET evidence_json=excluded.evidence_json',
                             (self.sid, self.cycle, war_tag, json.dumps(evidence, sort_keys=True)))
+
+    def saved_war_details(self):
+        """Read complete season/month-bound Main evidence without changing it."""
+        result = {}
+        for row in self.db.execute(
+                'SELECT war_tag,evidence_json FROM bonus_main_war_details WHERE season_id=? AND cycle=?',
+                (self.sid, self.cycle)):
+            try:
+                details = final_war_details(json.loads(row['evidence_json']))
+            except (ValueError, TypeError):
+                continue
+            if details is not None and details['complete']:
+                result[row['war_tag']] = details
+        return result
 
     def captured_wars(self):
         return {r['war_tag'] for r in self.db.execute(

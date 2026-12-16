@@ -1,0 +1,90 @@
+.main-rules-preview {
+  margin: var(--wu-space-3) 0;
+  border: 1px solid var(--wu-border);
+  border-radius: var(--wu-radius-md);
+  overflow-wrap: anywhere;
+}
+.main-rules-preview > summary {
+  min-height: 44px;
+  padding: var(--wu-space-3);
+  cursor: pointer;
+  font-weight: 600;
+}
+.main-rules-preview > summary:focus-visible {
+  outline: 2px solid var(--wu-focus);
+  outline-offset: 2px;
+}
+.main-rules-preview-body {
+  display: grid;
+  gap: var(--wu-space-3);
+  padding: 0 var(--wu-space-3) var(--wu-space-3);
+  min-width: 0;
+}
+.main-rules-preview-body h3,
+.main-rules-preview-body h4,
+.main-rules-preview-body p {
+  margin: 0;
+}
+.main-rules-preview-note,
+.main-rules-preview-scores,
+.main-rules-preview-war,
+.main-rules-preview-identity > span {
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+}
+.main-rules-preview-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-3) var(--wu-space-6);
+  margin: 0;
+}
+.main-rules-preview-totals dt {
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+}
+.main-rules-preview-totals dd {
+  margin: 0;
+  font-weight: 600;
+}
+.main-rules-preview-accounts,
+.main-rules-preview-failures {
+  list-style: none;
+  margin: var(--wu-space-2) 0 0;
+  padding: 0;
+}
+.main-rules-preview-accounts > li,
+.main-rules-preview-failures > li {
+  padding: var(--wu-space-2) 0;
+  border-bottom: 1px solid var(--wu-border);
+}
+.main-rules-preview-accounts > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wu-space-2);
+}
+.main-rules-preview-rank {
+  min-width: 1.8em;
+  color: var(--wu-accent);
+  font-weight: 700;
+}
+.main-rules-preview-identity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--wu-space-2);
+}
+.main-rules-preview-scores {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+.main-rules-preview-failures ul,
+.main-rules-preview-unavailable {
+  margin: var(--wu-space-2) 0 0;
+  padding-left: var(--wu-space-4);
+}
+.main-rules-preview-tie {
+  margin-top: var(--wu-space-2);
+}
+.main-rules-preview-body .notice {
+  margin: 0;
+}

@@ -1,0 +1,427 @@
+"""Read-only December preview and the range/miss boundary rules."""
+
+from copy import deepcopy
+import json
+import unittest
+
+import test_cwl_web_bonuses as bonus_fixtures
+from cwl_web.providers import ProviderUnavailable
+from utils.cwl_bonus_allowance import AllowanceStore
+from utils.cwl_bonus_raffle_store import RaffleStore
+from utils.cwl_working_roster import account_token, working_accounts
+from utils.cwl_main_bonus_preview import preview_main_rules
+
+
+def account(tag='#P2Y', **changes):
+    return {'tag': tag, 'player_name': tag, 'pool': 'main', 'assigned_clan_tag': '#C2Y',
+            'in_current_roster': True, 'roster_changed': False, 'source_no_show': False,
+            'source_complete': True, 'source_status': 'complete', 'attacks': 1, 'stars': 3,
+            **changes}
+
+
+def war(*, own=8, target=5, attacks=True, player='#P2Y'):
+    attack = {'stars': 3, 'destruction_percentage': 100, 'defender_tag': '#Q2Y',
+              'defender_map_position': target}
+    alphabet = '0289PYLQGRJCUV'
+    tags = [a + b for a in alphabet for b in alphabet][:15]
+    members = [{'tag': '#U' + tags[index - 1], 'map_position': index, 'attacks': []}
+               for index in range(1, 16)]
+    members[own - 1] = {'tag': player, 'map_position': own, 'attacks': [attack] if attacks else []}
+    return {'state': 'ENDED', 'team_size': 15,
+            'clan': {'tag': '#C2Y', 'members': members},
+            'opponent': {'tag': '#C2P', 'members': []}}
+
+
+def evaluate(accounts=None, wars=None, **changes):
+    view = {'clans': [{'tag': '#C2Y', 'name': 'Fixture', 'slots': 4}],
+            'policies': {'main': 1}, 'accounts': accounts or [account()], 'allowances': {}}
+    data = {'season_id': 1, 'view': view, 'clan_tag': '#C2Y',
+            'war_tags': ['#Y2Y', '#Y2P', '#Y2L', '#Y2Q', '#Y2G'],
+            'wars': wars if wars is not None else {'#Y2Y': war(), **{
+                tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}},
+            'observations': {}, 'expected_wars': 5, 'unavailable_wars': []}
+    data.update(changes)
+    return preview_main_rules(**data)
+
+
+class PreviewRulesTests(unittest.TestCase):
+    def test_range_edges_and_map_extremes(self):
+        for own, target, passes in [(8, 5, True), (8, 11, True), (8, 4, False),
+                                    (8, 12, False), (1, 4, True), (15, 12, True)]:
+            with self.subTest(own=own, target=target):
+                first_war = war(own=own, target=target)
+                result = evaluate(wars={'#Y2Y': first_war, **{
+                    tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}})
+                self.assertEqual(bool(result['top_three']), passes)
+                if not passes:
+                    failure = result['failed_accounts'][0]['failures'][0]
+                    self.assertEqual(failure['code'], 'out_of_range')
+                    self.assertEqual(failure['war_tag'], '#Y2Y')
+                    self.assertEqual((failure['attacker_position'], failure['defender_position']), (own, target))
+
+    def test_bench_is_not_a_missed_attack_but_zero_attacks_is(self):
+        self.assertTrue(evaluate()['top_three'])
+        wars = {'#Y2Y': war(attacks=False), **{
+            tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}}
+        result = evaluate(accounts=[account(attacks=0, stars=0)], wars=wars)
+        self.assertIn('missed_attack', [f['code'] for f in result['failed_accounts'][0]['failures']])
+        self.assertIn('below_minimum', [f['code'] for f in result['failed_accounts'][0]['failures']])
+
+    def test_missing_destruction_and_unknown_range_never_rank(self):
+        for field in ('destruction_percentage', 'defender_map_position', 'defender_tag'):
+            wars = {'#Y2Y': war(), **{tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}}
+            wars['#Y2Y']['clan']['members'][7]['attacks'][0][field] = None
+            result = evaluate(wars=wars)
+            self.assertFalse(result['complete'])
+            self.assertEqual(result['top_three'], [])
+            self.assertIn('Results are not complete', [f['message'] for f in result['failed_accounts'][0]['failures']])
+
+    def test_unavailable_war_retains_saved_miss_and_minimum_checks(self):
+        result = evaluate(accounts=[account(attacks=0, stars=0)], wars={},
+                          observations={'#Y2Y': {'ended': True, 'members': {'#P2Y': {'attacks': 0, 'stars': 0}}}},
+                          unavailable_wars=[{'war_tag': '#Y2Y', 'message': 'War data no longer available'}])
+        self.assertFalse(result['complete'])
+        failures = result['failed_accounts'][0]['failures']
+        self.assertIn('missed_attack', [f['code'] for f in failures])
+        self.assertIn('below_minimum', [f['code'] for f in failures])
+        self.assertEqual(result['unavailable_wars'][0]['message'], 'War data no longer available')
+
+    def test_boundary_tie_never_draws_or_mutates_inputs(self):
+        accounts = [account(tag) for tag in ('#P2Y', '#P2P', '#P2L', '#P2Q')]
+        wars = {'#Y2Y': war(), **{tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}}
+        for number, row in enumerate(accounts):
+            wars['#Y2Y']['clan']['members'][number] = {
+                **deepcopy(wars['#Y2Y']['clan']['members'][7]),
+                'map_position': number + 1, 'tag': row['tag']}
+            wars['#Y2Y']['clan']['members'][number]['attacks'][0]['defender_map_position'] = number + 1
+        wars['#Y2Y']['clan']['members'][7] = {'tag': '#U2P', 'map_position': 8, 'attacks': []}
+        before = deepcopy((accounts, wars))
+        result = evaluate(accounts=accounts, wars=wars)
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['top_three'], [])
+        self.assertEqual(result['top_ties'][0]['spots'], 3)
+        self.assertEqual(len(result['top_ties'][0]['accounts']), 4)
+        self.assertEqual(result, evaluate(accounts=accounts, wars=wars))
+        self.assertEqual((accounts, wars), before)
+
+    def test_absence_from_partial_lineup_is_unknown_even_with_matching_totals(self):
+        wars = {tag: {'complete': False, 'team_size': 15,
+                      'clan': {'tag': '#C2Y', 'members': []},
+                      'opponent': {'tag': '#J2Y', 'members': []}}
+                for tag in ['#Y2Y', '#Y2P', '#Y2L', '#Y2Q', '#Y2G']}
+        view = {'clans': [{'tag': '#C2Y', 'slots': 4}], 'policies': {'main': 0},
+                'accounts': [account(attacks=0, stars=0)], 'allowances': {}}
+        result = evaluate(wars=wars, view=view)
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['top_three'], [])
+        self.assertIn('Results are not complete', [f['message'] for f in result['failed_accounts'][0]['failures']])
+
+    def test_final_no_show_does_not_block_eligible_neighbor(self):
+        result = evaluate(accounts=[account(), account('#G2Y', attacks=None, stars=None,
+                                                     source_complete=False, source_no_show=True)])
+        self.assertTrue(result['complete'], result)
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P2Y'])
+        self.assertEqual(len(result['failed_accounts']), 1)
+
+    def test_decimal_destruction_totals_preserve_full_ties_in_any_attack_order(self):
+        tags = ['#P2Y', '#P2P', '#P2L', '#P2Q']
+        accounts = [account(tag, attacks=3, stars=9) for tag in tags]
+        wars = {tag: war(player='#R2Y') for tag in ['#Y2Y', '#Y2P', '#Y2L', '#Y2Q', '#Y2G']}
+        for number, war_tag in enumerate(['#Y2Y', '#Y2P', '#Y2L']):
+            for player_number, tag in enumerate(tags):
+                destruction = ([0.1, 0.2, 0.3] if player_number % 2 else [0.3, 0.2, 0.1])[number]
+                wars[war_tag]['clan']['members'][player_number] = {
+                    'tag': tag, 'map_position': player_number + 1,
+                    'attacks': [{'stars': 3, 'destruction_percentage': destruction,
+                                 'defender_tag': '#Q2Y', 'defender_map_position': player_number + 1}]}
+        result = evaluate(accounts=accounts, wars=wars)
+        self.assertTrue(result['complete'], result)
+        self.assertEqual(result['top_three'], [])
+        self.assertEqual(len(result['top_ties'][0]['accounts']), 4)
+        self.assertEqual({row['destruction'] for row in result['top_ties'][0]['accounts']}, {0.6})
+
+    def test_prior_winner_retains_known_range_failure(self):
+        wars = {'#Y2Y': war(own=8, target=12), **{
+            tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}}
+        result = evaluate(accounts=[account(already_confirmed_this_cycle=True)], wars=wars)
+        messages = [failure['message'] for failure in result['failed_accounts'][0]['failures']]
+        self.assertNotIn('Already selected for a bonus this CWL month', messages)
+        self.assertIn('Out of range: #8 attacked #12', messages)
+
+    def test_recorded_award_does_not_change_the_retrospective(self):
+        result = evaluate(accounts=[account(already_confirmed_this_cycle=True)])
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['bonus_count'], 4)
+        self.assertNotIn('available_slots', result)
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P2Y'])
+        self.assertEqual(result['failed_accounts'], [])
+
+    def test_unique_current_main_assignments_keep_clan_previews_isolated(self):
+        view = {'clans': [{'tag': '#C2Y', 'slots': 4}, {'tag': '#C2P', 'slots': 4}],
+                'policies': {'main': 1}, 'allowances': {},
+                'accounts': [account(), account('#Q2Y', assigned_clan_tag='#C2P')]}
+        result = evaluate(view=view)
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P2Y'])
+        self.assertFalse(any(row['tag'] == '#Q2Y' for row in result['failed_accounts']))
+        other = evaluate(view=view, clan_tag='#C2P')
+        self.assertFalse(any(row['tag'] == '#P2Y' for row in other['top_three'] + other['failed_accounts']))
+        # A corrupt dual ownership claim cannot place a tag in either clan.
+        view['accounts'].append(account(assigned_clan_tag='#C2P'))
+        for clan_tag in ('#C2Y', '#C2P'):
+            result = evaluate(view=view, clan_tag=clan_tag)
+            self.assertFalse(result['complete'])
+            self.assertEqual(result['top_three'], [])
+            self.assertIn('conflicting clan assignments', result['blocking_reasons'][0])
+
+    def test_main_manual_candidate_is_never_a_preview_candidate(self):
+        result = evaluate(accounts=[account(manual_candidate=True)])
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['top_three'], [])
+        self.assertIn('Main preview uses current signup assignments only', result['blocking_reasons'])
+
+    def test_different_decimal_totals_are_ranked_before_json_rounding(self):
+        tags = ['#P2Y', '#P2P', '#P2L', '#P2Q']
+        accounts = [account(tag, attacks=3, stars=9) for tag in tags]
+        wars = {tag: war(player='#R2Y') for tag in ['#Y2Y', '#Y2P', '#Y2L', '#Y2Q', '#Y2G']}
+        for number, war_tag in enumerate(['#Y2Y', '#Y2P', '#Y2L']):
+            for player_number, tag in enumerate(tags):
+                destruction = [0.1, 0.2, 0.30000000000000004 if player_number == 0 else 0.3][number]
+                wars[war_tag]['clan']['members'][player_number] = {
+                    'tag': tag, 'map_position': player_number + 1,
+                    'attacks': [{'stars': 3, 'destruction_percentage': destruction,
+                                 'defender_tag': '#Q2Y', 'defender_map_position': player_number + 1}]}
+        result = evaluate(accounts=accounts, wars=wars)
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P2Y'])
+        self.assertEqual(result['top_ties'][0]['spots'], 2)
+        self.assertEqual(len(result['top_ties'][0]['accounts']), 3)
+        json.dumps(result, allow_nan=False)
+
+    def test_saved_zero_bonus_count_stays_numeric_and_has_no_winners(self):
+        view = {'clans': [{'tag': '#C2Y', 'slots': 0}], 'policies': {'main': 1},
+                'accounts': [account()], 'allowances': {}}
+        result = evaluate(view=view)
+        self.assertEqual(result['bonus_count'], 0)
+        self.assertEqual(result['bonus_count_source'], 'staff')
+        self.assertNotIn('available_slots', result)
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['top_three'], [])
+        self.assertEqual(result['draw_pool'], [])
+
+    def test_existing_checks_and_missing_rounds_block(self):
+        for changes in ({'roster_changed': True}, {'source_no_show': True},
+                        {'source_complete': False}):
+            result = evaluate(accounts=[account(**changes)])
+            self.assertEqual(result['top_three'], [])
+            self.assertTrue(result['failed_accounts'])
+        result = evaluate(expected_wars=7)
+        self.assertFalse(result['complete'])
+
+
+def detailed_fixture(war_tag):
+    value = {'tag': war_tag, 'state': 'ENDED', 'season': '2026-12', 'team_size': 15}
+    alphabet = '0289PYLQGRJCUV'
+    tags = [a + b for a in alphabet for b in alphabet][:15]
+    for key, prefix, other_prefix in [('clan', 'P', 'Q'), ('opponent', 'Q', 'P')]:
+        value[key] = {
+            'tag': '#C2Y' if key == 'clan' else '#J2Y', 'name': 'Fixture ' + key,
+            'stars': 45 if key == 'clan' else 40, 'destruction': 100 if key == 'clan' else 90,
+            'members': [{'tag': '#' + prefix + suffix, 'name': 'Fixture',
+                         'map_position': number,
+                         'attacks': [{'stars': 3, 'destruction_percentage': 100,
+                                      'defender_tag': '#' + other_prefix + suffix}]}
+                        for number, suffix in enumerate(tags, 1)],
+        }
+    value['clan']['members'][0]['tag'] = '#P2Y'
+    value['opponent']['members'][0]['attacks'][0]['defender_tag'] = '#P2Y'
+    return value
+
+
+class PreviewRouteTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = bonus_fixtures.BonusTests.asyncSetUp
+    asyncTearDown = bonus_fixtures.BonusTests.asyncTearDown
+    auth = bonus_fixtures.BonusTests.auth
+    call = bonus_fixtures.BonusTests.call
+    revision = bonus_fixtures.BonusTests.revision
+    signup = bonus_fixtures.BonusTests.signup
+    setup_published = bonus_fixtures.BonusTests.setup_published
+    tags = ['#Y2Y', '#Y2P', '#Y2L', '#Y2Q', '#Y2G']
+
+    @property
+    def preview_path(self):
+        return f'/seasons/{self.sid}/bonus-raffle/main-rules-preview?clan_tag=%23C2Y'
+
+    async def ready(self, *, saved_details=False):
+        await self.setup_published()
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE participation_sync_settings SET cycle='2026-12' WHERE season_id=?", (self.sid,))
+            token = account_token(working_accounts(db, self.sid)['#P2Y'])
+            db.execute('INSERT INTO participation_source_results('
+                       'season_id,cycle,tag,attacks,stars,status,complete,checked_at,warning,roster_token) '
+                       'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       (self.sid, '2026-12', '#P2Y', 5, 15, 'complete', 1, 'now', None, token))
+            db.execute('INSERT INTO participation_group_observations VALUES (?,?,?,?,?,?,?,?)',
+                       (self.sid, '2026-12', '#C2Y', '2026-12', 'ENDED',
+                        json.dumps([[tag] for tag in self.tags]), '[]', 'now'))
+            owner = AllowanceStore(db, self.sid, '2026-12')
+            owner.capture_league('#C2Y', 'Crystal League I', 'now')
+            for tag in self.tags:
+                owner.capture_war(tag, detailed_fixture(tag))
+                db.execute('INSERT INTO participation_war_observations VALUES (?,?,?,?,?,?,?,?)',
+                           (self.sid, '2026-12', tag, '#C2Y', 'ENDED', 1,
+                            json.dumps({'#P2Y': {'attacks': 1, 'stars': 3}}), 'now'))
+            if not saved_details:
+                db.execute('DELETE FROM bonus_main_war_details')
+            RaffleStore(db, self.sid).save_policy('main', 5)
+        self.fetched = []
+
+        async def league_war(tag):
+            self.fetched.append(tag)
+            return detailed_fixture(tag)
+        self.providers.league_war = league_war
+
+    def dump(self):
+        with self.app['store'].read() as db:
+            return '\n'.join(db.iterdump())
+
+    async def test_route_rereads_only_saved_clan_tags_without_any_database_writes(self):
+        await self.ready()
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertEqual(result['label'], 'Preview · new rules from January 2027')
+        self.assertTrue(result['complete'], result)
+        self.assertEqual(result['top_three'][0]['tag'], '#P2Y')
+        self.assertEqual(result['top_three'][0]['destruction'], 500)
+        self.assertEqual(result['bonus_count'], 7)
+        self.assertCountEqual(self.fetched, self.tags)
+        self.assertEqual(self.dump(), before)
+
+    async def test_route_requires_bonus_grant_and_december_main_clan_before_fetch(self):
+        await self.ready()
+        self.assertEqual((await self.call('GET', self.preview_path)).status, 401)
+        self.assertEqual((await self.call('GET', self.preview_path, self.member)).status, 403)
+        with self.app['store'].tx() as db:
+            db.execute('INSERT INTO grants(user_id,granted_by,permissions) VALUES (?,?,?)',
+                       ('100', 'fixture', json.dumps(['cwl_roster'])))
+        self.assertEqual((await self.call('GET', self.preview_path, self.member)).status, 403)
+        for path in (self.preview_path.replace('%23C2Y', '%23J2Y'),
+                     self.preview_path + '&extra=1', self.preview_path + '&clan_tag=%23C2Y'):
+            self.assertEqual((await self.call('GET', path, self.owner)).status, 400)
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE participation_sync_settings SET cycle='2027-01' WHERE season_id=?", (self.sid,))
+        self.assertEqual((await self.call('GET', self.preview_path, self.owner)).status, 400)
+        self.assertEqual(self.fetched, [])
+
+    async def test_unavailable_uses_legacy_miss_evidence_without_ranking_or_writes(self):
+        await self.ready()
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE participation_war_observations SET attacks_json=? WHERE war_tag='#Y2Y'",
+                       (json.dumps({'#P2Y': {'attacks': 0, 'stars': 0}}),))
+            db.execute('UPDATE participation_source_results SET attacks=4,stars=12 WHERE season_id=?', (self.sid,))
+        async def unavailable(tag):
+            raise ProviderUnavailable('fixture unavailable')
+        self.providers.league_war = unavailable
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['top_three'], [])
+        self.assertEqual(len(result['unavailable_wars']), 5)
+        codes = [f['code'] for f in result['failed_accounts'][0]['failures']]
+        self.assertIn('missed_attack', codes)
+        self.assertIn('below_minimum', codes)
+        self.assertEqual(self.dump(), before)
+
+    async def test_unavailable_and_partial_fetch_reuse_saved_complete_details(self):
+        await self.ready(saved_details=True)
+        for mode in ('unavailable', 'partial', 'malformed'):
+            async def partial(tag):
+                value = detailed_fixture(tag)
+                if mode == 'unavailable':
+                    raise ProviderUnavailable('fixture unavailable')
+                if mode == 'malformed':
+                    value['clan'] = None
+                else:
+                    value['clan']['members'][0]['map_position'] = None
+                return value
+            self.providers.league_war = partial
+            before = self.dump()
+            response = await self.call('GET', self.preview_path, self.owner)
+            self.assertEqual(response.status, 200, await response.text())
+            result = await response.json()
+            self.assertTrue(result['complete'], result)
+            self.assertEqual(result['top_three'][0]['destruction'], 500)
+            self.assertEqual(self.dump(), before)
+
+    async def test_fetch_racing_a_staff_edit_returns_conflict(self):
+        await self.ready()
+        edited = False
+        async def changing(tag):
+            nonlocal edited
+            if not edited:
+                edited = True
+                with self.app['store'].tx() as db:
+                    RaffleStore(db, self.sid).save_policy('main', 4)
+            return detailed_fixture(tag)
+        self.providers.league_war = changing
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 409, await response.text())
+
+    async def test_filled_recorded_awards_and_reservations_do_not_change_repeated_preview(self):
+        await self.ready()
+        base = f'/seasons/{self.sid}/bonus-raffle'
+        selection = {'pool': 'main', 'clan_tag': '#C2Y', 'slots': 7}
+        response = await self.call('POST', base + '/preview', self.owner, json=selection)
+        self.assertEqual(response.status, 200, await response.text())
+        fingerprint = (await response.json())['fingerprint']
+        response = await self.call('POST', base + '/draw', self.owner,
+                                   json={**selection, 'fingerprint': fingerprint})
+        self.assertEqual(response.status, 200, await response.text())
+        draw_id = (await response.json())['draws'][0]['id']
+        # The pending reservation must not alter the retrospective.
+        pending_before = self.dump()
+        pending_response = await self.call('GET', self.preview_path, self.owner)
+        pending = await pending_response.json()
+        self.assertEqual(pending['top_three'][0]['tag'], '#P2Y')
+        self.assertEqual(self.dump(), pending_before)
+        response = await self.call('POST', base + f'/{draw_id}/approve', self.owner, json={})
+        self.assertEqual(response.status, 200, await response.text())
+        with self.app['store'].tx() as db:
+            original = dict(db.execute('SELECT * FROM bonus_confirmations WHERE season_id=?', (self.sid,)).fetchone())
+            original.pop('id')
+            columns = ','.join(original)
+            placeholders = ','.join('?' for _ in original)
+            for tag in ('#P2P', '#P2L', '#P2Q', '#P2G', '#P2R', '#P2J'):
+                db.execute(f'INSERT INTO bonus_confirmations ({columns}) VALUES ({placeholders})',
+                           tuple({**original, 'tag': tag}.values()))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM bonus_confirmations WHERE season_id=?',
+                                        (self.sid,)).fetchone()[0], 7)
+        before = self.dump()
+        responses = []
+        for _ in range(2):
+            response = await self.call('GET', self.preview_path, self.owner)
+            self.assertEqual(response.status, 200, await response.text())
+            result = await response.json()
+            self.assertEqual(result['bonus_count'], 7)
+            self.assertNotIn('available_slots', result)
+            self.assertEqual(result['top_three'][0]['tag'], '#P2Y')
+            self.assertEqual(result['failed_accounts'], [])
+            self.assertEqual(self.dump(), before)
+            responses.append(result)
+        self.assertEqual(responses[0], responses[1])
+
+    async def test_bonus_grant_can_read_and_unrelated_saved_wars_are_never_fetched(self):
+        await self.ready()
+        with self.app['store'].tx() as db:
+            db.execute('INSERT INTO grants(user_id,granted_by,permissions) VALUES (?,?,?)',
+                       ('100', 'fixture', json.dumps(['cwl_bonuses'])))
+            unrelated = detailed_fixture('#Y2R')
+            unrelated['clan']['tag'] = '#C2P'
+            AllowanceStore(db, self.sid, '2026-12').capture_war('#Y2R', unrelated)
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.member)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertNotIn('#Y2R', self.fetched)
+        self.assertEqual(self.dump(), before)
