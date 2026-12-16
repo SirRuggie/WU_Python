@@ -10,7 +10,7 @@ import pytest
 
 from extensions import fwa_war_plan_delivery as delivery
 from extensions.tasks import fwa_points_monitor as monitor
-from tests.test_fwa_war_plan_automation import CLAN, binding, fixture, post, run, seed_record
+from tests.test_fwa_war_plan_automation import CLAN, binding, fixture, post, run, seed_record, clan_sends, summary_sends
 from utils.fwa_war_plan_auto import WarPlanAutomationStore, binding_key, war_token
 from utils.fwa_war_plan_service import GUILD
 
@@ -45,8 +45,8 @@ def test_hash_display_name_binds_and_posts_using_authoritative_tag(stored_tag, o
         receipt = next(iter(f.db.fwa_war_plans.rows.values()))
         assert receipt['opponent_name'] == '# Enemy @everyone'
         assert receipt['opponent_tag'] == b['opponent_tag']
-        assert f.rest.create_message.call_args.kwargs['role_mentions'] == [111]
-        assert f.rest.create_message.call_args.kwargs['mentions_everyone'] is False
+        assert clan_sends(f)[0]['role_mentions'] == [111]
+        assert clan_sends(f)[0]['mentions_everyone'] is False
         if outcome == 'blacklisted':
             assert len(f.db.fwa_blacklist.rows) == 1
         # A captured name still cannot bypass a changed opponent/time.
@@ -54,7 +54,7 @@ def test_hash_display_name_binds_and_posts_using_authoritative_tag(stored_tag, o
         f.war.preparation_start_time.time += timedelta(hours=1)
         with pytest.raises(ValueError, match='changed'):
             await post(f, expected=old, opponent=old['opponent_name'])
-        assert f.rest.create_message.await_count == 1
+        assert len(clan_sends(f)) == 1 and len(summary_sends(f)) == 1
     run(scenario())
 
 
@@ -80,8 +80,8 @@ def test_unbound_row_and_log_once_per_actual_war_and_reason(capsys):
         payload = str([c.build() for c in delivery.alert_components(await store.cycle(GUILD, '8'))])
         assert 'fwa_plan_open:' not in payload
         assert not (await store.claim_row(GUILD, '8', CLAN, war_token(b), 12))[1]
-        assert f.rest.create_message.await_count == 1
-        assert f.rest.edit_message.await_count == 1  # remove initial role text
+        assert len(summary_sends(f)) == 1 and f.rest.create_message.await_count == 2
+        assert f.rest.edit_message.await_count == 0
         # A recovered binding replaces the disabled row and can be handled.
         f.war.end_time.time += timedelta(days=2)
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
@@ -253,7 +253,8 @@ def test_battle_day_existing_receipt_no_ping_or_post():
         f = fixture(); await seed_record(f); await post(f)
         f.rest.create_message.reset_mock(); f.war.state = 'inWar'
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
-        assert not f.rest.create_message.called
+        assert len(summary_sends(f)) == 1
+        assert all('content' not in call.kwargs for call in f.rest.create_message.call_args_list)
     run(scenario())
 
 
@@ -275,8 +276,10 @@ def test_six_family_clans_keep_automatic_happy_path():
         for tag in wars:
             await delivery.observe(f.db, f.coc, f.rest, 99, tag)
         assert len(f.db.fwa_war_plans.rows) == 6
-        assert f.rest.create_message.await_count == 6
-        assert not f.db.fwa_war_plan_alerts.rows
+        assert len(clan_sends(f)) == 6 and len(summary_sends(f)) == 1
+        cycle = next(iter(f.db.fwa_war_plan_alerts.rows.values()))
+        assert len(cycle['rows']) == 6
+        assert all(row['state'] == 'handled' for row in cycle['rows'].values())
     run(scenario())
 
 

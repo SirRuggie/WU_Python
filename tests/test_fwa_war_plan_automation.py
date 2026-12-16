@@ -96,6 +96,16 @@ async def post(f, **overrides):
     return await WarPlanPostingService(f.db, f.coc, f.rest.create_message, delivery.decorate).post(**options)
 
 
+def summary_sends(f):
+    return [call.kwargs for call in f.rest.create_message.call_args_list
+            if call.kwargs['channel'] == REP_CHANNEL and 'components' in call.kwargs]
+
+
+def clan_sends(f):
+    return [call.kwargs for call in f.rest.create_message.call_args_list
+            if call.kwargs['channel'] == 222]
+
+
 @pytest.mark.parametrize('outcome', ['win', 'lose', 'blacklisted'])
 def test_auto_maps_and_restart_receipt_blocks(outcome):
     async def scenario():
@@ -103,16 +113,16 @@ def test_auto_maps_and_restart_receipt_blocks(outcome):
         await seed_record(f, our_outcome=outcome if outcome != 'blacklisted' else 'unknown',
                           opponent_blacklisted=outcome == 'blacklisted')
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
-        assert f.rest.create_message.await_count == 1
+        assert len(clan_sends(f)) == 1 and len(summary_sends(f)) == 1
         receipt = next(iter(f.db.fwa_war_plans.rows.values()))
         assert receipt['outcome'] == outcome and receipt['automatic']
         assert receipt['actor_id'] == 99 and receipt['actor_name'] == 'Auto'
-        sent = f.rest.create_message.call_args.kwargs
+        sent = clan_sends(f)[0]
         assert sent['role_mentions'] == [111]
         assert sent['user_mentions'] is False and sent['mentions_everyone'] is False
         assert 'fwa_plan_missed:' in str([c.build() for c in sent['components']])
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
-        assert f.rest.create_message.await_count == 1
+        assert len(clan_sends(f)) == 1 and len(summary_sends(f)) == 1
         assert len(f.db.fwa_blacklist.rows) == (1 if outcome == 'blacklisted' else 0)
     run(scenario())
 
@@ -134,9 +144,9 @@ def test_auto_never_posts_unsafe_verdict(case):
         sends = [c.kwargs for c in f.rest.create_message.call_args_list]
         assert not any(s['channel'] == 222 for s in sends)
         assert not f.db.fwa_war_plans.rows
-        assert len(f.db.fwa_war_plan_alerts.rows) == 1
+        assert len(f.db.fwa_war_plan_alerts.rows) == (0 if case == 'stale' else 1)
         if case == 'claimed':
-            assert 'status unknown' in str([c.build() for c in sends[0]['components']])
+            assert 'Status unknown' in str([c.build() for c in sends[0]['components']])
     run(scenario())
 
 
@@ -191,13 +201,13 @@ def test_alert_create_edit_handle_and_404_recreate():
         f = fixture(); b = await seed_record(f); store = WarPlanAutomationStore(f.db)
         await store.add_row(GUILD, '8', b, name='Clan *one* @everyone', opponent='Enemy', reason='Unknown')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        first = f.rest.create_message.call_args.kwargs
-        assert first['role_mentions'] == [REP_ROLE]
+        first = summary_sends(f)[0]
+        assert first['role_mentions'] is False
         assert '\\*one\\*' in first['components'][0].components[1].components[0].content
         b2 = {**b, 'clan_tag': '#PYY'}
         await store.add_row(GUILD, '8', b2, name='Second', opponent='Enemy', reason='Mismatch')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        assert f.rest.create_message.await_count == 1
+        assert len(summary_sends(f)) == 1 and f.rest.create_message.await_count == 2
         assert f.rest.edit_message.call_args.kwargs['role_mentions'] is False
         for clan in (CLAN, '#PYY'):
             await store.handled(GUILD, '8', clan, 12, 'Fixture Rep', 'win', confirmed=True, expected_war=war_token(b))
@@ -206,10 +216,10 @@ def test_alert_create_edit_handle_and_404_recreate():
         f.rest.edit_message.side_effect = hikari.NotFoundError('fixture', {}, b'', 'gone')
         await store.change(GUILD, '8', lambda d: {**d, 'page': 1, 'rows': {}})
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        assert f.rest.create_message.await_count == 2
+        assert len(summary_sends(f)) == 2 and f.rest.create_message.await_count == 3
         assert f.rest.create_message.call_args.kwargs['role_mentions'] is False
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        assert f.rest.create_message.await_count == 2
+        assert len(summary_sends(f)) == 2 and f.rest.create_message.await_count == 3
     run(scenario())
 
 
@@ -219,11 +229,11 @@ def test_battle_day_ping_once_even_restart_and_no_clan_send():
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
         sends = [c.kwargs for c in f.rest.create_message.call_args_list]
-        assert len(sends) == 2 and all(s['channel'] == REP_CHANNEL for s in sends)
+        assert len(sends) == 3 and all(s['channel'] == REP_CHANNEL for s in sends)
         assert 'Post it ASAP.' in sends[0]['content']
         await post(f)
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
-        assert f.rest.create_message.await_count == 3
+        assert f.rest.create_message.await_count == 4
     run(scenario())
 
 
@@ -345,9 +355,9 @@ def test_publication_durable_owner_blocks_second_process_and_republishes_new_row
         monkeypatch.setattr(delivery, '_publish_locks', {})
         await store.add_row(GUILD, '8', {**b, 'clan_tag': '#PYY'}, name='Second', opponent='Enemy', reason='Mismatch')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        assert f.rest.edit_message.await_count == 2  # initial publication + one stalled edit
+        assert f.rest.edit_message.await_count == 1  # one stalled edit; summary create is final
         release.set(); await task
-        assert f.rest.edit_message.await_count == 3
+        assert f.rest.edit_message.await_count == 2
         assert 'Second' in str([c.build() for c in f.rest.edit_message.call_args.kwargs['components']])
         assert not (await store.cycle(GUILD, '8')).get('publication_owner')
     run(scenario())
@@ -383,7 +393,7 @@ def test_many_alert_rows_page_in_one_message_under_component_limit():
             assert count(payload) <= 40
             assert f'Clan {page * 9}' in str(payload)
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        assert f.rest.create_message.await_count == 1
+        assert len(summary_sends(f)) == 1 and f.rest.create_message.await_count == 2
     run(scenario())
 
 
@@ -506,7 +516,7 @@ def test_export_payloads(monkeypatch):
         win = message(delivery.decorate(native, b))
         payloads = {'auto-win': win, 'win-missed-button': deepcopy(win)}
         await store.add_row(GUILD, '8', b, name='Sample Clan', opponent='Sample Enemy', reason='Unknown')
-        payloads['alert-one'] = message(delivery.alert_components(await store.cycle(GUILD, '8'), ping=True))
+        payloads['alert-one'] = message(delivery.alert_components(await store.cycle(GUILD, '8')))
         await store.add_row(GUILD, '8', {**b, 'clan_tag': '#PYY'}, name='Second Clan', opponent='Second Enemy', reason='Mismatch')
         await store.add_row(GUILD, '8', {**b, 'clan_tag': '#PQQ'}, name='Third Clan', opponent='Third Enemy', reason='Page not updated')
         await store.handled(GUILD, '8', CLAN, 12, 'Sample Rep', 'win', confirmed=True, expected_war=war_token(b))
@@ -555,7 +565,7 @@ def test_pending_new_war_does_not_prematurely_alert_and_old_failure_is_ignored()
         assert not f.rest.create_message.called
         # Terminal failure can alert even when persisting mark_attempt failed.
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, failure=True, expected_key=binding_key(b))
-        assert 'Page not updated' in str([c.build() for c in f.rest.create_message.call_args.kwargs['components']])
+        assert 'Page not updated' in str([c.build() for c in summary_sends(f)[0]['components']])
     run(scenario())
 
 
@@ -700,13 +710,12 @@ def test_rep_alert_uses_only_v2_text_mentions_no_forbidden_plain_content():
         f = fixture(); b = await seed_record(f); store = WarPlanAutomationStore(f.db)
         await store.add_row(GUILD, '8', b, name='Sample', opponent='Enemy', reason='Unknown')
         await delivery.publish_alert(f.db, f.rest, GUILD, '8')
-        first = f.rest.create_message.call_args.kwargs
+        first = summary_sends(f)[0]
         assert 'content' not in first
-        assert f'<@&{REP_ROLE}>' in first['components'][0].components[0].content
-        assert first['role_mentions'] == [REP_ROLE]
-        edit = f.rest.edit_message.call_args.kwargs
-        assert 'content' not in edit and edit['role_mentions'] is False
-        assert f'<@&{REP_ROLE}>' not in edit['components'][0].components[0].content
+        assert f'<@&{REP_ROLE}>' not in first['components'][0].components[0].content
+        assert first['role_mentions'] is False
+        ping = f.rest.create_message.call_args.kwargs
+        assert 'components' not in ping and ping['role_mentions'] == [REP_ROLE]
     run(scenario())
 
 

@@ -48,6 +48,7 @@ class Emojis:
         self.yes = EmojiType("<:Yes:1397096942907166831>")
         self.no = EmojiType("<:No:1397096986506825778>")
         self.maybe = EmojiType("<a:maybe:1549520861206155358>")
+        self.hourglass = EmojiType("<a:hourglass:1582594822458573001>")
 
         #NEEDS UPDATE
         self.add = EmojiType("<:Add:1387844836916199466>")

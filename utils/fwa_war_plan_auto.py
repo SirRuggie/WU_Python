@@ -199,6 +199,15 @@ class WarPlanAutomationStore:
         docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
         return [d for d in docs if d.get('rows', {}).get(clan, {}).get('war_key') == binding_key(binding)]
 
+    async def newer_war_observed(self, guild, binding):
+        clan = clan_tag(binding['clan_tag']).lstrip('#')
+        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        preparation = instant(binding['preparation_start'])
+        return any(row.get('war_key') != binding_key(binding)
+                   and row.get('binding', {}).get('preparation_start')
+                   and instant(row['binding']['preparation_start']) >= preparation
+                   for doc in docs for row in [doc.get('rows', {}).get(clan, {})])
+
     async def change(self, guild, cycle, transform):
         """CAS the entire small cycle document; transforms must be side-effect free."""
         key = f'{int(guild)}:{cycle}'
@@ -207,7 +216,8 @@ class WarPlanAutomationStore:
             if old is None:
                 try:
                     await self.alerts.insert_one({'_id': key, 'guild_id': int(guild),
-                        'cycle': str(cycle), 'rows': {}, 'revision': 0})
+                        'cycle': str(cycle), 'rows': {}, 'revision': 0,
+                        'open_ping_claimed': False})
                 except DuplicateKeyError:
                     pass
                 continue
@@ -222,7 +232,8 @@ class WarPlanAutomationStore:
                 return new, True
         raise ValueError('Rep alert changed. Try again.')
 
-    async def add_row(self, guild, cycle, binding, *, name, opponent, reason):
+    async def add_row(self, guild, cycle, binding, *, name, opponent, reason, state='open',
+                      receipt=None, review_note=None):
         clan = clan_tag(binding['clan_tag']).lstrip('#')
         def add(doc):
             existing = doc['rows'].get(clan)
@@ -232,18 +243,45 @@ class WarPlanAutomationStore:
                     return None
                 existing = None
             if existing:
-                if existing.get('state') == 'handled':
+                if receipt is not None:
+                    if (existing.get('state') == 'handled'
+                            and int(existing.get('receipt_id') or 0) >= int(receipt['message_id'])):
+                        return None
+                elif existing.get('state') == 'handled':
                     return None
-                if all(existing.get(k) == v for k, v in
-                       {'reason': reason, 'binding': binding, 'name': name, 'opponent': opponent}.items()):
+                if receipt is None and all(existing.get(k) == v for k, v in
+                       {'reason': reason, 'binding': binding, 'name': name, 'opponent': opponent,
+                        'state': existing['state'] if existing['state'] == 'claimed' else state}.items()):
                     return None
                 existing.update(reason=reason, binding=binding, name=name, opponent=opponent)
+                if existing.get('state') != 'claimed':
+                    existing['state'] = state
             else:
                 doc['rows'][clan] = {'clan': clan, 'name': name, 'opponent': opponent,
                     'binding': binding, 'war_key': binding_key(binding), 'reason': reason,
-                    'state': 'open', 'battle_day_pinged': False}
+                    'state': state, 'battle_day_pinged': False}
+            if receipt is not None:
+                row = doc['rows'][clan]
+                row.update(state='handled', handled_by=int(receipt['actor_id']),
+                    handled_name='Auto' if receipt.get('automatic') else receipt['actor_name'],
+                    handled_at=instant(receipt['posted_at']), outcome=receipt['outcome'],
+                    receipt_id=int(receipt['message_id']))
+                if review_note:
+                    row['review_note'] = review_note
+                else:
+                    row.pop('review_note', None)
             return doc
         return await self.change(guild, cycle, add)
+
+    async def claim_open_ping(self, guild, cycle):
+        """Reserve one notification before transport, including uncertain sends."""
+        def claim(doc):
+            if (doc.get('open_ping_claimed') is not False or doc.get('recreated')
+                    or not any(row.get('state') == 'open' for row in doc['rows'].values())):
+                return None
+            doc.update(open_ping_claimed=True, open_ping_claimed_at=now())
+            return doc
+        return await self.change(guild, cycle, claim)
 
     async def claim_row(self, guild, cycle, clan, expected_war, actor, actor_name=None):
         clan = clan_tag(clan).lstrip('#')
