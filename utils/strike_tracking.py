@@ -384,20 +384,26 @@ class StrikeTracking:
         return sorted(pending, key=lambda row: (utc(row['war']['end_time']), row['_id']))
 
     async def due_selection(self, guild_id: int, clan_tags: set[str] | None = None):
-        """Read due deadlines, saved finals and clan ordering in one query."""
+        """Read active deadlines and final payloads without loading retained history."""
         now = datetime.now(timezone.utc)
-        query = {'guild_id': int(guild_id), 'end_time': {'$lte': now}}
+        query = {'guild_id': int(guild_id), 'status': 'observing',
+                 'end_time': {'$lte': now}}
         if clan_tags is not None:
             query['clan_tag'] = {'$in': sorted(clan_tags)}
         with pymongo.timeout(30):
-            rows = await self.mongo.strike_war_snapshots.find(query).to_list(length=None)
+            rows = await self.mongo.strike_war_snapshots.find(query, {
+                '_id': 1, 'clan_tag': 1, 'end_time': 1, 'status': 1,
+                'next_check_at': 1, 'seen_active': 1, 'war': 1,
+            }).to_list(length=None)
         result = {clan_tag: {'due': False, 'pending': [], 'newest': None, 'blocked': False}
                   for clan_tag in clan_tags or ()}
+        observed_clans = set()
         for row in rows:
             try:
                 clan_tag, ended = tag(row['clan_tag']), utc(row['end_time'])
                 item = result.setdefault(clan_tag, {
                     'due': False, 'pending': [], 'newest': None, 'blocked': False})
+                observed_clans.add(clan_tag)
                 newest = item['newest']
                 if newest is None or ended > utc(newest['end_time']):
                     item['newest'] = row
@@ -413,6 +419,25 @@ class StrikeTracking:
                     item['pending'].append(row)
             except (KeyError, TypeError, ValueError):
                 continue
+        async def newest_end(clan_tag):
+            with pymongo.timeout(30):
+                newest = await self.mongo.strike_war_snapshots.find(
+                    {'guild_id': int(guild_id), 'clan_tag': clan_tag,
+                     'end_time': {'$lte': now}},
+                    {'_id': 0, 'end_time': 1},
+                ).sort([('end_time', -1)]).limit(1).to_list(length=1)
+            return newest[0] if newest else None
+
+        # Observing and explicitly requested clans need a retained-history boundary.
+        # Each query returns one timestamp through the existing clan/end index.
+        observed_clans.update(clan_tags or ())
+        async with asyncio.TaskGroup() as lookups:
+            tasks = {clan: lookups.create_task(newest_end(clan))
+                     for clan in sorted(observed_clans)}
+        for clan, task in tasks.items():
+            newest = task.result()
+            if newest is not None and clan in result:
+                result[clan]['newest'] = newest
         for item in result.values():
             item['pending'].sort(key=lambda row: (utc(row['war']['end_time']), row['_id']))
             newest = item['newest']
@@ -492,7 +517,8 @@ class StrikeTracking:
                      regular_wars=0, cwl_wars=0, deferred_accounts=0,
                      skipped_wars=0, error: str | None = None,
                      current_war_state='unknown', private=False, deferred_details=None, resolved_conflicts=None,
-                     backlog_remaining=0, backlog_finalized=0, backlog_hold=False, count_pass=True):
+                     backlog_remaining=0, backlog_finalized=0, backlog_hold=False, count_pass=True,
+                     catchup_budget_exhausted=False):
         now = datetime.now(timezone.utc)
         details, reasons = deferred_summary(deferred_details)
         partial = bool(error or deferred_accounts or skipped_wars or private or backlog_hold or backlog_remaining or
@@ -516,7 +542,7 @@ class StrikeTracking:
             {'_id': key}, {'error_history': 1, 'resolved_conflicts': 1, 'backlog_progress': 1}) or {}
         progress = list(previous.get('backlog_progress') or [])[-2:]
         if count_pass:
-            progress = (progress + [bool(backlog_finalized)])[-2:]
+            progress = (progress + [bool(backlog_finalized or catchup_budget_exhausted)])[-2:]
         update['backlog_remaining'] = max(0, int(backlog_remaining))
         update['backlog_hold'] = bool(backlog_hold)
         update['backlog_progress'] = progress

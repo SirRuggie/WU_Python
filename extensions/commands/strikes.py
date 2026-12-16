@@ -929,6 +929,25 @@ def _log_scan_failure(error, *, clan_tag=None):
     )
 
 
+def _log_due_failure(error, started):
+    logging.getLogger(__name__).warning(
+        '[strikes] due check failed: %s seconds=%.2f',
+        type(error).__name__, time.monotonic() - started,
+    )
+
+
+async def _due_selection(tracking, clan_tags=None):
+    started = time.monotonic()
+    try:
+        async with asyncio.timeout(30):
+            return await tracking.due_selection(WARRIORS_UNITED_GUILD_ID, clan_tags)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        _log_due_failure(error, started)
+        return None
+
+
 async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.Client,
                     *, clan_tags: set[str] | None = None, ended_cache=None,
                     monitor_state=None, due_only=False, due_selection=None):
@@ -961,14 +980,18 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
     successful = set()
     forbidden_results = []
     if due_only and due_selection is None:
-        async with asyncio.timeout(30):
-            due_selection = await tracking.due_selection(
-                WARRIORS_UNITED_GUILD_ID, tracked_tags if clan_tags is None else tracked_tags & clan_tags)
+        due_selection = await _due_selection(
+            tracking, tracked_tags if clan_tags is None else tracked_tags & clan_tags)
+        if due_selection is None:
+            return set()
 
     async def check_due():
+        due_started = time.monotonic()
         try:
-            async with asyncio.timeout(30):
-                selection = await tracking.due_selection(WARRIORS_UNITED_GUILD_ID)
+            selection = await _due_selection(tracking)
+            if selection is None:
+                return
+            monitor_state['last_due_selection'] = selection
             due = {clan: item for clan, item in selection.items() if item['due']}
             if due:
                 due_success = await scan_once(
@@ -979,9 +1002,10 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            _log_scan_failure(error)
+            _log_due_failure(error, due_started)
 
     if not due_only:
+        monitor_state['last_due_selection'] = {}
         await check_due()
         # Awaiting allowlist: persisted clan membership preserves existing observing
         # war snapshots while the active scanner is paused. Only document removal
@@ -1021,6 +1045,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
         private = False
         clan_started = time.monotonic()
         backlog_finalized = backlog_remaining = new_finalized = 0
+        catchup_budget_exhausted = False
+        selection_budget_exhausted = False
         backlog_hold = False
         try:
             started = await tracking.begin(WARRIORS_UNITED_GUILD_ID, clan_tag, token=attempt_token)
@@ -1108,9 +1134,24 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
             if due_only:
                 pending, newest = selected['pending'], selected['newest']
             else:
-                async with asyncio.timeout_at(catchup_deadline):
-                    pending = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
-                    newest = await tracking.newest_ended(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                selection_budget = asyncio.timeout_at(catchup_deadline)
+                try:
+                    async with selection_budget:
+                        pending = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                        newest = await tracking.newest_ended(WARRIORS_UNITED_GUILD_ID, clan_tag)
+                except TimeoutError:
+                    if not selection_budget.expired():
+                        raise
+                    catchup_budget_exhausted = True
+                    selection_budget_exhausted = True
+                    # Use the pass's last selection for status only. Retrying a
+                    # stalled read here would delay all later clans again.
+                    status_selection = monitor_state.get('last_due_selection', {}).get(clan_tag, {})
+                    pending = status_selection.get('pending', [])
+                    newest = status_selection.get('newest')
+                    backlog_hold = True
+                    if not status_selection:
+                        problem = problem or 'War source unavailable'
             final_wars = {key: war for key, war in {
                 **{row['_id']: row['war'] for row in pending}, **final_wars
             }.items() if key not in failed_final_observations}
@@ -1127,6 +1168,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if newest_end is not None and utc(war['end_time']) < newest_end), None)
             attempted_backlog = None
             for key, war in sorted(final_wars.items(), key=lambda item: (utc(item[1]['end_time']), item[0])):
+                if catchup_budget_exhausted:
+                    break
                 saved = held.get(key)
                 due_at = saved.get('next_check_at') if saved else None
                 if key not in current_final_keys and due_at is not None and utc(due_at) > datetime.now(timezone.utc):
@@ -1139,22 +1182,29 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                     if key in held:
                         attempted_backlog = war
                 else:
+                    ordering_budget = None
                     try:
                         if due_only:
                             still_held = pending
                         else:
-                            async with asyncio.timeout_at(catchup_deadline):
+                            ordering_budget = asyncio.timeout_at(catchup_deadline)
+                            async with ordering_budget:
                                 still_held = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
                     except TimeoutError:
+                        if ordering_budget is not None and ordering_budget.expired():
+                            catchup_budget_exhausted = True
+                            break
                         problem = problem or 'War processing failed'
                         backlog_hold = True
                         continue
                     if any(utc(row['war']['end_time']) < utc(war['end_time']) for row in still_held):
                         backlog_hold = True
                         continue
+                budget = None
                 try:
                     if backlog:
-                        async with asyncio.timeout_at(catchup_deadline):
+                        budget = asyncio.timeout_at(catchup_deadline)
+                        async with budget:
                             r, c, d, s = await _finish_official_war(
                                 tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices,
                                 deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
@@ -1175,13 +1225,18 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 except TimeoutError:
                     # Any durable rows remain committed. The existing idempotent
                     # finalization can resume on a later pass.
-                    problem = problem or 'War processing failed'
+                    if budget is not None and budget.expired():
+                        catchup_budget_exhausted = True
+                        break
+                    else:
+                        problem = problem or 'War processing failed'
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:
                     _log_scan_failure(error, clan_tag=clan_tag)
                     problem = 'War processing failed'
-            remaining = await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag)
+            remaining = (pending if selection_budget_exhausted else
+                         await tracking.pending_finals(WARRIORS_UNITED_GUILD_ID, clan_tag))
             if attempted_backlog is not None:
                 completed = await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, attempted_backlog)
                 if completed and completed.get('status') == 'finalized':
@@ -1199,7 +1254,8 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                                   private=private, deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
                                   backlog_remaining=backlog_remaining,
                                   backlog_finalized=backlog_finalized, backlog_hold=backlog_hold,
-                                  count_pass=not due_only)
+                                  count_pass=not due_only,
+                                  catchup_budget_exhausted=catchup_budget_exhausted)
             if deferred_details:
                 print(f'[strikes] deferred: {deferred_log(deferred_details)}')
             if notices is not None:
@@ -1277,6 +1333,7 @@ async def loop(mongo, bot, coc_client):
     monitor_state = {'roles': MonitorRoles(bot), 'backlog_attempted': set()}
     next_full = 0.0
     while True:
+        due_started = None
         try:
             if time.monotonic() >= next_full:
                 pending = await tracking.pending(WARRIORS_UNITED_GUILD_ID)
@@ -1291,9 +1348,12 @@ async def loop(mongo, bot, coc_client):
                                                  row['clan_tag'], row['retry_requested_at'])
                 next_full = time.monotonic() + POLL_SECONDS
             else:
+                due_started = time.monotonic()
                 pending = await tracking.pending(WARRIORS_UNITED_GUILD_ID)
-                async with asyncio.timeout(30):
-                    selection = await tracking.due_selection(WARRIORS_UNITED_GUILD_ID)
+                selection = await _due_selection(tracking)
+                if selection is None:
+                    await asyncio.sleep(15)
+                    continue
                 due = {clan for clan, item in selection.items() if item['due']}
                 if pending or due:
                     wanted = {row['clan_tag'] for row in pending} | due
@@ -1308,7 +1368,10 @@ async def loop(mongo, bot, coc_client):
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            _log_scan_failure(error)
+            if due_started is not None:
+                _log_due_failure(error, due_started)
+            else:
+                _log_scan_failure(error)
         await asyncio.sleep(15)
 
 
