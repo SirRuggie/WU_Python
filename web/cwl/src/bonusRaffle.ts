@@ -99,6 +99,7 @@ export type RaffleData = Omit<BonusData, "accounts"> & {
   };
   roster_source: string;
   policies: Record<Pool, number | null>;
+  policy_sources?: Record<Pool, string | null>;
   draws: SavedDraw[];
   accounts: RaffleAccount[];
   allowances?: Record<string, BonusAllowance>;

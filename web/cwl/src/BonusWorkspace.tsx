@@ -883,6 +883,14 @@ export default function BonusWorkspace({
     );
   };
   const staleWarning = statusSummary.warning;
+  const previewRefreshWarning =
+    statusSummary.affected > 0 ||
+    (clanAccounts.some(
+      (account) => account.display_status?.last_check_failed,
+    ) &&
+      staleWarning !== "These results have not been checked recently.")
+      ? staleWarning
+      : null;
   const staleText =
     staleWarning === "These results have not been checked recently." &&
     data?.sync.last_checked_at
@@ -1113,6 +1121,11 @@ export default function BonusWorkspace({
                     key={`${seasonId}:${clanTag}`}
                     seasonId={seasonId}
                     clanTag={clanTag}
+                    revision={data.revision}
+                    savedMinimum={data.policies.main}
+                    onCheckClash={checkClash}
+                    checkClashDisabled={checkClashDisabled}
+                    refreshWarning={previewRefreshWarning}
                   />
                 )}
                 {panel(
@@ -1142,6 +1155,7 @@ export default function BonusWorkspace({
                     fix={blockerFix}
                     locked={locked}
                     minimum={minimum}
+                    minimumSource={data.policy_sources?.main}
                     minimumInput={minimumInput}
                     minimumPreview={minimumPreview}
                     canSaveMinimum={

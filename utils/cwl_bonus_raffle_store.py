@@ -7,6 +7,7 @@ staff create another dashboard season for the same month.
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 
 from utils.constants import FWA_REP_ROLE_ID
@@ -130,8 +131,50 @@ class RaffleStore:
         self.db, self.sid = db, season_id
 
     def policies(self):
-        rows = self.db.execute('SELECT pool,minimum FROM bonus_raffle_policy WHERE season_id=?', (self.sid,))
-        return {'main': None, 'lazy': None, **{r['pool']: r['minimum'] for r in rows}}
+        policies, _ = self._effective_policies()
+        return policies
+
+    def policy_sources(self):
+        """Name the inherited Main month without creating a season policy row."""
+        _, sources = self._effective_policies()
+        return sources
+
+    def _effective_policies(self):
+        rows = self.db.execute(
+            'SELECT pool,minimum FROM bonus_raffle_policy WHERE season_id=?', (self.sid,))
+        policies = {'main': None, 'lazy': None, **{row['pool']: row['minimum'] for row in rows}}
+        sources = {'main': None, 'lazy': None}
+        if policies['main'] is not None:
+            return policies, sources
+        # Results settings deliberately take precedence over the campaign month,
+        # including an unresolved setting. Labels and creation IDs are not dates.
+        season = self.db.execute(
+            'SELECT s.status,s.history_only,CASE WHEN p.season_id IS NOT NULL '
+            'THEN p.cycle ELSE b.cycle END cycle FROM seasons s '
+            'LEFT JOIN participation_sync_settings p ON p.season_id=s.id '
+            'LEFT JOIN manage_campaign_bindings b ON b.season_id=s.id WHERE s.id=?',
+            (self.sid,)).fetchone()
+        if (season is None or season['status'] != 'draft' or season['history_only']
+                or not self._policy_cycle(season['cycle'])):
+            return policies, sources
+        candidates = self.db.execute(
+            'SELECT policy.minimum,s.id,CASE WHEN p.season_id IS NOT NULL '
+            'THEN p.cycle ELSE b.cycle END cycle FROM bonus_raffle_policy policy '
+            'JOIN seasons s ON s.id=policy.season_id '
+            'LEFT JOIN participation_sync_settings p ON p.season_id=s.id '
+            'LEFT JOIN manage_campaign_bindings b ON b.season_id=s.id '
+            "WHERE policy.pool='main' AND s.history_only=0 ORDER BY cycle DESC,s.id DESC")
+        for candidate in candidates:
+            cycle = candidate['cycle']
+            if self._policy_cycle(cycle) and cycle < season['cycle']:
+                policies['main'] = candidate['minimum']
+                sources['main'] = cycle
+                break
+        return policies, sources
+
+    @staticmethod
+    def _policy_cycle(value):
+        return isinstance(value, str) and re.fullmatch(r'20\d\d-(?:0[1-9]|1[0-2])', value) is not None
 
     # FWA Rep accounts are one family-wide list, not saved per season. Listed
     # accounts get two Lazy draw tickets. The per-season role tables above are

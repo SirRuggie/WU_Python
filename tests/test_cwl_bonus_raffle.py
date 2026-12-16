@@ -281,6 +281,31 @@ class RaffleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draw['snapshot']['publication_version'], 0)
         await self.approve(draw)
 
+    async def test_inherited_minimum_change_does_not_rewrite_a_saved_draw(self):
+        await self.ready()
+        with self.app['store'].tx() as db:
+            prior = db.execute(
+                "INSERT INTO seasons(label,status,signup_open) VALUES('September fixture','archived',0)"
+            ).lastrowid
+            db.execute(
+                'INSERT INTO participation_sync_settings(season_id,cycle,enabled,updated_by,updated_at) '
+                "VALUES(?,'2026-09',0,'fixture','now')", (prior,))
+            db.execute("INSERT INTO bonus_raffle_policy VALUES(?,'main',5)", (prior,))
+            db.execute("DELETE FROM bonus_raffle_policy WHERE season_id=? AND pool='main'", (self.sid,))
+        self.assertEqual((await self.get_state())['policies']['main'], 5)
+        draw = await self.draw()
+        self.assertEqual(draw['snapshot']['minimum'], 5)
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE bonus_raffle_policy SET minimum=7 WHERE season_id=? AND pool='main'", (prior,))
+            saved = db.execute('SELECT snapshot_json FROM bonus_raffle_draws WHERE id=?', (draw['id'],)).fetchone()[0]
+        self.assertEqual((await self.get_state())['policies']['main'], 7)
+        approved = await self.approve(draw)
+        self.assertEqual(approved['snapshot'], draw['snapshot'])
+        with self.app['store'].read() as db:
+            self.assertEqual(db.execute(
+                'SELECT snapshot_json FROM bonus_raffle_draws WHERE id=?', (draw['id'],)
+            ).fetchone()[0], saved)
+
 
 class RaffleDomainTests(unittest.TestCase):
     def test_one_equal_ticket_per_account(self):

@@ -17,14 +17,30 @@ attacks. Being on the bench does not count as a miss. An attack must be within
 three spots of the attacker's own spot in that war, inclusive. A spot is the
 member's rank on their side. Rank by Clash's positive map position, then by
 player tag when positions tie. Raw map positions can have gaps.
-The clan's minimum attack count and existing eligibility checks still apply.
+The preview starts with the effective saved Main minimum attack count. Enter
+0–7 in **Minimum attacks (preview only)** to compare results. An empty field
+pauses the ranking until a number is entered. The preview field does not save
+the minimum. Existing eligibility checks still apply.
 The preview ranks eligible players by total stars, then total destruction.
 It identifies a tie for the remaining top spots without drawing a winner.
 
-When a saved war is no longer available from Clash, the preview identifies the
-war and still shows misses and minimum checks supported by the saved evidence.
-Missing detail can prevent a complete ranking. December and older seasons
-continue to use the existing bonus workflow and saved snapshots.
+If war or lineup evidence is missing, or saved and observed attack totals
+differ, the preview lists the affected accounts and the available war numbers.
+The partial ranking covers accounts with sufficient evidence. It is provisional.
+A failed refresh appears with the existing **Check Clash now** action. December
+and older seasons continue to use the existing bonus workflow and saved snapshots.
+
+## Main minimum across seasons
+
+The saved minimum applies to all Main clans for the season. A season without its
+own Main minimum uses the saved value from the newest earlier resolved CWL month
+that has one. If eligible source seasons share that month, the latest season ID
+wins. An explicitly saved value, including zero, takes precedence. Archived
+seasons use their own saved value, and imported history-only seasons are excluded
+as sources. The Rules form shows the source month when a value carries forward.
+
+Inheritance is read-only. It creates no policy row, leaves Lazy unchanged, and
+leaves saved draws and approval snapshots at their original minimum.
 
 ## League war evidence
 

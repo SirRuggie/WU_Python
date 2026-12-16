@@ -1,6 +1,7 @@
 """Read-only December preview and the range/miss boundary rules."""
 
 from copy import deepcopy
+from unittest.mock import patch
 import json
 import unittest
 
@@ -74,7 +75,8 @@ class PreviewRulesTests(unittest.TestCase):
             result = evaluate(wars=wars)
             self.assertFalse(result['complete'])
             self.assertEqual(result['top_three'], [])
-            self.assertIn('Results are not complete', [f['message'] for f in result['failed_accounts'][0]['failures']])
+            self.assertTrue(result['incomplete_accounts'][0]['reasons'])
+            self.assertNotIn('Results are not complete', [f['message'] for f in result['incomplete_accounts'][0]['reasons']])
 
     def test_unavailable_war_retains_saved_miss_and_minimum_checks(self):
         result = evaluate(accounts=[account(attacks=0, stars=0)], wars={},
@@ -114,7 +116,7 @@ class PreviewRulesTests(unittest.TestCase):
         result = evaluate(wars=wars, view=view)
         self.assertFalse(result['complete'])
         self.assertEqual(result['top_three'], [])
-        self.assertIn('Results are not complete', [f['message'] for f in result['failed_accounts'][0]['failures']])
+        self.assertIn('lineup data is incomplete', result['incomplete_accounts'][0]['reasons'][0]['message'])
 
     def test_final_no_show_does_not_block_eligible_neighbor(self):
         result = evaluate(accounts=[account(), account('#G2Y', attacks=None, stars=None,
@@ -212,9 +214,69 @@ class PreviewRulesTests(unittest.TestCase):
                         {'source_complete': False}):
             result = evaluate(accounts=[account(**changes)])
             self.assertEqual(result['top_three'], [])
-            self.assertTrue(result['failed_accounts'])
+            self.assertTrue(result['failed_accounts'] or result['incomplete_accounts'])
         result = evaluate(expected_wars=7)
         self.assertFalse(result['complete'])
+
+
+    def test_partial_evidence_ranks_reliable_neighbor_and_names_the_cause(self):
+        wars = {'#Y2Y': war(), **{tag: war(player='#R2Y') for tag in ['#Y2P', '#Y2L', '#Y2Q', '#Y2G']}}
+        wars['#Y2Y']['clan']['members'][0] = {
+            'tag': '#P2P', 'map_position': 1,
+            'attacks': [{'stars': 3, 'destruction_percentage': None,
+                         'defender_tag': '#Q2Y', 'defender_map_position': 1}],
+        }
+        result = evaluate(accounts=[account(), account('#P2P')], wars=wars)
+        self.assertTrue(result['partial'])
+        self.assertFalse(result['complete'])
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P2Y'])
+        self.assertEqual(result['blocking_reasons'], [])
+        omitted = result['incomplete_accounts'][0]
+        self.assertEqual(omitted['tag'], '#P2P')
+        self.assertEqual(omitted['reasons'][0]['message'], 'War 1 destruction percentage was not captured')
+
+    def test_roster_and_totals_diagnostics_include_the_actual_values(self):
+        changed = evaluate(accounts=[account(roster_changed=True)])
+        self.assertEqual(changed['incomplete_accounts'][0]['reasons'][0]['message'],
+                         'Roster changed after results were captured')
+        totals = evaluate(accounts=[account(attacks=2, stars=5)])
+        reason = totals['incomplete_accounts'][0]['reasons'][0]
+        self.assertEqual(reason['code'], 'totals_changed')
+        self.assertIn('captured 1 attacks and 3 stars; saved 2 attacks and 5 stars', reason['message'])
+        self.assertEqual((reason['captured_attacks'], reason['saved_stars']), (1, 5))
+
+    def test_missing_round_and_unavailable_round_keep_original_war_numbers(self):
+        result = evaluate(wars={}, war_numbers={'#Y2Y': 3, '#Y2P': 4, '#Y2L': 5, '#Y2Q': 6, '#Y2G': 7},
+                          missing_rounds=[1, 2], expected_wars=7,
+                          unavailable_wars=[{'war_tag': '#Y2Y', 'message': 'War data no longer available'}])
+        reasons = result['incomplete_accounts'][0]['reasons']
+        self.assertIn('War 1 results were not captured', [row['message'] for row in reasons])
+        self.assertIn('War 3 data no longer available from Clash', [row['message'] for row in reasons])
+
+    def test_unset_minimum_has_one_top_level_message_and_no_account_minimum_error(self):
+        view = {'clans': [{'tag': '#C2Y', 'slots': 4}], 'policies': {'main': None},
+                'accounts': [account()], 'allowances': {}}
+        result = evaluate(view=view)
+        self.assertEqual(result['blocking_reasons'], ['Enter a minimum attacks number above to see the result.'])
+        self.assertEqual(result['failed_accounts'], [])
+        self.assertEqual(result['incomplete_accounts'], [])
+        self.assertEqual(result['top_three'], [])
+
+    def test_refresh_failure_warning_is_the_recorded_season_warning(self):
+        view = {'clans': [{'tag': '#C2Y', 'slots': 4}], 'policies': {'main': 1},
+                'accounts': [account()], 'allowances': {},
+                'sync': {'status': 'partial', 'warning': '1 clan could not refresh'}}
+        result = evaluate(view=view)
+        self.assertEqual(result['refresh_warning'], '1 clan could not refresh')
+
+
+    def test_ambiguous_round_evidence_is_explained_without_inventing_a_war_number(self):
+        result = evaluate(war_numbers={})
+        self.assertTrue(result['partial'])
+        reasons = result['incomplete_accounts'][0]['reasons']
+        self.assertEqual(reasons[0]['message'], 'Saved war #Y2Y has no unique CWL round')
+        self.assertNotIn('war_number', reasons[0])
+        self.assertEqual(result['top_three'], [])
 
 
 def detailed_fixture(war_tag):
@@ -236,8 +298,16 @@ def detailed_fixture(war_tag):
     return value
 
 
+async def _inactive_home_roster_worker(app):
+    # Preview dump assertions cover the GET itself. The unrelated periodic
+    # publication snapshot worker has its own lifecycle regression suite.
+    yield
+
+
 class PreviewRouteTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = bonus_fixtures.BonusTests.asyncSetUp
+    async def asyncSetUp(self):
+        with patch('cwl_web.home_roster.lifecycle', _inactive_home_roster_worker):
+            await bonus_fixtures.BonusTests.asyncSetUp(self)
     asyncTearDown = bonus_fixtures.BonusTests.asyncTearDown
     auth = bonus_fixtures.BonusTests.auth
     call = bonus_fixtures.BonusTests.call
@@ -471,4 +541,105 @@ class PreviewRouteTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call('GET', self.preview_path, self.member)
         self.assertEqual(response.status, 200, await response.text())
         self.assertNotIn('#Y2R', self.fetched)
+        self.assertEqual(self.dump(), before)
+
+
+    async def test_preview_minimum_query_is_read_only_and_explicit_empty_blocks_once(self):
+        await self.ready(saved_details=True)
+        before = self.dump()
+        for value in ('0', '7', ''):
+            response = await self.call('GET', self.preview_path + '&minimum=' + value, self.owner)
+            self.assertEqual(response.status, 200, await response.text())
+            result = await response.json()
+            self.assertEqual(result['minimum'], int(value) if value else None)
+            self.assertEqual(self.dump(), before)
+            if value == '':
+                self.assertEqual(result['blocking_reasons'], ['Enter a minimum attacks number above to see the result.'])
+                self.assertFalse(any('minimum' in failure['message'].lower()
+                                     for row in result['failed_accounts'] for failure in row['failures']))
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual((await response.json())['minimum'], 5)
+        self.assertEqual(self.dump(), before)
+
+    async def test_invalid_preview_minimum_is_rejected_before_provider_fetch(self):
+        await self.ready()
+        before = self.dump()
+        for value in ('-1', '8', '1.5', 'true', '00', '%20', '1&minimum=2'):
+            response = await self.call('GET', self.preview_path + '&minimum=' + value, self.owner)
+            self.assertEqual(response.status, 400, value)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(self.dump(), before)
+
+    async def test_partial_route_ranks_neighbor_and_preserves_specific_totals_and_refresh_warning(self):
+        await self.ready(saved_details=True)
+        with self.app['store'].tx() as db:
+            for table in ('signups', 'roster_entries'):
+                row = dict(db.execute(f"SELECT * FROM {table} WHERE season_id=? AND tag='#P2Y'", (self.sid,)).fetchone())
+                row['tag'] = '#P02'
+                if 'player_name' in row:
+                    row['player_name'] = 'Reliable neighbor'
+                db.execute(f'INSERT INTO {table} ({",".join(row)}) VALUES ({",".join("?" for _ in row)})',
+                           tuple(row.values()))
+            token = account_token(working_accounts(db, self.sid)['#P02'])
+            db.execute('INSERT INTO participation_source_results('
+                       'season_id,cycle,tag,attacks,stars,status,complete,checked_at,warning,roster_token) '
+                       "VALUES (?,?,'#P02',5,15,'complete',1,'now',NULL,?)",
+                       (self.sid, '2026-12', token))
+            db.execute("UPDATE participation_source_results SET attacks=4,stars=12 WHERE tag='#P2Y'")
+            db.execute("UPDATE participation_sync_settings SET status='partial',warning='1 clan could not refresh' WHERE season_id=?", (self.sid,))
+        before = self.dump()
+        response = await self.call('GET', self.preview_path + '&minimum=3', self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertTrue(result['partial'])
+        self.assertEqual([row['tag'] for row in result['top_three']], ['#P02'])
+        self.assertEqual(result['incomplete_accounts'][0]['tag'], '#P2Y')
+        self.assertIn('captured 5 attacks and 15 stars; saved 4 attacks and 12 stars',
+                      result['incomplete_accounts'][0]['reasons'][0]['message'])
+        self.assertEqual(result['refresh_warning'], '1 clan could not refresh')
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(self.dump(), before)
+
+
+    async def test_repeated_saved_war_cannot_fill_two_cwl_rounds(self):
+        await self.ready(saved_details=True)
+        with self.app['store'].tx() as db:
+            db.execute('UPDATE participation_group_observations SET war_tags_json=? WHERE season_id=?',
+                       (json.dumps([[self.tags[0]], [self.tags[0]], *[[tag] for tag in self.tags[2:]]]), self.sid))
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertFalse(result['complete'], result)
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['top_three'], [])
+        self.assertEqual(result['draw_pool'], [])
+        reasons = result['incomplete_accounts'][0]['reasons']
+        self.assertIn('War 1 results were not captured', [row['message'] for row in reasons])
+        self.assertIn('War 2 results were not captured', [row['message'] for row in reasons])
+        self.assertTrue(all(row.get('war_number') not in (1, 2)
+                            for row in reasons if row['code'] == 'missing_round_number'))
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(self.dump(), before)
+
+
+    async def test_persisted_failed_refresh_survives_age_stale_display_rewrite(self):
+        await self.ready(saved_details=True)
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE participation_sync_settings SET status='partial',warning=?,"
+                       "last_success_at='2026-01-01T00:00:00+00:00' WHERE season_id=?",
+                       ('1 clan could not refresh', self.sid))
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual((await response.json())['refresh_warning'], '1 clan could not refresh')
+        self.assertEqual(self.dump(), before)
+        self.assertEqual(self.fetched, [])
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE participation_sync_settings SET status='complete',warning=NULL WHERE season_id=?",
+                       (self.sid,))
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertIsNone((await response.json())['refresh_warning'])
         self.assertEqual(self.dump(), before)
