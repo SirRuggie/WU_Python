@@ -55,6 +55,13 @@ name) round out the module.
 
 ## How it shows up elsewhere
 
+- **Automatic war plans** (`extensions/fwa_war_plan_delivery.py`) read the bound
+  CoC opponent's current entry through `auto_post_policy`. A present entry with
+  no `classification`, or exactly `FWA Blacklisted` or `Cross-League Blacklisted`,
+  permits a positive blacklist verdict to auto-post Blacklisted even when the
+  opponent is not an active FWA clan. Every other classification is reps-only
+  and appears as **Blacklist: <classification>**. A missing entry or failed
+  read routes to the reps. The other auto-post gates still apply.
 - **`/todo` War view** (`extensions/commands/todo.py`): `_load_fwa_records`
   cross-checks each loaded `fwa_points` record's `scraped_opponent_tag`
   against the blacklist on every load (`blacklisted_tags`, one batched query)

@@ -84,6 +84,8 @@ async def seed_record(f, **changes):
               'opponent_blacklisted': False, 'opponent_blacklist_known': True}
     record.update(changes)
     f.db.fwa_points.rows[record['_id']] = record
+    if record.get('opponent_blacklisted') is True:
+        f.db.fwa_blacklist.rows['8GG8'] = {'_id': '8GG8', 'name': 'Enemy', 'source': 'manual'}
     return bound
 
 
@@ -615,7 +617,7 @@ def test_fixture_counts_and_no_unintended_points_rewrites():
             await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
             assert counts() == after and f.db.fwa_points.rows == points
             evidence.append({'scenario': outcome, 'before': before, 'after': after,
-                'deliberate': 'One confirmed plan receipt; Blacklisted also inserts its bound opponent',
+                'deliberate': 'One confirmed plan receipt; Blacklisted refreshes its bound opponent',
                 'repeat_after': counts(), 'fwa_points_exact_unchanged': True})
         path = os.environ.get('WU_FWA_PAYLOAD_EXPORT')
         if path:

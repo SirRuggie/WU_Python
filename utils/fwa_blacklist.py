@@ -94,6 +94,26 @@ async def is_blacklisted(mongo, tag: str) -> bool:
     return doc is not None
 
 
+async def auto_post_policy(mongo, tag: str) -> tuple[bool, Optional[str]]:
+    """Read the bound opponent's current eligibility and any reps-only label.
+
+    A recorded positive verdict still needs a present entry. Read failures
+    propagate so delivery can route to the reps without posting a plan.
+    """
+    t = sanitize_tag(tag)
+    if not t:
+        return False, None
+    doc = await mongo.fwa_blacklist.find_one({"_id": t})
+    if doc is None:
+        return False, None
+    if "classification" not in doc:
+        return True, None
+    classification = doc["classification"]
+    if classification in ("FWA Blacklisted", "Cross-League Blacklisted"):
+        return True, None
+    return False, classification if isinstance(classification, str) else "Unknown classification"
+
+
 async def blacklisted_tags(mongo, tags: Iterable[str]) -> set[str]:
     """Which of `tags` (any format) are on the blacklist, as sanitized tags."""
     sanitized = {sanitize_tag(t) for t in tags}

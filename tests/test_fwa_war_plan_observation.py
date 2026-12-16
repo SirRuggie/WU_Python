@@ -36,7 +36,8 @@ def test_untrusted_exception_text_uses_actionable_stable_category(message):
 def test_hash_display_name_binds_and_posts_using_authoritative_tag(stored_tag, outcome):
     async def scenario():
         f = fixture()
-        b = await seed_record(f, our_outcome=outcome)
+        b = await seed_record(f, our_outcome=outcome,
+                              opponent_blacklisted=outcome == 'blacklisted')
         f.clan['tag'] = stored_tag
         f.war.opponent.name = '# Enemy @everyone'
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
@@ -234,7 +235,8 @@ def test_maximum_edits_refusal_releases_owner_retries_only_real_change(capsys):
 def test_battle_day_known_only_posts_and_pings_once(outcome):
     async def scenario():
         f = fixture(); await seed_record(f, our_outcome=outcome,
-            opponent_active_fwa=outcome != 'mismatch')
+            opponent_active_fwa=outcome != 'mismatch',
+            opponent_blacklisted=outcome == 'blacklisted')
         f.war.state = 'inWar'
         await asyncio.gather(*(delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True) for _ in range(2)))
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN, battle=True)
