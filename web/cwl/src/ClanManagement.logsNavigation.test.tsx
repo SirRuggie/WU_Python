@@ -130,7 +130,9 @@ afterEach(() => {
 });
 function button(label: string) {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent?.trim() === label,
+    (b) =>
+      !b.closest("[hidden]") &&
+      b.textContent?.trim() === label.replace(/[‹›]/g, "").trim(),
   )!;
 }
 async function press(label: string) {
@@ -148,7 +150,7 @@ async function render(route: ClanRoute) {
   );
 }
 async function dirty() {
-  const input = host.querySelector<HTMLInputElement>('input[maxlength="120"]')!;
+  const input = host.querySelector<HTMLInputElement>('input[type="url"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -208,7 +210,7 @@ it.each(["‹ War reminders", "Next ›", "‹ Previous"])(
     );
     expect(navigate).not.toHaveBeenCalled();
     await press("Cancel");
-    expect(host.textContent).toContain("1 unsaved changes");
+    expect(host.textContent).toContain("1 change");
     await press(label);
     await press("Confirm");
     expect(navigate).toHaveBeenCalledTimes(1);
@@ -343,7 +345,7 @@ it.each(["‹ All clans", "Next ›", "‹ Previous"])(
     );
     await press("Cancel");
     expect(navigate).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("1 unsaved changes");
+    expect(host.textContent).toContain("1 change");
     await press(label);
     await press("Confirm");
     expect(navigate).toHaveBeenCalledTimes(1);
@@ -508,13 +510,16 @@ it("keeps directory order when a saved name leaves the search and refreshes othe
     directory: { query: "Matching", category: "" },
   });
   await openDirectoryClan("#BBB");
-  await changeField('input[maxlength="120"]', "Renamed away");
+  fixtures.clans[1] = {
+    ...fixtures.clans[1],
+    name: "Renamed away",
+    revision: "externally-renamed",
+  };
   fixtures.clans = [
     { ...fixtures.clans[2], name: "Updated third" },
     fixtures.clans[1],
     fixtures.clans[0],
   ];
-  await press("Save");
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!

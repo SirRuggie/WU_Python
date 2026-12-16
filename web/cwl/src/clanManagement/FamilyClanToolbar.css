@@ -1,0 +1,130 @@
+.family-clans-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+  margin-block: var(--wu-space-2);
+}
+.family-clan-type-options {
+  display: grid;
+  gap: var(--wu-space-3);
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.family-clan-type-options label {
+  display: flex;
+  gap: var(--wu-space-2);
+  align-items: center;
+}
+.family-clan-type-options label > span {
+  margin-left: auto;
+}
+.family-clans-toolbar .section-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.family-clans-toolbar .section-tabs button {
+  padding-inline: 10px;
+}
+@media (max-width: 650px) {
+  .family-clans-toolbar {
+    gap: 6px;
+  }
+  .family-clans-toolbar .section-tabs button {
+    padding-inline: 6px;
+  }
+  .family-clans-toolbar > .roster-ui-button {
+    padding-inline: 8px;
+  }
+}
+
+.family-clans-toolbar .clan-log-status-scope {
+  flex: 0 1 auto;
+  overflow-x: auto;
+  max-width: 100%;
+}
+@media (max-width: 650px) {
+  .family-clans-toolbar .clan-log-status-scope {
+    flex: 1 1 200px;
+    max-width: calc(100% - 100px);
+  }
+}
+
+@media (max-width: 650px) {
+  .family-clans-toolbar > .clan-directory-filters-trigger {
+    position: relative;
+    width: 44px;
+    min-width: 44px;
+    flex: 0 0 44px;
+    padding-inline: 0;
+  }
+  .clan-directory-filters-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .clan-directory-filters-trigger[data-filter-count]::after {
+    content: attr(data-filter-count);
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 2px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 1px solid var(--wu-accent);
+    border-radius: 50%;
+    background: var(--wu-surface);
+    color: var(--wu-accent);
+    font-size: 11px;
+    line-height: 1;
+  }
+}
+
+.clan-add.clan-add-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--wu-space-4);
+  margin-bottom: 0;
+  min-width: 0;
+}
+.clan-add-panel > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--wu-space-3);
+  min-width: 0;
+}
+.clan-add-panel > form > label {
+  display: grid;
+  gap: var(--wu-space-2);
+  min-width: 0;
+}
+.clan-add-panel > form input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.clan-add-panel .roster-ui-button {
+  white-space: nowrap;
+}
+.clan-add-panel > .roster-ui-button {
+  justify-self: start;
+  min-width: max-content;
+}
+.clan-add-panel .clan-add-preview {
+  display: grid;
+  gap: var(--wu-space-2);
+  min-width: 0;
+}
+.clan-add-panel .clan-add-preview p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

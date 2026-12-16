@@ -228,3 +228,30 @@ Family membership still includes Awaiting clans: members there retain signup fam
 status, roster family status and location-rule membership. Current choice lists use
 the separate active directory and exclude Awaiting clans, while exact-tag lookups and
 stored history retain their identities. See [Awaiting clans](awaiting-clans.md).
+
+## 2026-12-15 cohesion pass (prompt 344)
+
+- D1. Clan editor uses shared Save for details, war reminders, war feed and strike notices. Individual sections keep their own failure messages.
+- D2. Setup, Discord, Alerts and Logs group the clan editor sections. The family-wide Clan logs view stays separate.
+- D3. Clans, Clan logs and History use the shared toolbar. Clans opens in Active, excludes Awaiting, and keeps type filters in Filters.
+- D4. Family clans uses the wide dashboard shell with an approximately 800 px editor form.
+- D5. The save bar appears for pending changes. Setup includes Used by and Remove clan. Logs can return staff to the section with unsaved changes.
+- D6. Add clan opens a panel from the Clans toolbar with the returned name, tag, member count and removed-clan state. The existing lookup supplies no badge or type. Staff set the type in the editor after adding.
+- D7. The clan heading shows its name and tag. The clan settings PATCH omits name.
+- D8. Settings keep native selects and searchable role and channel pickers. Editor buttons use shared styles, and artwork uploads identify the selected filename.
+
+| Existing section URL suffix | Editor tab | Scroll destination |
+| --- | --- | --- |
+| `/details` | Setup | Details |
+| `/artwork` | Setup | Artwork |
+| `/roles` | Discord | Roles |
+| `/channels` | Discord | Channels |
+| `/war-reminders` | Alerts | War reminders |
+| `/war-feed` | Alerts | War feed |
+| `/strike-notices` | Alerts | Strike notices |
+| `/th-upgrades` | Alerts | TH upgrades |
+| `/logs` | Logs | Logs |
+
+Previous and Next preserve the directory's opening order through changes to the clan
+and use the latest rows that still exist. Returning to the directory applies its
+current scope and filters.

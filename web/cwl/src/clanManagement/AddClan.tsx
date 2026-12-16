@@ -2,7 +2,10 @@ import { identifierInputProps } from "../inputProps";
 import { useRef, useState } from "react";
 import { api } from "../api";
 import ConfirmDialog from "../ConfirmDialog";
+import ActionPanel from "../ActionPanel";
+import { Button } from "../rosterUi/primitives";
 import type { Clan } from "./types";
+import "./FamilyClanToolbar.css";
 
 type Lookup =
   | { state: "existing"; clan: Clan }
@@ -20,8 +23,10 @@ export default function AddClan({
   onBusy,
   beforeAdd,
   onOpen,
+  onCancel,
 }: {
   disabled: boolean;
+  onCancel?: () => void;
   beforeAdd?: () => Promise<boolean>;
   onBusy: (value: boolean) => void;
   onOpen: (clan: Clan, warning: string) => void;
@@ -32,6 +37,11 @@ export default function AddClan({
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<"restore" | "fresh" | null>(null);
   const running = useRef(false);
+  const trigger = useRef(
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
   async function run(action: () => Promise<void>) {
     if (running.current || disabled) return;
     running.current = true;
@@ -89,8 +99,11 @@ export default function AddClan({
       }
     });
   }
-  return (
-    <section className="card clan-add" aria-label="Add a family clan">
+  const content = (
+    <section
+      className={"card clan-add" + (onCancel ? " clan-add-panel" : "")}
+      aria-label="Add a family clan"
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -114,13 +127,14 @@ export default function AddClan({
             }}
           />
         </label>
-        <button
-          className={!found ? "primary" : undefined}
+        <Button
+          type="submit"
+          variant={!found ? "primary" : "secondary"}
           aria-busy={busy || undefined}
           disabled={disabled || busy}
         >
           {busy ? "Working…" : "Look up clan"}
-        </button>
+        </Button>
       </form>
       {error && (
         <p role="alert" className="notice error">
@@ -130,8 +144,8 @@ export default function AddClan({
       {found?.state === "existing" ? (
         <p>
           Already in the family · {found.clan.name}{" "}
-          <button
-            className="primary"
+          <Button
+            variant="primary"
             disabled={disabled || busy}
             onClick={() =>
               void run(async () => {
@@ -140,37 +154,40 @@ export default function AddClan({
             }
           >
             Open
-          </button>
+          </Button>
         </p>
       ) : (
         found && (
           <>
-            <p>
-              Found: {found.name} · {found.members} members
-            </p>
+            <div className="clan-add-preview">
+              <p>
+                Found: {found.name} · {found.members} members
+              </p>
+              <p>{found.tag}</p>
+            </div>
             {found.state === "removed" ? (
               <div className="clan-tabs">
-                <button
+                <Button
                   disabled={disabled || busy}
                   onClick={() => setConfirm("restore")}
                 >
                   Restore old settings
-                </button>
-                <button
+                </Button>
+                <Button
                   disabled={disabled || busy}
                   onClick={() => setConfirm("fresh")}
                 >
                   Start fresh
-                </button>
+                </Button>
               </div>
             ) : (
-              <button
-                className="primary"
+              <Button
+                variant="primary"
                 disabled={disabled || busy}
                 onClick={() => add()}
               >
-                Add
-              </button>
+                Add clan
+              </Button>
             )}
           </>
         )
@@ -190,5 +207,24 @@ export default function AddClan({
         />
       )}
     </section>
+  );
+  return onCancel ? (
+    <ActionPanel
+      title="Add clan"
+      variant="side"
+      trigger={trigger.current}
+      busy={busy}
+      onClose={onCancel}
+      onHistoryClose={onCancel}
+      footer={
+        <Button disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      }
+    >
+      {content}
+    </ActionPanel>
+  ) : (
+    content
   );
 }

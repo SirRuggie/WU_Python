@@ -1,6 +1,8 @@
 import DashboardLink from "../DashboardLink";
 import { clanPath } from "./routes";
-import FilterChips from "../FilterChips";
+import SectionTabs from "../SectionTabs";
+import FiltersTrigger from "../rosterUi/FiltersTrigger";
+import { Search } from "lucide-react";
 import { relativeTime } from "../commandTime";
 import { countdown } from "../activity/calendar";
 import { useClock } from "../activity/useClock";
@@ -19,7 +21,7 @@ import {
 } from "react";
 import { api, ApiError } from "../api";
 import Switch from "../rosterUi/Switch";
-import { StatusPill } from "../rosterUi/primitives";
+import { Button, Chip, Input, StatusPill } from "../rosterUi/primitives";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "./types";
 import {
@@ -44,6 +46,7 @@ import ReminderOverviewFilters, {
   type OverviewFilters,
 } from "./ReminderOverviewFilters";
 import "./ReminderOverview.css";
+import "./FamilyClanToolbar.css";
 import "../warReminders/maintenance.css";
 
 export type OverviewListState = {
@@ -128,9 +131,6 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
     pending = useRef(false),
     inflight = useRef(new Set<string>()),
     heading = useRef<HTMLHeadingElement>(null);
-  const buttons = useRef(
-    new Map<string, HTMLButtonElement | HTMLAnchorElement>(),
-  );
   const load = useCallback(
     async (afterSave = false) => {
       if (pending.current && !afterSave) return;
@@ -195,9 +195,9 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         const link = [
           ...(heading.current
             ?.closest("section")
-            ?.querySelectorAll<HTMLAnchorElement>("a[data-clan-edit]") || []),
+            ?.querySelectorAll<HTMLElement>("[data-clan-edit]") || []),
         ].find((item) => item.dataset.clanEdit === returnTag);
-        (buttons.current.get(returnTag) || link || heading.current)?.focus();
+        (link || heading.current)?.focus();
       });
     const timer = feature.statusChips
       ? undefined
@@ -338,11 +338,6 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         ]
       : []),
   ];
-  const remember =
-    (tag: string) => (el: HTMLButtonElement | HTMLAnchorElement | null) => {
-      if (el) buttons.current.set(tag, el);
-      else buttons.current.delete(tag);
-    };
   const renderRow = (row: OverviewRow<S>) => {
     const state = rowHealth(row, ids, channelsReady),
       config = row.settings,
@@ -528,13 +523,13 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               Edit
             </DashboardLink>
           ) : (
-            <button
-              ref={remember(tag)}
+            <Button
+              data-clan-edit={tag}
               aria-label={`${!setUp ? "Set up" : issue ? "Review" : "Edit"} ${feature.noun} for ${row.clan.name}`}
               onClick={() => onOpen(row.clan, setUp)}
             >
               Edit
-            </button>
+            </Button>
           ))}
       </li>
     );
@@ -613,28 +608,68 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
         <>
           {feature.renderSummary?.(data)}
           <ListToolbar
-            className="overview-tools"
+            className="overview-tools family-clans-toolbar"
             search={
-              <div className="roster-ui roster-ui-input">
-                <div className="roster-ui-input-control">
-                  <input
-                    aria-label="Find a clan"
-                    {...searchInputProps}
-                    type="search"
-                    value={query}
-                    placeholder="Clan name, tag or channel…"
-                    onChange={(e) => updateList(e.target.value, filters)}
-                  />
-                </div>
-              </div>
+              <Input
+                aria-label="Find a clan"
+                {...searchInputProps}
+                icon={Search}
+                type="search"
+                value={query}
+                placeholder="Clan name, tag or channel…"
+                onChange={(event) => updateList(event.target.value, filters)}
+              />
+            }
+            scope={
+              feature.statusChips && (
+                <SectionTabs
+                  mode="segmented"
+                  className="section-tabs--flow clan-log-status-scope"
+                  label={
+                    feature.slug === "war-reminders"
+                      ? "Reminder status"
+                      : feature.name + " status"
+                  }
+                  value={filters.filter}
+                  items={(
+                    [
+                      "all",
+                      "enabled",
+                      "off",
+                      "not_set_up",
+                      "attention",
+                    ] as const
+                  ).map((filter) => ({
+                    id: filter,
+                    label: (
+                      <>
+                        {statusLabels[filter]}{" "}
+                        <span>
+                          {
+                            visibleRows(
+                              rows,
+                              query,
+                              filter,
+                              names,
+                              channelsReady,
+                              filters.category,
+                            ).length
+                          }
+                        </span>
+                      </>
+                    ),
+                  }))}
+                  onChange={(filter) => applyFilters({ ...filters, filter })}
+                />
+              )
             }
             filters={
-              <button
+              <FiltersTrigger
+                count={activeChips.length}
+                open={!!panelTrigger}
                 aria-haspopup="dialog"
                 onClick={(event) => setPanelTrigger(event.currentTarget)}
-              >
-                Filters{activeChips.length ? ` · ${activeChips.length}` : ""}
-              </button>
+              />
             }
             actions={
               feature.statusChips &&
@@ -675,32 +710,6 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           )}
           {feature.statusChips && (
             <>
-              <FilterChips
-                className="filter-chips--flow overview-status-chips"
-                label={
-                  feature.slug === "war-reminders"
-                    ? "Reminder status"
-                    : `${feature.name} status`
-                }
-                value={filters.filter}
-                options={(
-                  ["all", "enabled", "off", "not_set_up", "attention"] as const
-                ).map((filter) => ({
-                  value: filter,
-                  label: statusLabels[filter],
-                  count: visibleRows(
-                    rows,
-                    query,
-                    filter,
-                    names,
-                    channelsReady,
-                    filters.category,
-                  ).length,
-                }))}
-                onChange={(filter) => applyFilters({ ...filters, filter })}
-                variant="pill"
-                role="group"
-              />
               {counts && (
                 <p className="overview-last-sent">
                   Last {data.days} days: {counts.sent} sent · {counts.skipped}{" "}
@@ -769,17 +778,17 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
           {activeChips.length > 0 && (
             <div className="overview-applied">
               {activeChips.map((chip) => (
-                <button
+                <Chip
                   key={chip.label}
-                  aria-label={`Remove filter ${chip.label}`}
-                  onClick={() => applyFilters({ ...filters, ...chip.clear })}
+                  removeLabel={`Remove filter ${chip.label}`}
+                  onRemove={() => applyFilters({ ...filters, ...chip.clear })}
                 >
-                  {chip.label} <span aria-hidden="true">✕</span>
-                </button>
+                  {chip.label}
+                </Chip>
               ))}
-              <button onClick={() => applyFilters(noOverviewFilters)}>
+              <Button onClick={() => applyFilters(noOverviewFilters)}>
                 Clear all
-              </button>
+              </Button>
             </div>
           )}
           <p className="overview-meta">
@@ -800,7 +809,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                 {feature.readOnly ? "No FWA clans" : "Your family starts here"}
               </h3>
               {feature.empty && <p>{feature.empty}</p>}
-              <button onClick={onAdd}>Add a clan</button>
+              <Button onClick={onAdd}>Add a clan</Button>
             </div>
           ) : !visible.length ? (
             <div className="overview-empty">
@@ -814,13 +823,13 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
                   ? "No issues are flagged in the latest stored checks."
                   : "Try another name or clear the filters."}
               </p>
-              <button
+              <Button
                 onClick={() => {
                   updateList("", noOverviewFilters);
                 }}
               >
                 Show all clans
-              </button>
+              </Button>
             </div>
           ) : (
             <ul

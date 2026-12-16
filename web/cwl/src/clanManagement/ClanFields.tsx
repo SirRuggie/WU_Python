@@ -1,3 +1,6 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { Upload } from "lucide-react";
+import { Button } from "../rosterUi/primitives";
 import { searchInputProps } from "../inputProps";
 import DiscordIdentity from "../DiscordIdentity";
 import RolePicker, { type RoleChoice } from "../RolePicker";
@@ -5,6 +8,7 @@ import ChannelCombobox from "../ChannelCombobox";
 import SearchPicker from "../SearchPicker";
 import type { AnnouncementChannel } from "../announcements";
 import type { Clan } from "./types";
+import "./ClanFields.css";
 type Choice = { id: string; name: string; avatar_url?: string };
 type Props = {
   section: string;
@@ -40,18 +44,16 @@ export default function ClanFields({
   action,
   upload,
 }: Props) {
+  const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [selectedFiles, setSelectedFiles] = useState<Record<string, string>>(
+    {},
+  );
+  const uploadId = useId();
+  useEffect(() => setSelectedFiles({}), [draft.tag]);
   return (
     <fieldset disabled={disabled}>
       {section === "Details" && (
         <>
-          <label>
-            Clan name
-            <input
-              value={draft.name}
-              maxLength={120}
-              onChange={(e) => change("name", e.target.value)}
-            />
-          </label>
           <label>
             Clan type
             <select
@@ -157,13 +159,13 @@ export default function ClanFields({
                 label={`Find ${label.toLowerCase()}`}
                 onChoose={(role) => change(key, role.id)}
               />
-              <button
+              <Button
                 type="button"
                 disabled={disabled || !draft[key]}
                 onClick={() => change(key, "")}
               >
                 Clear {label.toLowerCase()}
-              </button>
+              </Button>
             </div>
           ))}
         </>
@@ -191,13 +193,13 @@ export default function ClanFields({
               />
             </div>
           ))}
-          <button
+          <Button
             type="button"
             disabled={dirty || disabled}
             onClick={() => void action("thread")}
           >
             Find or create clan thread
-          </button>
+          </Button>
           {dirty && <small>Save changes before creating a thread.</small>}
         </>
       )}
@@ -221,27 +223,50 @@ export default function ClanFields({
                   loading="lazy"
                 />
               )}
-              <div className="clan-tabs">
-                <button
+              <div className="clan-artwork-actions">
+                <Button
                   type="button"
                   disabled={!draft[slot]}
                   onClick={() => void upload(slot)}
                 >
-                  Upload from link
-                </button>
-                <label>
-                  Upload {slot}
-                  <small>PNG, JPG, GIF or WEBP · up to 10 MB</small>
+                  Upload {slot} from link
+                </Button>
+                <div className="clan-artwork-file-upload">
+                  <Button
+                    icon={Upload}
+                    disabled={disabled}
+                    aria-describedby={`${uploadId}-${slot}-upload-help`}
+                    onClick={() => fileInputs.current[slot]?.click()}
+                  >
+                    Upload {slot}
+                  </Button>
+                  <small id={`${uploadId}-${slot}-upload-help`}>
+                    PNG, JPG, GIF or WEBP · up to 10 MB
+                  </small>
                   <input
+                    ref={(element) => {
+                      fileInputs.current[slot] = element;
+                    }}
                     type="file"
+                    hidden
                     accept="image/png,image/jpeg,image/gif,image/webp"
+                    aria-label={`Choose ${slot} file`}
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       e.target.value = "";
-                      if (file) void upload(slot, file);
+                      if (file) {
+                        setSelectedFiles((current) => ({
+                          ...current,
+                          [slot]: file.name,
+                        }));
+                        void upload(slot, file);
+                      }
                     }}
                   />
-                </label>
+                  {selectedFiles[slot] && (
+                    <span role="status">{selectedFiles[slot]}</span>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -253,13 +278,13 @@ export default function ClanFields({
               onChange={(e) => change("emoji", e.target.value)}
             />
           </label>
-          <button
+          <Button
             type="button"
             disabled={dirty || !saved?.logo || disabled}
             onClick={() => void action("emoji")}
           >
             Create emoji from saved logo
-          </button>
+          </Button>
           {dirty && <small>Save artwork before creating the emoji.</small>}
         </>
       )}

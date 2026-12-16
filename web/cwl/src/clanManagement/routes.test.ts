@@ -83,3 +83,35 @@ it("round trips the Strike notices log and editor routes", () => {
     clanPath({ tab: "clans", tag: "#ABC", section: "Strike notices" }),
   ).toBe("/clans/%23ABC/strike-notices");
 });
+
+import { clanRoute, clanTab, clanSectionSlug } from "./routes";
+it.each([
+  ["details", "Details", "Setup"],
+  ["artwork", "Artwork", "Setup"],
+  ["roles", "Roles", "Discord"],
+  ["channels", "Channels", "Discord"],
+  ["war-reminders", "War reminders", "Alerts"],
+  ["war-feed", "War feed", "Alerts"],
+  ["strike-notices", "Strike notices", "Alerts"],
+  ["th-upgrades", "TH upgrades", "Alerts"],
+  ["logs", "Logs", "Logs"],
+] as const)(
+  "keeps the old %s URL on its correct grouped tab",
+  (slug, section, tab) => {
+    const route = clanRoute("/clans/%23ABC/" + slug)!;
+    expect(route.section).toBe(section);
+    expect(clanTab(route.section!)).toBe(tab);
+    expect(clanSectionSlug(route.section!)).toBe(slug);
+    expect(clanPath(route)).toBe(
+      slug === "details" ? "/clans/%23ABC" : "/clans/%23ABC/" + slug,
+    );
+  },
+);
+it.each(["Setup", "Discord", "Alerts", "Logs"] as const)(
+  "round trips the new %s tab",
+  (section) => {
+    const route = { tab: "clans" as const, tag: "#ABC", section };
+    const url = clanPath(route);
+    expect(clanRoute(url)).toEqual(route);
+  },
+);

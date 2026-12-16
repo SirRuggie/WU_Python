@@ -1,4 +1,8 @@
 import ListToolbar from "./rosterUi/ListToolbar";
+import ActionPanel from "./ActionPanel";
+import FiltersTrigger from "./rosterUi/FiltersTrigger";
+import { Button, Chip, Input } from "./rosterUi/primitives";
+import { Search } from "lucide-react";
 import RefreshControl, {
   type RefreshControlProps,
   useRefreshTime,
@@ -10,6 +14,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import HistoryTime from "./clanManagement/HistoryTime";
 import CwlPageHeader from "./CwlPageHeader";
+import "./clanManagement/FamilyClanToolbar.css";
 
 type Event = {
   id: string;
@@ -25,6 +30,14 @@ type Event = {
   changes?: { field: string; before: string; after: string }[];
 };
 type History = { events: Event[]; more: boolean };
+const historyKinds: Record<string, string> = {
+  all: "All changes",
+  settings: "Clan settings",
+  reminders: "War reminders",
+  added: "Added clans",
+  restored: "Restored clans",
+  removed: "Removed clans",
+};
 const fields: Record<string, string> = {
   type: "Clan type",
   th_requirements: "Minimum Town Hall",
@@ -64,6 +77,8 @@ export default function ClanHistory({
     [review, setReview] = useState(""),
     [confirmTag, setConfirmTag] = useState(""),
     [refresh, setRefresh] = useState(0);
+  const [filterTrigger, setFilterTrigger] = useState<HTMLElement | null>(null);
+  const [draftKind, setDraftKind] = useState("all");
   const updatedAt = useRefreshTime(loading, !!data, error);
   useEffect(() => {
     let active = true;
@@ -152,46 +167,82 @@ export default function ClanHistory({
       <ListToolbar
         className="clan-history-filters"
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find a clan"
-                {...searchInputProps}
-                type="search"
-                placeholder="Clan name or tag"
-                disabled={busy}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(0);
-                }}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find a clan"
+            {...searchInputProps}
+            icon={Search}
+            type="search"
+            placeholder="Clan name or tag…"
+            disabled={busy}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(0);
+            }}
+          />
         }
-        scope={
-          <>
-            <label>
-              Show
-              <select
-                disabled={busy}
-                value={kind}
-                onChange={(e) => {
-                  setKind(e.target.value);
-                  setPage(0);
-                }}
-              >
-                <option value="all">All changes</option>
-                <option value="settings">Clan settings</option>
-                <option value="reminders">War reminders</option>
-                <option value="added">Added clans</option>
-                <option value="restored">Restored clans</option>
-                <option value="removed">Removed clans</option>
-              </select>
-            </label>
-          </>
+        filters={
+          <FiltersTrigger
+            count={kind === "all" ? 0 : 1}
+            open={!!filterTrigger}
+            disabled={busy}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              setDraftKind(kind);
+              setFilterTrigger(event.currentTarget);
+            }}
+          />
         }
       />
+      {kind !== "all" && (
+        <div className="family-clans-filter-chips">
+          <Chip
+            onRemove={() => {
+              setKind("all");
+              setPage(0);
+            }}
+            removeLabel="Clear history filter"
+          >
+            {historyKinds[kind]}
+          </Chip>
+        </div>
+      )}
+      {filterTrigger && (
+        <ActionPanel
+          title="Filter clan history"
+          trigger={filterTrigger}
+          onClose={() => setFilterTrigger(null)}
+          footer={
+            <>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setKind(draftKind);
+                  setPage(0);
+                  setFilterTrigger(null);
+                }}
+              >
+                Apply
+              </Button>
+              <Button onClick={() => setDraftKind("all")}>Reset</Button>
+            </>
+          }
+        >
+          <label>
+            Show
+            <select
+              value={draftKind}
+              onChange={(event) => setDraftKind(event.target.value)}
+            >
+              {Object.entries(historyKinds).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ActionPanel>
+      )}
       <p className="small">
         Confirmed changes show what changed; older entries show saved settings.
         For reminder sends, open War reminders and expand Delivery history.
@@ -274,8 +325,8 @@ export default function ClanHistory({
                 </details>
                 {event.can_restore ? (
                   <>
-                    <button
-                      className="primary"
+                    <Button
+                      variant="primary"
                       disabled={busy}
                       onClick={() => {
                         setReview(event.id);
@@ -283,7 +334,7 @@ export default function ClanHistory({
                       }}
                     >
                       Review restore
-                    </button>
+                    </Button>
                     {review === event.id && (
                       <form
                         className="clan-restore"
@@ -311,19 +362,20 @@ export default function ClanHistory({
                           />
                         </label>
                         <div className="clan-tabs">
-                          <button
-                            className="primary"
+                          <Button
+                            type="submit"
+                            variant="primary"
                             disabled={busy || confirmTag !== event.clan.tag}
                           >
                             {busy ? "Restoring…" : "Restore clan"}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             disabled={busy}
                             onClick={() => setReview("")}
                           >
                             Cancel
-                          </button>
+                          </Button>
                         </div>
                       </form>
                     )}
@@ -343,19 +395,19 @@ export default function ClanHistory({
         </div>
       )}
       <nav className="clan-tabs" aria-label="Settings history pages">
-        <button
+        <Button
           disabled={busy || loading || page === 0}
           onClick={() => setPage((v) => v - 1)}
         >
           Previous
-        </button>
+        </Button>
         <span>Page {page + 1}</span>
-        <button
+        <Button
           disabled={busy || loading || !data.more}
           onClick={() => setPage((v) => v + 1)}
         >
           Next
-        </button>
+        </Button>
       </nav>
     </section>
   );

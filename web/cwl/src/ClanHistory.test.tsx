@@ -17,6 +17,16 @@ const event = {
   present: true,
 };
 beforeEach(() => {
+  vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(
+    function (this: HTMLDialogElement) {
+      this.open = true;
+    },
+  );
+  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    this.open = false;
+  });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-30T12:00:00Z"));
   host = document.createElement("div");
@@ -69,11 +79,21 @@ it("does not display a stale response after the history filter changes", async (
   await act(async () => root.render(<ClanHistory onRestored={() => {}} />));
   await act(async () => vi.advanceTimersByTimeAsync(200));
   vi.mocked(api).mockResolvedValue({ events: [], more: false });
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Filters")!
+      .click(),
+  );
   await act(async () => {
-    const select = host.querySelector("select")!;
+    const select = document.querySelector<HTMLSelectElement>("dialog select")!;
     select.value = "removed";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
+      .find((button) => button.textContent === "Apply")!
+      .click(),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(200));
   await act(async () => resolve({ events: [event], more: false }));
   expect(host.textContent).toContain("No saved settings found");
@@ -111,4 +131,29 @@ it("shows saved reminder values even when disabled or empty", async () => {
   expect(values.textContent).toContain("RemindersOff");
   expect(values.textContent).toContain("Reminder timesNone");
   expect(values.textContent).toContain("Players with no attacks used");
+});
+
+it("keeps the Show choice inside Filters until applied", async () => {
+  await render();
+  expect(host.querySelector("select")).toBeNull();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Filters")!
+      .click(),
+  );
+  expect(document.querySelector("dialog label")?.textContent).toContain("Show");
+  await act(async () => {
+    const select = document.querySelector<HTMLSelectElement>("dialog select")!;
+    select.value = "removed";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toContain("kind=all");
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("dialog button")]
+      .find((button) => button.textContent === "Apply")!
+      .click(),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toContain("kind=removed");
+  expect(host.textContent).toContain("Removed clans");
 });

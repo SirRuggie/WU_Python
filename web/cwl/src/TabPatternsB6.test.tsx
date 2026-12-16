@@ -139,7 +139,7 @@ it("uses the shared underline tabs for Moderation and keeps both section actions
   expect(route).toHaveBeenCalledWith("");
 });
 
-it("offers native clan editor links and the shared flowing category filters", () => {
+it("offers native clan editor links and the shared segmented directory scope", () => {
   const clan = { tag: "#AAA", name: "Fixture clan", type: "war", logo: "" };
   const html = renderToStaticMarkup(
     <ClanDirectory
@@ -163,7 +163,20 @@ it("offers native clan editor links and the shared flowing category filters", ()
   expect(html).toMatch(
     /<a[^>]*href="\/clans\/%23AAA\?from=%2Fclans"[^>]*>.*Fixture clan/,
   );
-  expect(html).toContain("filter-chips--flow");
+  const directory = document.createElement("div");
+  directory.innerHTML = html;
+  const scope = directory.querySelector(
+    '[role="group"][aria-label="Clan scope"]',
+  );
+  expect(scope?.querySelector('button[aria-pressed="true"]')?.textContent).toBe(
+    "Active",
+  );
+  expect(scope?.textContent).toContain("Awaiting");
+  const filters = [...directory.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Filters",
+  );
+  expect(filters?.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(filters?.getAttribute("aria-expanded")).toBe("false");
   expect(html).not.toMatch(/<a[^>]*aria-pressed=/);
 });
 
