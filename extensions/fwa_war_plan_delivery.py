@@ -25,6 +25,7 @@ from utils.mongo import MongoClient
 NO_MENTIONS = {'user_mentions': False, 'role_mentions': False, 'mentions_everyone': False}
 _publish_locks = {}
 _unidentified_failures = {}
+OUTCOME_EMOJIS = {'win': '✅', 'lose': '❌', 'blacklisted': '🛡️', 'mismatch': '🤦'}
 
 
 def text(value):
@@ -137,26 +138,36 @@ def service(mongo, coc_client, rest, guild):
     return WarPlanPostingService(mongo, coc_client, send, decorate)
 
 
-def alert_components(doc, *, ping=False):
-    rows = list(doc.get('rows', {}).values())
+def alert_components(doc):
+    rows = sorted(doc.get('rows', {}).values(), key=lambda row:
+                  0 if row['state'] == 'open' else 2 if row['state'] == 'handled' else 1)
     title = 'All plans posted' if rows and all(r['state'] == 'handled' for r in rows) else 'FWA war plans'
     page = max(0, min(int(doc.get('page', 0)), max(0, (len(rows) - 1) // 9)))
-    parts = [text(f'## {title}' + (f'\n<@&{REP_ROLE}>' if ping else ''))]
+    cycle = str(doc['cycle'])
+    if cycle.isdigit():
+        suffix = f'Sync {cycle}'
+    else:
+        stamp = int(datetime.fromisoformat(cycle).replace(tzinfo=timezone.utc).timestamp())
+        suffix = f'<t:{stamp}:D>'
+    handled = sum(row['state'] == 'handled' for row in rows)
+    parts = [text(f'## {title} · {suffix}\n-# {handled} of {len(rows)} posted')]
     for row in rows[page * 9:(page + 1) * 9]:
         heading = f"**{safe(row['name'], 55)}** vs {safe(row['opponent'], 55)}"
         if row['state'] == 'handled':
             stamp = int(instant(row['handled_at']).timestamp())
             note = '\n' + safe(row['review_note'], 140) if row.get('review_note') else ''
-            parts.append(text(heading + f"\n✅ {row['outcome'].title()} posted by {safe(row['handled_name'], 35)} <t:{stamp}:R>" + note))
+            emoji = OUTCOME_EMOJIS[row['outcome']]
+            parts.append(text(f"{emoji} {heading}\n-# {row['outcome'].title()} · {safe(row.get('handled_name') or 'Auto', 35)} · <t:{stamp}:R>" + note))
         elif row['state'] in ('claimed', 'unknown'):
-            parts.append(text(heading + '\nPost status unknown. Check the clan channel.'))
+            parts.append(text(f'❔ {heading}\n-# Status unknown · Check the clan channel.'))
         else:
+            heading = f'{Emojis().hourglass} {heading}'
             if not row['binding'].get('bound'):
-                parts.append(text(heading + f"\n{safe(row['reason'], 140)}"))
+                parts.append(text(heading + f"\n-# Not posted · {safe(row['reason'], 140)}"))
                 continue
             payload = f"{doc['cycle']}|{row['clan']}|{war_token(row['binding'])}"
             parts.append(hikari.impl.SectionComponentBuilder(components=[text(heading +
-                f"\n{safe(row['reason'], 140)}\n[Points page](https://points.fwafarm.com/clan?tag={quote(row['clan'], safe='')})")],
+                f"\n-# Not posted · {safe(row['reason'], 140)}\n[Points page](https://points.fwafarm.com/clan?tag={quote(row['clan'], safe='')})")],
                 accessory=hikari.impl.InteractiveButtonBuilder(style=hikari.ButtonStyle.PRIMARY,
                     custom_id=f'fwa_plan_open:{payload}', label='Post plan')))
     if len(rows) > 9:
@@ -176,7 +187,32 @@ def alert_signature(components):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+async def ping_open_alert(mongo, rest, guild, cycle):
+    store = WarPlanAutomationStore(mongo)
+    doc, won = await store.claim_open_ping(guild, cycle)
+    if not won:
+        return
+    count = sum(row.get('state') == 'open' for row in doc['rows'].values())
+    noun = 'plan' if count == 1 else 'plans'
+    content = f'<@&{REP_ROLE}> {count} {noun} not posted.'
+    if doc.get('message_id'):
+        content += f" [View summary](https://discord.com/channels/{int(guild)}/{REP_CHANNEL}/{int(doc['message_id'])})"
+    try:
+        await rest.create_message(channel=REP_CHANNEL, content=content,
+            role_mentions=[REP_ROLE], user_mentions=False, mentions_everyone=False,
+            nonce='o' + hashlib.sha256(f'{int(guild)}:{cycle}'.encode()).hexdigest()[:23])
+    except Exception as exc:
+        print(f'[FWA War Plans] Rep alert {safe(cycle, 40)}: Open-plan ping needs review: {type(exc).__name__}')
+
+
 async def publish_alert(mongo, rest, guild, cycle):
+    try:
+        await publish_alert_components(mongo, rest, guild, cycle)
+    finally:
+        await ping_open_alert(mongo, rest, guild, cycle)
+
+
+async def publish_alert_components(mongo, rest, guild, cycle):
     store = WarPlanAutomationStore(mongo)
     lock = _publish_locks.setdefault((int(guild), str(cycle)), asyncio.Lock())
     async with lock:
@@ -205,9 +241,6 @@ async def publish_alert(mongo, rest, guild, cycle):
                     return
                 kwargs = dict(channel=REP_CHANNEL, components=components,
                     nonce=('r' if doc.get('recreated') else 'a') + owner[:23], **NO_MENTIONS)
-                if not doc.get('recreated'):
-                    # Components V2 cannot be combined with plain content.
-                    kwargs.update(components=alert_components(doc, ping=True), role_mentions=[REP_ROLE])
                 posted = await rest.create_message(**kwargs)
                 # Persist the signature of the snapshot actually sent, never a
                 # newer row revision that arrived while Discord was in flight.
@@ -363,12 +396,32 @@ async def observation_failed(mongo, rest, clan, exc, *, expected_key=None):
 
 async def settle_receipt(mongo, rest, guild, binding, receipt, *, review_note=None):
     store = WarPlanAutomationStore(mongo)
+    raw = await mongo.clans.find_one({'tag': clan_tag(binding['clan_tag'])})
+    if not raw:
+        raw = await mongo.clans.find_one({'tag': clan_tag(binding['clan_tag']).lstrip('#')})
+    if (not is_active_clan(raw) or raw.get('type') != 'FWA'
+            or not binding.get('bound')):
+        return
+    record = await mongo.fwa_points.find_one({'_id': clan_tag(binding['clan_tag']).lstrip('#')}) or {}
+    current_key = record.get('current_war_key')
+    if current_key and current_key != binding_key(binding):
+        return
+    if await store.newer_war_observed(guild, binding):
+        return
+    cycle = cycle_key(record, binding)
     receipt = await receipt_display(rest, guild, receipt)
+    await store.add_row(guild, cycle, binding, name=raw.get('name', 'Clan'),
+        opponent=binding.get('opponent_name') or receipt.get('opponent_name') or 'Unavailable',
+        reason='Plan posted', state='handled', receipt=receipt, review_note=review_note)
     for doc in await store.cycles_for_war(guild, binding):
         await store.handled(guild, doc['cycle'], binding['clan_tag'], receipt['actor_id'],
             'Auto' if receipt.get('automatic') else receipt['actor_name'], receipt['outcome'],
             confirmed=True, expected_war=war_token(binding), receipt_id=receipt['message_id'],
             review_note=review_note, receipt_at=receipt['posted_at'])
+        # A newer cycle may have arrived while this callback was settling.
+        # Per-row CAS protects replacements; suppress stale publication too.
+        if await store.newer_war_observed(guild, binding):
+            return
         await publish_alert(mongo, rest, guild, doc['cycle'])
 
 
@@ -456,11 +509,20 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
                     await settle_receipt(mongo, rest, GUILD, binding, receipt)
                 return
             if result.state == 'partial':
-                await store.add_row(GUILD, cycle, binding, name=raw.get('name', 'Clan'),
-                    opponent=binding['opponent_name'], reason=result.review_note or 'Plan delivery needs review.')
-                receipt = await WarPlanStore(mongo).latest(GUILD, binding)
-                await settle_receipt(mongo, rest, GUILD, binding, receipt,
-                                     review_note=result.review_note)
+                # Partial means Discord and receipt storage already succeeded.
+                # Never expose an open row while reading that accepted receipt.
+                try:
+                    receipt = await WarPlanStore(mongo).latest(GUILD, binding)
+                except Exception:
+                    receipt = None
+                if receipt:
+                    await settle_receipt(mongo, rest, GUILD, binding, receipt,
+                                         review_note=result.review_note)
+                else:
+                    await store.add_row(GUILD, cycle, binding, name=raw.get('name', 'Clan'),
+                        opponent=binding['opponent_name'], reason=UNKNOWN, state='unknown')
+                    if not await store.newer_war_observed(GUILD, binding):
+                        await publish_alert(mongo, rest, GUILD, cycle)
                 return
             reason = 'Auto-post is off' if result.copy == 'Auto-post is off.' else UNKNOWN
         except ValueError:
@@ -472,11 +534,14 @@ async def observe(mongo, coc_client, rest, bot_id, clan, *, battle=False, failur
         reason = 'Battle day started' + ('. ' + UNKNOWN if delivery and delivery.get('state') == 'claimed' else '')
     if blacklist_label is not None and not (delivery and delivery.get('state') == 'claimed'):
         reason = 'Blacklist: ' + blacklist_label
+    if not str(cycle).isdigit() and not failure:
+        return
     fresh = await mongo.clans.find_one({'tag': raw['tag']})
     if not is_active_clan(fresh) or fresh.get('type') != 'FWA':
         return
     await store.add_row(GUILD, cycle, binding, name=raw.get('name', 'Clan'),
-        opponent=binding['opponent_name'], reason=reason)
+        opponent=binding['opponent_name'], reason=reason,
+        state='unknown' if reason == UNKNOWN or delivery and delivery.get('state') == 'claimed' else 'open')
     publication_error = None
     try:
         await publish_alert(mongo, rest, GUILD, cycle)

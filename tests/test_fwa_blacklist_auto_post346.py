@@ -154,7 +154,8 @@ def test_reps_label_external_text_is_escaped_by_existing_renderer():
         await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
         row = await WarPlanAutomationStore(f.db).row(GUILD, '8', CLAN)
         assert row['reason'] == 'Blacklist: ' + label
-        rendered = str([c.build() for c in f.rest.create_message.call_args.kwargs['components']])
+        summary = next(call.kwargs for call in f.rest.create_message.call_args_list if 'components' in call.kwargs)
+        rendered = str([c.build() for c in summary['components']])
         assert '**custom**' not in rendered and '<@123456789012345678>' not in rendered
         assert f.rest.create_message.call_args.kwargs['user_mentions'] is False
     asyncio.run(scenario())
@@ -195,5 +196,8 @@ def test_classification_does_not_relax_other_delivery_gates(case):
         assert not f.db.fwa_war_plans.rows
         assert all(c.kwargs['channel'] != 222 for c in f.rest.create_message.call_args_list)
         row = await WarPlanAutomationStore(f.db).row(GUILD, cycle_key(record, bound), CLAN)
+        if case == 'stale':
+            assert row is None and not f.db.fwa_war_plan_alerts.rows
+            return
         assert row['reason'] == ('Page not updated' if case == 'stale' else delivery.UNKNOWN if case == 'claimed' else 'Unknown')
     asyncio.run(scenario())

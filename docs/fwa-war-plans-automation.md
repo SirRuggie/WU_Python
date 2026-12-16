@@ -87,13 +87,46 @@ captured current war. Stale confirmations cannot bind to the next war.
 
 ## Rep alert and battle day (D3, D4)
 
-The first unresolved clan in a cycle creates one message in the FWA reps chat,
-pinging the FWA Clan Rep role once. Later rows edit the same message without
-mentions. Each open row contains clan, opponent, reason, points-page link and
-**Post plan**. Nine rows fit one page; Previous/Next reuse the same message so
-larger watch lists remain accessible within Discord's component limit. Handled
-rows show outcome, rep name and relative time. When every row is handled the
-title is **All plans posted**, across every page.
+Every active family FWA clan observed in preparation or battle day appears in
+its cycle once the current war is bound to a sync number, or a confirmed receipt
+exists for that bound war. A clan whose points record still belongs to an older
+war waits without creating a date-keyed summary. A failed check retains the
+existing preparation-day fallback. Confirmed automatic and manual receipts add
+or update the row directly as handled through the same cycle revision and
+war-token guards. An older scrape key alone cannot hide a receipt for the
+currently bound war, but a competing authoritative current-war key or newer
+stored war blocks a late callback. A known receipt never creates an intermediate
+open row or open-plan ping.
+
+The first row creates one summary message in the FWA reps chat. Later changes
+edit that message in place. The summary never mentions the rep role, including
+its first publication and a confirmed 404 recreation. The title is **FWA war
+plans · Sync N**, changing to **All plans posted · Sync N** only when every row
+is handled. Date fallback titles use the preparation day's Discord date. The
+small count line shows **handled of total posted** across every page.
+
+Each row starts with its status emoji and clan/opponent names. Handled rows use
+✅ Win, ❌ Lose, 🛡️ Blacklisted or 🤦 Mismatch, then the outcome, rep name or
+**Auto**, and relative posting time in small text. A review note remains visible.
+Open rows use the animated hourglass application emoji
+`<a:hourglass:1582594822458573001>` and **Not posted · reason**. Bound rows keep
+the points-page link and **Post plan** accessory; unbound failure rows have no
+post action. Claimed and unknown rows use ❔ and **Status unknown · Check the
+clan channel.** Open rows come first, then claimed/unknown rows, then handled
+rows, keeping the prior order within each group. Nine rows fit each page;
+Previous/Next edit the same summary.
+
+When the first open row appears, a separate message mentions only the FWA Clan
+Rep role and says **N plan(s) not posted.**, with correct singular/plural and a
+**View summary** link when a confirmed summary message ID exists. A cycle CAS
+claims `open_ping_claimed` and `open_ping_claimed_at` before send. The nonce is
+stable for that guild and cycle. The claim survives restart and is retained after
+a timeout or other uncertain send, so another row or concurrent observer cannot
+send a second ping. If the summary send is uncertain, the ping can omit its link.
+A cycle containing only handled automatic posts sends no open-plan ping.
+New cycles initialize the open-ping marker to false. Existing summaries whose
+cycle document has no marker keep their earlier notification history and do not
+send a second rep ping.
 
 Post plan opens a private Win/Lose/Blacklisted/Mismatch picker. Every press
 rechecks the FWA Clan Rep role and exact war. A durable row claim and the shared
@@ -111,7 +144,7 @@ publication is manual; this feature does not silently delete/reset claims.
 
 Publication compares a persisted signature of the actual rendered page, title
 and controls. Unchanged passes do not edit; changes on another page wait until
-that page is displayed (unless they change the global title). A confirmed
+that page is displayed (unless they change the global title or posted count). A confirmed
 "Maximum number of edits" refusal is logged once for that content and releases
 the owner, but the same rendered content is not retried. Only a real rendered
 change allows another attempt. Timeouts and other uncertain requests retain
