@@ -84,6 +84,18 @@ def resolved_summary(accounts):
                   reverse=True)[:DEFERRED_LIMIT]
 
 
+def catching_up_count(row):
+    """Only a progressing earlier-war hold has the catch-up label."""
+    remaining = row.get('backlog_remaining', 0)
+    reasons = row.get('deferred_reasons') or {}
+    if (type(remaining) is int and remaining > 0
+            and row.get('error') in (None, 'Unresolved accounts', 'Earlier captured war pending')
+            and set(reasons) <= {'earlier_war'}
+            and any(row.get('backlog_progress') or ())):
+        return remaining
+    return 0
+
+
 def safe_error(error: Exception | str) -> str:
     """Do not persist upstream exception bodies, URLs, or credentials."""
     if isinstance(error, str):
@@ -371,6 +383,55 @@ class StrikeTracking:
                    and row['war'].get('complete') and row.get('seen_active')]
         return sorted(pending, key=lambda row: (utc(row['war']['end_time']), row['_id']))
 
+    async def due_selection(self, guild_id: int, clan_tags: set[str] | None = None):
+        """Read due deadlines, saved finals and clan ordering in one query."""
+        now = datetime.now(timezone.utc)
+        query = {'guild_id': int(guild_id), 'end_time': {'$lte': now}}
+        if clan_tags is not None:
+            query['clan_tag'] = {'$in': sorted(clan_tags)}
+        with pymongo.timeout(30):
+            rows = await self.mongo.strike_war_snapshots.find(query).to_list(length=None)
+        result = {clan_tag: {'due': False, 'pending': [], 'newest': None, 'blocked': False}
+                  for clan_tag in clan_tags or ()}
+        for row in rows:
+            try:
+                clan_tag, ended = tag(row['clan_tag']), utc(row['end_time'])
+                item = result.setdefault(clan_tag, {
+                    'due': False, 'pending': [], 'newest': None, 'blocked': False})
+                newest = item['newest']
+                if newest is None or ended > utc(newest['end_time']):
+                    item['newest'] = row
+                if row.get('status') != 'observing':
+                    continue
+                deadline = row.get('next_check_at')
+                if deadline is not None and utc(deadline) <= now:
+                    item['due'] = True
+                war = row.get('war') or {}
+                if (row.get('seen_active') and war.get('state') == 'warEnded' and war.get('complete')
+                        and isinstance(row.get('_id'), str)):
+                    utc(war['end_time'])
+                    item['pending'].append(row)
+            except (KeyError, TypeError, ValueError):
+                continue
+        for item in result.values():
+            item['pending'].sort(key=lambda row: (utc(row['war']['end_time']), row['_id']))
+            newest = item['newest']
+            item['blocked'] = newest is not None and any(
+                utc(row['war']['end_time']) < utc(newest['end_time']) for row in item['pending'])
+        return result
+
+    async def newest_ended(self, guild_id: int, clan_tag: str):
+        """Keep finalized newer wars in the backlog boundary."""
+        return await self.mongo.strike_war_snapshots.find_one(
+            {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
+             'end_time': {'$lte': datetime.now(timezone.utc)}},
+            sort=[('end_time', -1), ('_id', -1)])
+
+    async def catching_up(self, guild_id: int, clan_tag: str):
+        row = await self.mongo.strike_tracking.find_one(
+            {'_id': self.key(guild_id, clan_tag)}) or {}
+        return catching_up_count(row)
+
     async def due_clans(self, guild_id: int, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
         with pymongo.timeout(30):
@@ -430,10 +491,11 @@ class StrikeTracking:
     async def finish(self, guild_id: int, clan_tag: str, *, started_at: str,
                      regular_wars=0, cwl_wars=0, deferred_accounts=0,
                      skipped_wars=0, error: str | None = None,
-                     current_war_state='unknown', private=False, deferred_details=None, resolved_conflicts=None):
+                     current_war_state='unknown', private=False, deferred_details=None, resolved_conflicts=None,
+                     backlog_remaining=0, backlog_finalized=0, backlog_hold=False, count_pass=True):
         now = datetime.now(timezone.utc)
         details, reasons = deferred_summary(deferred_details)
-        partial = bool(error or deferred_accounts or skipped_wars or private or
+        partial = bool(error or deferred_accounts or skipped_wars or private or backlog_hold or backlog_remaining or
                        current_war_state == 'unknown')
         status = 'needs_review' if partial else 'healthy'
         update = {'last_checked_at': now, 'last_scan_status': status,
@@ -444,13 +506,20 @@ class StrikeTracking:
                   'current_war_state': 'private' if private else current_war_state,
                   'error': safe_error(error) if error else ('Unresolved accounts' if deferred_accounts else
                            'Incomplete war data' if skipped_wars else
-                           'War log private' if private else None)}
+                           'War log private' if private else
+                           'Earlier captured war pending' if backlog_hold or backlog_remaining else None)}
         if not partial:
             update['last_success_at'] = now
         key = self.key(guild_id, clan_tag)
         # The token keeps an older overlapping attempt from replacing a newer check.
         previous = await self.mongo.strike_tracking.find_one(
-            {'_id': key}, {'error_history': 1, 'resolved_conflicts': 1}) or {}
+            {'_id': key}, {'error_history': 1, 'resolved_conflicts': 1, 'backlog_progress': 1}) or {}
+        progress = list(previous.get('backlog_progress') or [])[-2:]
+        if count_pass:
+            progress = (progress + [bool(backlog_finalized)])[-2:]
+        update['backlog_remaining'] = max(0, int(backlog_remaining))
+        update['backlog_hold'] = bool(backlog_hold)
+        update['backlog_progress'] = progress
         update['resolved_conflicts'] = resolved_summary(
             list(previous.get('resolved_conflicts') or []) + list(resolved_conflicts or []))
         if partial and update['error']:
@@ -525,15 +594,15 @@ class StrikeTracking:
             slow = not checked or now - utc(checked) > 2 * SCAN_INTERVAL
             failure = item.get('error')
             hard_error = failure and failure not in ('War log private', 'Incomplete war data',
-                                                      'Unresolved accounts')
+                                                      'Unresolved accounts', 'Earlier captured war pending')
             # Only clans in or near a war can be behind; others are idle.
             active = (state in ('preparation', 'inWar', 'warEnded') or latest_incomplete
-                      or clan_tag in review_clans)
+                      or item.get('backlog_remaining') or clan_tag in review_clans)
             status = ('error' if hard_error else
                       'private' if state == 'private' else
                       ('behind' if unfinished or check_stale or latest_incomplete or
-                        clan_tag in review_clans or item.get('skipped_wars') or
-                        item.get('deferred_accounts') or
+                        item.get('backlog_remaining') or clan_tag in review_clans or item.get('skipped_wars') or
+                        item.get('deferred_accounts') or item.get('backlog_hold') or
                         (state != 'notInWar' and not recorded) else 'healthy') if active else
                       'behind' if state == 'unknown' else 'idle')
             result.append({'clan_tag': clan_tag, 'clan_name': clan.get('name') or clan_tag,
@@ -549,7 +618,8 @@ class StrikeTracking:
                                (item.get('deferred_details') or [])[:DEFERRED_LIMIT])[0],
                            'resolved_conflicts': resolved_summary(item.get('resolved_conflicts')),
                            'skipped_wars': item.get('skipped_wars', 0),
-                           'error': item.get('error'),
+                           'error': (f'Catching up: {catching_up_count(item)} older wars'
+                                     if catching_up_count(item) else item.get('error')),
                            'error_history': list(item.get('error_history') or [])[-ERROR_LIMIT:],
                            'retry_pending': bool(item.get('retry_requested_at')),
                            'retry_requested_at': item.get('retry_requested_at')})

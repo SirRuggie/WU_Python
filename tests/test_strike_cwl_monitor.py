@@ -29,8 +29,11 @@ def test_monitor_routes_official_regular_and_cwl_without_clashking(monkeypatch):
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock(),
                             process_war=AsyncMock(return_value={'deferred_count': 0}),
                             process_cwl_war=AsyncMock(return_value={'records': 1}))
-    tracking = SimpleNamespace(ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
-                               snapshot_key=lambda *_: 'key',
+    tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+        ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
+                               snapshot_key=lambda guild, observed: f"{observed['type']}:{observed['end_time']}",
                                snapshot=AsyncMock(return_value={'seen_active': True}),
                                observe=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
                                finalized=AsyncMock(), abandon_older=AsyncMock(return_value=0),
@@ -68,10 +71,13 @@ def test_active_scan_routes_only_to_observation(monkeypatch, kind, state):
     active = war(kind, state=state, end=end)
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock(),
                             process_war=AsyncMock(), process_cwl_war=AsyncMock())
-    tracking = SimpleNamespace(ensure_indexes=AsyncMock(),
+    tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+        ensure_indexes=AsyncMock(),
                                abandon_untracked=AsyncMock(return_value=set()),
                                begin=AsyncMock(return_value='token'),
-                               snapshot_key=lambda *_: 'key', observe=AsyncMock(),
+                               snapshot_key=lambda guild, observed: f"{observed['type']}:{observed['end_time']}", observe=AsyncMock(),
                                pending_finals=AsyncMock(return_value=[]),
                                abandon_older=AsyncMock(return_value=0),
                                finish=AsyncMock(), rows=AsyncMock(return_value=[{'status': 'behind'}]))
@@ -102,8 +108,11 @@ def test_regular_failure_keeps_cwl_check_and_cancellation_propagates(monkeypatch
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock(),
                             process_war=AsyncMock(side_effect=failure),
                             process_cwl_war=AsyncMock(return_value={'records': 1}))
-    tracking = SimpleNamespace(ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
-                               snapshot_key=lambda *_: 'key',
+    tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+        ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
+                               snapshot_key=lambda guild, observed: f"{observed['type']}:{observed['end_time']}",
                                snapshot=AsyncMock(return_value={'seen_active': True}),
                                observe=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
                                finalized=AsyncMock(), abandon_older=AsyncMock(return_value=0),
@@ -131,7 +140,10 @@ def test_regular_failure_keeps_cwl_check_and_cancellation_propagates(monkeypatch
 
 def test_empty_current_response_cannot_report_healthy(monkeypatch):
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock())
-    tracking = SimpleNamespace(ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
+    tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+        ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
                                pending_finals=AsyncMock(return_value=[]), defer_due=AsyncMock(),
                                abandon_older=AsyncMock(return_value=0),
                                abandon_untracked=AsyncMock(return_value=set()), finish=AsyncMock(),
@@ -154,7 +166,10 @@ def test_empty_current_response_cannot_report_healthy(monkeypatch):
 ])
 def test_private_war_log_distinguishes_clan_privacy_from_bad_key(monkeypatch, reason, expected):
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock())
-    tracking = SimpleNamespace(ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
+    tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+        ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
                                abandon_untracked=AsyncMock(return_value=set()),
                                pending_finals=AsyncMock(return_value=[]), defer_due=AsyncMock(),
                                finish=AsyncMock(), rows=AsyncMock(return_value=[{'status': 'private'}]))
@@ -233,8 +248,12 @@ def test_pending_final_deadline_roundtrips_mongo_utc(monkeypatch, future):
     deadline = datetime.now(timezone.utc) + timedelta(hours=1 if future else -1)
     deadline = BSON(BSON.encode({'at': deadline})).decode()['at']
     assert deadline.tzinfo is None
-    saved_war = {'state': 'warEnded', 'complete': True}
+    saved_war = {'state': 'warEnded', 'complete': True,
+                 'end_time': datetime.now(timezone.utc) - timedelta(days=1)}
     tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+
         ensure_indexes=AsyncMock(), abandon_untracked=AsyncMock(return_value=set()),
         begin=AsyncMock(return_value='token'), abandon_older=AsyncMock(return_value=0),
         pending_finals=AsyncMock(return_value=[
@@ -265,13 +284,17 @@ def test_bad_clan_does_not_block_later_ended_war_and_logs_safe_location(monkeypa
     clans = [{'tag': '#P2Y'}, {'tag': '#8GG8'}]
     store = SimpleNamespace(ensure_indexes=AsyncMock(), sync_roster=AsyncMock())
     tracking = SimpleNamespace(
+        due_selection=AsyncMock(return_value={}),
+        newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
+
         ensure_indexes=AsyncMock(), abandon_untracked=AsyncMock(return_value=set()),
         begin=AsyncMock(side_effect=[TypeError('secret-token-body') if begin_fails else 'first-token', 'second-token']),
         failed_begin=AsyncMock(), defer_due=AsyncMock(),
-        snapshot_key=lambda *_: 'key', snapshot=AsyncMock(return_value={'seen_active': True}),
+        snapshot_key=lambda guild, observed: f"{observed['type']}:{observed['end_time']}", snapshot=AsyncMock(return_value={'seen_active': True}),
         observe=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
         finalized=AsyncMock(), abandon_older=AsyncMock(return_value=0),
-        pending_finals=AsyncMock(side_effect=[[]] if begin_fails else [TypeError('secret-token-body'), []]),
+        pending_finals=AsyncMock(side_effect=([[], [], []] if begin_fails else
+                                            [TypeError('secret-token-body'), [], [], []])),
         finish=AsyncMock(), rows=AsyncMock(return_value=[{'status': 'error'}, {'status': 'healthy'}]),
     )
     # First clan is broken; the next clan's still-visible ended war must finalize.
