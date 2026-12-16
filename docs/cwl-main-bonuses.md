@@ -8,8 +8,9 @@ that clan's December results, including the bonus count, Top 3, draw pool and
 failed rules. The retrospective preview uses the full December count and one
 hypothetical spot per assigned account across clans. Actual December awards,
 confirmations and reservations do not affect it. Opening it reads the saved
-season and clan evidence and re-reads the clan's saved league war tags. It saves no draw, changes no December result,
-starts no cooldown and sends no message.
+season and clan evidence. It re-reads a saved league war tag from Clash only
+when validated details for that tag are missing. It saves no draw, changes no
+December result, starts no cooldown and sends no message.
 
 A missed attack means a player was in the lineup of an ended war and made zero
 attacks. Being on the bench does not count as a miss. An attack must be within
@@ -33,5 +34,29 @@ month and war tag. Previously saved results are preserved.
 
 Normal participation checks use their existing fetch schedule. Previously
 captured final wars may already be cached in the older format. The December
-preview can read those wars while Clash still serves them, and its reads do
-not update the cache.
+preview can read missing details while Clash still serves those wars. Preview
+reads do not update the cache.
+
+## One-time December evidence capture
+
+`tools/capture_cwl_wars.py --season 2026-12` is a dry run unless
+`--apply` is supplied. The pool defaults to Main. Provide the existing dashboard
+SQLite path with `--db` or `CWL_WEB_DB_PATH`. The tool takes its candidates from
+saved Main hosting-clan league groups and allowance war tags for that month.
+Already saved rows are skipped even if Clash no longer serves the war.
+
+Dry run reads the existing SQLite file and requests missing war evidence. Its
+summary distinguishes wars already saved, wars eligible to insert, wars no
+longer served, and other failures. Apply inserts validated final evidence into
+`bonus_main_war_details` through `AllowanceStore`. It does not rewrite allowance
+scores, December results, draws, reservations or delivery receipts. A partial
+provider failure leaves completed inserts available to a later run. A rerun
+skips those inserts.
+
+The production apply is a separate maintenance step after the approved release,
+with a verified backup and protected counts. The running dashboard owns the
+database recovery lock. Apply requires the same lock and a recovery checkpoint
+that matches the existing SQLite database. It does not initialize a database or
+restore a checkpoint. Resolve an uncertain checkpoint write before retrying.
+After capture, the read-only preview uses validated stored details first and
+only requests wars whose details are missing.

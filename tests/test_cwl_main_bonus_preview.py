@@ -355,6 +355,53 @@ class PreviewRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['top_three'][0]['destruction'], 500)
             self.assertEqual(self.dump(), before)
 
+    async def test_cached_details_skip_clash_entirely_when_unavailable(self):
+        await self.ready(saved_details=True)
+        async def forbidden(tag):
+            self.fail('Saved war details must be read before calling Clash')
+        self.providers.league_war = forbidden
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['unavailable_wars'], [])
+        self.assertEqual(result['top_three'][0]['destruction'], 500)
+        self.assertEqual(self.dump(), before)
+
+    async def test_only_unsaved_war_is_fetched_and_saved_result_stays_immutable(self):
+        await self.ready(saved_details=True)
+        with self.app['store'].tx() as db:
+            db.execute('DELETE FROM bonus_main_war_details WHERE war_tag=?', (self.tags[-1],))
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertTrue((await response.json())['complete'])
+        self.assertEqual(self.fetched, [self.tags[-1]])
+        self.assertEqual(self.dump(), before)
+
+    async def test_mismatched_cached_side_is_ignored_and_wrong_provider_side_is_unavailable(self):
+        await self.ready(saved_details=True)
+        wrong = detailed_fixture(self.tags[0])
+        wrong['opponent']['tag'] = '#G2Y'
+        with self.app['store'].tx() as db:
+            # Keep allowance provenance, but inject an inconsistent cached body.
+            from utils.cwl_bonus_allowance import final_war_details
+            db.execute('UPDATE bonus_main_war_details SET evidence_json=? WHERE war_tag=?',
+                       (json.dumps(final_war_details(wrong)), self.tags[0]))
+        async def mismatched(tag):
+            self.fetched.append(tag)
+            return wrong
+        self.providers.league_war = mismatched
+        before = self.dump()
+        response = await self.call('GET', self.preview_path, self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        result = await response.json()
+        self.assertFalse(result['complete'])
+        self.assertEqual(self.fetched, [self.tags[0]])
+        self.assertEqual(result['unavailable_wars'][0]['war_tag'], self.tags[0])
+        self.assertEqual(self.dump(), before)
+
     async def test_fetch_racing_a_staff_edit_returns_conflict(self):
         await self.ready()
         edited = False

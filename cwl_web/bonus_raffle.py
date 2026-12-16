@@ -176,16 +176,13 @@ def _main_rules_context(db, sid, clan_tag):
         'WHERE season_id=? AND cycle=? AND clan_tag=?',
         (sid, view['cycle'], clan_tag),
     ).fetchone()
+    owner = AllowanceStore(db, sid, view['cycle'])
+    try:
+        sources = owner.saved_war_sources(clan_tag=clan_tag)
+    except ValueError:
+        _fail(409, 'Saved war evidence is inconsistent. Review the season results')
     rounds = json.loads(group['war_tags_json']) if group else []
-    group_tags = {value for row in rounds for value in row if value != '#0'}
-    war_tags = []
-    for row in db.execute(
-        'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
-        'WHERE season_id=? AND cycle=? ORDER BY war_tag', (sid, view['cycle']),
-    ):
-        evidence = json.loads(row['evidence_json'])
-        if row['war_tag'] in group_tags and any(side.get('tag') == clan_tag for side in evidence.get('sides', [])):
-            war_tags.append(row['war_tag'])
+    war_tags = list(sources)
     round_matches = [[tag for tag in row if tag in war_tags] for row in rounds]
     rounds_complete = (all(len(row) == 1 for row in round_matches)
                        and len(war_tags) == len(rounds))
@@ -198,9 +195,10 @@ def _main_rules_context(db, sid, clan_tag):
             'WHERE season_id=? AND cycle=? AND clan_tag=?', (sid, view['cycle'], clan_tag),
         )
     }
-    saved = AllowanceStore(db, sid, view['cycle']).saved_war_details()
+    saved = owner.saved_war_details(sources)
     context = {
         'view': view, 'war_tags': war_tags, 'observations': observations,
+        'sources': sources,
         'saved': {tag: saved[tag] for tag in war_tags if tag in saved},
         'expected_wars': len(rounds) if group and group['state'] == 'ENDED' and rounds_complete else 0,
     }
@@ -237,33 +235,35 @@ async def main_rules_preview(request):
                     return war_tag, None
                 if war.get('season') not in (None, '', '2026-12'):
                     return war_tag, None
-                if not any(isinstance(war.get(key), dict) and war[key].get('tag') == clan_tag
-                           for key in ('clan', 'opponent')):
+                details = final_war_details(war)
+                if details is None:
                     return war_tag, None
-                return war_tag, final_war_details(war)
+                source = context['sources'][war_tag]
+                if (tuple(sorted(details[key]['tag'] for key in ('clan', 'opponent')))
+                        != source['side_tags'] or details['team_size'] != source['team_size']):
+                    return war_tag, None
+                return war_tag, details
             except (ProviderUnavailable, ValueError, KeyError, TypeError, TimeoutError):
                 return war_tag, None
 
-    tasks = [asyncio.create_task(one(tag)) for tag in context['war_tags']]
+    missing = [tag for tag in context['war_tags'] if tag not in context['saved']]
+    tasks = [asyncio.create_task(one(tag)) for tag in missing]
     try:
         if tasks:
             await asyncio.wait(tasks, timeout=45)
         fetched = [(tag, task.result()[1] if task.done() and not task.cancelled() else None)
-                   for tag, task in zip(context['war_tags'], tasks)]
+                   for tag, task in zip(missing, tasks)]
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-    wars, unavailable = {}, []
+    wars, unavailable = dict(context['saved']), []
     for war_tag, war in fetched:
         if war is None:
             unavailable.append({'war_tag': war_tag, 'message': 'War data no longer available'})
-            war = context['saved'].get(war_tag)
         if war is not None:
-            if not war.get('complete') and war_tag in context['saved']:
-                war = context['saved'][war_tag]
             wars[war_tag] = war
     # Fetching can overlap a roster or result edit. Return a fresh review instead
     # of presenting eligibility against two different staff states.
