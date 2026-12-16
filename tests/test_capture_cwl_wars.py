@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from cwl_web.providers import ProviderUnavailable
-from test_main_bonus_capture355 import detailed_war
+from test_main_bonus_capture355 import detailed_war, gapped_detailed_war
 from tools.capture_cwl_wars import CaptureStopped, main, run
 from utils.cwl_bonus_allowance import SCHEMA, final_war
 from utils.cwl_dashboard_state import encode
@@ -139,6 +139,62 @@ def test_apply_inserts_only_and_second_apply_fetches_nothing(tmp_path):
     assert result['counts']['already saved'] == 4
     assert result['counts']['inserted'] == 0
     assert again.calls == []
+    assert dump(path) == after
+
+
+def test_gapped_thirty_player_wars_dry_run_apply_and_repeat_preserve_other_rows(tmp_path):
+    path = fixture_db(tmp_path)
+    with sqlite3.connect(path) as db:
+        for sid, tag in db.execute(
+                "SELECT season_id,war_tag FROM bonus_allowance_wars WHERE cycle='2026-12'"):
+            if tag not in TAGS:
+                continue
+            war = gapped_detailed_war()
+            db.execute('UPDATE bonus_allowance_wars SET evidence_json=? '
+                       'WHERE season_id=? AND cycle=? AND war_tag=?',
+                       (json.dumps(final_war(war)), sid, '2026-12', tag))
+    before = dump(path)
+
+    class GappedProviders(Providers):
+        async def league_war(self, tag):
+            self.calls.append(tag)
+            value = gapped_detailed_war()
+            value['tag'] = tag
+            return value
+
+    provider = GappedProviders()
+    dry = asyncio.run(run(path, provider))
+    assert dry['exit_code'] == 0
+    assert dry['counts']['would insert'] == 4
+    assert sorted(provider.calls) == sorted(TAGS)
+    assert dump(path) == before
+    provider.calls.clear()
+    applied = asyncio.run(run(path, provider, apply=True))
+    assert applied['exit_code'] == 0
+    assert applied['counts']['inserted'] == 4
+    assert sorted(provider.calls) == sorted(TAGS)
+    with sqlite3.connect(path) as db:
+        rows = db.execute('SELECT evidence_json FROM bonus_main_war_details').fetchall()
+    assert len(rows) == 4
+    for encoded, in rows:
+        saved = json.loads(encoded)
+        assert saved['complete'] is True
+        for side in ('clan', 'opponent'):
+            members = saved[side]['members']
+            assert len(members) == 30
+            assert [member['map_position'] for member in members] == list(range(1, 31))
+            assert [member['attacks'][0]['defender_map_position'] for member in members] == list(range(1, 31))
+            assert all('map_position_raw' not in member for member in members)
+    after = dump(path)
+    protected_after = '\n'.join(line for line in after.splitlines()
+                                if not line.startswith('INSERT INTO "bonus_main_war_details"'))
+    assert protected_after == before
+    provider.calls.clear()
+    repeated = asyncio.run(run(path, provider, apply=True))
+    assert repeated['exit_code'] == 0
+    assert repeated['counts']['already saved'] == 4
+    assert repeated['counts']['inserted'] == 0
+    assert provider.calls == []
     assert dump(path) == after
 
 

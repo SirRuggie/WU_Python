@@ -14,7 +14,9 @@ December result, starts no cooldown and sends no message.
 
 A missed attack means a player was in the lineup of an ended war and made zero
 attacks. Being on the bench does not count as a miss. An attack must be within
-three positions of the attacker's own map position in that war, inclusive.
+three spots of the attacker's own spot in that war, inclusive. A spot is the
+member's rank on their side. Rank by Clash's positive map position, then by
+player tag when positions tie. Raw map positions can have gaps.
 The clan's minimum attack count and existing eligibility checks still apply.
 The preview ranks eligible players by total stars, then total destruction.
 It identifies a tie for the remaining top spots without drawing a winner.
@@ -26,9 +28,9 @@ continue to use the existing bonus workflow and saved snapshots.
 
 ## League war evidence
 
-The existing league war fetch retains member map position and attack stars,
-destruction percentage and defender tag. Defender position comes from the
-opponent lineup in the same response. A completed war's validated detail is
+The existing league war fetch reads each raw member map position and attack
+stars, destruction percentage and defender tag. Stored positions use rank.
+The defender spot comes from the opponent lineup in the same response. A completed war's validated detail is
 stored separately from its allowance score, keyed by dashboard season, CWL
 month and war tag. Previously saved results are preserved.
 
