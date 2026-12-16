@@ -51,6 +51,9 @@ function Review() {
   const [excluded, setExcluded] = useState<string[]>([]);
   return (
     <StrikesImportPanel
+      days={7}
+      onDaysChange={() => {}}
+      previewDays={7}
       open
       onToggle={() => {}}
       busy={false}
@@ -84,9 +87,7 @@ afterEach(async () => {
 
 it("reviews a resolved completed account as history only and excludes it before explicit apply", async () => {
   await act(async () => root.render(<Review />));
-  expect(host.textContent).toContain(
-    "0 strikes to 0 accounts · 0 history-only records",
-  );
+  expect(host.querySelector(".strikes-import-apply")).toBeNull();
   await act(async () =>
     host
       .querySelector<HTMLInputElement>(".strikes-import-war-select input")!
@@ -108,7 +109,7 @@ it("reviews a resolved completed account as history only and excludes it before 
   )!;
   expect(submit.disabled).toBe(false);
   await act(async () => row.querySelector<HTMLInputElement>("input")!.click());
-  expect(host.textContent).toContain("0 records selected");
+  expect(host.textContent).toContain("0 records");
   expect(submit.disabled).toBe(true);
   expect(apply).not.toHaveBeenCalled();
   await act(async () => row.querySelector<HTMLInputElement>("input")!.click());

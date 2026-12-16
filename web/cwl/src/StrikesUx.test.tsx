@@ -202,7 +202,7 @@ it("shows the FWA-only role hint and lets staff remove and add the saved role", 
   }
   transport.mockResolvedValueOnce({ revision: 9, strike_limit: 7 });
   await render(<RepSettingsFixture />);
-  expect(host.textContent).toContain("FWA Rep: FWA clans only.");
+  expect(host.textContent).toContain("FWA Rep · FWA clans only");
   expect(host.textContent).not.toContain(
     "replaced by the FWA Rep account list",
   );
@@ -229,6 +229,39 @@ it("shows the FWA-only role hint and lets staff remove and add the saved role", 
     role_ids: ["9", rep.id],
     strike_limit: 7,
   });
+});
+
+it("hides unavailable role IDs from labels and tooltips and shows invalid limit recovery", async () => {
+  const roleId = "769130325460254740";
+  await render(
+    <StrikeSettingsEditor
+      settings={{
+        ...settings,
+        excluded_roles: [{ id: roleId, name: `Role ${roleId}` }],
+        roles: [{ id: roleId, name: `Role ${roleId}` }],
+      }}
+      onSaved={() => {}}
+      onDirty={() => {}}
+      onBusy={() => {}}
+    />,
+  );
+  expect(host.textContent).toContain("Unavailable role");
+  expect(host.textContent).not.toContain(roleId);
+  expect(host.querySelector("[title]")).toBeNull();
+  expect(
+    host.querySelector('[aria-label="Remove Unavailable role"]'),
+  ).not.toBeNull();
+  expect(
+    [...host.querySelectorAll("[aria-label]")].every(
+      (node) => !node.getAttribute("aria-label")?.includes(roleId),
+    ),
+  ).toBe(true);
+  await input('input[type="number"]', "0");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "Enter 1 to 20.",
+  );
+  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Save settings").classList.contains("primary")).toBe(false);
 });
 
 it("loads the family once, filters locally and clears protected data on authorization loss", async () => {
@@ -431,40 +464,26 @@ it.each([1, 2])(
     });
     await render(<StrikesWorkspace permissions={[]} isOwner userId="1" />);
     await settle();
-    expect(
-      host.querySelector<HTMLButtonElement>(".strikes-import-apply button")
-        ?.disabled,
-    ).toBe(true);
-    await act(async () =>
+    expect(host.querySelector(".strikes-import-apply")).toBeNull();
+    const clan = host.querySelector<HTMLDetailsElement>(
+      ".strikes-import-clan",
+    )!;
+    expect(clan.open).toBe(false);
+    await act(async () => {
+      clan.open = true;
       host
         .querySelector<HTMLInputElement>(".strikes-import-war-select input")!
-        .click(),
-    );
-    expect(countText(host)).toMatch(
-      new RegExp(
-        "\\b" +
-          `Adds ${count} ${count === 1 ? "strike" : "strikes"} to ${count} ${count === 1 ? "account" : "accounts"} · ${count} history-only ${count === 1 ? "record" : "records"}` +
-          "\\b",
-      ),
+        .click();
+    });
+    expect(countText(host.querySelector(".strikes-import-apply"))).toContain(
+      `1 war selected · ${count * 2} records`,
     );
     expect(countText(host)).toMatch(
       new RegExp(`\\b${count} ${count === 1 ? "needs" : "need"} review\\b`),
     );
-    const disclosure = [...host.querySelectorAll("details")].find((node) =>
-      node
-        .querySelector("summary")
-        ?.textContent?.includes("Review selected records"),
-    )!;
-    expect(disclosure.open).toBe(false);
-    expect(countText(host)).toMatch(
-      new RegExp(
-        "\\b" + `${count} complete ${count === 1 ? "war" : "wars"}` + "\\b",
-      ),
-    );
-    expect(countText(host)).toMatch(
-      new RegExp(
-        "\\b" + `${count} skipped ${count === 1 ? "war" : "wars"}` + "\\b",
-      ),
+    expect(host.textContent).not.toContain("Review selected records");
+    expect(countText(host.querySelector(".strikes-import-summary"))).toContain(
+      `Last 60 days · ${count} ${count === 1 ? "war" : "wars"}`,
     );
     expect(countText(host.querySelector(".strikes-coverage"))).toMatch(
       new RegExp("\\b" + `${count} ${count === 1 ? "war" : "wars"}` + "\\b"),
@@ -475,18 +494,11 @@ it.each([1, 2])(
       ),
     ];
     await act(async () => boxes.slice(count).forEach((box) => box.click()));
-    expect(countText(host)).toMatch(
-      new RegExp(
-        "\\b" +
-          `${count} ${count === 1 ? "record" : "records"} selected` +
-          "\\b",
-      ),
+    expect(countText(host.querySelector(".strikes-import-apply"))).toContain(
+      `1 war selected · ${count} ${count === 1 ? "record" : "records"}`,
     );
-
-    expect(host.textContent).toContain("ClashKing (import)");
-    await click(
-      `Import ${count} ${count === 1 ? "strike" : "strikes"} · ${count} ${count === 1 ? "record" : "records"}`,
-    );
+    expect(host.textContent).toContain("ClashKing");
+    await click(`Add ${count} ${count === 1 ? "strike" : "strikes"}`);
     expect(transport).toHaveBeenCalledWith("/strikes/import/apply", "POST", {
       preview_id: "preview",
       war_keys: ["war-one"],

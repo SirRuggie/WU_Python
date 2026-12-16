@@ -6,7 +6,12 @@ import {
   waitForStrikeImport,
   type StrikeImportJob,
 } from "../strikeImportJobs";
-import { errorText, importResultText, importStorageKey } from "./format";
+import {
+  errorText,
+  importResultText,
+  importStorageKey,
+  isImportDays,
+} from "./format";
 import type {
   ActiveImportJob,
   ImportDraft,
@@ -31,6 +36,12 @@ export default function useStrikeImport({
   setNotice: (notice: string) => void;
   refreshHistory: () => Promise<void>;
 }) {
+  const [days, setDays] = useState(
+    isImportDays(initial.days) ? initial.days : 7,
+  );
+  const [previewDays, setPreviewDays] = useState<number | null>(
+    initial.preview ? (initial.previewDays ?? 60) : null,
+  );
   const [preview, setPreview] = useState<ImportPreview | null>(initial.preview);
   const [selectedWars, setSelectedWars] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>(initial.excluded);
@@ -46,12 +57,18 @@ export default function useStrikeImport({
       else
         sessionStorage.setItem(
           importStorageKey(userId),
-          JSON.stringify({ preview, excluded, job: importJob }),
+          JSON.stringify({
+            preview,
+            excluded,
+            job: importJob,
+            days,
+            previewDays,
+          }),
         );
     } catch {
       /* Browser storage is optional; active page still works. */
     }
-  }, [userId, preview, excluded, importJob]);
+  }, [userId, preview, excluded, importJob, days, previewDays]);
   useEffect(() => {
     if (!importJob || jobRetryPaused) return;
     const controller = new AbortController();
@@ -69,7 +86,7 @@ export default function useStrikeImport({
           setPreview(result as ImportPreview);
           setSelectedWars([]);
           setExcluded([]);
-          setNotice("Preview ready.");
+          setPreviewDays(importJob.days ?? 60);
         } else {
           setPreview(null);
           setExcluded([]);
@@ -92,12 +109,14 @@ export default function useStrikeImport({
   }, [
     importJob?.job_id,
     importJob?.phase,
+    importJob?.days,
     refreshHistory,
     jobRetry,
     jobRetryPaused,
   ]);
   const startImportPreview = async () => {
     if (mutation.current || importJob) return;
+    const requestedDays = days;
     setSelectedWars([]);
     mutation.current = true;
     setBusy(true);
@@ -107,16 +126,20 @@ export default function useStrikeImport({
       const result = await api<ImportPreview | StrikeImportJob<ImportPreview>>(
         "/strikes/import/preview",
         "POST",
-        { days: 60 },
+        { days: requestedDays },
       );
       if (isStrikeImportJob(result)) {
         setJobRetryPaused(false);
-        setImportJob({ job_id: result.job_id, phase: "preview" });
+        setImportJob({
+          job_id: result.job_id,
+          phase: "preview",
+          days: requestedDays,
+        });
       } else {
         setPreview(result as ImportPreview);
         setSelectedWars([]);
         setExcluded([]);
-        setNotice("Preview ready.");
+        setPreviewDays(requestedDays);
       }
     } catch (err) {
       setError(errorText(err));
@@ -163,7 +186,13 @@ export default function useStrikeImport({
     setError("");
     setJobRetry((value) => value + 1);
   };
+  const changeDays = (value: number) => {
+    if (isImportDays(value) && !mutation.current && !importJob) setDays(value);
+  };
   return {
+    days,
+    setDays: changeDays,
+    previewDays,
     preview,
     setPreview,
     selectedWars,

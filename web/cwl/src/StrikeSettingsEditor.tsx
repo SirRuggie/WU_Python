@@ -5,6 +5,12 @@ import ConfirmDialog from "./ConfirmDialog";
 
 import RolePicker, { type RoleChoice } from "./RolePicker";
 export type StrikeRole = RoleChoice;
+const roleName = (role: StrikeRole) =>
+  /^Role \d+$/.test(role.name) ||
+  /^\d{15,22}$/.test(role.name) ||
+  role.name === role.id
+    ? "Unavailable role"
+    : role.name;
 export type StrikeSettings = {
   revision: number;
   strike_limit: number;
@@ -132,9 +138,10 @@ export default function StrikeSettingsEditor({
       }
     }
   }
+  const validLimit = /^(?:[1-9]|1[0-9]|20)$/.test(limit);
   return (
     <section
-      className="card strikes-form"
+      className="card strikes-form strikes-settings-editor"
       aria-label="Strike settings"
       aria-busy={busy}
     >
@@ -150,7 +157,7 @@ export default function StrikeSettingsEditor({
         </div>
       )}
       {saved && <p role="status">Settings saved.</p>}
-      <label>
+      <label className="strikes-limit-field">
         Strike limit
         <input
           {...numericInputProps}
@@ -159,6 +166,10 @@ export default function StrikeSettingsEditor({
           max={20}
           step={1}
           value={limit}
+          aria-invalid={!validLimit || undefined}
+          aria-describedby={
+            !validLimit ? "strike-limit-error" : "strike-limit-help"
+          }
           disabled={busy}
           onChange={(event) => {
             setLimit(event.target.value);
@@ -166,20 +177,29 @@ export default function StrikeSettingsEditor({
           }}
         />
       </label>
-      <p>The WU Strike System post does not update. Edit it in Manage.</p>
-      <p>Marks accounts at this many active strikes. No automatic action.</p>
+      <p id="strike-limit-help">
+        Marks accounts at this many active strikes. No automatic action.
+      </p>
+      {!validLimit && (
+        <p id="strike-limit-error" role="alert">
+          Enter 1 to 20.
+        </p>
+      )}
+      {limit !== String(settings.strike_limit) && (
+        <p>The WU Strike System post does not update. Edit it in Manage.</p>
+      )}
       <h3>Exempt roles</h3>
       <p>Members with these roles do not receive automatic war strikes.</p>
-      <p>FWA Rep: FWA clans only.</p>
       <div className="strikes-role-list">
         {roles.map((role) => (
           <div key={role.id}>
-            <span title={role.id}>
-              {/^Role \d+$/.test(role.name) ? "Unavailable role" : role.name}
+            <span>
+              {roleName(role)}
+              {/^FWA Rep$/i.test(role.name) && <small> · FWA clans only</small>}
             </span>
             <button
               disabled={busy}
-              aria-label={`Remove ${role.name}`}
+              aria-label={`Remove ${roleName(role)}`}
               onClick={() => {
                 setRoles((current) =>
                   current.filter((item) => item.id !== role.id),
@@ -193,7 +213,10 @@ export default function StrikeSettingsEditor({
         ))}
       </div>
       <RolePicker
-        roles={settings.roles}
+        roles={settings.roles.map((role) => ({
+          ...role,
+          name: roleName(role),
+        }))}
         selected={roles.map((role) => role.id)}
         disabled={busy}
         label="Find exempt role"
@@ -204,7 +227,7 @@ export default function StrikeSettingsEditor({
       />
       <div className="strikes-inline">
         <button
-          className={dirty ? "primary" : undefined}
+          className={dirty && validLimit ? "primary" : undefined}
           disabled={
             busy || conflict || !dirty || !/^(?:[1-9]|1[0-9]|20)$/.test(limit)
           }

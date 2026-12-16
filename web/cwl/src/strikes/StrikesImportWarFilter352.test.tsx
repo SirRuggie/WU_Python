@@ -136,6 +136,9 @@ function Review({
   const [excluded, setExcluded] = useState<string[]>([]);
   return (
     <StrikesImportPanel
+      days={7}
+      onDaysChange={() => {}}
+      previewDays={7}
       open
       onToggle={() => {}}
       busy={false}
@@ -155,10 +158,16 @@ function Review({
 }
 const button = () =>
   host.querySelector<HTMLButtonElement>(".strikes-import-apply button")!;
-const warBox = (key: string) =>
-  host.querySelectorAll<HTMLInputElement>(".strikes-import-war-select input")[
-    preview.wars!.findIndex((war) => war.war_key === key)
-  ];
+const warBox = (key: string) => {
+  const war = preview.wars!.find((row) => row.war_key === key)!;
+  return [
+    ...host.querySelectorAll<HTMLInputElement>(
+      ".strikes-import-war-select input",
+    ),
+  ].find((input) =>
+    input.closest("label")?.textContent?.includes(war.opponent_name),
+  )!;
+};
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement("div");
@@ -174,25 +183,24 @@ afterEach(async () => {
 });
 it("starts with no wars selected, including grouped-only and duplicate-only wars", async () => {
   await act(async () => root.render(<Review />));
-  expect(button().disabled).toBe(true);
-  expect(button().textContent).toBe("Select wars to import");
-  expect(host.textContent).toContain("0 wars selected · 0 records selected");
+  expect(button()).toBeNull();
   expect(
     [...host.querySelectorAll<HTMLInputElement>("input")].every(
       (input) => !input.checked,
     ),
   ).toBe(true);
-  expect(warBox("duplicate").disabled).toBe(true);
-  expect(host.textContent).toContain("Oak vs <Elm>");
+  expect(warBox("duplicate")).toBeUndefined();
+  expect(host.textContent).toContain("Incomplete check");
+  expect(host.textContent).toContain("vs <Elm>");
   expect(host.querySelector("Elm")).toBeNull();
   expect(apply).not.toHaveBeenCalled();
 });
 it("selects a whole war, counts every grouped row and allows visible exclusions", async () => {
   await act(async () => root.render(<Review />));
   await act(async () => warBox("win").click());
-  expect(button().textContent).toBe("Import 2 strikes · 6 records");
-  expect(host.textContent).toContain("1 war selected · 6 records selected");
-  const war = host.querySelector(".strikes-import-war")!;
+  expect(button().textContent).toBe("Add 2 strikes");
+  expect(host.textContent).toContain("1 war selected · 6 records");
+  const war = warBox("win").closest(".strikes-import-war")!;
   expect(war.textContent).toContain("3 records · no missed attack · no strike");
   expect(war.querySelector(".strikes-import-grouped input")).toBeNull();
   const boxes = war.querySelectorAll<HTMLInputElement>(
@@ -201,14 +209,14 @@ it("selects a whole war, counts every grouped row and allows visible exclusions"
   expect(boxes).toHaveLength(3);
   expect([...boxes].every((box) => box.checked)).toBe(true);
   await act(async () => boxes[0].click());
-  expect(button().textContent).toBe("Import 1 strike · 5 records");
+  expect(button().textContent).toBe("Add 1 strike");
   await act(async () => warBox("lose").click());
-  expect(button().textContent).toBe("Import 1 strike · 9 records");
+  expect(button().textContent).toBe("Add 1 strike");
   await act(async () => warBox("win").click());
-  expect(button().textContent).toBe("Import 0 strikes · 4 records");
+  expect(button().textContent).toBe("Add 4 records");
   expect([...boxes].every((box) => !box.checked && box.disabled)).toBe(true);
   await act(async () => warBox("win").click());
-  expect(button().textContent).toBe("Import 2 strikes · 10 records");
+  expect(button().textContent).toBe("Add 2 strikes");
   await act(async () => button().click());
   expect(apply).toHaveBeenCalledTimes(1);
 });
@@ -217,14 +225,14 @@ it("blocks old previews and pending apply selections", async () => {
     root.render(<Review value={{ ...preview, wars: undefined }} />),
   );
   expect(host.textContent).toContain("Create a new preview.");
-  expect(button().disabled).toBe(true);
+  expect(button()).toBeNull();
   await act(async () => root.render(<Review pending />));
   expect(
     [...host.querySelectorAll<HTMLInputElement>("input")].every(
       (input) => input.disabled,
     ),
   ).toBe(true);
-  expect(button().disabled).toBe(true);
+  expect(button()).toBeNull();
 });
 const mutation = { current: false };
 function Workflow({
