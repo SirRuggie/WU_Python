@@ -1,6 +1,7 @@
 """Durable role work uses fake Discord only; signup transactions remain independent."""
 
 import asyncio
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -17,28 +18,75 @@ BOT = 888888888888888888
 TOP = 999999999999999999
 
 
+@pytest.fixture(params=["current", "2027-06"])
+def role_clock(monkeypatch, request):
+    class Clock:
+        now = (
+            datetime(2027, 6, 1, tzinfo=timezone.utc)
+            if request.param == "2027-06"
+            else datetime.now(timezone.utc)
+        )
+
+        def time(self):
+            return self.now.timestamp()
+
+    clock = Clock()
+
+    class RoleDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now.astimezone(tz) if tz else clock.now.replace(tzinfo=None)
+
+    monkeypatch.setattr(roles, "time", NS(time=clock.time))
+    monkeypatch.setattr(roles, "datetime", RoleDateTime)
+    monkeypatch.setattr(worker, "time", NS(time=clock.time, monotonic=time.monotonic))
+    return clock
+
+
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, role_clock):
     value = Store(str(tmp_path / "roles.sqlite"))
+    value.test_role_clock = role_clock
     with value.tx() as db:
         db.execute("INSERT INTO seasons(id,label) VALUES (1,'Current')")
         db.execute("UPDATE member_season SET season_id=1 WHERE id=1")
     return value
 
 
-def signup(store, tag="P", uid=USER, pool="main"):
+def signup(store, tag="P", uid=USER, pool="main", requested_at=None):
+    clock = getattr(store, "test_role_clock", None)
     with store.tx() as db:
+        existing = {row[0] for row in db.execute("SELECT id FROM cwl_pool_role_jobs")}
         db.execute(
             "INSERT INTO signups(season_id,tag,user_id,pool,prefer_crystal_1_or_lower,player_name,town_hall) "
             "VALUES (1,?,?,?,0,'Member',16)",
             (tag, uid, pool),
         )
+        if clock is not None:
+            for row in db.execute("SELECT id FROM cwl_pool_role_jobs").fetchall():
+                if row[0] not in existing:
+                    db.execute(
+                        "UPDATE cwl_pool_role_jobs SET created_at=? WHERE id=?",
+                        (clock.time(), row[0]),
+                    )
+        # The real trigger uses SQLite's clock. Give its fixture job the
+        # intended request time independently of the machine running pytest.
+        if clock is not None or requested_at is not None:
+            db.execute(
+                "UPDATE cwl_pool_role_jobs SET requested_at=? "
+                "WHERE season_id=1 AND user_id=? AND pool=? AND kind='sync'",
+                (clock.time() if requested_at is None else requested_at, uid, pool),
+            )
 
 
 def save(store, pool="main", role=ROLE, now=None):
+    clock = getattr(store, "test_role_clock", None)
+    if now is not None and clock is not None:
+        clock.now = now
     with store.tx() as db:
+        existing = {row[0] for row in db.execute("SELECT id FROM cwl_pool_role_jobs")}
         current = next(r for r in roles.snapshot(db)["pools"] if r["pool"] == pool)
-        return roles.save(
+        result = roles.save(
             db,
             pool,
             role,
@@ -47,9 +95,20 @@ def save(store, pool="main", role=ROLE, now=None):
             "staff",
             now=now,
         )
+        if clock is not None:
+            for row in db.execute("SELECT id FROM cwl_pool_role_jobs").fetchall():
+                if row[0] not in existing:
+                    db.execute(
+                        "UPDATE cwl_pool_role_jobs SET created_at=? WHERE id=?",
+                        (clock.time(), row[0]),
+                    )
+        return result
 
 
 def claim(store, now=None):
+    clock = getattr(store, "test_role_clock", None)
+    if now is not None and clock is not None:
+        clock.now = now
     with store.role_tx() as db:
         db.execute("UPDATE cwl_pool_role_clock SET next_at=0")
         return roles.claim(db, now=now)
@@ -353,12 +412,7 @@ def test_expiry_supersedes_old_signup_jobs_but_preserves_new_signup_intent(store
             cursor=USER,
         )
     # A later signup is represented by its durable post-cutoff request time.
-    signup(store, "Q", OTHER)
-    with store.tx() as db:
-        db.execute(
-            "UPDATE cwl_pool_role_jobs SET requested_at=? WHERE user_id=? AND kind='sync'",
-            (now.timestamp() + 1, OTHER),
-        )
+    signup(store, "Q", OTHER, requested_at=now.timestamp() + 1)
     scan = claim(store, now)
     with store.tx() as db:
         roles.finish(
@@ -790,23 +844,22 @@ def test_dashboard_grant_rechecked_before_any_bot_role_write(store, denied_at):
     )
 
 
-def test_positive_but_expired_lease_cannot_validate_or_finish(store):
-    import time
-
+@pytest.mark.parametrize("lease_offset", [-1, 0, 1])
+def test_lease_deadline_controls_validation_and_finish(store, lease_offset):
     signup(store)
     save(store)
     job = claim(store)
     with store.role_tx() as db:
         db.execute(
             "UPDATE cwl_pool_role_jobs SET lease_until=? WHERE id=?",
-            (time.time() - 1, job["id"]),
+            (roles.time.time() + lease_offset, job["id"]),
         )
-        assert not roles.validate(db, job["id"], job["lease_token"], job["generation"])[
+        assert roles.validate(db, job["id"], job["lease_token"], job["generation"])[
             "valid"
-        ]
-        assert not roles.finish(db, job["id"], job["lease_token"], job["generation"])[
+        ] is (lease_offset > 0)
+        assert roles.finish(db, job["id"], job["lease_token"], job["generation"])[
             "accepted"
-        ]
+        ] is (lease_offset > 0)
 
 
 @pytest.mark.parametrize("backfill", [True, False])
@@ -890,11 +943,9 @@ def test_post_cutoff_signup_then_cancel_other_account_keeps_the_role(store):
 
 
 def test_post_cutoff_cancel_is_not_a_reason_to_skip_expiry_removal(store):
-    import time
-
     signup(store, "A")
     save(store)
-    cutoff = time.time() - 1
+    cutoff = roles.time.time() - 1
     with store.tx() as db:
         db.execute("DELETE FROM signups WHERE tag='A'")
         db.execute("UPDATE cwl_pool_role_jobs SET requested_at=?", (cutoff + 1,))
