@@ -2,10 +2,10 @@
 
 An ongoing, staff-maintained list of opponent clans blacklisted from FWA wars
 (clans that specifically target FWA clans for easy wins). There is no
-automated feed for this: ChocolateClash is Cloudflare-blocked with no API
-(see the FWA-sites-access notes in memory), so the bot cannot look up "is
-this clan a known blacklisted clan" on its own. Every entry gets in either
-through `/fwa war-plans` or by hand.
+complete automated feed. On 2026-12-16, `clanlist.php` answered HTTP 200
+from Ruggie's Zone while individual `clan.php` pages answered HTTP 403.
+The clan list exposes that day's war opponents. Staff additions and the
+reviewed scan workflow below maintain the stored blacklist.
 
 ## What is stored
 
@@ -108,3 +108,46 @@ per-classification counts, unparsed rows) without writing, using one `$in`
 query to know which tags already exist. `--only-fwa` imports only rows whose
 classification is exactly "FWA Blacklisted"; the default imports every
 classification the export contains.
+
+
+## Monthly clan list scan
+
+Around the first of each month, run the scanner in dry-run mode and review its
+NEW opponents, classifications, unmapped labels and parse failures.
+
+```bash
+.venv/bin/python tools/scan_fwa_clanlist.py
+.venv/bin/python tools/scan_fwa_clanlist.py --save-html clanlist-review.html
+.venv/bin/python tools/scan_fwa_clanlist.py --from-html clanlist-review.html
+```
+
+The page covers only the war opponents shown that day. It does not provide the
+full ChocolateClash blacklist. Only red opponent labels are collected. Exact
+short forms BL FWA, BL CL, BL OLCN, BL GFL, BL 1945 and BL BZLM map to their long
+classification names. Other labels, including bare BL and BL OLFD, retain their
+page text and appear under unmapped labels.
+
+The default performs one existing-tag read and writes no blacklist entries.
+`--save-html` is the only option that saves a page to disk. Fetching uses a
+30-second timeout and at most one retry for a timeout or server error. HTTP 403
+receives no retry. An unreadable or empty page exits with status 2.
+
+After Ruggie says "apply the scan" for that month's reviewed scan, use the saved
+page so the approved input is retained.
+
+```bash
+.venv/bin/python tools/scan_fwa_clanlist.py --from-html clanlist-review.html --apply
+```
+
+Production `--apply` is a data write and requires that explicit approval each
+month. The scan adds only NEW tags with source clanlist-scan, the page URL and
+UTC retrieval time. The owner helper writes all fields with one atomic
+`$setOnInsert` and reports whether it inserted a row. A staff entry inserted
+concurrently retains all of its values. Existing entries retain their stored
+values, classification and provenance. Parse failures stop apply before writing.
+If a later database operation fails, the command stops, exits with status 2,
+and reports confirmed inserts, the failed attempt and the tags not attempted.
+Each earlier entry is complete. A lost acknowledgment can leave the failed
+attempt's outcome uncertain, so rerun the saved page to skip entries already
+present and add the remaining entries. The apply is a sequence of atomic entry
+inserts; it does not use a batch transaction.

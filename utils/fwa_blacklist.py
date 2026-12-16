@@ -71,6 +71,39 @@ async def add_blacklisted(
     return t
 
 
+async def add_scanned_blacklisted(
+    mongo,
+    tag: str,
+    name: str,
+    classification: str,
+    imported_from: str,
+    retrieved_at: str,
+) -> bool:
+    """Insert one complete scan entry, preserving any concurrently existing row."""
+    sanitized = sanitize_tag(tag)
+    if not sanitized:
+        return False
+    result = await mongo.fwa_blacklist.update_one(
+        {"_id": sanitized},
+        {
+            "$setOnInsert": {
+                "name": name,
+                "last_seen_clan_tag": None,
+                "last_war_end_time": None,
+                "added_at": datetime.now(timezone.utc).isoformat(),
+                "added_by_id": 0,
+                "added_by_name": "clanlist-scan",
+                "source": "clanlist-scan",
+                "classification": classification,
+                "imported_from": imported_from,
+                "retrieved_at": retrieved_at,
+            }
+        },
+        upsert=True,
+    )
+    return result.upserted_id is not None
+
+
 _UNSET = object()
 
 
