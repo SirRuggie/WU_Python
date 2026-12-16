@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { formatCycleMonth } from "./format";
 import { countLabel } from "./countLabel";
 import { LAZY_RULE_SHORT } from "./lazyRule";
 import { numericInputProps } from "./inputProps";
@@ -21,6 +23,7 @@ type Props = {
   locked: boolean;
   // Main minimum
   minimum: string;
+  minimumSource?: string | null;
   minimumInput: RefObject<HTMLInputElement | null>;
   minimumPreview: boolean;
   canSaveMinimum: boolean;
@@ -57,6 +60,7 @@ export default function BonusRulesStep({
   fix,
   locked,
   minimum,
+  minimumSource,
   minimumInput,
   minimumPreview,
   canSaveMinimum,
@@ -79,6 +83,10 @@ export default function BonusRulesStep({
   addCandidate,
 }: Props) {
   const here = (ids: string[]) => lines.filter((l) => ids.includes(l.id));
+  useEffect(() => {
+    if (countDetails.current)
+      countDetails.current.open = allowance?.status !== "ready";
+  }, [allowance?.status, countDetails]);
   return (
     <>
       <BonusBlockers
@@ -112,6 +120,12 @@ export default function BonusRulesStep({
               Save minimum
             </button>
             <BonusBlockers lines={here(["minimum"])} fix={fix} />
+            <p className="bonus-field-hint">
+              Applies to all Main clans, this season and later.
+              {minimumSource && (
+                <> From {formatCycleMonth(minimumSource, "short")}.</>
+              )}
+            </p>
           </div>
         </>
       )}
@@ -213,8 +227,11 @@ export default function BonusRulesStep({
             disabled={locked}
             onChange={(event) => onManualCount(event.target.checked)}
           />
-          <span>Use the total shown in Clash</span>
+          <span>Enter the count by hand</span>
         </label>
+        <p className="bonus-field-hint">
+          Only if the count above did not load or is wrong.
+        </p>
         {manualCount && !leagueMissing && (
           <label className="bonus-count-field">
             Total bonuses shown in Clash

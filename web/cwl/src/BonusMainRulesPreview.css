@@ -88,3 +88,12 @@
 .main-rules-preview-body .notice {
   margin: 0;
 }
+
+.main-rules-preview-minimum {
+  display: grid;
+  gap: var(--wu-space-2);
+}
+.main-rules-preview-minimum input {
+  width: 7rem;
+  min-height: 44px;
+}

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
+import BonusBlockers from "./BonusBlockers";
+import { numericInputProps } from "./inputProps";
 import LoadError from "./LoadError";
 import { countLabel } from "./countLabel";
 import "./BonusMainRulesPreview.css";
@@ -8,6 +10,7 @@ type PreviewFailure = {
   code: string;
   message: string;
   war_tag?: string;
+  war_number?: number;
   attacker_position?: number;
   defender_position?: number;
 };
@@ -33,6 +36,11 @@ export type MainRulesPreview = {
   bonus_count: number | null;
   bonus_count_source: "automatic" | "staff" | "unavailable";
   complete: boolean;
+  partial?: boolean;
+  incomplete_accounts?: (MainRulesPreviewAccount & {
+    reasons: PreviewFailure[];
+  })[];
+  refresh_warning?: string | null;
   top_three: MainRulesPreviewAccount[];
   top_ties: { spots: number; accounts: MainRulesPreviewAccount[] }[];
   draw_pool: MainRulesPreviewAccount[];
@@ -90,11 +98,25 @@ function AccountList({ accounts }: { accounts: MainRulesPreviewAccount[] }) {
 export default function BonusMainRulesPreview({
   seasonId,
   clanTag,
+  revision = 0,
+  savedMinimum = null,
+  onCheckClash,
+  checkClashDisabled = false,
+  refreshWarning,
 }: {
   seasonId: string;
   clanTag: string;
+  revision?: number;
+  savedMinimum?: number | null;
+  onCheckClash?: () => void;
+  checkClashDisabled?: boolean;
+  refreshWarning?: string | null;
 }) {
   const [open, setOpen] = useState(false);
+  const [minimumOverride, setMinimumOverride] = useState<string | null>(null);
+  const minimumId = useId();
+  const minimum = minimumOverride ?? String(savedMinimum ?? "");
+  const minimumValid = minimum === "" || /^[0-7]$/.test(minimum);
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<MainRulesPreview | null>(null);
   const [error, setError] = useState("");
@@ -103,11 +125,13 @@ export default function BonusMainRulesPreview({
   useEffect(() => {
     setPreview(null);
     setError("");
-    if (!open) return;
+    if (!open || !minimumValid) return;
     const controller = new AbortController();
     request.current = controller;
+    const query = new URLSearchParams({ clan_tag: clanTag });
+    if (minimumOverride !== null) query.set("minimum", minimumOverride);
     void api<MainRulesPreview>(
-      `/seasons/${encodeURIComponent(seasonId)}/bonus-raffle/main-rules-preview?clan_tag=${encodeURIComponent(clanTag)}`,
+      `/seasons/${encodeURIComponent(seasonId)}/bonus-raffle/main-rules-preview?${query}`,
       "GET",
       undefined,
       { signal: controller.signal },
@@ -125,14 +149,30 @@ export default function BonusMainRulesPreview({
       },
     );
     return () => controller.abort();
-  }, [open, seasonId, clanTag, attempt]);
+  }, [
+    open,
+    seasonId,
+    clanTag,
+    attempt,
+    revision,
+    savedMinimum,
+    minimumOverride,
+    minimumValid,
+  ]);
+
+  const incomplete = preview?.incomplete_accounts ?? [];
+  const blocked = !!preview?.blocking_reasons.length;
+  const warning = refreshWarning || preview?.refresh_warning;
 
   return (
     <details
       className="main-rules-preview"
       onToggle={(event) => {
         const isOpen = event.currentTarget.open;
-        if (!isOpen) request.current?.abort();
+        if (!isOpen) {
+          request.current?.abort();
+          setMinimumOverride(null);
+        }
         setOpen(isOpen);
       }}
     >
@@ -144,6 +184,27 @@ export default function BonusMainRulesPreview({
             Read-only December comparison using the full bonus count. Existing
             December awards do not affect this comparison.
           </p>
+          <div className="main-rules-preview-minimum">
+            <label htmlFor={minimumId}>Minimum attacks (preview only)</label>
+            <input
+              {...numericInputProps}
+              id={minimumId}
+              type="number"
+              min="0"
+              max="7"
+              step="1"
+              value={minimum}
+              onChange={(event) => setMinimumOverride(event.target.value)}
+              aria-describedby={`${minimumId}-hint`}
+              aria-invalid={!minimumValid || undefined}
+            />
+            <small id={`${minimumId}-hint`} className="bonus-field-hint">
+              Preview only. The saved minimum does not change.
+            </small>
+            {!minimumValid && (
+              <p role="alert">Enter a whole number from 0 to 7.</p>
+            )}
+          </div>
           {error && (
             <LoadError
               message={error}
@@ -151,7 +212,7 @@ export default function BonusMainRulesPreview({
               retryContext="new-rules preview"
             />
           )}
-          {!error && !preview && (
+          {!error && !preview && minimumValid && (
             <p role="status">Loading new-rules preview…</p>
           )}
           {preview && (
@@ -169,17 +230,84 @@ export default function BonusMainRulesPreview({
                   <dd>{preview.minimum ?? "Not set"}</dd>
                 </div>
               </dl>
-              {!preview.complete && (
-                <div className="notice error" role="status">
-                  <p>Results are not complete</p>
-                  {preview.blocking_reasons.length > 0 && (
-                    <ul>
-                      {preview.blocking_reasons.map((reason, index) => (
-                        <li key={index}>{reason}</li>
-                      ))}
-                    </ul>
+              <BonusBlockers
+                lines={
+                  preview.blocking_reasons.length
+                    ? [
+                        {
+                          id: "results",
+                          text: preview.blocking_reasons.join(" · "),
+                          blocks: true,
+                          bar: false,
+                        },
+                      ]
+                    : []
+                }
+                fix={(line) => line.text}
+              />
+              {preview.partial && (
+                <p className="notice" role="status">
+                  Partial: {incomplete.length} accounts not ranked
+                </p>
+              )}
+              {warning && (
+                <BonusBlockers
+                  lines={[
+                    {
+                      id: "results",
+                      text: warning,
+                      blocks: false,
+                      bar: false,
+                    },
+                  ]}
+                  fix={(line) => (
+                    <>
+                      {line.text}
+                      {onCheckClash && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <button
+                            type="button"
+                            className="bonus-inline-action"
+                            disabled={checkClashDisabled}
+                            onClick={onCheckClash}
+                          >
+                            Check Clash now
+                          </button>
+                        </>
+                      )}
+                    </>
                   )}
-                </div>
+                />
+              )}
+              {incomplete.length > 0 && (
+                <section aria-label="Incomplete accounts">
+                  <h4>
+                    {incomplete.length} accounts have incomplete or changed
+                    results
+                  </h4>
+                  <ul className="main-rules-preview-failures">
+                    {incomplete.map((account) => (
+                      <li key={account.tag}>
+                        <AccountIdentity account={account} />
+                        <BonusBlockers
+                          lines={[
+                            {
+                              id: "partial",
+                              text: account.reasons
+                                .map((reason) => reason.message)
+                                .join(" · "),
+                              blocks: false,
+                              bar: false,
+                            },
+                          ]}
+                          fix={(line) => line.text}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
               {preview.unavailable_wars.length > 0 && (
                 <ul className="main-rules-preview-unavailable">
@@ -196,8 +324,8 @@ export default function BonusMainRulesPreview({
                   <AccountList accounts={preview.top_three} />
                 ) : (
                   <p>
-                    {!preview.complete
-                      ? "Top 3 is pending complete results."
+                    {blocked
+                      ? "Top 3 is pending the checks above."
                       : preview.bonus_count === 0
                         ? "No Top 3 places with zero bonuses."
                         : "No Top 3 places are settled."}
@@ -219,8 +347,8 @@ export default function BonusMainRulesPreview({
                   <AccountList accounts={preview.draw_pool} />
                 ) : (
                   <p>
-                    {!preview.complete
-                      ? "Draw pool is pending complete results."
+                    {blocked
+                      ? "Draw pool is pending the checks above."
                       : preview.top_ties.length > 0
                         ? "Draw pool is pending the Top 3 tie draw."
                         : preview.bonus_count !== null &&
@@ -251,7 +379,7 @@ export default function BonusMainRulesPreview({
                               {failure.war_tag && (
                                 <span className="main-rules-preview-war">
                                   {" · War "}
-                                  {failure.war_tag}
+                                  {failure.war_number ?? failure.war_tag}
                                   {failure.attacker_position !== undefined &&
                                     ` · Attacker #${failure.attacker_position}`}
                                   {failure.defender_position !== undefined &&

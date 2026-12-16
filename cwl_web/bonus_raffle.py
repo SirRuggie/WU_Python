@@ -29,7 +29,7 @@ def _state(db, sid):
     for account in result['accounts']:
         if account['pool'] == 'lazy':
             account['exclusion'] = lazy_eligibility(account)
-    return {**result, 'policies': store.policies(), 'draws': store.draws(),
+    return {**result, 'policies': store.policies(), 'policy_sources': store.policy_sources(), 'draws': store.draws(),
             'allowances': {c['tag']: AllowanceStore(db, sid, result['cycle']).view(c['tag']) for c in result['clans']}}
 
 
@@ -171,6 +171,13 @@ def _main_rules_context(db, sid, clan_tag):
                 if a['pool'] == 'main' and a['assigned_clan_tag'] == clan_tag]
     if not accounts:
         _fail(400, 'Select a Main clan from this season')
+    # Age-derived display state can replace the saved refresh failure. Keep
+    # the persisted failure context scoped to this retrospective read only.
+    refresh = db.execute(
+        'SELECT status,warning FROM participation_sync_settings WHERE season_id=? AND cycle=?',
+        (sid, view['cycle']),
+    ).fetchone()
+    view['preview_sync_status'] = dict(refresh) if refresh is not None else {}
     group = db.execute(
         'SELECT state,war_tags_json FROM participation_group_observations '
         'WHERE season_id=? AND cycle=? AND clan_tag=?',
@@ -184,8 +191,10 @@ def _main_rules_context(db, sid, clan_tag):
     rounds = json.loads(group['war_tags_json']) if group else []
     war_tags = list(sources)
     round_matches = [[tag for tag in row if tag in war_tags] for row in rounds]
-    rounds_complete = (all(len(row) == 1 for row in round_matches)
-                       and len(war_tags) == len(rounds))
+    # A final war cannot stand in for two different CWL rounds. Retain the
+    # real round numbers as missing evidence when saved group rows repeat it.
+    matched_tags = [tag for tags in round_matches for tag in tags]
+    repeated_tags = {tag for tag in matched_tags if matched_tags.count(tag) > 1}
     if len(war_tags) > 28:
         _fail(409, 'Saved war evidence is inconsistent. Review the season results')
     observations = {
@@ -200,7 +209,11 @@ def _main_rules_context(db, sid, clan_tag):
         'view': view, 'war_tags': war_tags, 'observations': observations,
         'sources': sources,
         'saved': {tag: saved[tag] for tag in war_tags if tag in saved},
-        'expected_wars': len(rounds) if group and group['state'] == 'ENDED' and rounds_complete else 0,
+        'expected_wars': len(rounds) if group and group['state'] == 'ENDED' else 0,
+        'war_numbers': {tag: number for number, tags in enumerate(round_matches, 1)
+                        for tag in tags if tag not in repeated_tags},
+        'missing_rounds': [number for number, tags in enumerate(round_matches, 1)
+                           if len(tags) != 1 or any(tag in repeated_tags for tag in tags)],
     }
     return context
 
@@ -214,8 +227,16 @@ async def main_rules_preview(request):
     actor = _require(request, 'editor')
     if not _owner(actor) and 'cwl_bonuses' not in request_scopes(request, actor['user_id']):
         _fail(403, 'Bonuses access required')
-    if set(request.query) != {'clan_tag'} or len(request.query.getall('clan_tag')) != 1:
+    if (set(request.query) - {'clan_tag', 'minimum'} or 'clan_tag' not in request.query
+            or len(request.query.getall('clan_tag')) != 1):
         _fail(400, 'Select a Main clan')
+    minimum_override = 'minimum' in request.query
+    minimum = None
+    if minimum_override:
+        values = request.query.getall('minimum')
+        if len(values) != 1 or values[0] not in ('', '0', '1', '2', '3', '4', '5', '6', '7'):
+            _fail(400, 'Enter a preview minimum of 0–7 attacks')
+        minimum = int(values[0]) if values[0] else None
     try:
         clan_tag = normalize_tag(request.query['clan_tag'])
     except (ValueError, TypeError):
@@ -270,10 +291,14 @@ async def main_rules_preview(request):
     with store.read() as db:
         if _json_context_hash(_main_rules_context(db, sid, clan_tag)) != fingerprint:
             _fail(409, 'Results or roster changed while loading. Open the preview again')
+    view = context['view']
+    if minimum_override:
+        view = {**view, 'policies': {**view['policies'], 'main': minimum}}
     result = preview_main_rules(
-        season_id=sid, view=context['view'], clan_tag=clan_tag,
+        season_id=sid, view=view, clan_tag=clan_tag,
         war_tags=context['war_tags'], wars=wars, observations=context['observations'],
         expected_wars=context['expected_wars'], unavailable_wars=unavailable,
+        war_numbers=context['war_numbers'], missing_rounds=context['missing_rounds'],
     )
     return web.json_response(result)
 

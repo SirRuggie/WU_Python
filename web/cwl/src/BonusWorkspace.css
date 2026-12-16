@@ -161,9 +161,9 @@
   max-width: 480px;
   margin: var(--wu-space-3) 0;
 }
-.bonus-secondary > label select,
-.bonus-secondary > label input,
-.bonus-secondary > label textarea {
+.bonus-secondary > label:not(.bonus-check) select,
+.bonus-secondary > label:not(.bonus-check) input,
+.bonus-secondary > label:not(.bonus-check) textarea {
   width: 100%;
 }
 .bonus-secondary > button {
@@ -360,7 +360,7 @@
 .bonus-check > span {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .bonus-action-bar {
   display: flex;

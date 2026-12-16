@@ -55,13 +55,22 @@ const fixture = (): MainRulesPreview => ({
   unavailable_wars: [],
   blocking_reasons: [],
 });
-async function render(seasonId = "1", clanTag = "#PQQ") {
+async function render(
+  seasonId = "1",
+  clanTag = "#PQQ",
+  revision = 1,
+  savedMinimum: number | null = 4,
+  onCheckClash?: () => void,
+) {
   await act(async () =>
     root.render(
       <BonusMainRulesPreview
         key={`${seasonId}:${clanTag}`}
         seasonId={seasonId}
         clanTag={clanTag}
+        revision={revision}
+        savedMinimum={savedMinimum}
+        onCheckClash={onCheckClash}
       />,
     ),
   );
@@ -182,15 +191,13 @@ it("keeps known failed checks visible while war data and rankings are incomplete
   await render();
   await toggle(true);
   for (const value of [
-    "Results are not complete",
     "Results are incomplete for one war",
     "#WARY · War data no longer available",
-    "Top 3 is pending complete results",
-    "Draw pool is pending complete results",
+    "Top 3 is pending the checks above",
+    "Draw pool is pending the checks above",
     "Missed an attack",
     "Below minimum attacks",
     "Not available",
-    "Not set",
   ])
     expect(host.textContent).toContain(value);
 });
@@ -259,4 +266,134 @@ it("uses the full bonus count for the retrospective draw even if December alread
   expect(host.textContent).toContain("Draw account");
   expect(host.textContent).not.toContain("Remaining bonuses");
   expect(host.textContent).not.toContain("There is no random draw");
+});
+
+async function editMinimum(value: string) {
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+it("changes only the preview GET and treats empty input as an explicit empty minimum", async () => {
+  await render();
+  await toggle(true);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="number"]')!.value,
+  ).toBe("4");
+  await editMinimum("7");
+  expect(api.mock.lastCall?.[0]).toContain("minimum=7");
+  await editMinimum("");
+  expect(api.mock.lastCall?.[0]).toContain("minimum=");
+  expect(api.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+  expect(host.textContent).toContain(
+    "Preview only. The saved minimum does not change.",
+  );
+  await toggle(false);
+  await toggle(true);
+  expect(api.mock.lastCall?.[0]).not.toContain("minimum=");
+});
+it("rejects invalid preview input locally", async () => {
+  await render();
+  await toggle(true);
+  await editMinimum("8");
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("0 to 7");
+});
+it("reloads open preview on revision and saved-minimum updates while preserving a typed override", async () => {
+  await render();
+  await toggle(true);
+  await render("1", "#PQQ", 2, 5);
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="number"]')!.value,
+  ).toBe("5");
+  await editMinimum("2");
+  await render("1", "#PQQ", 3, 6);
+  expect(api.mock.lastCall?.[0]).toContain("minimum=2");
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="number"]')!.value,
+  ).toBe("2");
+  await toggle(false);
+  const prior = api.mock.calls.length;
+  await render("1", "#PQQ", 4, 7);
+  expect(api).toHaveBeenCalledTimes(prior);
+});
+it("shows partial rankings and named causes in neutral blocker styling", async () => {
+  const data = fixture();
+  data.complete = false;
+  data.partial = true;
+  data.incomplete_accounts = [
+    {
+      ...account("#QQY", "Unknown player"),
+      reasons: [
+        {
+          code: "missing_war",
+          message: "War 3 results were not captured",
+          war_number: 3,
+        },
+      ],
+    },
+  ];
+  data.refresh_warning = "1 clan could not refresh";
+  const refresh = vi.fn();
+  api.mockResolvedValue(data);
+  await render("1", "#PQQ", 1, 4, refresh);
+  await toggle(true);
+  for (const text of [
+    "Partial: 1 accounts not ranked",
+    "Unknown player",
+    "#QQY",
+    "War 3 results were not captured",
+    "First",
+    "Draw account",
+    "1 clan could not refresh",
+  ])
+    expect(host.textContent).toContain(text);
+  expect(host.querySelector(".notice.error")).toBeNull();
+  await act(async () =>
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent === "Check Clash now")!
+      .click(),
+  );
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+it("keeps a preview edit independent from a late response for the previous minimum", async () => {
+  let finish!: (value: MainRulesPreview) => void;
+  api.mockImplementationOnce(
+    () => new Promise<MainRulesPreview>((resolve) => (finish = resolve)),
+  );
+  await render();
+  await toggle(true);
+  const signal = api.mock.calls[0][3].signal as AbortSignal;
+  const current = fixture();
+  current.top_three[0].player_name = "Current minimum result";
+  api.mockResolvedValue(current);
+  await editMinimum("2");
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish(fixture()));
+  expect(host.textContent).toContain("Current minimum result");
+  expect(host.textContent).not.toContain("First");
+});
+it("starts empty when no minimum is saved and names the entry needed", async () => {
+  const data = fixture();
+  data.minimum = null;
+  data.complete = false;
+  data.blocking_reasons = [
+    "Enter a minimum attacks number above to see the result.",
+  ];
+  api.mockResolvedValue(data);
+  await render("1", "#PQQ", 1, null);
+  await toggle(true);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="number"]')!.value,
+  ).toBe("");
+  expect(host.textContent).toContain(
+    "Enter a minimum attacks number above to see the result.",
+  );
+  expect(host.querySelectorAll(".bonus-blockers")).toHaveLength(1);
 });
