@@ -176,7 +176,112 @@ class AllowanceStore:
                             'ON CONFLICT(season_id,cycle,war_tag) DO UPDATE SET evidence_json=excluded.evidence_json',
                             (self.sid, self.cycle, war_tag, json.dumps(evidence, sort_keys=True)))
 
-    def saved_war_details(self):
+    def saved_war_sources(self, *, pool='main', clan_tag=None):
+        """Read saved final wars referenced by this season's selected hosts."""
+        if pool != 'main' or (clan_tag is not None and not _valid_tag(clan_tag)):
+            raise ValueError('Select a valid Main CWL clan')
+        from utils.cwl_working_roster import working_accounts
+        assignments = {}
+        for account in working_accounts(self.db, self.sid).values():
+            host = account['assigned_clan_tag']
+            if host:
+                assignments.setdefault(host, set()).add(account['pool'])
+        hosts = []
+        for row in self.db.execute(
+                'SELECT c.tag,COALESCE(r.pool,c.pool) pool,l.tag in_lineup FROM clans c '
+                'LEFT JOIN lineup l ON l.tag=c.tag AND l.season_id=? '
+                'LEFT JOIN lineup_rules r ON r.season_id=? AND r.tag=c.tag ORDER BY c.tag',
+                (self.sid, self.sid)):
+            if clan_tag is not None and row['tag'] != clan_tag:
+                continue
+            assigned_pools = assignments.get(row['tag'], set())
+            if (row['pool'] == 'main' and (row['in_lineup'] or 'main' in assigned_pools)
+                    or row['pool'] is None and assigned_pools == {'main'}):
+                hosts.append(row['tag'])
+        if len(hosts) > 100:
+            raise ValueError('Too many saved Main clans')
+        # Delay decoding until a selected group's saved tag references a row.
+        evidence = {row['war_tag']: row['evidence_json'] for row in self.db.execute(
+            'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+            'WHERE season_id=? AND cycle=? ORDER BY war_tag', (self.sid, self.cycle))}
+        selected = {}
+        for host in hosts:
+            group = self.db.execute(
+                'SELECT season,war_tags_json FROM participation_group_observations '
+                'WHERE season_id=? AND cycle=? AND clan_tag=?',
+                (self.sid, self.cycle, host)).fetchone()
+            if group is None:
+                continue
+            try:
+                rounds = json.loads(group['war_tags_json'])
+            except (ValueError, TypeError):
+                raise ValueError('Invalid saved Main league group') from None
+            if (group['season'] != self.cycle or not isinstance(rounds, list)
+                    or len(rounds) > 7 or any(not isinstance(row, list) or len(row) > 4
+                                            for row in rounds)):
+                raise ValueError('Invalid saved Main league group')
+            values = [tag for row in rounds for tag in row if tag != '#0']
+            if not all(_valid_tag(tag) for tag in values):
+                raise ValueError('Invalid saved Main league war tags')
+            tags = set(values)
+            if len(tags) > 28:
+                raise ValueError('Invalid saved Main league war tags')
+            for war_tag in sorted(tags):
+                encoded = evidence.get(war_tag)
+                if encoded is None:
+                    continue
+                try:
+                    value = json.loads(encoded)
+                    pair = tuple(sorted(side['tag'] for side in value['sides']))
+                    size = value['team_size']
+                except (ValueError, TypeError, KeyError):
+                    raise ValueError('Invalid saved final war evidence') from None
+                if (len(pair) != 2 or len(set(pair)) != 2
+                        or not all(_valid_tag(tag) for tag in pair)
+                        or type(size) is not int or size not in (15, 30)):
+                    raise ValueError('Invalid saved final war evidence')
+                if host not in pair:
+                    continue
+                source = {'side_tags': pair, 'team_size': size}
+                item = selected.setdefault(war_tag, {**source, 'clan_tags': []})
+                item['clan_tags'].append(host)
+        return {tag: {**source, 'clan_tags': tuple(source['clan_tags'])}
+                for tag, source in sorted(selected.items())}
+
+    def existing_war_detail_tags(self):
+        """Return every saved key, including rows whose contents need review."""
+        return {row['war_tag'] for row in self.db.execute(
+            'SELECT war_tag FROM bonus_main_war_details WHERE season_id=? AND cycle=?',
+            (self.sid, self.cycle))}
+
+    def validate_war_details(self, war_tag, war, *, expected_side_tags, expected_team_size=None):
+        """Validate a complete capture against its saved war identity."""
+        if (not _valid_tag(war_tag) or not isinstance(war, dict)
+                or war.get('tag') != war_tag
+                or war.get('season') not in (None, '', self.cycle)):
+            raise ValueError('Fetched war identity does not match the selected season')
+        details = final_war_details(war)
+        if details is None or not details['complete']:
+            raise ValueError('War details are not complete')
+        sides = tuple(sorted(details[key]['tag'] for key in ('clan', 'opponent')))
+        if sides != tuple(sorted(expected_side_tags)):
+            raise ValueError('Fetched war sides do not match saved final evidence')
+        if expected_team_size is not None and details['team_size'] != expected_team_size:
+            raise ValueError('Fetched war team size does not match saved final evidence')
+        return details
+
+    def insert_war_details(self, war_tag, war, *, expected_side_tags, expected_team_size=None):
+        """Insert one complete capture, preserving any existing row byte for byte."""
+        details = self.validate_war_details(
+            war_tag, war, expected_side_tags=expected_side_tags,
+            expected_team_size=expected_team_size)
+        result = self.db.execute(
+            'INSERT INTO bonus_main_war_details VALUES (?,?,?,?) '
+            'ON CONFLICT(season_id,cycle,war_tag) DO NOTHING',
+            (self.sid, self.cycle, war_tag, json.dumps(details, sort_keys=True)))
+        return result.rowcount == 1
+
+    def saved_war_details(self, sources=None):
         """Read complete season/month-bound Main evidence without changing it."""
         result = {}
         for row in self.db.execute(
@@ -186,6 +291,12 @@ class AllowanceStore:
                 details = final_war_details(json.loads(row['evidence_json']))
             except (ValueError, TypeError):
                 continue
+            if sources is not None:
+                source = sources.get(row['war_tag'])
+                if (source is None or details is None
+                        or tuple(sorted(details[key]['tag'] for key in ('clan', 'opponent')))
+                        != source['side_tags'] or details['team_size'] != source['team_size']):
+                    continue
             if details is not None and details['complete']:
                 result[row['war_tag']] = details
         return result
