@@ -17,6 +17,7 @@ from pymongo.errors import PyMongoError
 
 from utils.mongo_routes import collection_for, load_routes
 from utils.account_links import lookup_links, LinksUnavailable
+from utils.cwl_map_spots import cwl_map_spots
 from utils.clash_links import _lookup_shared_links
 from utils.clashperk_links import lookup as _lookup_clashperk_links
 
@@ -600,15 +601,21 @@ class LiveProviders:
                 if th is not None and type(th) is not int:
                     raise ProviderUnavailable("Invalid Clash league-war town hall")
                 position = member.get("mapPosition")
-                if type(position) is not int or not 1 <= position <= (team_size or 50):
+                if type(position) is not int or position < 1:
                     position = None
                 result_members.append({"tag": member_tag, "name": member["name"],
-                                       "map_position": position,
+                                       "map_position_raw": position,
+                                       "map_position": None,
                                        "town_hall": th, "attacks": attacks,
                                        "opponent_attacks": opponent_attacks})
             result[side] = {"tag": side_tag, "name": value["name"], "members": result_members,
                             "stars": value.get("stars"), "destruction": value.get("destructionPercentage")}
         result["checked_at"] = datetime.now(timezone.utc).isoformat()
+        for side in ("clan", "opponent"):
+            members = result[side]["members"]
+            spots = cwl_map_spots(members, team_size)
+            for member in members:
+                member["map_position"] = spots.get(member["tag"])
         for side, opposite in (("clan", "opponent"), ("opponent", "clan")):
             members = result[opposite]["members"]
             positions = {member["tag"]: member["map_position"] for member in members}

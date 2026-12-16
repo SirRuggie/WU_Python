@@ -34,6 +34,30 @@ def detailed_war():
     return result
 
 
+def gapped_detailed_war():
+    """A full CWL lineup whose raw positions exceed its 30-player size."""
+    alphabet = '0289PYLQGRJCUV'
+    tags = [a + b for a in alphabet for b in alphabet][:30]
+    clan_positions = list(range(1, 20)) + [21, 22, 23, 25, 26, 32, 33, 35, 38, 40, 41]
+    opponent_positions = list(range(1, 19)) + [20, 21, 22, 24, 25, 27, 29, 31, 33, 35, 37, 39]
+    result = {'tag': '#Y2Y', 'state': 'ENDED', 'season': '2026-12', 'team_size': 30}
+    for side, prefix, opponent, positions in (
+            ('clan', 'P', 'Q', clan_positions),
+            ('opponent', 'Q', 'P', opponent_positions)):
+        result[side] = {
+            'tag': '#C2Y' if side == 'clan' else '#J2Y', 'name': side,
+            'stars': 84, 'destruction': 99,
+            'members': [
+                {'tag': '#' + prefix + suffix, 'name': 'Fixture ' + str(rank),
+                 'map_position_raw': raw_position, 'map_position': raw_position,
+                 'attacks': [{'stars': 3, 'destruction_percentage': 100,
+                              'defender_tag': '#' + opponent + suffix}]}
+                for rank, (suffix, raw_position) in enumerate(zip(tags, positions), 1)
+            ],
+        }
+    return result
+
+
 def raw_war():
     result = detailed_war()
     raw = {'state': 'warEnded', 'season': '2026-12', 'teamSize': 15}
@@ -90,7 +114,7 @@ def test_new_malformed_attack_fields_remain_unknown_without_losing_legacy_stars(
     assert final_war_details(result)['complete'] is False
 
 
-@pytest.mark.parametrize('bad', [None, True, 0, -1, 16, '1'])
+@pytest.mark.parametrize('bad', [None, True, 0, -1, '1'])
 def test_invalid_map_positions_stay_unknown(bad):
     raw = raw_war()
     raw['clan']['members'][0]['mapPosition'] = bad
@@ -99,6 +123,17 @@ def test_invalid_map_positions_stay_unknown(bad):
         result = asyncio.run(LiveProviders(coc_token='fixture', mongo_uri='', routes={}).league_war('#Y2Y'))
     assert result['clan']['members'][0]['map_position'] is None
     assert final_war_details(result)['complete'] is False
+
+
+def test_positive_raw_position_above_team_size_is_ranked():
+    raw = raw_war()
+    raw['clan']['members'][0]['mapPosition'] = 41
+    with patch('cwl_web.providers.aiohttp.ClientSession',
+               side_effect=lambda **kw: Session([Response(raw)], [])):
+        result = asyncio.run(LiveProviders(coc_token='fixture', mongo_uri='', routes={}).league_war('#Y2Y'))
+    assert result['clan']['members'][0]['map_position_raw'] == 41
+    assert result['clan']['members'][0]['map_position'] == 15
+    assert final_war_details(result)['complete'] is True
 
 
 def test_resolved_defender_position_comes_from_same_war_lineup():
@@ -112,17 +147,48 @@ def test_resolved_defender_position_comes_from_same_war_lineup():
     assert result['complete'] is False
 
 
-def test_partial_and_duplicate_lineups_fail_closed():
+def test_tied_raw_positions_use_player_tag_and_preserve_complete_lineup():
     war = detailed_war()
     war['clan']['members'][0]['map_position'] = 2
     result = final_war_details(war)
-    assert result['complete'] is False
-    assert all(member['map_position'] is None for member in result['clan']['members'][:2])
+    assert result['complete'] is True
+    spots = {member['tag']: member['map_position'] for member in result['clan']['members']}
+    tied_tags = sorted(member['tag'] for member in war['clan']['members'][:2])
+    assert [spots[tag] for tag in tied_tags] == [1, 2]
+    war['clan']['members'].reverse()
+    reversed_result = final_war_details(war)
+    assert {member['tag']: member['map_position'] for member in reversed_result['clan']['members']} == spots
+
+
+def test_partial_and_duplicate_member_lineups_fail_closed():
     war = detailed_war()
     war['clan']['members'].pop()
-    assert final_war_details(war)['complete'] is False
+    result = final_war_details(war)
+    assert result['complete'] is False
+    assert all(member['map_position'] is None for member in result['clan']['members'])
     war['clan']['members'].append(war['clan']['members'][0])
     assert final_war_details(war) is None
+
+
+def test_gapped_final_details_persist_only_ranked_positions_and_are_idempotent():
+    war = gapped_detailed_war()
+    result = final_war_details(war)
+    assert result['complete'] is True
+    for side in ('clan', 'opponent'):
+        assert [member['map_position'] for member in result[side]['members']] == list(range(1, 31))
+        assert all('map_position_raw' not in member for member in result[side]['members'])
+        assert [member['attacks'][0]['defender_map_position']
+                for member in result[side]['members']] == list(range(1, 31))
+    assert final_war_details(result) == result
+
+
+@pytest.mark.parametrize('bad', [None, True, 0, -1, '41'])
+def test_explicit_invalid_raw_position_never_falls_back_to_valid_rank(bad):
+    war = gapped_detailed_war()
+    war['clan']['members'][0].update(map_position_raw=bad, map_position=1)
+    result = final_war_details(war)
+    assert result['complete'] is False
+    assert all(member['map_position'] is None for member in result['clan']['members'])
 
 
 def test_final_evidence_restart_partial_retry_and_month_isolation(tmp_path):

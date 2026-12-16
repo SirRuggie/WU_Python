@@ -3,6 +3,8 @@ import json
 import math
 import re
 
+from utils.cwl_map_spots import cwl_map_spots
+
 RULES_VERSION = '2026-05-v1'
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS bonus_allowance_leagues (
@@ -84,13 +86,12 @@ def final_war_details(war):
         if (not isinstance(side, dict) or not _valid_tag(side.get('tag'))
                 or not isinstance(side.get('members'), list)):
             return None
+        spots = cwl_map_spots(side['members'], size)
         members = []
         for member in side['members']:
             if not isinstance(member, dict) or not _valid_tag(member.get('tag')):
                 return None
-            position = member.get('map_position')
-            if type(position) is not int or not 1 <= position <= size:
-                position = None
+            position = spots.get(member['tag'])
             attacks = member.get('attacks')
             normalized = None
             if isinstance(attacks, list):
@@ -113,16 +114,11 @@ def final_war_details(war):
             members.append({'tag': member['tag'], 'name': member.get('name'),
                             'map_position': position, 'attacks': normalized})
         tags = [member['tag'] for member in members]
-        positions = [member['map_position'] for member in members]
         if len(tags) != len(set(tags)):
             return None
-        # A duplicate map position makes both affected positions unknown. A
-        # partial lineup cannot prove that an absent account was benched.
-        duplicates = {position for position in positions if positions.count(position) > 1}
-        for member in members:
-            if member['map_position'] in duplicates:
-                member['map_position'] = None
-        if len(members) != size or any(member['map_position'] is None for member in members):
+        # A partial lineup cannot establish the rank or prove a missing player
+        # was benched. Equal raw positions are ordered by the canonical tag.
+        if not spots:
             result['complete'] = False
         result[key] = {'tag': side['tag'], 'name': side.get('name'), 'members': members}
     if result['clan']['tag'] == result['opponent']['tag']:
