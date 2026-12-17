@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -197,6 +198,36 @@ it("owns the icon-only filter name, tooltip and positive count badge", async () 
   expect(button.title).toBe("Filters");
   expect(button.hasAttribute("data-filter-count")).toBe(false);
   expect(button.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("uses one unrotated gold drop for a positive filter count", async () => {
+  const css = readFileSync("src/rosterUi/FiltersTrigger.css", "utf8");
+  const badgeRules = css.match(
+    /\.roster-filters-trigger\[data-filter-count\]::after\s*\{([^}]+)\}/,
+  )?.[1];
+  expect(badgeRules).toBeDefined();
+  expect(badgeRules).toContain("content: attr(data-filter-count)");
+  expect(badgeRules).toContain("border-radius: 50% 50% 50% 0");
+  expect(badgeRules).toContain("box-sizing: border-box");
+  expect(badgeRules).toContain("min-width: 18px");
+  expect(badgeRules).toContain("height: 18px");
+  expect(badgeRules).toContain("top: -2px");
+  expect(badgeRules).toContain("right: -1px");
+  expect(badgeRules).toContain("font-weight: 600");
+  expect(badgeRules).toContain("pointer-events: none");
+  expect(badgeRules).not.toMatch(/transform\s*:/);
+  expect(css).not.toContain("::before");
+
+  await act(async () =>
+    root.render(<FiltersTrigger count={12} open={false} />),
+  );
+  const button = host.querySelector("button")!;
+  expect(button.dataset.filterCount).toBe("12");
+  expect(button.getAttribute("aria-label")).toBe("Filters, 12 active");
+  await act(async () =>
+    root.render(<FiltersTrigger count={-1} open={false} />),
+  );
+  expect(button.hasAttribute("data-filter-count")).toBe(false);
 });
 
 it("shares the search icon and preserves explicit query and clear handlers", async () => {
