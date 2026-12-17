@@ -735,6 +735,37 @@ class Replacements(lightbulb.SlashCommand, name='replacements',
 
 
 
+@strikes.register()
+class Lineup(lightbulb.SlashCommand, name='lineup',
+             description='Last war lineup in map order, with linked Discord members'):
+    war = lightbulb.string('war', 'War type', default='cwl', choices=[
+        lightbulb.Choice('CWL (last season)', 'cwl'), lightbulb.Choice('Regular war', 'regular')])
+    clan = lightbulb.string('clan', 'Clan tag (all clans when empty)', default=None)
+
+    @lightbulb.invoke
+    @lightbulb.di.with_di
+    async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED):
+        await ctx.defer(ephemeral=True)
+        if not await authorized(ctx, mongo):
+            await ctx.respond('Staff access required.', ephemeral=True)
+            return
+        from utils import war_lineup
+        lineups = await war_lineup.load_lineups(
+            mongo.strike_war_snapshots, WARRIORS_UNITED_GUILD_ID, self.war,
+            clan_tag=tag(self.clan) if self.clan else None)
+        if not lineups:
+            await ctx.respond(components=panel('War lineup', 'No stored war found.'),
+                              ephemeral=True, **NO_MENTIONS)
+            return
+        owners, complete = await war_lineup.owners_for(war_lineup.player_tags(lineups))
+        messages = war_lineup.chunk(war_lineup.lineup_blocks(lineups, owners, kind=self.war))
+        if not complete:
+            messages[0] = 'Some link sources are unavailable. Links may be missing.\n\n' + messages[0]
+        for text in messages:
+            await ctx.respond(components=[Container(accent_color=WU_GOLD, components=[Text(content=text)])],
+                              ephemeral=True, **NO_MENTIONS)
+
+
 def replacement_line(index, row):
     label = {'replace_first': 'Chopping Block', 'high': 'High priority'}.get(row.get('priority', row.get('replacement_priority')), '')
     priority = f' · {label}' if label else ''
