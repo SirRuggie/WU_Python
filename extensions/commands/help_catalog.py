@@ -54,6 +54,7 @@ HELP_CATEGORIES = {
             ("/goldrush configure", "Preview and confirm event start, duration and score reset. Admin only."),
             ("/goldrush finalize", "Refresh and lock results after the event ends. Admin only."),
             ("/fwa bases", "Select and show an FWA base layout."),
+            ("/fwa-base", "Send an FWA base in a DM. Needs WU Wizard added to your account."),
             ("/bases-panel", "Post the FWA base panel in this channel. Staff only."),
             ("/fwa chocolate", "Look up a player or clan on FWA Chocolate."),
             ("/fwa links", "Open FWA verification and war-weight links."),
