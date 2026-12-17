@@ -1054,16 +1054,17 @@
     padding-inline: 4px;
     font-size: 12px;
   }
-  .strike-activity-toolbar .roster-sort-trigger {
+  .strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger {
     width: 44px;
     min-width: 44px;
     height: 44px;
     min-height: 44px;
     padding: 0;
-    border-radius: var(--roster-radius-pill);
+    border-radius: 50%;
+    align-items: center;
     justify-content: center;
   }
-  .strike-activity-toolbar .roster-sort-trigger > span {
+  .strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger > span {
     position: absolute;
     width: 1px;
     height: 1px;
