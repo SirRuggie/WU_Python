@@ -198,8 +198,8 @@ before changing durable documentation.
 - [band-ical-feeds.md](band-ical-feeds.md) — the per-calendar iCal feeds, why
   they are treated as credentials, and why the BAND Open API was not usable.
 
-- [cwl-main-bonuses.md](cwl-main-bonuses.md) — Main league war evidence and the
-  read-only December 2026 rules preview.
+- [cwl-main-bonuses.md](cwl-main-bonuses.md) — Main bonus rules, draw cooldown, clan
+  announcements, and the December 2026 rules preview.
 
 - [exports-history.md](exports-history.md) — Exports & history231: grouped rosters,
   imported winners, publication/working behavior and read-only safeguards.

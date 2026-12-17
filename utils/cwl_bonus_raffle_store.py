@@ -8,11 +8,13 @@ staff create another dashboard season for the same month.
 import hashlib
 import json
 import re
+import secrets
 from datetime import datetime, timezone
 
 from utils.constants import FWA_REP_ROLE_ID
 from utils.cwl_participation_status import ended_group_clans
 from utils.cwl_lazy_rule import RULE_SHORT
+from utils import cwl_main_bonuses
 from utils.cwl_bonus_raffle import announcement_pages, draw_accounts, eligibility, lazy_eligibility, LAZY_REVIEW_FLAGS
 
 REP_NOTE_MAX = 40
@@ -22,6 +24,23 @@ REP_NOTE_MAX = 40
 CLAN_REP_ROLE_ID = str(FWA_REP_ROLE_ID)
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS bonus_main_settings (
+ season_id INTEGER NOT NULL REFERENCES seasons(id), clan_tag TEXT NOT NULL,
+ months INTEGER NOT NULL DEFAULT 2 CHECK(months BETWEEN 0 AND 6),
+ channel_id TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(season_id,clan_tag)
+);
+CREATE TABLE IF NOT EXISTS bonus_main_exclusions (
+ season_id INTEGER NOT NULL REFERENCES seasons(id), tag TEXT NOT NULL,
+ reason TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(season_id,tag)
+);
+CREATE TABLE IF NOT EXISTS bonus_main_draw_awards (
+ draw_id INTEGER NOT NULL REFERENCES bonus_raffle_draws(id), tag TEXT NOT NULL,
+ confirmation_id INTEGER NOT NULL REFERENCES bonus_confirmations(id),
+ award_type TEXT NOT NULL CHECK(award_type IN ('top','draw')),
+ PRIMARY KEY(draw_id,tag), UNIQUE(confirmation_id)
+);
 CREATE TABLE IF NOT EXISTS bonus_imported_winners (
  season_id INTEGER NOT NULL REFERENCES seasons(id), cycle TEXT NOT NULL,
  pool TEXT NOT NULL CHECK(pool='lazy'), player_tag TEXT NOT NULL, player_name TEXT NOT NULL,
@@ -587,7 +606,271 @@ class RaffleStore:
                                multiplier=2 if listed else 1)
         view['rep_accounts'] = self.rep_accounts()
         view['sit_out_settings'] = self.sit_out_settings()
+        view['main_settings'] = self.main_settings()
+        view['main_rules_version'] = 2 if cwl_main_bonuses.applies(cycle) else 1
+        if cwl_main_bonuses.applies(cycle):
+            self.enrich_main(view)
         return view
+
+    def main_settings(self):
+        from utils.cwl_working_roster import working_accounts
+        assignments = {}
+        for account in working_accounts(self.db, self.sid).values():
+            if account.get('assigned_clan_tag'):
+                assignments.setdefault(account['assigned_clan_tag'], set()).add(account['pool'])
+        rows = self.db.execute(
+            "SELECT c.tag,c.name,COALESCE(m.months,2) AS months,COALESCE(m.channel_id,'') AS channel_id, "
+            "COALESCE(r.pool,c.pool) AS pool,l.tag AS in_lineup FROM clans c "
+            "LEFT JOIN lineup l ON l.tag=c.tag AND l.season_id=? "
+            "LEFT JOIN lineup_rules r ON r.season_id=? AND r.tag=c.tag "
+            "LEFT JOIN bonus_main_settings m ON m.season_id=? AND m.clan_tag=c.tag "
+            "ORDER BY c.name COLLATE NOCASE,c.tag", (self.sid, self.sid, self.sid))
+        settings = [{key: row[key] for key in ('tag', 'name', 'months', 'channel_id')}
+                for row in rows if
+                (row['pool'] == 'main' and (row['in_lineup'] or 'main' in assignments.get(row['tag'], set())))
+                or (row['pool'] is None and assignments.get(row['tag']) == {'main'})]
+        own = {row['clan_tag'] for row in self.db.execute(
+            'SELECT clan_tag FROM bonus_main_settings WHERE season_id=?', (self.sid,))}
+        season = self.db.execute(
+            'SELECT s.status,CASE WHEN p.season_id IS NOT NULL THEN p.cycle ELSE b.cycle END cycle '
+            'FROM seasons s LEFT JOIN participation_sync_settings p ON p.season_id=s.id '
+            'LEFT JOIN manage_campaign_bindings b ON b.season_id=s.id WHERE s.id=?', (self.sid,)).fetchone()
+        if season and season['status'] == 'draft' and self._policy_cycle(season['cycle']):
+            prior = list(self.db.execute(
+                'SELECT m.clan_tag,m.months,m.channel_id,CASE WHEN p.season_id IS NOT NULL '
+                'THEN p.cycle ELSE b.cycle END cycle FROM bonus_main_settings m '
+                'JOIN seasons s ON s.id=m.season_id '
+                'LEFT JOIN participation_sync_settings p ON p.season_id=s.id '
+                'LEFT JOIN manage_campaign_bindings b ON b.season_id=s.id '
+                'WHERE s.history_only=0 ORDER BY cycle DESC,s.id DESC'))
+            for setting in settings:
+                if setting['tag'] in own:
+                    continue
+                source = next((row for row in prior if row['clan_tag'] == setting['tag']
+                               and self._policy_cycle(row['cycle']) and row['cycle'] < season['cycle']), None)
+                if source:
+                    setting.update(months=source['months'], channel_id=source['channel_id'])
+        return settings
+
+    def save_main_settings(self, clan_tag, months, channel_id, actor):
+        if type(months) is not int or not 0 <= months <= 6:
+            raise RaffleConflict('Select a cooldown of 0–6 CWL months')
+        if not isinstance(channel_id, str) or (channel_id and not re.fullmatch(r'[1-9][0-9]{14,21}', channel_id)):
+            raise RaffleConflict('Select a clan chat channel')
+        before = next((row for row in self.main_settings() if row['tag'] == clan_tag), None)
+        if before is None:
+            raise RaffleConflict('Select a Main hosting clan in this season')
+        if before['months'] == months and before['channel_id'] == channel_id:
+            return
+        self.db.execute(
+            'INSERT INTO bonus_main_settings VALUES (?,?,?,?,?,?) ON CONFLICT(season_id,clan_tag) '
+            'DO UPDATE SET months=excluded.months,channel_id=excluded.channel_id,'
+            'updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+            (self.sid, clan_tag, months, channel_id, actor, now()))
+        self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,?,?,?)',
+                        (self.sid, actor, 'main_settings', json.dumps(before),
+                         json.dumps({**before, 'months': months, 'channel_id': channel_id}), now()))
+
+    def main_exclusions(self):
+        return {row['tag']: {'reason': row['reason'], 'updated_by': row['updated_by'],
+                             'updated_at': row['updated_at']} for row in self.db.execute(
+            'SELECT * FROM bonus_main_exclusions WHERE season_id=?', (self.sid,))}
+
+    def save_main_exclusion(self, view, tag, reason, actor):
+        if not cwl_main_bonuses.applies(view.get('cycle')):
+            raise RaffleConflict('Main exclusions apply from January 2027')
+        account = next((row for row in view['accounts'] if row['tag'] == tag and row['pool'] == 'main'), None)
+        if account is None:
+            raise RaffleConflict('Select a Main account in this season')
+        if not isinstance(reason, str) or len(reason.strip()) > 500:
+            raise RaffleConflict('Give an exclusion reason of up to 500 characters')
+        reason = reason.strip()
+        if self.db.execute('SELECT 1 FROM bonus_raffle_draws WHERE cycle=? AND pool=\'main\' '
+                           'AND clan_tag=? AND cancelled_at IS NULL',
+                           (view['cycle'], account['assigned_clan_tag'])).fetchone():
+            raise RaffleConflict('Cancel the saved draw before changing exclusions')
+        before = self.main_exclusions().get(tag)
+        if not reason:
+            if before is None:
+                raise RaffleConflict('Enter a reason to exclude this account')
+            self.db.execute('DELETE FROM bonus_main_exclusions WHERE season_id=? AND tag=?', (self.sid, tag))
+            after = None
+        else:
+            after = {'reason': reason, 'updated_by': actor, 'updated_at': now()}
+            self.db.execute('INSERT INTO bonus_main_exclusions VALUES (?,?,?,?,?) '
+                            'ON CONFLICT(season_id,tag) DO UPDATE SET reason=excluded.reason,'
+                            'updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+                            (self.sid, tag, reason, actor, after['updated_at']))
+        self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,?,?,?)',
+                        (self.sid, actor, 'main_exclusion', json.dumps({'tag': tag, 'review': before}),
+                         json.dumps({'tag': tag, 'review': after}), now()))
+
+    def main_sit_out(self, tag, cycle, months):
+        row = self.db.execute(
+            "SELECT MAX(d.cycle) AS cycle FROM bonus_main_draw_awards a "
+            "JOIN bonus_raffle_draws d ON d.id=a.draw_id "
+            "JOIN bonus_confirmations c ON c.id=a.confirmation_id "
+            "WHERE a.tag=? AND a.award_type='draw' AND d.pool='main' "
+            "AND d.approved_at IS NOT NULL AND d.cancelled_at IS NULL AND d.cycle<? "
+            "AND c.voided_at IS NULL AND c.tag=a.tag AND c.pool='main' "
+            "AND c.cycle=d.cycle AND c.season_id=d.season_id", (tag, cycle)).fetchone()
+        latest = row['cycle']
+        eligible = self.shift_cycle(latest, months + 1) if latest else None
+        return {'prior_winner_cycle': latest, 'sit_out_months': months, 'eligible_again': eligible,
+                'three_cycle_cooldown': bool(months and eligible and cycle < eligible)}
+
+    def enrich_main(self, view, *, minimum=None):
+        from collections import Counter
+        from utils.cwl_bonus_allowance import AllowanceStore
+        from utils.cwl_main_bonus_preview import preview_main_rules
+        minimum = self.policies()['main'] if minimum is None else minimum
+        exclusions = self.main_exclusions()
+        settings = {row['tag']: row for row in self.main_settings()}
+        cycle = view['cycle']
+        for clan_tag, setting in settings.items():
+            owner = AllowanceStore(self.db, self.sid, cycle)
+            group = self.db.execute('SELECT state,war_tags_json FROM participation_group_observations '
+                                    'WHERE season_id=? AND cycle=? AND clan_tag=?',
+                                    (self.sid, cycle, clan_tag)).fetchone()
+            rounds = json.loads(group['war_tags_json']) if group else []
+            try:
+                sources = owner.saved_war_sources(clan_tag=clan_tag)
+                wars = owner.saved_war_details(sources)
+            except ValueError:
+                sources, wars = {}, {}
+            matches = [[tag for tag in tags if tag in sources] for tags in rounds]
+            counts = Counter(tag for tags in matches for tag in tags)
+            numbers = {tag: index for index, tags in enumerate(matches, 1)
+                       for tag in tags if counts[tag] == 1}
+            missing = [index for index, tags in enumerate(matches, 1)
+                       if len(tags) != 1 or any(counts[tag] != 1 for tag in tags)]
+            observations = {row['war_tag']: {'ended': bool(row['ended']), 'members': json.loads(row['attacks_json'])}
+                            for row in self.db.execute('SELECT * FROM participation_war_observations '
+                                                      'WHERE season_id=? AND cycle=? AND clan_tag=?',
+                                                      (self.sid, cycle, clan_tag))}
+            detail = preview_main_rules(
+                season_id=self.sid, view={**view, 'policies': {**self.policies(), 'main': minimum}}, clan_tag=clan_tag,
+                war_tags=list(sources), wars=wars, observations=observations,
+                expected_wars=len(rounds) if group and group['state'] == 'ENDED' else 0,
+                unavailable_wars=[], war_numbers=numbers, missing_rounds=missing)
+            rows = detail['top_three'] + detail['draw_pool'] + detail['failed_accounts'] + detail['incomplete_accounts']
+            rows += [account for tie in detail['top_ties'] for account in tie['accounts']]
+            by_tag = {row['tag']: row for row in rows}
+            for account in view['accounts']:
+                if account['pool'] != 'main' or account['assigned_clan_tag'] != clan_tag:
+                    continue
+                evidence = by_tag.get(account['tag'])
+                # Ranking may be empty because allowance/minimum is absent. Evaluate
+                # the detailed rule independently of those whole-clan blockers.
+                if evidence is None:
+                    from utils.cwl_main_bonus_preview import _account, _public_account
+                    evidence = _public_account(_account(account, minimum, clan_tag,
+                        list(sources), wars, observations, numbers, set(), missing))
+                evidence = dict(evidence)
+                if detail['blocking_reasons'] and any('round list' in line for line in detail['blocking_reasons']):
+                    evidence['reasons'] = evidence['reasons'] + [{'code': 'rounds', 'message': 'Final CWL round list is not complete'}]
+                    evidence['eligible'] = False
+                exclusion = exclusions.get(account['tag'])
+                if exclusion:
+                    evidence['eligible'] = False
+                    evidence['failures'] = evidence['failures'] + [{'code': 'staff_excluded', 'message': 'Excluded by staff'}]
+                if account.get('already_confirmed_this_cycle'):
+                    evidence['eligible'] = False
+                    evidence['failures'] = evidence['failures'] + [{'code': 'already_selected', 'message': 'Already selected for a bonus this CWL month'}]
+                account['main_rules'] = evidence
+                account['exclusion'] = '; '.join(row['message'] for row in evidence['failures'] + evidence['reasons']) or None
+                account['main_exclusion'] = exclusion
+                account['main_cooldown'] = self.main_sit_out(account['tag'], cycle, setting['months'])
+
+    def main_preview(self, view, clan_tag, slots, *, ignore_draw_id=None, minimum=None):
+        if minimum is not None:
+            # Approval evaluates the immutable saved minimum, without changing policy.
+            view = {**view, 'policies': {**self.policies(), 'main': minimum}}
+        accounts = [row for row in view['accounts'] if row['pool'] == 'main' and row['assigned_clan_tag'] == clan_tag]
+        setting = next((row for row in self.main_settings() if row['tag'] == clan_tag), None)
+        blocks = []
+        automatic = slots is None
+        allowance = view.get('allowances', {}).get(clan_tag, {})
+        if automatic:
+            slots = allowance.get('total') if allowance.get('status') == 'ready' else 0
+            if not slots:
+                blocks.append(allowance.get('reason') or 'Automatic allowance is not available')
+        if setting is None or not accounts:
+            blocks.append('Select a Main hosting clan with assigned accounts')
+        if view['active_other_cycles']:
+            blocks.append('This season contains bonus decisions for a different CWL month')
+        minimum = self.policies()['main'] if minimum is None else minimum
+        if minimum is None:
+            blocks.append('Save the minimum attacks for this CWL pool')
+        eligible, excluded = [], []
+        reserved_tags = set()
+        for prior in self.db.execute('SELECT id,snapshot_json FROM bonus_raffle_draws '
+                                     'WHERE cycle=? AND approved_at IS NULL AND cancelled_at IS NULL',
+                                     (view['cycle'],)):
+            if prior['id'] != ignore_draw_id:
+                reserved_tags.update(row['tag'] for row in json.loads(prior['snapshot_json'])['winners'])
+        for row in accounts:
+            evidence = row.get('main_rules') or {}
+            if row['tag'] in reserved_tags:
+                evidence = {**evidence, 'eligible': False,
+                            'failures': evidence.get('failures', []) +
+                            [{'code': 'reserved', 'message': 'Reserved in another saved draw this CWL month'}]}
+            if evidence.get('eligible'):
+                eligible.append({**row, 'destruction': evidence['destruction']})
+            else:
+                reasons = evidence.get('reasons', []) + evidence.get('failures', [])
+                excluded.append({**row, 'exclusion': '; '.join(reason['message'] for reason in reasons) or 'Results are not complete'})
+                if evidence.get('reasons') and not row.get('source_no_show') and not row.get('main_exclusion'):
+                    blocks.append('Resolve incomplete or changed account results before drawing')
+        confirmed = sum(row['clan_tag'] == clan_tag for row in view['cycle_confirmed'])
+        reserved = 0
+        for row in self.db.execute('SELECT id,snapshot_json FROM bonus_raffle_draws WHERE cycle=? AND clan_tag=? '
+                                   'AND approved_at IS NULL AND cancelled_at IS NULL', (view['cycle'], clan_tag)):
+            if row['id'] != ignore_draw_id:
+                reserved += len(json.loads(row['snapshot_json'])['winners'])
+        available = max(0, slots - confirmed - reserved)
+        if not available:
+            blocks.append('No bonus slots remain after saved selections')
+        if not eligible:
+            blocks.append('No accounts qualify for this draw')
+        top, ties, draw_pool = cwl_main_bonuses.selection(eligible, available)
+        if not top and not ties and not draw_pool and eligible:
+            blocks.append('No accounts qualify for this draw')
+        clan = next((row for row in view['clans'] if row['tag'] == clan_tag), {})
+        result = {'season_id': self.sid, 'cycle': view['cycle'], 'pool': 'main', 'clan_tag': clan_tag,
+                  'clan_name': clan.get('name', clan_tag), 'minimum': minimum, 'rules_version': 2,
+                  'sit_out_months': setting['months'] if setting else 2,
+                  'channel_id': setting['channel_id'] if setting else '',
+                  'slots': slots, 'available': available, 'confirmed': confirmed,
+                  'allowance_source': 'automatic' if automatic else 'staff', 'allowance': allowance if automatic else None,
+                  'eligible': eligible, 'excluded': excluded, 'top_three': top, 'top_ties': ties, 'draw_pool': draw_pool,
+                  'publication_version': view['publication_version'], 'blocking_reasons': sorted(set(blocks))}
+        result['fingerprint'] = fingerprint(result)
+        return result
+
+    def approve_main(self, draw, view, actor):
+        snapshot = draw['snapshot']
+        if view['cycle'] != snapshot['cycle']:
+            raise RaffleConflict('The CWL month changed. Restore the original month before approving')
+        self.enrich_main(view, minimum=snapshot['minimum'])
+        current = self.main_preview(view, snapshot['clan_tag'],
+                                    None if snapshot['allowance_source'] == 'automatic' else snapshot['slots'],
+                                    ignore_draw_id=draw['id'], minimum=snapshot['minimum'])
+        if current['fingerprint'] != snapshot['fingerprint']:
+            raise RaffleConflict('Results or rules changed. Review again; winners have not been rerolled')
+        if current['blocking_reasons']:
+            raise RaffleConflict('; '.join(current['blocking_reasons']))
+        batch = self.db.execute('INSERT INTO bonus_batches(season_id,cycle,base_revision,fingerprint,snapshot_json,confirmed_by,confirmed_at) VALUES (?,?,?,?,?,?,?)',
+                               (self.sid, snapshot['cycle'], view['revision'], fingerprint(snapshot), json.dumps(snapshot), actor, now())).lastrowid
+        for account in snapshot['winners']:
+            confirmation = self.db.execute('INSERT INTO bonus_confirmations(batch_id,season_id,cycle,publication_version,tag,player_name,pool,clan_tag,clan_name,attacks,stars,reason,warnings_json,confirmed_by,confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (batch, self.sid, snapshot['cycle'], snapshot['publication_version'], account['tag'], account['player_name'],
+                 'main', snapshot['clan_tag'], snapshot['clan_name'], account['attacks'], account['stars'],
+                 'Main Top 3' if account['award_type'] == 'top' else 'Main equal-chance draw', '[]', actor, now())).lastrowid
+            self.db.execute('INSERT INTO bonus_main_draw_awards VALUES (?,?,?,?)',
+                            (draw['id'], account['tag'], confirmation, account['award_type']))
+        self.db.execute('UPDATE bonus_raffle_draws SET approved_by=?,approved_at=? WHERE id=?', (actor, now(), draw['id']))
+        return self.get(draw['id'])
 
     def save_policy(self, pool, minimum):
         self.db.execute('INSERT INTO bonus_raffle_policy VALUES (?,?,?) ON CONFLICT(season_id,pool) DO UPDATE SET minimum=excluded.minimum', (self.sid, pool, minimum))
@@ -603,11 +886,14 @@ class RaffleStore:
         pages = [dict(r) for r in self.db.execute('SELECT page,status,message_id FROM bonus_raffle_pages WHERE draw_id=? ORDER BY page', (draw_id,))]
         snapshot = json.loads(row['snapshot_json'])
         metadata = {key: row[key] for key in row.keys() if key != 'snapshot_json'}
-        return {**metadata, 'snapshot': snapshot, 'messages': announcement_pages(snapshot),
+        messages = cwl_main_bonuses.announcement_pages(snapshot) if snapshot.get('rules_version') == 2 and snapshot['pool'] == 'main' else announcement_pages(snapshot)
+        return {**metadata, 'snapshot': snapshot, 'messages': messages,
                 'delivery': {**dict(delivery), 'pages': pages} if delivery else None}
 
     def preview(self, view, pool, clan_tag, slots):
         view = self.enrich_view(view)
+        if pool == 'main' and cwl_main_bonuses.applies(view.get('cycle')):
+            return self.main_preview(view, clan_tag, slots)
         minimum = self.policies()[pool]
         automatic = slots is None
         allowance = view.get('allowances', {}).get(clan_tag, {})
@@ -628,8 +914,16 @@ class RaffleStore:
         conflicts = [row for row in view.get('manual_candidate_conflicts', []) if row['clan_tag'] == clan_tag]
         if conflicts:
             blocks.append('A saved manual candidate is now signed up in a different pool or clan; reconcile the account first')
+        main_reserved = set()
+        for prior in self.db.execute("SELECT snapshot_json FROM bonus_raffle_draws WHERE cycle=? "
+                                     "AND pool='main' AND approved_at IS NULL AND cancelled_at IS NULL", (view['cycle'],)):
+            saved = json.loads(prior['snapshot_json'])
+            if saved.get('rules_version') == 2:
+                main_reserved.update(row['tag'] for row in saved['winners'])
         for account in accounts:
             reason = lazy_eligibility(account) if pool == 'lazy' else eligibility(account, minimum)
+            if account['tag'] in main_reserved:
+                reason = 'Reserved in another saved draw this CWL month'
             if reason:
                 excluded.append({**account, 'exclusion': reason})
                 if pool == 'main' and reason in ('Roster changed; reconcile results before drawing', 'Results are not complete', 'Attack total is not available'):
@@ -678,7 +972,15 @@ class RaffleStore:
             raise RaffleConflict('Results or rules changed. Review the qualifying accounts again')
         if preview['blocking_reasons']:
             raise RaffleConflict('; '.join(preview['blocking_reasons']))
-        snapshot = {**preview, 'winners': draw_accounts(preview['eligible'], preview['available'])}
+        if pool == 'main' and preview.get('rules_version') == 2:
+            top, ties, winners = cwl_main_bonuses.selection(preview['eligible'], preview['available'], resolve=True)
+            for row in winners:
+                row['eligible_again'] = (self.shift_cycle(view['cycle'], preview['sit_out_months'] + 1)
+                                         if preview['sit_out_months'] else None)
+            snapshot = {**preview, 'winners': top + winners, 'top_three': top,
+                        'tie_draws': ties, 'draw_winners': winners}
+        else:
+            snapshot = {**preview, 'winners': draw_accounts(preview['eligible'], preview['available'])}
         cursor = self.db.execute('INSERT INTO bonus_raffle_draws(season_id,cycle,pool,clan_tag,snapshot_json,created_by,created_at) VALUES (?,?,?,?,?,?,?)',
                                  (self.sid, view['cycle'], pool, clan_tag, json.dumps(snapshot), actor, now()))
         return self.get(cursor.lastrowid)
@@ -691,6 +993,14 @@ class RaffleStore:
         if draw['approved_at']:
             return draw
         snapshot = draw['snapshot']
+        winners = {row['tag'] for row in snapshot['winners']}
+        for prior in self.db.execute('SELECT id,snapshot_json FROM bonus_raffle_draws WHERE cycle=? '
+                                     'AND approved_at IS NULL AND cancelled_at IS NULL AND id<>?',
+                                     (snapshot['cycle'], draw_id)):
+            if winners.intersection(row['tag'] for row in json.loads(prior['snapshot_json'])['winners']):
+                raise RaffleConflict('A winner is reserved in another saved draw this CWL month')
+        if snapshot['pool'] == 'main' and snapshot.get('rules_version') == 2:
+            return self.approve_main(draw, view, actor)
         if snapshot['pool'] == 'lazy' and snapshot.get('rules_version') not in (3, 4):
             raise RaffleConflict('This saved Lazy draw uses an older rule set. Cancel and review it again before approval')
         if snapshot['pool'] == 'lazy' and snapshot.get('rules_version') == 4:
@@ -756,22 +1066,92 @@ class RaffleStore:
         if not draw['cancelled_at']:
             self.db.execute('UPDATE bonus_raffle_draws SET cancelled_at=?,cancelled_by=?,cancel_reason=? WHERE id=?', (now(), actor, reason, draw_id))
 
+    def main_delivery_attempt(self, draw_id):
+        for row in self.db.execute(
+                "SELECT after_json FROM bonus_audit WHERE season_id=? AND action='main_delivery_claim' ORDER BY id DESC",
+                (self.sid,)):
+            saved = json.loads(row['after_json'])
+            if saved['draw_id'] == draw_id:
+                return saved['attempt_id']
+        return None
+
+    def record_main_delivery_attempt(self, draw, channel_id, actor):
+        if draw['pool'] != 'main' or draw['snapshot'].get('rules_version') != 2:
+            return
+        self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,NULL,?,?)',
+                        (self.sid, actor, 'main_delivery_claim', json.dumps({
+                            'draw_id': draw['id'], 'attempt_id': secrets.token_hex(16), 'channel_id': channel_id}), now()))
+
+    def interrupt_main_delivery(self, draw_id, *, expected_attempt=None):
+        """Close this interrupted Main receipt, preserving known page results."""
+        draw = self.get(draw_id)
+        if expected_attempt is not None and self.main_delivery_attempt(draw_id) != expected_attempt:
+            return False
+        if (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') != 2
+                or not draw['delivery'] or draw['delivery']['status'] != 'sending'):
+            return False
+        pages = draw['delivery']['pages']
+        sent = bool(pages) and all(page['status'] == 'sent' and page['message_id'] for page in pages)
+        self.db.execute(
+            "UPDATE bonus_raffle_deliveries SET status=?,failure=? WHERE draw_id=? AND status='sending'",
+            ('sent' if sent else 'uncertain', None if sent else
+             'Delivery interrupted. Check Discord and the saved receipts; this announcement will not resend automatically.', draw_id))
+        return True
+
+    @staticmethod
+    def recover_main_deliveries(db):
+        """Called only at exclusive production startup, before HTTP/workers.
+
+        The existing database recovery lock proves the old worker is gone.
+        Ordinary reads, background recovery and receipt age never call this.
+        """
+        pending = db.execute(
+            'SELECT d.id,d.season_id FROM bonus_raffle_draws d '
+            'JOIN bonus_raffle_deliveries r ON r.draw_id=d.id '
+            "WHERE d.pool='main' AND r.status='sending'").fetchall()
+        return sum(RaffleStore(db, row['season_id']).interrupt_main_delivery(row['id'])
+                   for row in pending)
+
+    def require_confirmation_not_sending(self, confirmation_id):
+        active = self.db.execute(
+            'SELECT 1 FROM bonus_main_draw_awards a '
+            'JOIN bonus_raffle_deliveries d ON d.draw_id=a.draw_id '
+            "WHERE a.confirmation_id=? AND d.status='sending'", (confirmation_id,)).fetchone()
+        if active:
+            raise RaffleConflict('This winner announcement is being sent. Refresh its delivery status before voiding')
+
     def reserve_delivery(self, draw_id, channel_id, actor, *, retry=False):
         draw = self.get(draw_id)
         if not draw['approved_at']:
             raise RaffleConflict('Approve the winners before sending')
         if draw['delivery'] and not (retry and draw['delivery']['status'] == 'failed' and draw['delivery']['channel_id'] == channel_id):
             raise RaffleConflict('This announcement already has a delivery record. Refresh its status; do not send it again')
+        if draw['pool'] == 'main' and draw['snapshot'].get('rules_version') == 2:
+            active = {row['tag'] for row in self.db.execute(
+                'SELECT a.tag FROM bonus_main_draw_awards a JOIN bonus_confirmations c '
+                'ON c.id=a.confirmation_id WHERE a.draw_id=? AND c.voided_at IS NULL '
+                "AND c.tag=a.tag AND c.pool='main' AND c.season_id=? AND c.cycle=?",
+                (draw_id, self.sid, draw['cycle']))}
+            if active != {row['tag'] for row in draw['snapshot']['winners']}:
+                raise RaffleConflict('A winner selection was voided. This announcement cannot be sent')
         # A legacy void invalidates approval for sending rather than advertising a voided winner.
         for account in draw['snapshot']['winners']:
             if not self.db.execute('SELECT 1 FROM bonus_confirmations WHERE season_id=? AND cycle=? AND tag=? AND voided_at IS NULL', (self.sid, draw['cycle'], account['tag'])).fetchone():
                 raise RaffleConflict('A winner selection was voided. This announcement cannot be sent')
+        if draw['snapshot'].get('rules_version') == 2 and draw['pool'] == 'main':
+            settings = next((row for row in self.main_settings() if row['tag'] == draw['clan_tag']), {})
+            if not settings.get('channel_id'):
+                raise RaffleConflict('Set the clan chat channel')
+            if settings['channel_id'] != channel_id:
+                raise RaffleConflict('Use the saved clan chat channel')
         if draw['delivery']:
             self.db.execute("UPDATE bonus_raffle_deliveries SET status='sending',failure=NULL WHERE draw_id=? AND status='failed'", (draw_id,))
             sent = {p['page'] for p in draw['delivery']['pages'] if p['status'] == 'sent'}
+            self.record_main_delivery_attempt(draw, channel_id, actor)
             return [(i, message) for i, message in enumerate(draw['messages']) if i not in sent]
         self.db.execute("INSERT INTO bonus_raffle_deliveries VALUES (?,?,?,?,'sending',NULL)", (draw_id, channel_id, actor, now()))
         self.db.executemany("INSERT INTO bonus_raffle_pages VALUES (?,?,'pending',NULL)", [(draw_id, i) for i in range(len(draw['messages']))])
+        self.record_main_delivery_attempt(draw, channel_id, actor)
         return list(enumerate(draw['messages']))
 
     def page_sent(self, draw_id, page, message_id):

@@ -8,6 +8,7 @@ type Props = {
   fix: (line: BonusBlockerLine) => ReactNode;
   accounts: RaffleAccount[];
   minimum: number | null;
+  mainRules?: boolean;
   onReview?: (account: RaffleAccount, opener: HTMLElement) => void;
   busy: boolean;
 };
@@ -18,6 +19,7 @@ export default function BonusResultsStep({
   fix,
   accounts,
   minimum,
+  mainRules = false,
   onReview,
   busy,
 }: Props) {
@@ -27,6 +29,7 @@ export default function BonusResultsStep({
       <BonusAccountList
         accounts={accounts}
         minimum={minimum}
+        mainRules={mainRules}
         onReview={onReview}
         busy={busy}
         searchable

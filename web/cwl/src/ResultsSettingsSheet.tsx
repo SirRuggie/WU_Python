@@ -2,6 +2,7 @@ import { countLabel } from "./countLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ActionPanel from "./ActionPanel";
 import BonusRepAccounts from "./BonusRepAccounts";
+import BonusMainSettings, { type MainSettingDraft } from "./BonusMainSettings";
 import useConfirmDialog from "./useConfirmDialog";
 import { api, ApiError } from "./api";
 import { exportMonthLabel } from "./exportPreview";
@@ -124,13 +125,27 @@ export default function ResultsSettingsSheet({
   const sitOutDirty = sitOut.some(
     (row) => (sitOutDraft[row.tag] ?? row.months) !== row.months,
   );
+  const [mainSettings, setMainSettings] = useState<
+    NonNullable<RaffleData["main_settings"]>
+  >([]);
+  const [mainRules, setMainRules] = useState(false);
+  const [mainDrafts, setMainDrafts] = useState<
+    Record<string, MainSettingDraft>
+  >({});
+  const mainDirty = mainSettings.some(
+    (row) =>
+      mainDrafts[row.tag] &&
+      (mainDrafts[row.tag].months !== row.months ||
+        mainDrafts[row.tag].channel_id !== row.channel_id),
+  );
   const [repDirty, setRepDirty] = useState(false);
   const [oddsError, setOddsError] = useState("");
   const [oddsLoading, setOddsLoading] = useState(canOdds);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const pending = useRef(false);
-  const dirty = captureDirty || (canOdds && (repDirty || sitOutDirty));
+  const dirty =
+    captureDirty || (canOdds && (repDirty || sitOutDirty || mainDirty));
   useEffect(() => {
     onDirty(dirty);
   }, [dirty, onDirty]);
@@ -156,24 +171,30 @@ export default function ResultsSettingsSheet({
       setCaptureLoading(false);
     }
   }, [base, canCapture]);
-  const takeOdds = (result: RaffleData) => {
+  const takeOdds = (result: RaffleData, preserveDrafts: boolean) => {
     setRevision(result.revision);
     setRepAccounts(result.rep_accounts || []);
     setSitOut(result.sit_out_settings || []);
-    setSitOutDraft({});
+    if (!preserveDrafts) setSitOutDraft({});
+    setMainRules(result.main_rules_version === 2);
+    setMainSettings(result.main_settings || []);
+    if (!preserveDrafts) setMainDrafts({});
   };
-  const loadOdds = useCallback(async () => {
-    if (!canOdds) return;
-    setOddsLoading(true);
-    try {
-      takeOdds(await api<RaffleData>(`${base}/bonus-raffle`));
-      setOddsError("");
-    } catch (cause) {
-      setOddsError(errorText(cause));
-    } finally {
-      setOddsLoading(false);
-    }
-  }, [base, canOdds]);
+  const loadOdds = useCallback(
+    async (preserveDrafts = false) => {
+      if (!canOdds) return;
+      setOddsLoading(true);
+      try {
+        takeOdds(await api<RaffleData>(`${base}/bonus-raffle`), preserveDrafts);
+        setOddsError("");
+      } catch (cause) {
+        setOddsError(errorText(cause));
+      } finally {
+        setOddsLoading(false);
+      }
+    },
+    [base, canOdds],
+  );
   useEffect(() => {
     void loadCapture();
     if (canOdds) void loadOdds();
@@ -267,7 +288,8 @@ export default function ResultsSettingsSheet({
     } catch (cause) {
       if (sid.current === season) {
         // A conflict loads the latest list and keeps its message.
-        if (cause instanceof ApiError && cause.status === 409) await loadOdds();
+        if (cause instanceof ApiError && cause.status === 409)
+          await loadOdds(true);
         setOddsError(errorText(cause));
       }
       return false;
@@ -307,7 +329,43 @@ export default function ResultsSettingsSheet({
       await onSaved({ kind: "odds" });
     } catch (cause) {
       if (sid.current === season) {
-        if (cause instanceof ApiError && cause.status === 409) await loadOdds();
+        if (cause instanceof ApiError && cause.status === 409)
+          await loadOdds(true);
+        setOddsError(errorText(cause));
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  const saveMainSettings = async (tag: string, draft: MainSettingDraft) => {
+    if (!canOdds || busy || pending.current || archived || revision === null)
+      return;
+    const season = seasonId;
+    pending.current = true;
+    setBusy(true);
+    setOddsError("");
+    setNotice("");
+    try {
+      const result = await api<RaffleData>(
+        `${base}/bonus-raffle/main-settings`,
+        "PATCH",
+        { clan_tag: tag, ...draft, revision },
+      );
+      if (sid.current !== season) return;
+      setRevision(result.revision);
+      setMainSettings(result.main_settings || []);
+      setMainDrafts((current) => {
+        const next = { ...current };
+        delete next[tag];
+        return next;
+      });
+      setNotice("Main bonus settings saved.");
+      await onSaved({ kind: "odds" });
+    } catch (cause) {
+      if (sid.current === season) {
+        if (cause instanceof ApiError && cause.status === 409)
+          await loadOdds(true);
         setOddsError(errorText(cause));
       }
     } finally {
@@ -366,7 +424,7 @@ export default function ResultsSettingsSheet({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void loadOdds()}
+                  onClick={() => void loadOdds(true)}
                 >
                   Refresh
                 </button>
@@ -470,7 +528,18 @@ export default function ResultsSettingsSheet({
         )}
         {canOdds && (
           <>
-            {oddsLoading && <p role="status">Loading FWA Rep accounts…</p>}
+            {oddsLoading && <p role="status">Loading bonus settings…</p>}
+            {mainRules && (
+              <BonusMainSettings
+                rows={mainSettings}
+                drafts={mainDrafts}
+                disabled={archived || busy || oddsLoading || revision === null}
+                onChange={(tag, draft) =>
+                  setMainDrafts((current) => ({ ...current, [tag]: draft }))
+                }
+                onSave={(tag, draft) => void saveMainSettings(tag, draft)}
+              />
+            )}
             <details
               className="results-settings-section"
               name={disclosureName}

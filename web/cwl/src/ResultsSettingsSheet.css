@@ -106,3 +106,19 @@
   color: var(--wu-warning);
   font-size: var(--wu-text-sm);
 }
+
+.bonus-main-setting {
+  display: grid;
+  gap: var(--wu-space-3);
+  padding-block: var(--wu-space-3);
+  border-top: 1px solid var(--wu-border);
+  min-width: 0;
+}
+.bonus-main-setting > label {
+  display: grid;
+  gap: var(--wu-space-2);
+}
+.bonus-main-setting > button {
+  min-height: 44px;
+  justify-self: start;
+}

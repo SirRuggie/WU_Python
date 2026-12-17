@@ -4,6 +4,8 @@ from utils.cwl_roster_sequence import persist_delivery_result
 import asyncio
 import hashlib
 import json
+import logging
+import re
 import sqlite3
 from aiohttp import web
 from .participation_display import participation_json_response
@@ -29,6 +31,10 @@ def _state(db, sid):
     for account in result['accounts']:
         if account['pool'] == 'lazy':
             account['exclusion'] = lazy_eligibility(account)
+        elif result.get('main_rules_version') == 2:
+            evidence = account.get('main_rules') or {}
+            lines = evidence.get('failures', []) + evidence.get('reasons', [])
+            account['exclusion'] = '; '.join(row['message'] for row in lines) or None
     return {**result, 'policies': store.policies(), 'policy_sources': store.policy_sources(), 'draws': store.draws(),
             'allowances': {c['tag']: AllowanceStore(db, sid, result['cycle']).view(c['tag']) for c in result['clans']}}
 
@@ -85,14 +91,21 @@ def _bonus_status(db, sid):
         for tag, accounts in by_clan.items():
             if pool == 'lazy':
                 meets = sum(1 for a in accounts if lazy_eligibility(a) is None)
+            elif view.get('main_rules_version') == 2:
+                meets = None if minimum is None else sum(1 for a in accounts if a.get('main_rules', {}).get('eligible'))
             else:
                 meets = None if minimum is None else sum(1 for a in accounts if eligibility(a, minimum) is None)
             # Did not join is a final result, so it never leaves results open.
-            complete = sum(1 for a in accounts if a.get('source_complete') or a.get('source_no_show'))
+            if pool == 'main' and view.get('main_rules_version') == 2:
+                complete = sum(1 for account in accounts if account.get('source_no_show') or
+                               (bool(account.get('main_rules')) and not account['main_rules'].get('reasons')))
+                active = all(bool(account.get('main_rules')) for account in accounts)
+            else:
+                complete = sum(1 for account in accounts if account.get('source_complete') or account.get('source_no_show'))
+                active = all(account.get('host_valid') for account in accounts) if pool == 'lazy' else True
             pools[pool].append({
                 'tag': tag, 'name': names.get(tag) or accounts[0].get('assigned_clan_name') or tag,
-                # Main has no host check; Lazy follows the season pool rule from enrich_view.
-                'active': all(a.get('host_valid') for a in accounts) if pool == 'lazy' else True,
+                'active': active,
                 'candidates': len(accounts), 'meets_rule': meets,
                 'results_state': 'captured' if complete == len(accounts) else 'partial' if complete else 'not_checked',
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
@@ -122,6 +135,62 @@ async def refresh_results(request):
     sid = _sid(request)
     await sync_season(request.app, sid, force=True)
     return await _response(request, sid)
+
+
+async def main_settings(request):
+    from .app import _require, _sid, _store, _json, _fail
+    actor = _require(request, 'editor')['user_id']
+    sid = _sid(request)
+    body = await _json(request)
+    if set(body) != {'clan_tag', 'months', 'channel_id', 'revision'}:
+        _fail(400, 'Select a Main clan, cooldown and clan chat channel')
+    if (not isinstance(body['clan_tag'], str) or type(body['months']) is not int
+            or not 0 <= body['months'] <= 6 or not isinstance(body['channel_id'], str)
+            or (body['channel_id'] and not re.fullmatch(r'[1-9][0-9]{14,21}', body['channel_id']))):
+        _fail(400, 'Select a Main clan, cooldown of 0–6 and a valid channel')
+    if body['channel_id']:
+        transport = request.app.get('announcement_transport') or DiscordTransport()
+        try:
+            channel = await transport.get_channel(body['channel_id'])
+            if channel.get('id') != body['channel_id']:
+                _fail(503, 'Discord channel lookup did not match')
+        except (AnnouncementRejected, AnnouncementUnavailable):
+            _fail(503, 'Channel unavailable or outside this server')
+    try:
+        def update(db):
+            _require_draft(db, sid, _fail)
+            _cas(db, sid, _validate_revision(body, _fail), _fail)
+            from utils.cwl_main_bonuses import applies
+            if not applies(_state(db, sid)['cycle']):
+                _fail(400, 'Main settings apply from January 2027')
+            RaffleStore(db, sid).save_main_settings(body['clan_tag'], body['months'], body['channel_id'], actor)
+            _bump(db, sid, actor)
+            return _state(db, sid)
+        result = await _store(request).run_tx(update)
+    except RaffleConflict as exc:
+        _fail(409, str(exc))
+    return participation_json_response(request, result)
+
+
+async def main_exclusion(request):
+    from .app import _require, _sid, _store, _json, _fail
+    actor = _require(request, 'editor')['user_id']
+    sid = _sid(request)
+    body = await _json(request)
+    if (set(body) != {'tag', 'reason', 'revision'} or not isinstance(body['tag'], str)
+            or not isinstance(body['reason'], str) or len(body['reason'].strip()) > 500):
+        _fail(400, 'Select an account and give an exclusion reason of up to 500 characters')
+    try:
+        def update(db):
+            _require_draft(db, sid, _fail)
+            _cas(db, sid, _validate_revision(body, _fail), _fail)
+            RaffleStore(db, sid).save_main_exclusion(_state(db, sid), body['tag'], body['reason'], actor)
+            _bump(db, sid, actor)
+            return _state(db, sid)
+        result = await _store(request).run_tx(update)
+    except RaffleConflict as exc:
+        _fail(409, str(exc))
+    return participation_json_response(request, result)
 
 
 async def policy(request):
@@ -405,6 +474,14 @@ async def send(request):
     channel_id = body['channel_id']
     sid, draw_id = _sid(request), _draw_id(request)
     transport = request.app.get('announcement_transport') or DiscordTransport()
+    claimed_main = None
+    async def interrupt_claim():
+        if claimed_main:
+            try:
+                await persist_delivery_result(_store(request).run_tx(
+                    lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_main)))
+            except (Exception, asyncio.CancelledError):
+                logging.getLogger(__name__).warning('Cancelled Main bonus receipt cleanup unavailable')
     try:
         prior: object
         def _send_transaction_2(db):
@@ -420,10 +497,16 @@ async def send(request):
             _fail(503, 'Discord channel lookup did not match')
         messages: object
         def _send_transaction_3(db):
-            nonlocal messages
+            nonlocal messages, claimed_main
             _require_draft(db, sid, _fail)
             messages = RaffleStore(db, sid).reserve_delivery(draw_id, channel_id, actor, retry=body.get('retry', False))
+            saved = RaffleStore(db, sid).get(draw_id)['snapshot']
+            if saved['pool'] == 'main' and saved.get('rules_version') == 2:
+                claimed_main = RaffleStore(db, sid).main_delivery_attempt(draw_id)
         await _store(request).run_tx(_send_transaction_3)
+    except asyncio.CancelledError:
+        await interrupt_claim()
+        raise
     except RaffleConflict as exc:
         _fail(409, str(exc))
     except (AnnouncementRejected, AnnouncementUnavailable):
@@ -431,12 +514,20 @@ async def send(request):
     try:
         for index, message in messages:
             nonce = hashlib.blake2s(f'bonus:{sid}:{draw_id}:{index}'.encode(), digest_size=12).hexdigest()
-            message_id = await transport.send(channel_id, message, nonce)
+            with _store(request).read() as db:
+                snapshot = RaffleStore(db, sid).get(draw_id)['snapshot']
+            if snapshot['pool'] == 'main' and snapshot.get('rules_version') == 2:
+                users = sorted({str(row['user_id']) for row in snapshot['winners']
+                                if re.fullmatch(r'[1-9][0-9]{14,21}', str(row.get('user_id') or '')) and f"<@{row['user_id']}>" in message})
+                payload = {'content': message, 'allowed_mentions': {'parse': [], 'roles': [], 'users': users}, 'tts': False}
+                message_id = await transport.send_components(channel_id, payload, nonce)
+            else:
+                message_id = await transport.send(channel_id, message, nonce)
             def _send_transaction_5(db):
                 RaffleStore(db, sid).page_sent(draw_id, index, message_id)
             await persist_delivery_result(_store(request).run_tx(_send_transaction_5))
     except asyncio.CancelledError:
-        # Restart/cancellation leaves the durable reservation unresolved, never replayed.
+        await interrupt_claim()
         raise
     except Exception as exc:
         rejected = isinstance(exc, AnnouncementRejected)
@@ -624,6 +715,8 @@ def routes():
     from .app import API
     base = API + '/seasons/{season_id}/bonus-raffle'
     return [web.get(base + '/main-rules-preview', main_rules_preview),
+            web.patch(base + '/main-settings', main_settings),
+            web.patch(base + '/main-exclusion', main_exclusion),
             web.patch(base + '/account-review', account_review),
             web.get(base + '/clan-rep-members', clan_rep_members),
             web.post(base + '/rep-accounts', rep_accounts),

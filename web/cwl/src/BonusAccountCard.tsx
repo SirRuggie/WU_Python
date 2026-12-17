@@ -24,6 +24,7 @@ type Props = {
   account: RaffleAccount;
   mode: BonusListMode;
   minimum: number | null;
+  mainRulesActive?: boolean;
   /** Opens the Infractions panel; absent on read-only lists. */
   onReview?: (account: RaffleAccount, opener: HTMLElement) => void;
   busy?: boolean;
@@ -34,22 +35,36 @@ export default function BonusAccountCard({
   account,
   mode,
   minimum,
+  mainRulesActive = false,
   onReview,
   busy = false,
 }: Props) {
   const opener = useRef<HTMLButtonElement>(null);
-  const outcome = participationOutcome(account, minimum);
+  const missingMainChecks = mainRulesActive && !account.main_rules;
+  const outcome = missingMainChecks
+    ? null
+    : participationOutcome(account, minimum);
   // Clan-wide reasons show once in the clan notice, not per card.
-  const reasons = account.exclusion
-    ? playerReasons(account)
-    : [bonusCandidateStatus(account, mode)].filter(Boolean);
+  const mainRules = account.main_rules;
+  const reasons = missingMainChecks
+    ? []
+    : mainRules
+      ? [
+          ...(account.main_exclusion ? ["Excluded by staff"] : []),
+          ...mainRules.failures.map((reason) => reason.message),
+          ...mainRules.reasons.map((reason) => reason.message),
+        ]
+      : account.exclusion
+        ? playerReasons(account)
+        : [bonusCandidateStatus(account, mode)].filter(Boolean);
   const items: ActionMenuItem[] = [
     discordMessageItem(account.user_id),
     ...(onReview
       ? [
           {
             id: "review",
-            label: "Infractions",
+            label:
+              mainRulesActive || mainRules ? "Bonus exclusion" : "Infractions",
             icon: ClipboardCheck,
             disabled: busy,
             onAction: (trigger: HTMLElement) => onReview(account, trigger),
@@ -90,19 +105,45 @@ export default function BonusAccountCard({
         />
       }
       status={
-        outcome
+        missingMainChecks
           ? {
               tone: "neutral",
               content: (
-                <StatusPill
-                  tone={outcomeTone(outcome)}
-                  className="bonus-outcome"
-                >
-                  {outcomeLabels[outcome]}
-                </StatusPill>
+                <StatusPill tone="warning">Main checks unavailable</StatusPill>
               ),
             }
-          : undefined
+          : mainRules && mode !== "winners"
+            ? {
+                tone: "neutral",
+                content: (
+                  <StatusPill
+                    tone={
+                      mainRules.eligible && !account.main_exclusion
+                        ? "success"
+                        : "warning"
+                    }
+                  >
+                    {account.main_exclusion
+                      ? "Excluded by staff"
+                      : mainRules.eligible
+                        ? "Meets Main rules"
+                        : "Does not meet Main rules"}
+                  </StatusPill>
+                ),
+              }
+            : outcome
+              ? {
+                  tone: "neutral",
+                  content: (
+                    <StatusPill
+                      tone={outcomeTone(outcome)}
+                      className="bonus-outcome"
+                    >
+                      {outcomeLabels[outcome]}
+                    </StatusPill>
+                  ),
+                }
+              : undefined
       }
       flags={[
         <PriorWinner account={account} />,
@@ -111,6 +152,20 @@ export default function BonusAccountCard({
         ) : null,
         account.attacks_override ? "Staff correction" : null,
         account.multiplier === 2 ? "2× ticket weight" : null,
+        account.award_type === "top"
+          ? `Top ${account.rank ?? "3"}`
+          : account.award_type === "draw"
+            ? "Draw winner"
+            : null,
+        typeof (account.destruction ?? mainRules?.destruction) === "number"
+          ? `${account.destruction ?? mainRules?.destruction}% total destruction`
+          : null,
+        account.award_type === "draw" && account.eligible_again
+          ? `Draw cooldown · back ${account.eligible_again}`
+          : null,
+        account.main_cooldown?.three_cycle_cooldown
+          ? `Draw cooldown · back ${account.main_cooldown.eligible_again || "later"}; Top 3 still available`
+          : null,
         ...infractionChips(account.bonus_review),
       ]}
       action={<ActionMenu name={account.player_name} items={items} />}

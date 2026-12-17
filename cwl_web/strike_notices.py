@@ -10,6 +10,7 @@ from uuid import UUID
 from aiohttp import web
 
 from utils import strike_notices as notices
+from utils.strike_warning import warning_context
 from utils.strike_notice_store import StrikeNoticeStore, SettingsConflict, health, revision, settings, validate
 from .server_management import API, GUILD_ID, require_manage, mongo, discord
 from .manage_clans import tag, public as public_clan
@@ -41,8 +42,8 @@ def receipt_public(row):
                 detail=row.get('detail') or '', urls=urls, url=urls[0] if urls else None)
 
 
-def sample_messages(row):
-    event, rows = notices.sample_notice(row)
+def sample_messages(row, **context):
+    event, rows = notices.sample_notice(row, **context)
     parts = notices.serialize_notice(notices.render_notice(event, rows, test=True))
     return [dict(flags=32768, components=part,
                  allowed_mentions=dict(parse=[], users=[], roles=[], replied_user=False)) for part in parts]
@@ -117,7 +118,8 @@ async def preview(request):
         raise web.HTTPBadRequest(text='Reload the sample preview.')
     async with mongo(request) as db:
         row = await clan(request, StrikeNoticeStore(db))
-    return web.json_response(dict(messages=sample_messages(row)))
+        context = await warning_context(db, GUILD_ID)
+    return web.json_response(dict(messages=sample_messages(row, **context)))
 
 
 async def test_send(request):

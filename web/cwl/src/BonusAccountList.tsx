@@ -11,6 +11,7 @@ export default function BonusAccountList({
   searchable = false,
   mode = "candidates",
   minimum = null,
+  mainRules = false,
 }: {
   accounts: RaffleAccount[];
   onReview?: (account: RaffleAccount, opener: HTMLElement) => void;
@@ -18,6 +19,7 @@ export default function BonusAccountList({
   searchable?: boolean;
   mode?: BonusListMode;
   minimum?: number | null;
+  mainRules?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(20);
@@ -59,6 +61,7 @@ export default function BonusAccountList({
                 account={account}
                 mode={mode}
                 minimum={minimum}
+                mainRulesActive={mainRules}
                 onReview={onReview}
                 busy={busy}
               />

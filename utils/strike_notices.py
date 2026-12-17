@@ -8,7 +8,8 @@ from hikari.impl import MediaGalleryItemBuilder as MediaItem
 from utils.dashboard_urls import DASHBOARD_ORIGIN
 from utils.discord_components import gold_container, payload_budget, safe
 from utils.town_halls import town_hall_emoji
-from utils.strike_store import utc
+from utils.strike_store import STRIKE_LIMIT, utc
+from utils.strike_warning import strike_warning
 from utils.ints import strict_int
 
 FOOTER = 'assets/Gold_Footer.png'
@@ -58,8 +59,10 @@ def render_notice(event, rows, *, test=False):
         count = row.get('active_strikes', 0)
         if not strict_int(count) or count < 0:
             raise ValueError('Strike total is unavailable.')
-        lines.append(f"{ping} · {safe(row.get('player_name') or row['player_tag'], 80)} {safe(row['player_tag'], 18)} "
-                     f"{emoji} · 0/2 · {count} active strike{'s' if count != 1 else ''}")
+        line = (f"{ping} · {safe(row.get('player_name') or row['player_tag'], 80)} {safe(row['player_tag'], 18)} "
+                f"{emoji} · 0/2 · {count} active strike{'s' if count != 1 else ''}")
+        warning = strike_warning(count, event.get('strike_limit'), event.get('help_desk_channel_id'))
+        lines.append(line + ('\n' + warning if warning else ''))
     result, current = [], []
     for line in lines:
         candidate = _part(event, [*current, line], len(result), test=test)
@@ -78,12 +81,13 @@ def render_notice(event, rows, *, test=False):
     return result
 
 
-def sample_notice(clan):
+def sample_notice(clan, *, strike_limit=STRIKE_LIMIT, help_desk_channel_id=None):
     event = {'guild_id': 0, 'war_key': 'sample', 'clan_tag': clan['tag'],
              'clan_name': clan.get('name'), 'opponent_name': 'Sample opponent',
-             'war_end': datetime(2026, 1, 1, tzinfo=timezone.utc)}
+             'war_end': datetime(2026, 1, 1, tzinfo=timezone.utc),
+             'strike_limit': strike_limit, 'help_desk_channel_id': help_desk_channel_id}
     rows = [{'player_tag': '#P2Y', 'player_name': 'Sample account', 'town_hall': 16,
-             'member_id': None, 'active_strikes': 2},
+             'member_id': None, 'active_strikes': max(0, strike_limit - 1)},
             {'player_tag': '#P2Q', 'player_name': 'Sample conflict account', 'town_hall': 17,
              'member_id': 42, 'link_status': 'resolved_conflict', 'link_reason': 'in_server',
              'link_owner_name': 'Sample clan member', 'active_strikes': 1}]

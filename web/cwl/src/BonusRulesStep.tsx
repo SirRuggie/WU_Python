@@ -15,6 +15,7 @@ import type { Pool } from "./api";
 
 type Props = {
   pool: Pool;
+  mainRules?: boolean;
   /** Current selected Lazy hosting clan, saved per season. */
   sitOutMonths: number;
   lines: BonusBlockerLine[];
@@ -55,6 +56,7 @@ const COUNT_HINT = "Number in Clash · 1–50";
 /** Step 2: Main minimum, bonus count and source, the players, and Add player by tag. */
 export default function BonusRulesStep({
   pool,
+  mainRules = false,
   sitOutMonths,
   lines,
   fix,
@@ -172,7 +174,7 @@ export default function BonusRulesStep({
         </div>
         <div role="status">
           <strong>{meetsRule ?? "—"}</strong>
-          <span>meet rule</span>
+          <span>{mainRules ? "meet Main rules" : "meet rule"}</span>
         </div>
       </div>
       <BonusBlockers lines={here(["count"])} fix={fix} />
@@ -195,6 +197,7 @@ export default function BonusRulesStep({
       <BonusAccountList
         accounts={accounts}
         minimum={chipMinimum}
+        mainRules={mainRules}
         onReview={onReview}
         busy={listBusy}
         searchable

@@ -1,5 +1,67 @@
 # Main CWL bonuses
 
+## January 2027 and later
+
+Main awards the highest-ranked eligible accounts first, up to three bonuses.
+It ranks by total stars and then total destruction across the season. A full
+tie for the remaining top spots is resolved by a random choice among the tied
+accounts. The draw saves that result, so reloading does not reroll the tie.
+With three or fewer bonuses, the top spots use the entire count. Any remaining
+bonuses go to an equal-chance draw among the remaining eligible accounts who
+are not on cooldown.
+
+Eligibility requires every attack to be used, every target to be within three
+spots of the attacker's own spot, and the Main minimum attack count. Benching
+does not count as a miss. The existing roster, completeness, participation
+and one-bonus-per-account-per-month checks still apply. Missing range or
+destruction evidence makes the results incomplete.
+
+Staff can exclude a Main account with a reason and undo the exclusion until
+the draw is saved. The staff audit records the change. Exclusions and reasons
+stay out of the announcement.
+
+The hosting clan sets the draw cooldown from zero to six CWL months, with a
+default of two. A January draw winner on a two-month cooldown can next enter
+the draw in April. The cooldown does not affect Top 3 eligibility. Top 3 and
+Lazy wins do not start a Main cooldown, and Main cooldown does not prevent a
+Lazy award. A later season without saved settings for that clan uses the
+latest earlier CWL month's saved cooldown and channel. Settings saved in the
+current season take precedence, and archived seasons retain their own values.
+
+### Clan announcements
+
+Set **Clan chat channel** for the Main clan, then approve the draw and use
+**Announce**. A blank channel disables Announce. The message lists Top 3
+ranks and scores, draw winners, and when each draw winner can next enter.
+Only winners are mentioned. Existing delivery receipts track the manual send.
+While a Main announcement is sending, staff cannot void a confirmation linked
+to that draw. A cancelled request or backend restart retains delivered page
+receipts and marks any unresolved delivery uncertain. Check the saved receipts
+and the clan chat before taking further action. Uncertain delivery never
+retries automatically.
+
+## Rules for members
+
+> Main CWL bonuses
+>
+> Who can get a bonus
+> • Use every attack you get. A day on the bench is not a miss.
+> • Attack only within 3 spots of your own spot on that war's map. Example: #8 can attack #5 to #11.
+> • Make at least the clan's minimum number of attacks.
+> Miss one rule and you get no bonus this CWL.
+>
+> Top 3
+> The 3 eligible players with the most stars get a bonus. Destruction % breaks a tie. A random draw breaks a full tie.
+>
+> Random draw
+> All other eligible players go into a random draw for the bonuses that are left.
+> If you win the draw, you sit out the draw for the next 2 CWLs. You can still get a Top 3 spot.
+> Example: win in January, sit out February and March, back in April.
+>
+> Results are posted in your clan's Discord chat.
+>
+> Leaders can remove a player from bonuses for sabotage, ignoring war plans again and again, or behavior that hurts the clan.
+
 ## December 2026 rules preview
 
 In **Results & bonuses**, open a December 2026 Main clan and select

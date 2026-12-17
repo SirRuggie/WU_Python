@@ -38,8 +38,13 @@ def main():
                 dev_fixture=fixture,
             )
             if durability:
-                # Include idempotent schema upgrades before any workers start.
+                # The enclosing database_lock excludes the former worker. Include
+                # schema upgrades and interrupted Main receipts in the existing
+                # startup publish, before any HTTP or worker starts.
+                from utils.cwl_bonus_raffle_store import RaffleStore
                 with sqlite3.connect(db_path) as db:
+                    db.row_factory = sqlite3.Row
+                    RaffleStore.recover_main_deliveries(db)
                     durability.publish(db)
             web.run_app(app, host=host, port=int(os.getenv("CWL_WEB_PORT", "8767")), access_log=None)
         finally:

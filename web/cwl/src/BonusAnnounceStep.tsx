@@ -5,6 +5,7 @@ type Props = {
   gate: string;
   draw: SavedDraw | undefined;
   disabled: boolean;
+  configuredChannel?: string;
   onSend: (channel: string, retry?: boolean) => void;
 };
 
@@ -13,6 +14,7 @@ export default function BonusAnnounceStep({
   gate,
   draw,
   disabled,
+  configuredChannel,
   onSend,
 }: Props) {
   if (!draw || gate) return <p className="bonus-action-blocker">{gate}</p>;
@@ -25,6 +27,7 @@ export default function BonusAnnounceStep({
         key={draw.id}
         draw={draw}
         disabled={disabled}
+        configuredChannel={configuredChannel}
         onSend={onSend}
       />
     </>
