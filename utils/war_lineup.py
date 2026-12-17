@@ -108,9 +108,15 @@ def _owners(owners, player_tag, names):
     ids = owners.get(player_tag) or ()
     if not ids:
         return 'Not linked'
-    # A plain-text name stays readable for every viewer; the mention opens the profile.
-    return ' · '.join(f"{_safe(names[uid], 32)} <@{uid}>" if names.get(uid) else f'<@{uid}>'
-                      for uid in sorted(ids))
+    # A masked profile link reads the same for every viewer and opens the profile
+    # (same as the join/leave log); a bare mention shows @unknown-user to many.
+    return ' · '.join(_profile(uid, names.get(uid)) for uid in sorted(ids))
+
+
+def _profile(uid, name):
+    from utils.discord_links import profile_label
+    label = profile_label(name, 40, fallback='') if name else ''
+    return f'[{label}](https://discord.com/users/{uid})' if label else f'<@{uid}>'
 
 
 def _row(prefix, member, owners, names):
