@@ -27,7 +27,7 @@ class Snapshots:
         self.queries.append((query, projection))
         return Cursor([row for row in self.rows
                        if row['guild_id'] == query['guild_id']
-                       and row['war']['type'] == query['war.type']
+                       and row['war']['type'] in query['war.type']['$in']
                        and row['end_time'] >= query['end_time']['$gte']
                        and ('clan_tag' not in query or row['clan_tag'] == query['clan_tag'])])
 
@@ -60,7 +60,23 @@ def test_cwl_lineup_sorted_by_map_position_with_bench_from_same_season():
     assert [m['tag'] for m in alpha['members']] == ['#P1', '#P2']
     assert [m['tag'] for m in alpha['bench']] == ['#P9']
     assert war_lineup.player_tags(lineups) == ['#P1', '#P2', '#P3', '#P9']
-    assert store.queries[0][0]['war.type'] == 'cwl'
+    assert store.queries[0][0]['war.type'] == {'$in': ['cwl']}
+
+
+def test_select_one_of_last_three_wars_for_one_clan():
+    store = Snapshots(rows())
+    pick = lambda index, kind='any': asyncio.run(war_lineup.load_lineups(
+        store, GUILD, kind, now=NOW, clan_tag='#AAA', index=index))
+    assert [m['tag'] for m in pick(0)[0]['members']] == ['#P1', '#P2']
+    previous = pick(1)[0]
+    assert [m['tag'] for m in previous['members']] == ['#P1', '#P9']
+    assert previous['bench'] == [] and previous['index'] == 1
+    assert [m['tag'] for m in pick(2)[0]['members']] == ['#OLD']
+    assert pick(3) == []
+    bravo = asyncio.run(war_lineup.load_lineups(store, GUILD, 'any', now=NOW, clan_tag='#BBB'))
+    assert bravo[0]['type'] == 'regular' and [m['tag'] for m in bravo[0]['members']] == ['#R1']
+    bravo = asyncio.run(war_lineup.load_lineups(store, GUILD, 'any', now=NOW, clan_tag='#BBB', index=1))
+    assert bravo[0]['type'] == 'cwl' and bravo[0]['bench'] == []
 
 
 def test_regular_and_clan_filter():
@@ -75,11 +91,12 @@ def test_blocks_show_numbers_mentions_and_escape_names():
     lineups = asyncio.run(war_lineup.load_lineups(Snapshots(rows()), GUILD, 'cwl', now=NOW))
     lineups[0]['members'][0]['name'] = '@everyone <x>'
     owners = {'#P1': {'111'}, '#P9': {'222', '333'}}
-    text = '\n\n'.join(war_lineup.lineup_blocks(lineups, owners, kind='cwl'))
+    text = '\n\n'.join(war_lineup.lineup_blocks(lineups, owners))
     assert '`# 1` **＠everyone ‹x›** · TH16 · <@111>' in text
     assert '`# 2` **Two** · TH16 · Not linked' in text
     assert '• **Bench** · TH16 · <@222> · <@333>' in text
     assert '@everyone' not in text
+    assert 'Current war · CWL · Ended · ended <t:' in text
 
 
 def test_chunk_respects_limit():

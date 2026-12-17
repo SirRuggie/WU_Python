@@ -35,6 +35,7 @@ from utils.replacement_view import find_slots, member_slot_tags, priority_key, s
 from utils.dashboard_urls import STRIKES_URL
 from utils.town_halls import town_hall_emoji
 from cwl_web.providers import LiveProviders, ProviderUnavailable
+from extensions.autocomplete import clans as clan_choices
 
 loader = lightbulb.Loader()
 strikes = lightbulb.Group('strikes', 'View account strikes and find replacements',
@@ -737,10 +738,14 @@ class Replacements(lightbulb.SlashCommand, name='replacements',
 
 @strikes.register()
 class Lineup(lightbulb.SlashCommand, name='lineup',
-             description='Last war lineup in map order, with linked Discord members'):
-    war = lightbulb.string('war', 'War type', default='cwl', choices=[
-        lightbulb.Choice('CWL (last season)', 'cwl'), lightbulb.Choice('Regular war', 'regular')])
-    clan = lightbulb.string('clan', 'Clan tag (all clans when empty)', default=None)
+             description='War lineup in map order, with linked Discord members'):
+    clan = lightbulb.string('clan', 'Clan', autocomplete=clan_choices)
+    war = lightbulb.integer('war', 'War to show', default=0, choices=[
+        lightbulb.Choice('Current war', 0), lightbulb.Choice('Previous war', 1),
+        lightbulb.Choice('Two wars ago', 2)])
+    kind = lightbulb.string('type', 'War type', default='any', choices=[
+        lightbulb.Choice('CWL and regular', 'any'), lightbulb.Choice('CWL only', 'cwl'),
+        lightbulb.Choice('Regular only', 'regular')])
 
     @lightbulb.invoke
     @lightbulb.di.with_di
@@ -750,15 +755,16 @@ class Lineup(lightbulb.SlashCommand, name='lineup',
             await ctx.respond('Staff access required.', ephemeral=True)
             return
         from utils import war_lineup
+        clan_tag = tag(str(self.clan).rsplit('|', 1)[-1].strip())
         lineups = await war_lineup.load_lineups(
-            mongo.strike_war_snapshots, WARRIORS_UNITED_GUILD_ID, self.war,
-            clan_tag=tag(self.clan) if self.clan else None)
+            mongo.strike_war_snapshots, WARRIORS_UNITED_GUILD_ID, self.kind,
+            clan_tag=clan_tag, index=self.war)
         if not lineups:
-            await ctx.respond(components=panel('War lineup', 'No stored war found.'),
+            await ctx.respond(components=panel('War lineup', 'No stored war found for this clan.'),
                               ephemeral=True, **NO_MENTIONS)
             return
         owners, complete = await war_lineup.owners_for(war_lineup.player_tags(lineups))
-        messages = war_lineup.chunk(war_lineup.lineup_blocks(lineups, owners, kind=self.war))
+        messages = war_lineup.chunk(war_lineup.lineup_blocks(lineups, owners))
         if not complete:
             messages[0] = 'Some link sources are unavailable. Links may be missing.\n\n' + messages[0]
         for text in messages:
