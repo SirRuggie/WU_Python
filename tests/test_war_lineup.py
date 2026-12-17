@@ -93,9 +93,10 @@ def test_blocks_show_numbers_mentions_and_escape_names():
     owners = {'#P1': {'111'}, '#P9': {'222', '333'}}
     names = {'111': 'Sensai | GMT+5:30', '333': '<@999>'}
     text = '\n\n'.join(war_lineup.lineup_blocks(lineups, owners, names, now=NOW))
-    assert '`# 1` **＠everyone ‹x›** · TH16 · Sensai | GMT+5:30 <@111>' in text
+    assert '`# 1` **＠everyone ‹x›** · TH16 · [Sensai │ GMT+5:30](https://discord.com/users/111)' in text
     assert '`# 2` **Two** · TH16 · Not linked' in text
-    assert '• **Bench** · TH16 · <@222> · ‹＠999› <@333>' in text
+    assert '• **Bench** · TH16 · <@222> · [‹@\u200b999›](https://discord.com/users/333)' in text
+    assert '<@111>' not in text
     assert '@everyone' not in text
     assert 'Current war · CWL · Ended · ended <t:' in text
 
