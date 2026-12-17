@@ -51,6 +51,7 @@ from utils.media_store import MediaStore
 from utils.discord_file_upload import install_file_upload_capture
 from extensions.autocomplete import preload_autocomplete_cache
 from utils import bot_data
+from utils.command_scope import apply_server_install_default
 
 load_dotenv()
 
@@ -188,6 +189,7 @@ async def on_starting(_: hikari.StartingEvent) -> None:
     all_extensions = active_extensions(all_extensions)
 
     await client.load_extensions(*all_extensions)
+    apply_server_install_default(client.registered_commands)
     await client.start()
 
 
