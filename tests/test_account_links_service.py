@@ -19,7 +19,19 @@ def test_conflicting_owners_and_unrequested_records_do_not_ping(monkeypatch):
         ('#G2Y', '323456789012345678', True),
     ])
     monkeypatch.setattr(links, 'lookup_links', lookup)
+    assert asyncio.run(links.linked_owner_sets(['#P2Y', '#Q2Y'])) == {
+        '#P2Y': {'123456789012345678', '223456789012345678'},
+        '#Q2Y': {'123456789012345678'},
+    }
     assert asyncio.run(links.linked_owners(['#P2Y', '#Q2Y'])) == {'#Q2Y': '123456789012345678'}
+
+
+def test_owner_sets_keep_unavailable_distinct_from_no_link(monkeypatch):
+    monkeypatch.setattr(links, 'lookup_links', AsyncMock(return_value=[]))
+    assert asyncio.run(links.linked_owner_sets(['#P2Y'])) == {}
+    monkeypatch.setattr(links, 'lookup_links', AsyncMock(side_effect=links.LinksUnavailable()))
+    with pytest.raises(links.LinksUnavailable):
+        asyncio.run(links.linked_owner_sets(['#P2Y']))
 
 
 def test_external_records_are_normalized_and_malformed_records_ignored():
