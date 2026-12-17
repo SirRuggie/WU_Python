@@ -21,7 +21,7 @@ from . import server_management as shared
 from .providers import ProviderUnavailable, tag
 from .strike_activity_cache import changing_observations
 from utils import recruit_links
-from utils.strike_store import StrikeConflict, StrikeService, import_entry_visible, utc
+from utils.strike_store import import_source_label, StrikeConflict, StrikeService, import_entry_visible, utc
 from utils.strike_tracking import StrikeTracking
 from utils.strike_links import StrikeMemberRoles
 from utils.replacement_filters import parse_weight, compact_weight
@@ -386,8 +386,7 @@ def entry(row, clans, profile=None):
             'kind': kind if kind in ('no_attack', 'mismatch', 'plan_neutral') else ('cwl' if kind == 'cwl' else ('strike' if kind == 'strike' else ('completed' if kind == 'completed' else 'miss'))),
             'source': row.get('source'),
             'source_label': ('Clash API' if row.get('capture_source') == 'clash_api' else
-                             'ClashKing (import)' if row.get('import_id') or
-                               row.get('capture_source') == 'clashking_import' else
+                             import_source_label(row) if import_source_label(row) else
                              'ClashKing (legacy)' if row.get('source') in ('war', 'cwl') else None),
             'status': 'recorded' if row.get('status') == 'missed' else row.get('status'),
             'missed_attacks': row.get('missed_attacks'), 'reason': row.get('reason'),
@@ -1323,7 +1322,8 @@ async def _preview_work(app, actor_id, days, actor=None):
                         'wars': len(report['wars']) + len(report.get('cwl_wars', [])),
                         'regular_wars': len(report['wars']), 'cwl_wars': len(report.get('cwl_wars', [])),
                         'earliest': ends[0] if ends else None, 'latest': ends[-1] if ends else None,
-                        'skipped': len(report['skipped']), 'source_count': report['source_count']}
+                        'skipped': sum(not item.get('ignored') for item in report['skipped']),
+                        'source_count': report['source_count']}
                 except (RuntimeError, ProviderUnavailable, ValueError, aiohttp.ClientError, asyncio.TimeoutError):
                     return [], [], {'clan_tag': clan['tag'], 'clan_name': clan['name'], 'wars': 0,
                                     'regular_wars': 0, 'cwl_wars': 0, 'skipped': 0, 'source_count': 0,
@@ -1338,7 +1338,7 @@ async def _preview_work(app, actor_id, days, actor=None):
                     'clan_name': names.get(row.get('clan_tag'), row.get('clan_tag')), 'war_end': public(row['occurred_at']),
                     'missed_attacks': row.get('missed_attacks'),
                     'kind': row.get('kind'), 'source': row.get('source'),
-                    'source_label': 'ClashKing (import)',
+                    'source_label': 'ClashPerk (import)',
                     'war_type': row.get('war_type') or 'regular',
                     'attacks_used': row.get('attacks_used'),
                     'discord_id': str(row['member_id']) if row.get('member_id') else None,
@@ -1386,7 +1386,7 @@ async def _apply_work(app, actor_id, preview_id, exclusions, war_keys, actor=Non
 @endpoint(scope='strikes_add')
 async def import_preview(request):
     data = await body(request, {'days'})
-    days = number(data.get('days', 60), 1, 60)
+    days = number(data.get('days', 7), 1, 60)
     from .app import _session
     actor_id = int(_session(request)['user_id'])
     actor = getattr(request, 'get', lambda *_: None)('manage_identity')

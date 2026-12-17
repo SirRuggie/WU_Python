@@ -1,15 +1,14 @@
-"""Bounded one-time seed from ClashKing's observed attack history."""
+"""Bounded one-time seed from ClashPerk clan last-seen observations."""
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
 
-import aiohttp
+from utils import clashperk_reads
 
 from utils.strike_store import tag, stamp
 
 log = logging.getLogger(__name__)
-SEED_VERSION = 1
+SEED_VERSION = 2
 MAX_SEED_ATTEMPTS = 3
 
 
@@ -17,33 +16,11 @@ class SeedHTTPError(RuntimeError):
     pass
 
 
-async def fetch_battle_last_seen(http, player_tag, *, now=None):
-    now = now or datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=90)
-    url = 'https://api.clashk.ing/v2/player/' + quote(tag(player_tag), safe='') + '/battlelog/history'
-    async with http.get(url, params={'time[after]': cutoff.isoformat()}, allow_redirects=False) as response:
-        if response.status != 200:
-            raise SeedHTTPError('Battle history unavailable')
-        payload = await response.json()
-    if not isinstance(payload, dict) or not isinstance(payload.get('items'), list):
-        raise ValueError('Malformed battle history')
-    values = []
-    for row in payload['items']:
-        value = row['battleTime']
-        if isinstance(value, str) and len(value) == 20 and value[8] == 'T':
-            seen = datetime.strptime(value, '%Y%m%dT%H%M%S.000Z').replace(tzinfo=timezone.utc)
-        else:
-            seen = stamp(value)
-        if cutoff <= seen <= now:
-            values.append(seen)
-    return max(values) if values else None
-
-
-async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout=120, paused_clan_tags=()):
+async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout=120, paused_clan_tags=(), rows=None):
     counts = {key: 0 for key in ('seeded', 'official_or_existing', 'unavailable', 'failed',
                                  'non_200', 'timeout', 'already_attempted', 'pending', 'retryable')}
     semaphore = asyncio.Semaphore(5)
-    rows = await store.all_players(view='seed')
+    rows = await store.all_players(view='seed') if rows is None else rows
 
     async def one(row):
         if row.get('last_seen_at'):
@@ -74,7 +51,7 @@ async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout
         except Exception:
             pass  # No upstream error bodies or credential-bearing URLs in logs.
         counts[status] += 1
-        if status in ('non_200', 'timeout', 'failed') and int(row.get('seed_attempts', 0))+1 < MAX_SEED_ATTEMPTS:
+        if status in ('non_200', 'timeout', 'failed') and (int(row.get('seed_attempts', 0)) if row.get('seed_job_version') == SEED_VERSION else 0)+1 < MAX_SEED_ATTEMPTS:
             counts['retryable'] += 1
         await store.mark_seed_attempt(row['_id'], status, SEED_VERSION)
 
@@ -103,9 +80,47 @@ async def seed_players(store, fetch_last_online, *, sleep=asyncio.sleep, timeout
     return counts
 
 
-async def seed_from_clashking(store, *, paused_clan_tags=()):
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-        return await seed_players(
-            store, lambda player: fetch_battle_last_seen(http, player),
-            paused_clan_tags=paused_clan_tags,
-        )
+async def seed_from_clashperk(store, *, paused_clan_tags=(), now=None):
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=90)
+    rows = await store.all_players(view='seed')
+    clans = {row.get('current_clan_tag') for row in rows
+             if not row.get('last_seen_at') and row.get('current_clan_tag')
+             and row.get('current_clan_tag') not in paused_clan_tags
+             and (row.get('seed_job_version') != SEED_VERSION
+                  or row.get('seed_status') in ('non_200', 'timeout', 'failed')
+                  and int(row.get('seed_attempts', 0)) < MAX_SEED_ATTEMPTS)}
+    observations = {}
+    locks = {clan: asyncio.Lock() for clan in clans}
+    by_player = {row['_id']: row.get('current_clan_tag') for row in rows}
+
+    async def fetch(player):
+        clan = by_player.get(player)
+        if clan not in locks:
+            return None
+        async with locks[clan]:
+            if clan not in observations:
+                try:
+                    payload = await clashperk_reads.last_seen(tag(clan))
+                    items = [] if payload is None else payload.get('items')
+                    if not isinstance(items, list):
+                        raise ValueError('Malformed last-seen response')
+                    values = {}
+                    for row in items:
+                        try:
+                            seen = stamp(row['lastSeen'])
+                            if cutoff <= seen <= now:
+                                player_tag = tag(row['tag'])
+                                values[player_tag] = max(values.get(player_tag, seen), seen)
+                        except (KeyError, TypeError, ValueError, AttributeError):
+                            continue
+                    observations[clan] = values
+                except Exception as error:
+                    observations[clan] = error
+            value = observations[clan]
+            if isinstance(value, Exception):
+                raise SeedHTTPError('Last seen unavailable') from None
+            return value.get(player)
+
+    return await seed_players(store, fetch, paused_clan_tags=paused_clan_tags,
+                              rows=[row for row in rows if row.get('current_clan_tag')])

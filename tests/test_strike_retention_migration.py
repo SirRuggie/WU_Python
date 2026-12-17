@@ -88,7 +88,7 @@ def populated():
     routes = {name: SimpleNamespace(database='fixture', collection=name)
               for name in (*COLLECTIONS, 'player_activity')}
     for name, row in [('strike_records', {'occurred_at': NOW}),
-                      ('strike_war_snapshots', {'end_time': datetime.now(timezone.utc)-timedelta(days=40), 'status': 'observing', 'purge_after': NOW}),
+                      ('strike_war_snapshots', {'end_time': datetime.now(timezone.utc)-timedelta(days=70), 'status': 'observing', 'purge_after': NOW}),
                       ('strike_profiles', {'streak_count': 5})]:
         client['fixture'][name].rows = [{'_id': name, **row}]
     return client, routes
@@ -99,7 +99,7 @@ def test_dry_run_never_mutates_source_and_reports_unresolved(tmp_path):
     before = deepcopy({key: value.rows for key, value in client['fixture'].collections.items()})
     result = migrate(client, routes, tmp_path/'dry', restore_client=Client(restore=True))
     assert result['restored'] and not result['ttl_applied']
-    assert result['unresolved_snapshots_over_30_days'] == 1
+    assert result['unresolved_snapshots_over_60_days'] == 1
     assert {key: value.rows for key, value in client['fixture'].collections.items()} == before
     assert all(not value.indexes for value in client['fixture'].collections.values())
     applied = migrate(client, routes, tmp_path/'apply', restore_client=Client(restore=True), apply=True)
@@ -146,7 +146,7 @@ def test_cli_passes_apply_flag_explicitly(tmp_path, monkeypatch, apply):
     monkeypatch.setattr(tool, 'load_routes', lambda: {})
     def migration(*args, **kwargs):
         calls.append(kwargs)
-        return {'restored': True, 'ttl_applied': kwargs['apply'], 'indexes': {}, 'unresolved_snapshots_over_30_days': 0}
+        return {'restored': True, 'ttl_applied': kwargs['apply'], 'indexes': {}, 'unresolved_snapshots_over_60_days': 0}
     monkeypatch.setattr(tool, 'migrate', migration)
     tool.main(['--output', str(tmp_path/'cli'), '--restore-uri', 'mongodb://127.0.0.1:27155'] + (['--apply'] if apply else []))
     assert calls[0]['apply'] is apply

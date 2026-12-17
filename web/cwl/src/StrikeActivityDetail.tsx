@@ -10,13 +10,15 @@ const date = (value?: string | null) =>
     ? formatDateTime(new Date(value))
     : "Unavailable";
 const sourceName = (value?: string | null) =>
-  /clashking/i.test(value || "")
-    ? "ClashKing seed"
-    : value === "clash_api" || value === "official"
-      ? "Clash API"
-      : value
-        ? "Unknown source"
-        : "";
+  value === "clashperk_seed"
+    ? "ClashPerk seed"
+    : /clashking/i.test(value || "")
+      ? "ClashKing seed"
+      : value === "clash_api" || value === "official"
+        ? "Clash API"
+        : value
+          ? "Unknown source"
+          : "";
 export default function StrikeActivityDetail({
   account,
 }: {

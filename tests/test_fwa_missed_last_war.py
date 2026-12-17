@@ -41,14 +41,14 @@ class Records:
 
     def find(self, query):
         self.reads.append(deepcopy(query))
-        rows = [row for row in self.rows if all(row.get(key) == value for key, value in query.items())]
+        rows = [row for row in self.rows if all(row.get(key) in value['$in'] if isinstance(value, dict) and '$in' in value else row.get(key) == value for key, value in query.items())]
         return SimpleNamespace(to_list=AsyncMock(return_value=deepcopy(rows)))
 
 
 def imported_row(*, saved=None, **overrides):
     return {'guild_id': GUILD, 'clan_tag': CLAN,
             'war_key': war_key((saved or snapshot())['war']),
-            'capture_source': 'clashking_import', 'player_tag': '#P2L',
+            'capture_source': 'clashperk_import', 'player_tag': '#P2L',
             'player_name': 'Imported Zero', 'missed_attacks': 2, 'kind': 'strike',
             **overrides}
 
@@ -361,12 +361,13 @@ def test_full_roster_text_preserves_all_lines_for_private_chunk_renderer():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('capture_source', ['clashking_import', 'clashperk_import'])
 @pytest.mark.parametrize('status', ['incomplete', 'abandoned'])
 @pytest.mark.parametrize('kind', ['strike', 'exempt', 'plan_neutral', 'mismatch', 'missed'])
-def test_imported_two_misses_any_kind_positions_membership_and_exact_read(status, kind):
+def test_imported_two_misses_any_kind_positions_membership_and_exact_read(status, kind, capture_source):
     async def run():
         saved = {**snapshot(complete=False), 'status': status}
-        rows = [imported_row(kind=kind),
+        rows = [imported_row(kind=kind, capture_source=capture_source),
                 imported_row(player_tag='#P2G', player_name='Imported Absent', kind=kind),
                 imported_row(player_tag='#P2Q', player_name='Once', missed_attacks=1)]
         mongo, coc, _, token = await fixture([snapshot(days_ago=3), saved], records=rows)
@@ -375,7 +376,7 @@ def test_imported_two_misses_any_kind_positions_membership_and_exact_read(status
             'Imported Zero — #2\nImported Absent — not in this war\n-# From imported records.')
         assert mongo.strike_records.reads == [{
             'guild_id': GUILD, 'clan_tag': CLAN, 'war_key': war_key(saved['war']),
-            'capture_source': 'clashking_import'}]
+            'capture_source': {'$in': ['clashking_import', 'clashperk_import']}}]
         assert len(mongo.strike_war_snapshots.reads) == 1
         assert (mongo.strike_war_snapshots.rows, mongo.strike_records.rows) == before
         coc.get_clan_war.assert_awaited_once_with(CLAN)

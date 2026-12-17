@@ -99,7 +99,10 @@ export default function StrikesImportPanel({
       name: string;
       wars: ImportWar[];
       emptyStatus:
-        "All recorded" | "Unavailable" | "Needs review" | "Incomplete check";
+        | "All recorded"
+        | "Unavailable"
+        | "Needs review"
+        | "Incomplete check";
     }
   >();
   const clanKey = (row: {
@@ -552,7 +555,7 @@ export default function StrikesImportPanel({
               )}
               <details className="strikes-coverage">
                 <summary>Coverage by clan</summary>
-                <p>ClashKing (import)</p>
+                <p>ClashPerk (import)</p>
                 {preview.coverage.map((item) => (
                   <div key={clanKey(item)}>
                     <strong>{item.clan_name}</strong>

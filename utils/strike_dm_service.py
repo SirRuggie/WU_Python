@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from utils import recruit_links
-from utils.strike_store import STRIKE_LIMIT, StrikeService, utc, war_key
+from utils.strike_store import IMPORT_CAPTURE_SOURCES, STRIKE_LIMIT, StrikeService, utc, war_key
 from utils.strike_warning import warning_context
 from utils.strike_dms import render_dm, sample_dm
 
@@ -17,7 +17,7 @@ class StrikeDMService:
     @staticmethod
     def eligible(row):
         return (row.get('kind') == 'strike' and row.get('source') in ('war', 'manual') and
-                row.get('capture_source') != 'clashking_import' and 'import_id' not in row and
+                row.get('capture_source') not in IMPORT_CAPTURE_SOURCES and 'import_id' not in row and
                 row.get('link_status') not in ('disputed', 'unknown', 'pending') and
                 not row.get('notice_owner_suppressed'))
 

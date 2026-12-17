@@ -139,7 +139,7 @@ async def _saved_misses(mongo, guild, clan, snapshot, before):
     if not rows:
         raise ValueError('Last war import missing')
     # The import write path calls validate_war (complete=True) before saving
-    # clashking_import rows. One row proves accepted complete source data, not
+    # accepted import rows. One row proves accepted complete source data, not
     # an unexpired preview or an atomic, exhaustive ledger import. Regular win
     # plans save only missed rows; neutral plans can save every member.
     misses = []

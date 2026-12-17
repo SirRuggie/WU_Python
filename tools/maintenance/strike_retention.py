@@ -83,7 +83,7 @@ def migrate(client, routes, destination, *, restore_client, apply=False, allow_e
         if any('streak_pending' in row for row in snapshots['strike_profiles']):
             raise RuntimeError('Pending streak receipts must finish before retention migration')
         now = datetime.now(timezone.utc)
-        manifest['unresolved_snapshots_over_30_days'] = sum(
+        manifest['unresolved_snapshots_over_60_days'] = sum(
             snapshot_purge_after(row) is None and stamp(row['end_time']) < now-timedelta(days=SNAPSHOT_DAYS)
             for row in snapshots['strike_war_snapshots'])
         # Validate every planned date before the first source mutation.
@@ -171,7 +171,7 @@ def main(argv=None):
                          apply=args.apply, allow_empty=args.allow_empty)
     print(json.dumps({'restore_verified': result['restored'], 'ttl_applied': result['ttl_applied'],
                       'indexes': result['indexes'],
-                      'unresolved_over_30_days': result['unresolved_snapshots_over_30_days']}))
+                      'unresolved_over_60_days': result['unresolved_snapshots_over_60_days']}))
 
 
 if __name__ == '__main__':

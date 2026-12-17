@@ -79,7 +79,7 @@ def test_worker_cancels_its_background_seed_on_shutdown(monkeypatch):
         monkeypatch.setattr(polling, 'family_members', family)
         monkeypatch.setattr(polling, 'capture_raids', raids)
         monkeypatch.setattr(polling, 'poll_hour', hour)
-        monkeypatch.setattr(polling, 'seed_from_clashking', seed)
+        monkeypatch.setattr(polling, 'seed_from_clashperk', seed)
         task = asyncio.create_task(polling.run(None, SimpleNamespace(get_player=None)))
         await seed_started.wait()
         task.cancel()
@@ -159,7 +159,7 @@ def test_index_failure_preserves_same_sweep_retries_next_hour_and_logs_index(
         monkeypatch.setattr(PlayerActivityStore, 'reconcile_membership', observed_reconcile)
         monkeypatch.setattr(polling, 'capture_raids', raids)
         monkeypatch.setattr(polling, 'poll_hour', hour)
-        monkeypatch.setattr(polling, 'seed_from_clashking', seed)
+        monkeypatch.setattr(polling, 'seed_from_clashperk', seed)
         monkeypatch.setattr(history, 'backfill_recent_wars', backfill)
         monkeypatch.setattr(polling.asyncio, 'sleep', next_hour)
         with pytest.raises(asyncio.CancelledError):

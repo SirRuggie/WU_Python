@@ -31,7 +31,7 @@ def test_real_backup_restore_ttl_and_purge_invariance(tmp_path):
         db = client[name]
         try:
             db.strike_records.insert_many([
-                {'_id': 'old', 'kind': 'strike', 'occurred_at': now-timedelta(days=100), 'expires_at': now-timedelta(days=40)},
+                {'_id': 'old', 'kind': 'strike', 'occurred_at': now-timedelta(days=100), 'expires_at': now-timedelta(days=70)},
                 {'_id': 'active', 'kind': 'strike', 'occurred_at': now, 'expires_at': now+timedelta(days=60)}])
             db.strike_profiles.insert_one({'_id': 'player', 'streak_count': 5, 'streak_last_war_key': 'saved',
                                            'replacement_listed': True, 'replacement_note': 'Keep'})
@@ -94,7 +94,7 @@ def test_unresolved_survives_real_ttl_and_restore_is_separate(tmp_path):
             before = list(db.strike_war_snapshots.find({}))
             databases = set(source.list_database_names())
             dry = migrate(source, routes, tmp_path/'dry', restore_client=restore)
-            assert dry['unresolved_snapshots_over_30_days'] == 1
+            assert dry['unresolved_snapshots_over_60_days'] == 1
             assert list(db.strike_war_snapshots.find({})) == before
             assert set(source.list_database_names()) == databases
             result = migrate(source, routes, tmp_path/'apply', restore_client=restore, apply=True)
@@ -132,7 +132,7 @@ def test_real_quarantine_resolution_is_cas_audited_and_releases_the_hold():
             receipt=await tracking.resolve_review(GUILD,row['war_key'],row['review_revision'],'Staff verified resolution',123,now=now)
             row=await client[name].strike_war_snapshots.find_one({})
             assert not row['manual_review_required'] and row['status']=='resolved'
-            assert row['purge_after'].replace(tzinfo=timezone.utc)==(now+timedelta(days=30)).replace(microsecond=now.microsecond//1000*1000)
+            assert row['purge_after'].replace(tzinfo=timezone.utc)==(now+timedelta(days=60)).replace(microsecond=now.microsecond//1000*1000)
             assert row['review_resolution']['reason']==receipt['reason']
             with pytest.raises(StrikeConflict):
                 await tracking.resolve_review(GUILD,row['war_key'],1,'Duplicate',123,now=now)

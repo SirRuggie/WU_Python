@@ -813,8 +813,8 @@ there is no new index, schema change, migration or write.
 See [member activity](member-activity.md) for the official API signal list,
 hourly rate, bounded player documents, raid evidence rules and rollout gate.
 Strike records receive a dedicated `purge_after` 90 days after war end/manual
-creation. Finalized snapshots retain 30 days; incomplete placeholders retain 90
-days. Unresolved review wars never TTL, and resolved audit snapshots retain 30
+creation. Finalized snapshots retain 60 days; incomplete placeholders retain 90
+days. Unresolved review wars never TTL, and resolved audit snapshots retain 60
 days from staff resolution. Existing active expiry remains 60 days.
 Current streak count and war watermark remain on strike_profiles, independently
 of retained history. Replacement notes/marks, settings, leave and exempt roles
@@ -836,7 +836,7 @@ grant and CSRF protection. It takes `war_key`, displayed `review_revision` as
 `revision`, and a nonempty reason of at most 500 characters. A CAS permits one
 resolution and returns 409 for a stale/already-resolved request. The snapshot
 records actor, reason, time and the new revision, clears the hold, and retains the
-audit receipt for 30 days from resolution. It does not invent or import a missing
+audit receipt for 60 days from resolution. It does not invent or import a missing
 strike. PR A supplies the backend action; PR B adds the button to Find war.
 
 ## Unified family activity page (prompt 54 PR B)
@@ -849,3 +849,6 @@ Leave and Settings flows keep their grants and revision checks. Recruit matching
 is an explicit collapsed tool. Counts formerly described as lifetime now mean
 last 90 days. See [member activity](member-activity.md) for capture/retention and
 [page review](strikes-activity-page-review.md) for permissions, limits and checks.
+
+
+Batch 367 uses local finalized strike war snapshots for the 60-day activity history. Individual incomplete observations remain unusable barriers. ClashPerk supplies import war summaries and complete war details, with a 7-day default and a 1–60 day range. New imports use `clashperk_import`; historical `clashking_import` rows remain imports and both sources are excluded from strike DMs. Last-seen start values use one ClashPerk clan lookup for eligible unobserved members, accept only the last 90 days, and never overwrite an existing observation. Only finalized snapshots expire after 60 days. Enabling or changing production TTL indexes requires separate authorization.

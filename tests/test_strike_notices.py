@@ -1024,7 +1024,7 @@ def test_enrolled_deferred_31_day_war_has_recovery_window_from_finalization():
         notices.after_finalized = AsyncMock()
         await _finish_official_war(tracking, strikes, GUILD, item, notices=notices)
         snapshot = await tracking.snapshot(GUILD, item)
-        assert snapshot['purge_after'] >= snapshot['finalized_at'] + timedelta(days=30)
+        assert snapshot['purge_after'] >= snapshot['finalized_at'] + timedelta(days=60)
         assert snapshot['purge_after'] > datetime.now(timezone.utc)
         await notices.recover(tracking, GUILD, CLAN, strikes=strikes)
         send.assert_not_awaited()
@@ -1035,7 +1035,7 @@ def test_enrolled_deferred_31_day_war_has_recovery_window_from_finalization():
         other_key = f'{GUILD}:{war_key(other)}'
         db.strike_war_snapshots.rows[other_key] = bson_copy({'_id': other_key, 'status': 'observing', 'war': other})
         await tracking.finalized(GUILD, other)
-        assert (await tracking.snapshot(GUILD, other))['purge_after'] == bson_copy(item['end_time'] + timedelta(days=30))
+        assert (await tracking.snapshot(GUILD, other))['purge_after'] == bson_copy(item['end_time'] + timedelta(days=60))
     asyncio.run(run())
 
 

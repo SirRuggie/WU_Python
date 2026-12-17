@@ -81,10 +81,17 @@ class PlayerActivityStore:
         ).to_list(length=None)
 
     async def mark_seed_attempt(self, player_tag, status, version):
-        await self.collection.update_one(
-            {'_id': tag(player_tag)},
-            {'$set': {'seed_job_version': version, 'seed_status': status,
-                      'seed_attempted_at': datetime.now(timezone.utc)}, '$inc': {'revision': 1, 'seed_attempts': 1}})
+        fields = {'seed_job_version': version, 'seed_status': status,
+                  'seed_attempted_at': datetime.now(timezone.utc)}
+        # Switching versions and recording its first result share one write.
+        # A crash cannot combine a new version with an old completed status.
+        result = await self.collection.update_one(
+            {'_id': tag(player_tag), 'seed_job_version': {'$ne': version}},
+            {'$set': {**fields, 'seed_attempts': 1}, '$inc': {'revision': 1}})
+        if not result.matched_count:
+            await self.collection.update_one(
+                {'_id': tag(player_tag), 'seed_job_version': version},
+                {'$set': fields, '$inc': {'revision': 1, 'seed_attempts': 1}})
 
     async def get(self, player_tag, *, view=None):
         return await self.collection.find_one({'_id': tag(player_tag)}, player_read_fields(view))
@@ -141,7 +148,7 @@ class PlayerActivityStore:
         # or another successful seed, including a concurrent official update.
         result = await self.collection.update_one(
             {'_id': tag(player_tag), 'last_seen_at': {'$exists': False}},
-            {'$set': {'last_seen_at': seen_at, 'last_seen_source': 'clashking_seed'}, '$inc': {'revision': 1}})
+            {'$set': {'last_seen_at': seen_at, 'last_seen_source': 'clashperk_seed'}, '$inc': {'revision': 1}})
         return bool(result.modified_count)
 
     async def known_members(self, clan_tag):

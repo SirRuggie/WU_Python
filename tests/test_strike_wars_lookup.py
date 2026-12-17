@@ -122,7 +122,7 @@ def test_saved_war_keeps_clan_and_opponent_names():
     assert row['opponent_name'] == 'Dragons'
 
 
-def test_missing_type_import_uses_prep_timing_and_counts_skipped_friendlies():
+def test_missing_type_import_uses_prep_timing_and_counts_skipped_friendlies(monkeypatch):
     end = datetime.now(timezone.utc) - timedelta(hours=1)
     fmt = lambda value: value.strftime('%Y%m%dT%H%M%S.000Z')
     start = end - timedelta(days=1)
@@ -141,18 +141,14 @@ def test_missing_type_import_uses_prep_timing_and_counts_skipped_friendlies():
         else:
             raise AssertionError(f'{hours} h preparation must not import')
 
-    class Response:
-        status = 200
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *_):
-            return None
-        async def json(self):
-            return [raw(23), raw(24), raw(6)]
-    class Session:
-        def get(self, *_args, **_kwargs):
-            return Response()
-    report = asyncio.run(fetch_history_report('#2UVGQU9', session=Session()))
+    from unittest.mock import AsyncMock
+    from utils import clashperk_reads
+    rows = [raw(23), raw(24), raw(6)]
+    monkeypatch.setattr(clashperk_reads, 'war_page', AsyncMock(return_value={
+        'items': [{**row, 'id': str(i), 'warType': 1} for i,row in enumerate(rows)], 'next': None}))
+    async def detail(_clan, identifier, **_): return rows[int(identifier)]
+    monkeypatch.setattr(clashperk_reads, 'war_detail', detail)
+    report = asyncio.run(fetch_history_report('#2UVGQU9', session=object()))
     assert report['source_count'] == 3
     assert len(report['wars']) == 1
     assert len(report['skipped']) == 2

@@ -35,7 +35,7 @@ const raidRatio = (row: ActivityAccount) =>
     ? `${row.attacked_raid_weekends} of ${row.observed_raid_weekends}`
     : null;
 const seeded = (row: ActivityAccount) =>
-  /clashking/i.test(row.last_seen_source || "");
+  /clashking|clashperk/i.test(row.last_seen_source || "");
 const priority = (row: ActivityAccount) =>
   row.priority === "replace_first" ? (
     <strong className="strike-priority-chopping">Chopping Block</strong>
@@ -174,7 +174,7 @@ export default function StrikeActivityRows({
                     className="strike-activity-card-reason"
                     title={
                       seeded(row)
-                        ? "~ Last seen: first value taken from ClashKing"
+                        ? `~ Last seen: first value taken from ${row.last_seen_source === "clashperk_seed" ? "ClashPerk" : "ClashKing"}`
                         : undefined
                     }
                   >
@@ -315,7 +315,7 @@ export default function StrikeActivityRows({
                     className="strike-activity-quiet"
                     title={
                       seeded(row)
-                        ? "Last seen: first value taken from ClashKing"
+                        ? `Last seen: first value taken from ${row.last_seen_source === "clashperk_seed" ? "ClashPerk" : "ClashKing"}`
                         : "Last observed activity"
                     }
                   >
@@ -337,7 +337,7 @@ export default function StrikeActivityRows({
                     className="strike-activity-one-summary"
                     title={
                       seeded(row)
-                        ? "~ Last seen: first value taken from ClashKing"
+                        ? `~ Last seen: first value taken from ${row.last_seen_source === "clashperk_seed" ? "ClashPerk" : "ClashKing"}`
                         : undefined
                     }
                   >

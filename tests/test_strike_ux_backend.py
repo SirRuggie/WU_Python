@@ -413,7 +413,7 @@ def test_import_summary_matches_apply_and_reports_actual_race_outcome(race):
         assert result['duplicates'] == (1 if race == 'duplicate' else 0)
         assert result['excluded'] == (1 if race == 'excluded' else 0)
         assert result['applied'] == result['added_strikes'] + result['history_only']
-        assert all(row.get('capture_source') == 'clashking_import' for row in db.strike_records.rows.values())
+        assert all(row.get('capture_source') == 'clashperk_import' for row in db.strike_records.rows.values())
     run(scenario())
 
 

@@ -147,6 +147,14 @@ class StrikeTracking:
         return await self.mongo.strike_war_snapshots.find_one(
             {'_id': self.snapshot_key(guild_id, war)})
 
+    async def activity_history(self, guild_id: int, clan_tag: str, *, since, before):
+        """Read local observations including individual incomplete-war barriers."""
+        return await self.mongo.strike_war_snapshots.find({
+            'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
+            'end_time': {'$gte': utc(since), '$lte': utc(before)},
+            'war.type': {'$ne': 'cwl'},
+        }).sort('end_time', -1).to_list(length=None)
+
     async def latest_ended_regular(self, guild_id: int, clan_tag: str, *, before=None):
         """Newest possible regular observation, including unusable evidence.
 
