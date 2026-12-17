@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import StrikeHelp, { StrikeHelpText } from "./StrikeHelp";
-import { strikeHelpText } from "./strikeHelp";
+import { strikeHelpText, strikeMemberReminders } from "./strikeHelp";
+import strikeDmRules from "../../../utils/strike_dm_rules.json";
 
 const expected = [
   "You get 1 strike if you miss both attacks in a war.",
@@ -95,4 +96,15 @@ it.each(["back", "close", "escape"])(
 it("uses the singular strike threshold", () => {
   expect(strikeHelpText(1)).toMatch(/\bAt 1 strike\b/);
   expect(strikeHelpText(1)).not.toContain("At 1 strikes");
+});
+
+it("shares canonical streak reminders while preserving the member-card expiry copy", () => {
+  expect(strikeMemberReminders).toEqual([
+    ...strikeDmRules.reminders,
+    "Each strike is removed automatically after 60 days.",
+  ]);
+  expect(strikeMemberReminders.slice(0, 2)).toEqual([
+    "Use both attacks in 2 wars in a row: 1 strike is removed.",
+    "Use both attacks in 6 wars in a row: all strikes are removed.",
+  ]);
 });

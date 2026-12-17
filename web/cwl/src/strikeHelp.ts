@@ -1,11 +1,11 @@
 import { strikeCountLabel } from "./strikeCountLabel";
+import strikeDmRules from "../../../utils/strike_dm_rules.json";
 // Prompt 23 will wire the configurable setting into every consumer.
 export const DEFAULT_STRIKE_LIMIT = 4;
 
 /** Shared member-facing reminders used by the Home My strikes card. */
 export const strikeMemberReminders = [
-  "Use both attacks in 2 wars in a row: 1 strike is removed.",
-  "Use both attacks in 6 wars in a row: all strikes are removed.",
+  ...strikeDmRules.reminders,
   "Each strike is removed automatically after 60 days.",
 ] as const;
 
