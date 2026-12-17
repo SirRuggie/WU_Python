@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
@@ -566,20 +567,16 @@ export default function SignupPage({
                               <ListToolbar
                                 className="signup-account-search"
                                 search={
-                                  <div className="roster-ui roster-ui-input">
-                                    <div className="roster-ui-input-control">
-                                      <input
-                                        aria-label="Find a player or clan"
-                                        {...searchInputProps}
-                                        type="search"
-                                        value={signupSearch}
-                                        onChange={(event) =>
-                                          setSignupSearch(event.target.value)
-                                        }
-                                        placeholder="Find a player or clan"
-                                      />
-                                    </div>
-                                  </div>
+                                  <Input
+                                    aria-label="Find a player or clan"
+                                    {...searchInputProps}
+                                    type="search"
+                                    value={signupSearch}
+                                    onChange={(event) =>
+                                      setSignupSearch(event.target.value)
+                                    }
+                                    placeholder="Find a player or clan"
+                                  />
                                 }
                               />
                             </>

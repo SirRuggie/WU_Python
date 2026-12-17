@@ -90,7 +90,10 @@ const bonus = vi.fn();
 const urlState = vi.fn();
 const button = (name: string, within: ParentNode = document) =>
   [...within.querySelectorAll<HTMLButtonElement>("button")].find(
-    (node) => node.textContent?.trim() === name,
+    (node) =>
+      (name.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent?.trim()) === name,
   )!;
 const writes = () =>
   api.mock.calls.filter((call) => call[1] && call[1] !== "GET");
@@ -205,17 +208,17 @@ describe("season overview", () => {
     expect(search.closest("label")).toBeNull();
     expect(search.placeholder).toBe("Name or #TAG…");
     expect(toolbar.querySelector(".roster-sort-trigger")).not.toBeNull();
-    expect(toolbar.textContent).toContain("Filters");
+    expect(toolbar.querySelector(".roster-filters-trigger")).not.toBeNull();
   });
   it("uses shared icon triggers with accessible filter count and sort state", async () => {
     await mount(true, "pool=lazy&outcome=partial");
     const row = host.querySelector(".participation-list-toolbar")!;
     const filter = row.querySelector<HTMLButtonElement>(
-      ".participation-filters-trigger",
+      ".roster-filters-trigger",
     )!;
     expect(filter).not.toBeNull();
     expect(filter.querySelector("svg")).not.toBeNull();
-    expect(filter.textContent).toContain("Filters · 1");
+    expect(filter.getAttribute("aria-label")).toBe("Filters, 1 active");
     expect(filter.getAttribute("aria-expanded")).toBe("false");
     expect(
       row.querySelector(".roster-sort-trigger")?.getAttribute("aria-label"),
@@ -370,7 +373,12 @@ describe("page menu", () => {
     );
     const item = [
       ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ].find((node) => node.textContent?.trim() === label)!;
+    ].find(
+      (node) =>
+        (label.startsWith("Filters")
+          ? node.getAttribute("aria-label")
+          : node.textContent?.trim()) === label,
+    )!;
     await act(async () => {
       item.dispatchEvent(
         new MouseEvent("mousedown", { bubbles: true, button: 0 }),

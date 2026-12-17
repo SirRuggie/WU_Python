@@ -60,7 +60,10 @@ afterEach(async () => {
 
 const buttonNamed = (name: string) =>
   [...host.querySelectorAll("button")].find(
-    (node) => node.textContent?.trim() === name,
+    (node) =>
+      (name.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent?.trim()) === name,
   )!;
 
 it.each(["fwa-settings", "connections-settings"] as const)(
@@ -173,7 +176,7 @@ it("offers native clan editor links and the shared segmented directory scope", (
   );
   expect(scope?.textContent).toContain("Awaiting");
   const filters = [...directory.querySelectorAll("button")].find(
-    (button) => button.textContent?.trim() === "Filters",
+    (button) => button.getAttribute("aria-label") === "Filters",
   );
   expect(filters?.getAttribute("aria-haspopup")).toBe("dialog");
   expect(filters?.getAttribute("aria-expanded")).toBe("false");

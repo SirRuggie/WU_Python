@@ -16,7 +16,10 @@ async function openActivityMenu() {
 }
 const activityItem = (text: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-    (item) => item.textContent?.trim() === text,
+    (item) =>
+      (text.startsWith("Filters")
+        ? item.getAttribute("aria-label")
+        : item.textContent?.trim()) === text,
   );
 async function chooseActivity(text: string) {
   await openActivityMenu();
@@ -528,7 +531,7 @@ it("keeps Not attacking when applying another filter", async () => {
   );
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.textContent === "Filters")!
+      .find((b) => b.getAttribute("aria-label") === "Filters")!
       .click(),
   );
   const label = [...document.querySelectorAll("dialog label")].find((l) =>
@@ -569,11 +572,16 @@ it("clears Town Hall and Membership panel filters while retaining Clans", async 
   const press = async (label: string, scope: ParentNode) =>
     act(async () =>
       [...scope.querySelectorAll<HTMLButtonElement>("button")]
-        .find((b) => b.textContent === label)!
+        .find(
+          (b) =>
+            (label.startsWith("Filters")
+              ? b.getAttribute("aria-label")
+              : b.textContent) === label,
+        )!
         .click(),
     );
   const trigger = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Filters · 3",
+    (button) => button.getAttribute("aria-label") === "Filters, 3 active",
   )!;
   expect(trigger).toBeTruthy();
   expect(host.querySelector(".strike-activity-selectors")).toBeNull();
@@ -893,10 +901,8 @@ it("keeps Sort, Filters and the actions menu reachable while a query is set", as
     ),
   );
   const toolbar = host.querySelector(".strike-activity-toolbar")!;
-  expect(toolbar.querySelector(".strike-activity-sort")).not.toBeNull();
-  expect(
-    toolbar.querySelector(".strike-activity-filters-button"),
-  ).not.toBeNull();
+  expect(toolbar.querySelector(".roster-sort-trigger")).not.toBeNull();
+  expect(toolbar.querySelector(".roster-filters-trigger")).not.toBeNull();
   expect(
     toolbar.querySelector('[aria-label="Actions for Activity"]'),
   ).not.toBeNull();
@@ -949,7 +955,7 @@ it("a late activity read cannot republish its header control after unmount", asy
   expect(publish).toHaveBeenLastCalledWith(null);
 });
 
-it("keeps visible search and Clan type before Clans, Sort, Filters and the menu", async () => {
+it("keeps visible search and Clan type before Clans, Filters, Sort and the menu", async () => {
   history.replaceState(
     {},
     "",
@@ -974,9 +980,10 @@ it("keeps visible search and Clan type before Clans, Sort, Filters and the menu"
   expect(children[0].querySelector('input[type="search"]')).not.toBeNull();
   expect(children[1].getAttribute("aria-label")).toBe("Clan type");
   expect(children[2].classList.contains("strike-clans-trigger")).toBe(true);
-  expect(children[3].querySelector(".roster-sort-trigger")).not.toBeNull();
+  expect(children[3].classList.contains("roster-filters-trigger")).toBe(true);
+  expect(children[4].classList.contains("roster-sort-trigger")).toBe(true);
   expect(
-    children[3].querySelector('[aria-label="Actions for Activity"]'),
+    children[5].matches('[aria-label="Actions for Activity"]'),
   ).not.toBeNull();
   const summary = host.querySelector(".strike-activity-status")!;
   const views = host.querySelector('[aria-label="Account views"]')!;
@@ -992,14 +999,8 @@ it("keeps visible search and Clan type before Clans, Sort, Filters and the menu"
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
   expect(host.textContent).not.toContain("Clan type: FWA");
   expect(children[2].textContent).toBe("Family");
-  expect(
-    children[3].querySelector(".strike-activity-filters-button")!.textContent,
-  ).toBe("Filters");
-  await act(async () =>
-    children[3]
-      .querySelector<HTMLButtonElement>(".strike-activity-filters-button")!
-      .click(),
-  );
+  expect(children[3].getAttribute("aria-label")).toBe("Filters");
+  await act(async () => (children[3] as HTMLButtonElement).click());
   const panel = document.querySelector("dialog.action-panel")!;
   await act(async () =>
     [...panel.querySelectorAll<HTMLButtonElement>("button")]
@@ -1009,9 +1010,7 @@ it("keeps visible search and Clan type before Clans, Sort, Filters and the menu"
   expect(new URLSearchParams(location.search).get("clans")).toBe("#PQQ");
   expect(new URLSearchParams(location.search).get("clan_type")).toBe("fwa");
   expect(scope.querySelector('[aria-pressed="true"]')?.textContent).toBe("FWA");
-  expect(
-    children[3].querySelector(".strike-activity-filters-button")!.textContent,
-  ).toBe("Filters");
+  expect(children[3].getAttribute("aria-label")).toBe("Filters");
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
   await act(async () =>
     [...panel.querySelectorAll<HTMLButtonElement>("button")]

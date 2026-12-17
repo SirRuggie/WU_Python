@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
@@ -39,18 +40,14 @@ export default function ServerSettingsIndex({
     <div className="server-settings-index">
       <ListToolbar
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find a setting"
-                {...searchInputProps}
-                type="search"
-                value={query}
-                placeholder="Search tools and settings"
-                onChange={(event) => onQuery(event.target.value)}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find a setting"
+            {...searchInputProps}
+            type="search"
+            value={query}
+            placeholder="Search tools and settings"
+            onChange={(event) => onQuery(event.target.value)}
+          />
         }
       />
       {categories.map((category) => {

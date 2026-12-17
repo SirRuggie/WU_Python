@@ -179,7 +179,7 @@ body:has(.roster-workspace)
   :is(
     .roster-ui-button.roster-ui[aria-pressed="true"],
     .roster-menu-item:has(.roster-menu-item-check),
-    .roster-ui-chip:has(button)
+    .roster-ui-chip:has(button):not(:where(.applied-filters *))
   ) {
   color: var(--wu-accent);
   -webkit-text-fill-color: currentColor;

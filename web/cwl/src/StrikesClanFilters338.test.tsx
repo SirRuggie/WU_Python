@@ -144,14 +144,14 @@ it("searches partial clan names and tags and exposes hidden selected clans", asy
     )!,
   );
   expect(new URLSearchParams(location.search).get("clans")).toBe("#PQQ");
-  expect(host.querySelector(".strike-activity-applied")?.textContent).toContain(
+  expect(host.querySelector(".applied-filters")?.textContent).toContain(
     "North Main",
   );
 });
 it("shows union Town Hall chips with zero-count levels and retains clans on Clear filters", async () => {
   await mount("?activity_view=all&clans=%23PQQ&th=16");
   await press(
-    host.querySelector<HTMLButtonElement>(".strike-activity-filters-button")!,
+    host.querySelector<HTMLButtonElement>(".roster-filters-trigger")!,
   );
   const chips = [
     ...dialog().querySelectorAll<HTMLButtonElement>(

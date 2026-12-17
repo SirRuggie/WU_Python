@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ActionPanel from "../ActionPanel";
 import SectionTabs from "../SectionTabs";
+import AppliedFilters from "./AppliedFilters";
+import { Chip, Input } from "./primitives";
 import FiltersTrigger from "./FiltersTrigger";
 import ListToolbar from "./ListToolbar";
 import SortTrigger from "./SortTrigger";
@@ -39,6 +41,7 @@ it("keeps scope, Filters, Sort and actions in reading order, with optional slots
   await act(async () =>
     root.render(
       <ListToolbar
+        search={<Input type="search" aria-label="Find fixture" />}
         scope={
           <SectionTabs
             mode="segmented"
@@ -57,12 +60,22 @@ it("keeps scope, Filters, Sort and actions in reading order, with optional slots
       />,
     ),
   );
+  const toolbar = host.querySelector(".list-toolbar")!;
+  expect(
+    toolbar.firstElementChild
+      ?.querySelector('input[type="search"]')
+      ?.getAttribute("aria-label"),
+  ).toBe("Find fixture");
   const controls = [...host.querySelectorAll("button")];
-  expect(controls.map((button) => button.textContent)).toEqual([
+  expect(
+    controls.map(
+      (button) => button.getAttribute("aria-label") || button.textContent,
+    ),
+  ).toEqual([
     "All",
     "Main",
-    "Filters · 2",
-    "Name",
+    "Filters, 2 active",
+    "Sort: Name",
     "Existing action",
   ]);
   expect(host.querySelector('[aria-label="Scope"]')?.getAttribute("role")).toBe(
@@ -76,7 +89,10 @@ it("keeps scope, Filters, Sort and actions in reading order, with optional slots
     ),
   );
   expect(host.querySelectorAll("button")).toHaveLength(1);
-  expect(host.textContent).toBe("Filters");
+  expect(host.textContent).toBe("");
+  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(
+    "Filters",
+  );
 });
 
 it("opens the existing ActionPanel, traps Tab and returns focus after native Escape cancel", async () => {
@@ -157,4 +173,117 @@ it("allows a scope and actions without a Filters slot", async () => {
   expect(
     [...host.querySelectorAll("button")].map((item) => item.textContent),
   ).toEqual(["Main", "Add signup"]);
+});
+
+it("owns the icon-only filter name, tooltip and positive count badge", async () => {
+  await act(async () =>
+    root.render(
+      <FiltersTrigger
+        count={2}
+        open={false}
+        aria-label="Old page label"
+        title="Old tooltip"
+      />,
+    ),
+  );
+  const button = host.querySelector("button")!;
+  expect(button.textContent).toBe("");
+  expect(button.querySelector("svg")).not.toBeNull();
+  expect(button.getAttribute("aria-label")).toBe("Filters, 2 active");
+  expect(button.title).toBe("Filters, 2 active");
+  expect(button.dataset.filterCount).toBe("2");
+  await act(async () => root.render(<FiltersTrigger count={0} open={true} />));
+  expect(button.getAttribute("aria-label")).toBe("Filters");
+  expect(button.title).toBe("Filters");
+  expect(button.hasAttribute("data-filter-count")).toBe(false);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("shares the search icon and preserves explicit query and clear handlers", async () => {
+  function SearchFixture() {
+    const [query, setQuery] = useState("Fixture");
+    return (
+      <Input
+        type="search"
+        aria-label="Search fixture"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onClear={() => setQuery("")}
+      />
+    );
+  }
+  await act(async () => root.render(<SearchFixture />));
+  const input = host.querySelector("input")!;
+  expect(host.querySelector(".roster-ui-input-icon")).not.toBeNull();
+  expect(input.value).toBe("Fixture");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!
+      .click(),
+  );
+  expect(input.value).toBe("");
+  expect(host.querySelector('[aria-label="Clear search"]')).toBeNull();
+});
+
+it("removes one chip and offers Clear all only for two or more chips", async () => {
+  function ChipFixture() {
+    const [chips, setChips] = useState(["Missing weight", "TH 16"]);
+    return (
+      <AppliedFilters onClear={() => setChips([])}>
+        {chips.map((label) => (
+          <Chip
+            key={label}
+            removeLabel={`Remove ${label}`}
+            onRemove={() =>
+              setChips((current) => current.filter((value) => value !== label))
+            }
+          >
+            {label}
+          </Chip>
+        ))}
+      </AppliedFilters>
+    );
+  }
+  await act(async () => root.render(<ChipFixture />));
+  expect(host.querySelectorAll(".roster-ui-chip")).toHaveLength(2);
+  expect(host.textContent).toContain("Clear all");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove TH 16"]')!
+      .click(),
+  );
+  expect(host.querySelectorAll(".roster-ui-chip")).toHaveLength(1);
+  expect(host.textContent).toContain("Missing weight");
+  expect(host.textContent).not.toContain("Clear all");
+  await act(async () => root.render(<ChipFixture key="reset" />));
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Clear all")!
+      .click(),
+  );
+  expect(host.querySelector(".applied-filters")).toBeNull();
+});
+
+it("ignores empty conditional text when counting applied chips", async () => {
+  await act(async () =>
+    root.render(
+      <AppliedFilters onClear={() => {}}>
+        {""}
+        {false}
+        {null}
+      </AppliedFilters>,
+    ),
+  );
+  expect(host.querySelector(".applied-filters")).toBeNull();
+  await act(async () =>
+    root.render(
+      <AppliedFilters onClear={() => {}}>
+        {""}
+        <Chip onRemove={() => {}}>Missing weight</Chip>
+        {false}
+      </AppliedFilters>,
+    ),
+  );
+  expect(host.querySelectorAll(".roster-ui-chip")).toHaveLength(1);
+  expect(host.textContent).not.toContain("Clear all");
 });

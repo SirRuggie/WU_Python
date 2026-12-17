@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import HelpButton from "./HelpButton";
 import { searchInputProps } from "./inputProps";
@@ -294,18 +295,14 @@ export default function TicketConversation({
                 {" "}
                 <ListToolbar
                   search={
-                    <div className="roster-ui roster-ui-input">
-                      <div className="roster-ui-input-control">
-                        <input
-                          aria-label={`Find in these ${data.messages.length} messages`}
-                          {...searchInputProps}
-                          type="search"
-                          placeholder="Name or words in this page"
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                        />
-                      </div>
-                    </div>
+                    <Input
+                      aria-label={`Find in these ${data.messages.length} messages`}
+                      {...searchInputProps}
+                      type="search"
+                      placeholder="Name or words in this page"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
                   }
                 />{" "}
               </div>

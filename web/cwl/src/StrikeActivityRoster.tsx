@@ -1,3 +1,5 @@
+import AppliedFilters from "./rosterUi/AppliedFilters";
+import { Chip, Input } from "./rosterUi/primitives";
 import { formatTime } from "./format";
 import { searchInputProps } from "./inputProps";
 import RefreshControl, {
@@ -5,7 +7,7 @@ import RefreshControl, {
   type RefreshControlProps,
 } from "./RefreshControl";
 import EmptyState from "./EmptyState";
-import { ChevronDown, Search, X } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import SectionTabs from "./SectionTabs";
 import LoadError from "./LoadError";
 import ActionMenu, { type ActionMenuItem } from "./rosterUi/ActionMenu";
@@ -629,38 +631,22 @@ export default function StrikeActivityRoster({
       <ListToolbar
         className="strike-activity-toolbar"
         search={
-          <div className="roster-ui roster-ui-input strike-activity-search">
-            <div className="roster-ui-input-control has-icon">
-              <Search className="roster-ui-input-icon" aria-hidden="true" />
-              <input
-                {...searchInputProps}
-                ref={searchInput}
-                aria-label="Find account or member"
-                type="search"
-                value={filters.query}
-                maxLength={80}
-                placeholder="Name, player tag or Discord ID"
-                disabled={bulkBusy}
-                onChange={(event) =>
-                  change({ query: event.target.value }, false)
-                }
-              />
-              {filters.query && (
-                <button
-                  type="button"
-                  className="strike-activity-search-clear"
-                  aria-label="Clear search"
-                  disabled={bulkBusy}
-                  onClick={() => {
-                    change({ query: "" }, false);
-                    searchInput.current?.focus();
-                  }}
-                >
-                  <X size={18} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          </div>
+          <Input
+            className="strike-activity-search"
+            {...searchInputProps}
+            ref={searchInput}
+            aria-label="Find account or member"
+            type="search"
+            value={filters.query}
+            maxLength={80}
+            placeholder="Name, player tag or Discord ID"
+            disabled={bulkBusy}
+            onChange={(event) => change({ query: event.target.value }, false)}
+            onClear={() => {
+              change({ query: "" }, false);
+              searchInput.current?.focus();
+            }}
+          />
         }
         scope={
           <>
@@ -700,54 +686,54 @@ export default function StrikeActivityRoster({
               </span>
               <ChevronDown size={14} aria-hidden="true" />
             </button>
-            <div className="strike-toolbar-tools">
-              <div className="roster-ui strike-activity-sort">
-                <SortTrigger
-                  disabled={bulkBusy}
-                  aria-expanded={!!sortTrigger}
-                  label={activitySortLabels[filters.sort]}
-                  grouped={
-                    filters.group === "none"
-                      ? false
-                      : activityGroupLabels[filters.group]
-                  }
-                  onClick={(event) => setSortTrigger(event.currentTarget)}
-                />
-              </div>
-              <FiltersTrigger
-                className="strike-activity-filters-button"
-                data-filter-count={panelFilterCount || undefined}
-                aria-label={`Filters${panelFilterCount ? ` · ${panelFilterCount}` : ""}`}
-                count={panelFilterCount}
-                open={!!filterTrigger}
-                disabled={bulkBusy}
-                onClick={(event) => setFilterTrigger(event.currentTarget)}
-              />
-              <ActionMenu
-                name="Activity"
-                items={[
-                  ...(overviewActions || []),
-                  {
-                    id: "copy-list",
-                    label: "Copy list",
-                    separatorBefore: !!overviewActions?.length,
-                    disabled: !visible.length,
-                    onAction: () => void copyList(),
-                  },
-                  ...(canManage && !selecting
-                    ? [
-                        {
-                          id: "select-accounts",
-                          label: "Select accounts",
-                          disabled: bulkBusy,
-                          onAction: () => setSelecting(true),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            </div>
           </>
+        }
+        filters={
+          <FiltersTrigger
+            aria-label={`Filters${panelFilterCount ? ` · ${panelFilterCount}` : ""}`}
+            count={panelFilterCount}
+            open={!!filterTrigger}
+            disabled={bulkBusy}
+            onClick={(event) => setFilterTrigger(event.currentTarget)}
+          />
+        }
+        sort={
+          <SortTrigger
+            disabled={bulkBusy}
+            aria-expanded={!!sortTrigger}
+            label={activitySortLabels[filters.sort]}
+            grouped={
+              filters.group === "none"
+                ? false
+                : activityGroupLabels[filters.group]
+            }
+            onClick={(event) => setSortTrigger(event.currentTarget)}
+          />
+        }
+        actions={
+          <ActionMenu
+            name="Activity"
+            items={[
+              ...(overviewActions || []),
+              {
+                id: "copy-list",
+                label: "Copy list",
+                separatorBefore: !!overviewActions?.length,
+                disabled: !visible.length,
+                onAction: () => void copyList(),
+              },
+              ...(canManage && !selecting
+                ? [
+                    {
+                      id: "select-accounts",
+                      label: "Select accounts",
+                      disabled: bulkBusy,
+                      onAction: () => setSelecting(true),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         }
       />
       {historyOnly && (
@@ -755,34 +741,27 @@ export default function StrikeActivityRoster({
           Clan selection is kept while viewing Left history.
         </span>
       )}
-      {hasExtraFilters && (
-        <div className="strike-activity-applied">
-          {appliedFilters.map((filter) => {
-            const next = normalizeActivityView({
-              ...filters,
-              ...filter.clear,
-            });
-            // A rule the tab always applies is the rule line above, not a chip.
-            if (
-              Object.keys(filter.clear).every(
-                (key) =>
-                  next[key as keyof ActivityFilters] ===
-                  filters[key as keyof ActivityFilters],
-              )
-            )
-              return null;
-            return (
-              <button
-                key={filter.key}
-                aria-label={`Remove ${filter.label}`}
-                onClick={() => change(filter.clear)}
-              >
-                {filter.label} ×
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <AppliedFilters
+        disabled={bulkBusy}
+        onClear={() => {
+          const cleared = effectiveFilters.reduce(
+            (next, filter) => ({ ...next, ...filter.clear }),
+            {},
+          );
+          change(cleared);
+        }}
+      >
+        {effectiveFilters.map((filter) => (
+          <Chip
+            key={filter.key}
+            removeLabel={`Remove ${filter.label}`}
+            onRemove={() => change(filter.clear)}
+          >
+            {filter.label}
+          </Chip>
+        ))}
+      </AppliedFilters>
+
       {findSlots}
       {detailSlot}
       {clanTrigger && (

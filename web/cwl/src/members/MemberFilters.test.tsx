@@ -43,10 +43,26 @@ it("keeps status and actions visible while Filters counts roles, bots and select
     await act(async () => root.render(<Harness />));
     const filters = () =>
       [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-        button.textContent?.startsWith("Filters"),
+        button.getAttribute("aria-label")?.startsWith("Filters"),
       )!;
-    expect(filters().textContent).toBe("Filters · 1");
+    expect(filters().getAttribute("aria-label")).toBe("Filters, 1 active");
+    const toolbar = host.querySelector(".list-toolbar")!;
+    expect(
+      toolbar.firstElementChild?.querySelector('input[type="search"]'),
+    ).not.toBeNull();
+    expect(
+      filters().compareDocumentPosition(
+        toolbar.querySelector(".roster-sort-trigger")!,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(toolbar.lastElementChild?.textContent).toBe("Existing action");
     expect(host.querySelector("details")).toBeNull();
+    const applied = () => host.querySelector(".applied-filters")!;
+    expect(
+      applied().previousElementSibling?.classList.contains("list-toolbar"),
+    ).toBe(true);
+    expect(applied().querySelectorAll(".roster-ui-chip")).toHaveLength(1);
+    expect(applied().textContent).not.toContain("Clear all");
     expect(host.textContent).toContain("Existing action");
     expect(
       host.querySelector('[aria-label="Member status"]')?.textContent,
@@ -66,7 +82,7 @@ it("keeps status and actions visible while Filters counts roles, bots and select
       bots: false,
       selectedOnly: true,
     });
-    expect(filters().textContent).toBe("Filters · 2");
+    expect(filters().getAttribute("aria-label")).toBe("Filters, 2 active");
     await act(async () =>
       document
         .querySelector<HTMLButtonElement>('dialog [aria-label="Close panel"]')!
@@ -84,6 +100,37 @@ it("keeps status and actions visible while Filters counts roles, bots and select
     expect(host.querySelector('[aria-label="Sort: Time zone"]')).toBeTruthy();
     expect(value.roles).toEqual(["99"]);
     expect(value.selectedOnly).toBe(true);
+    expect(applied().querySelectorAll(".roster-ui-chip")).toHaveLength(2);
+    const clear = [
+      ...applied().querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "Clear all")!;
+    expect(clear).toBeTruthy();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="Remove Local role"]')!
+        .click(),
+    );
+    expect(value.roles).toEqual([]);
+    expect(value.selectedOnly).toBe(true);
+    expect(applied().querySelectorAll(".roster-ui-chip")).toHaveLength(1);
+    expect(applied().textContent).not.toContain("Clear all");
+    await act(async () => root.render(<Harness key="reset" />));
+    // Reset with two selected filters to exercise the shared clear action.
+    value = { ...value, query: "Person" };
+    await act(async () => root.render(<Harness key="two" />));
+    await act(async () =>
+      [...applied().querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent === "Clear all")!
+        .click(),
+    );
+    expect(value).toEqual({
+      query: "",
+      status: "all",
+      roles: [],
+      bots: false,
+      selectedOnly: false,
+    });
+    expect(host.querySelector(".applied-filters")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

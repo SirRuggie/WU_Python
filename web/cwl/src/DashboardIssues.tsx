@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
@@ -172,21 +173,17 @@ export default function DashboardIssues() {
       <ListToolbar
         className="issues-toolbar"
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find an issue"
-                {...searchInputProps}
-                type="search"
-                placeholder="Name, Discord ID or reference"
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setLimit(25);
-                }}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find an issue"
+            {...searchInputProps}
+            type="search"
+            placeholder="Name, Discord ID or reference"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setLimit(25);
+            }}
+          />
         }
         scope={
           <>

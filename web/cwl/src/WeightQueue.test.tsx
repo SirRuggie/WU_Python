@@ -62,6 +62,16 @@ async function render(
     ...overrides,
   };
   await act(async () => root.render(<WeightQueue {...props} />));
+  const toolbar = host.querySelector(".weight-queue-toolbar")!;
+  expect(
+    toolbar.firstElementChild?.querySelector('input[type="search"]'),
+  ).not.toBeNull();
+  const scope = toolbar.querySelector('[aria-label="Missing weight pool"]')!;
+  expect(
+    scope.compareDocumentPosition(
+      toolbar.querySelector(".roster-sort-trigger")!,
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   return props;
 }
 beforeEach(() => {

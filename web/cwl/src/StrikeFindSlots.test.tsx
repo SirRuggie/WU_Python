@@ -60,7 +60,9 @@ const groups = () => [
 const button = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (node) =>
-      node.textContent?.trim() === name ||
+      (name.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent?.trim()) === name ||
       node.getAttribute("aria-label") === name,
   )!;
 async function type(input: HTMLInputElement, value: string) {
@@ -499,7 +501,9 @@ it("uses the explicit Left history endpoint, excludes normal clan counts, and re
   expect(host.textContent).not.toContain("History leaver");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
   const membership = document.querySelector<HTMLSelectElement>(
@@ -525,7 +529,9 @@ it("uses the explicit Left history endpoint, excludes normal clan counts, and re
   expect(host.textContent).toContain("Last clan");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
   const clansTrigger = host.querySelector<HTMLButtonElement>(
@@ -843,7 +849,9 @@ it("shares Town Halls between Filters, table and toolbar count without empty sea
   expect(host.querySelector(".strike-activity-summary")!.textContent).toBe(
     "Showing 8 of 16",
   );
-  expect(host.textContent).toContain("Filters · 1");
+  expect(
+    host.querySelector(".roster-filters-trigger")?.getAttribute("aria-label"),
+  ).toBe("Filters, 1 active");
   expect(location.search).toContain("th=18");
   expect(slotCalls()).toHaveLength(0);
   const panel = document.querySelector("dialog.action-panel")!;

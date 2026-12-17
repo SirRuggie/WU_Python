@@ -69,7 +69,9 @@ it("filters the real Compare view to league Y then sorts without losing chosen l
   } as unknown as RosterSnapshot;
   const button = (text: string) =>
     [...document.querySelectorAll("button")].find((e) =>
-      e.textContent?.includes(text),
+      text === "Filters"
+        ? e.getAttribute("aria-label")?.startsWith("Filters")
+        : e.textContent?.includes(text),
     )!;
   try {
     await act(async () =>
@@ -88,6 +90,14 @@ it("filters the real Compare view to league Y then sorts without losing chosen l
       host.querySelector('[aria-label="Sort: Weight: high to low"]'),
     ).not.toBeNull();
     expect(host.querySelector(".compare-header")).toBeNull();
+    const toolbar = host.querySelector(".compare-list-toolbar")!;
+    expect(
+      toolbar
+        .querySelector(".roster-filters-trigger")!
+        .compareDocumentPosition(
+          toolbar.querySelector(".roster-sort-trigger")!,
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(host.querySelector('[aria-label="Refresh"]')).toBeNull();
     await act(async () => button("Filters").click());
     const checkbox = [

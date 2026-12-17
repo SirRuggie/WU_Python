@@ -163,7 +163,7 @@ export default function HostingClanControls({
             <button
               ref={trigger}
               type="button"
-              className="roster-ui roster-ui-button is-secondary hosting-add-trigger"
+              className="roster-ui roster-ui-button is-primary hosting-add-trigger"
               aria-label="Add hosting clan"
               disabled={disabled || busy}
               onClick={() => {

@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { searchInputProps } from "./inputProps";
 import { useRef, useState } from "react";
@@ -26,19 +27,15 @@ export default function ApplicationSettingsIndex({
     <div className="application-index">
       <ListToolbar
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find an application setting"
-                {...searchInputProps}
-                ref={search}
-                type="search"
-                value={query}
-                onChange={(event) => onQuery(event.target.value)}
-                placeholder="Messages, questions, channels…"
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find an application setting"
+            {...searchInputProps}
+            ref={search}
+            type="search"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            placeholder="Messages, questions, channels…"
+          />
         }
       />
       <p className="small">

@@ -195,6 +195,16 @@ it("filters errors and Off, Clear keeps the pool, and hidden draft edits remain 
   value.campaign!.messages["reminder:3"].variants.lazy.title = "";
   value.campaign!.messages["reminder:4"].variants.lazy.enabled = false;
   await render();
+  const toolbar = host.querySelector(".reminder-list-toolbar")!;
+  const filters = toolbar.querySelector(".roster-filters-trigger")!;
+  expect(toolbar.firstElementChild?.getAttribute("aria-label")).toBe(
+    "Message pool",
+  );
+  expect(
+    filters.compareDocumentPosition(
+      toolbar.querySelector(".roster-sort-trigger")!,
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   await act(async () => row("signup").click());
   await change(input("Title"), "Hidden changed title");
   await press("Lazy CWL", host.querySelector('[aria-label="Message pool"]')!);

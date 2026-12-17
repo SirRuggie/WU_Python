@@ -1,3 +1,4 @@
+import AppliedFilters from "../rosterUi/AppliedFilters";
 import { searchInputProps } from "../inputProps";
 import { useState, type ReactNode } from "react";
 import FilterChips from "../FilterChips";
@@ -9,7 +10,7 @@ import ActionPanel from "../ActionPanel";
 import ListToolbar from "../rosterUi/ListToolbar";
 import FiltersTrigger from "../rosterUi/FiltersTrigger";
 import SortTrigger from "../rosterUi/SortTrigger";
-import { Button } from "../rosterUi/primitives";
+import { Input, Button, Chip } from "../rosterUi/primitives";
 import "./Members.css";
 export default function MemberFilters({
   value,
@@ -39,29 +40,20 @@ export default function MemberFilters({
     no_time_zone: t.noTimeZone,
     check_name: t.checkName,
   };
-  const active =
-    !!value.query ||
-    value.status !== "all" ||
-    !!value.roles.length ||
-    value.bots ||
-    value.selectedOnly;
+
   return (
     <section className="members-filters" aria-label={t.search}>
       <ListToolbar
         className="members-filter-tools"
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label={t.search}
-                {...searchInputProps}
-                type="search"
-                value={value.query}
-                placeholder={t.searchHint}
-                onChange={(e) => update({ query: e.target.value })}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label={t.search}
+            {...searchInputProps}
+            type="search"
+            value={value.query}
+            placeholder={t.searchHint}
+            onChange={(e) => update({ query: e.target.value })}
+          />
         }
         filters={
           <FiltersTrigger
@@ -85,6 +77,68 @@ export default function MemberFilters({
         }
         actions={actions}
       />
+      <AppliedFilters
+        label={t.clearAll}
+        onClear={() =>
+          onChange({
+            query: "",
+            status: "all",
+            roles: [],
+            bots: false,
+            selectedOnly: false,
+          })
+        }
+      >
+        {value.query && (
+          <Chip
+            removeLabel={`Remove ${value.query}`}
+            onRemove={() => update({ query: "" })}
+          >
+            {value.query}
+          </Chip>
+        )}
+        {value.status !== "all" && (
+          <Chip
+            removeLabel={`Remove ${labels[value.status]}`}
+            onRemove={() => update({ status: "all" })}
+          >
+            {labels[value.status]}
+          </Chip>
+        )}
+        {value.roles.map((id) => {
+          const name =
+            id === "none"
+              ? t.noRole
+              : roles.find((role) => role.id === id)?.name || t.roles;
+          return (
+            <Chip
+              key={id}
+              removeLabel={`Remove ${name}`}
+              onRemove={() =>
+                update({ roles: value.roles.filter((role) => role !== id) })
+              }
+            >
+              {name}
+            </Chip>
+          );
+        })}
+        {value.bots && (
+          <Chip
+            removeLabel={`Remove ${t.bots}`}
+            onRemove={() => update({ bots: false })}
+          >
+            {t.bots}
+          </Chip>
+        )}
+        {value.selectedOnly && (
+          <Chip
+            removeLabel={`Remove ${t.selectedOnly}`}
+            onRemove={() => update({ selectedOnly: false })}
+          >
+            {t.selectedOnly}
+          </Chip>
+        )}
+      </AppliedFilters>
       {panel === "filters" && (
         <ActionPanel
           title="Filter members"
@@ -160,54 +214,6 @@ export default function MemberFilters({
         }))}
         onChange={(status) => update({ status })}
       />
-      {active && (
-        <div className="members-active-filters" aria-label={t.clearAll}>
-          {value.query && (
-            <button onClick={() => update({ query: "" })}>
-              {value.query} ×
-            </button>
-          )}
-          {value.status !== "all" && (
-            <button onClick={() => update({ status: "all" })}>
-              {labels[value.status]} ×
-            </button>
-          )}
-          {value.roles.map((id) => (
-            <button
-              key={id}
-              onClick={() =>
-                update({ roles: value.roles.filter((role) => role !== id) })
-              }
-            >
-              {id === "none"
-                ? t.noRole
-                : roles.find((role) => role.id === id)?.name || t.roles}{" "}
-              ×
-            </button>
-          ))}
-          {value.bots && (
-            <button onClick={() => update({ bots: false })}>{t.bots} ×</button>
-          )}
-          {value.selectedOnly && (
-            <button onClick={() => update({ selectedOnly: false })}>
-              {t.selectedOnly} ×
-            </button>
-          )}
-          <button
-            onClick={() =>
-              onChange({
-                query: "",
-                status: "all",
-                roles: [],
-                bots: false,
-                selectedOnly: false,
-              })
-            }
-          >
-            {t.clearAll}
-          </button>
-        </div>
-      )}
     </section>
   );
 }

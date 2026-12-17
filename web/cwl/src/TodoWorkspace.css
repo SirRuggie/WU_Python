@@ -101,35 +101,7 @@
   font-size: var(--wu-text-md);
   font-weight: var(--wu-weight-medium);
 }
-.todo-search-row {
-  display: flex;
-  align-items: center;
-  gap: var(--wu-space-2);
-}
-.todo-search {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-}
-.todo-search > svg {
-  position: absolute;
-  left: var(--wu-space-3);
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--roster-text-muted);
-  pointer-events: none;
-}
-.todo-search > input {
-  margin: 0;
-  padding-left: calc(var(--wu-space-3) + 24px);
-  border-radius: var(--wu-radius-pill);
-}
 /* The close button clears the search; hide the browser's second clear icon. */
-.todo-search > input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
-}
 .todo-tab-note {
   margin: 0 0 var(--wu-space-3);
   font-size: var(--wu-text-sm);

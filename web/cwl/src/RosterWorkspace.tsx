@@ -1612,18 +1612,20 @@ export default function RosterWorkspace({
                       ...next,
                     }))
                   }
+                  sortControl={
+                    <SortTrigger
+                      ref={sortTrigger}
+                      disabled={uiLocked || !!editingTag}
+                      label={sortLabel}
+                      grouped={groupByDiscord}
+                      aria-expanded={sortOpen}
+                      onClick={(event) => {
+                        setSortPanelTrigger(event.currentTarget);
+                        setSortOpen(true);
+                      }}
+                    />
+                  }
                 >
-                  <SortTrigger
-                    ref={sortTrigger}
-                    disabled={uiLocked || !!editingTag}
-                    label={sortLabel}
-                    grouped={groupByDiscord}
-                    aria-expanded={sortOpen}
-                    onClick={(event) => {
-                      setSortPanelTrigger(event.currentTarget);
-                      setSortOpen(true);
-                    }}
-                  />
                   {sortOpen && (
                     <ActionPanel
                       title="Sort accounts"

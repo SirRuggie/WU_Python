@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import { countLabel } from "./countLabel";
 import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import { searchInputProps } from "./inputProps";
@@ -414,20 +415,16 @@ export default function ReturnReminderOverview({
           <ListToolbar
             className="return-list-toolbar"
             search={
-              <div className="roster-ui roster-ui-input">
-                <div className="roster-ui-input-control">
-                  <input
-                    aria-label="Find a clan"
-                    {...searchInputProps}
-                    type="search"
-                    value={query}
-                    placeholder="Find a clan"
-                    onChange={(event) => {
-                      setQuery(event.target.value);
-                    }}
-                  />
-                </div>
-              </div>
+              <Input
+                aria-label="Find a clan"
+                {...searchInputProps}
+                type="search"
+                value={query}
+                placeholder="Find a clan"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                }}
+              />
             }
             scope={
               <SectionTabs
@@ -460,7 +457,6 @@ export default function ReturnReminderOverview({
             }
             filters={
               <FiltersTrigger
-                className="return-filters-trigger"
                 count={Number(filter !== "all")}
                 open={filtersOpen}
                 disabled={!!batch}

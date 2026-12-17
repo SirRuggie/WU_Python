@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import HelpButton from "./HelpButton";
 import { searchInputProps } from "./inputProps";
 import EmptyState from "./EmptyState";
@@ -321,19 +322,15 @@ export default function TicketBrowser() {
       <ListToolbar
         className="ticket-toolbar"
         search={
-          <div className="roster-ui roster-ui-input">
-            <div className="roster-ui-input-control">
-              <input
-                aria-label="Find a ticket"
-                {...searchInputProps}
-                type="search"
-                placeholder="Member, ticket # or player tag"
-                maxLength={80}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-          </div>
+          <Input
+            aria-label="Find a ticket"
+            {...searchInputProps}
+            type="search"
+            placeholder="Member, ticket # or player tag"
+            maxLength={80}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         }
         scope={
           scopeItems.length > 1 ? (
@@ -352,7 +349,6 @@ export default function TicketBrowser() {
         }
         filters={
           <FiltersTrigger
-            className="ticket-filters-trigger"
             count={filterCount}
             open={filtersOpen}
             onClick={(event) => {

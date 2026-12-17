@@ -1,3 +1,4 @@
+import AppliedFilters from "../rosterUi/AppliedFilters";
 import DashboardLink from "../DashboardLink";
 import { clanPath } from "./routes";
 import SectionTabs from "../SectionTabs";
@@ -686,6 +687,19 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               )
             }
           />
+          {activeChips.length > 0 && (
+            <AppliedFilters onClear={() => applyFilters(noOverviewFilters)}>
+              {activeChips.map((chip) => (
+                <Chip
+                  key={chip.label}
+                  removeLabel={`Remove filter ${chip.label}`}
+                  onRemove={() => applyFilters({ ...filters, ...chip.clear })}
+                >
+                  {chip.label}
+                </Chip>
+              ))}
+            </AppliedFilters>
+          )}
           {panelTrigger && (
             <ReminderOverviewFilters
               rows={rows}
@@ -775,22 +789,7 @@ export default function ClanFeatureOverview<S extends OverviewSettings>({
               )}
             </>
           )}
-          {activeChips.length > 0 && (
-            <div className="overview-applied">
-              {activeChips.map((chip) => (
-                <Chip
-                  key={chip.label}
-                  removeLabel={`Remove filter ${chip.label}`}
-                  onRemove={() => applyFilters({ ...filters, ...chip.clear })}
-                >
-                  {chip.label}
-                </Chip>
-              ))}
-              <Button onClick={() => applyFilters(noOverviewFilters)}>
-                Clear all
-              </Button>
-            </div>
-          )}
+
           <p className="overview-meta">
             <span role="status">
               {visible.length} of {rows.length} clans

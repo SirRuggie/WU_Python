@@ -16,7 +16,7 @@
   white-space: nowrap;
 }
 .roster-filters-toolbar {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .roster-filters-toolbar > .roster-ui-input {
   flex: 1 1 200px;
