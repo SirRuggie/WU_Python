@@ -43,10 +43,16 @@ async def lookup_links(*, discord_ids=None, player_tags=None, king=None, perk=No
     return normalize_records(results)
 
 
-async def linked_owners(player_tags):
+async def linked_owner_sets(player_tags):
+    """Return every distinct owner per requested tag, including conflicts."""
     wanted = set(player_tags)
     choices = {}
     for tag, uid, _ in await lookup_links(player_tags=player_tags):
         if tag in wanted:
             choices.setdefault(tag, set()).add(uid)
+    return choices
+
+
+async def linked_owners(player_tags):
+    choices = await linked_owner_sets(player_tags)
     return {tag: next(iter(ids)) for tag, ids in choices.items() if len(ids) == 1}
