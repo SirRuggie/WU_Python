@@ -102,7 +102,15 @@ def remaining_upgrades(player, client, town_hall):
         return None
 
 
-def build_alert(event, *, ping, remaining_percent, base):
+PING_REASONS = {
+    'no_link': '**Not linked to a Discord account.**',
+    'multiple_owners': '**Linked to two Discord users.**',
+    'owner_not_in_server': '**Linked Discord user is not in this server.**',
+    'lookup_failed': '**Link check failed.**',
+}
+
+
+def build_alert(event, *, ping, remaining_percent, base, ping_reason=None):
     """Build Components V2 using the command's shared base block."""
     level = event.town_hall
     emoji = town_halls.town_hall_emoji(level)
@@ -119,6 +127,8 @@ def build_alert(event, *, ping, remaining_percent, base):
     else:
         blocks = upgrade_components(base, user_mention=ping)
         blocks.insert(1, header)
+    if ping_reason is not None:
+        blocks.insert(1, Text(content=PING_REASONS[ping_reason]))
     blocks[-1].add_component(Text(content=f'-# {safe(event.clan_name)}'))
     blocks[-1].add_component(Media(items=[MediaItem(media='assets/Gold_Footer.png')]))
     return blocks
@@ -213,15 +223,17 @@ class ThUpgradeAlertStore:
     def nonce(event):
         return 't' + hashlib.sha256(ThUpgradeAlertStore.key(event).encode()).hexdigest()[:23]
 
-    async def claim(self, event, channel_id, ping_kind):
+    async def claim(self, event, channel_id, ping_kind, *, ping_reason=None):
         if (not isinstance(channel_id, int) or isinstance(channel_id, bool)
                 or channel_id <= 0 or ping_kind not in ('user', 'rep_role')):
             raise ValueError('Invalid alert destination')
+        if ping_reason is not None and (ping_kind != 'rep_role' or ping_reason not in PING_REASONS):
+            raise ValueError('Invalid alert mention reason')
         now = datetime.now(timezone.utc)
         row = {'_id': self.key(event), 'state': 'claimed',
                'player_tag': tag(event.player_tag), 'town_hall': event.town_hall,
                'clan_tag': tag(event.clan_tag), 'channel_id': int(channel_id),
-               'message_id': None, 'ping_kind': ping_kind,
+               'message_id': None, 'ping_kind': ping_kind, 'ping_reason': ping_reason,
                'claimed_at': now, 'updated_at': now}
         try:
             await self.collection.insert_one(row)

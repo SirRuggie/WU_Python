@@ -34,7 +34,7 @@ class Store:
     async def event_enabled(self, event):
         return True
 
-    async def claim(self, event, channel_id, ping_kind):
+    async def claim(self, event, channel_id, ping_kind, *, ping_reason=None):
         key = self.key(event)
         if key in self.claims:
             return False
@@ -64,7 +64,7 @@ def setup(monkeypatch, *, owners=None, channel_id=123):
         create_message=AsyncMock(return_value=SimpleNamespace(id=999)))
     now = [0]
     worker = UpgradeAlertWorker(None, None, rest, domain=domain,
-        owners=owners or AsyncMock(return_value={'#PYL': '789'}), clock=lambda: now[0])
+        owners=owners or AsyncMock(return_value={'#PYL': {'789'}}), clock=lambda: now[0])
     return worker, rest, event, now
 
 
@@ -104,7 +104,7 @@ def test_bson_channel_is_normalized_for_claim_fetch_and_send(monkeypatch):
 
         rest.fetch_channel.assert_awaited_once_with(int(channel_id))
         assert type(rest.fetch_channel.await_args.args[0]) is int
-        claim.assert_awaited_once_with(queued, int(channel_id), 'user')
+        claim.assert_awaited_once_with(queued, int(channel_id), 'user', ping_reason=None)
         assert type(claim.await_args.args[1]) is int
         assert rest.create_message.await_count == 1
         assert rest.create_message.await_args.kwargs['channel'] == int(channel_id)
@@ -134,6 +134,77 @@ def test_confirmed_absent_member_uses_role_without_retry(monkeypatch):
         await worker.tick()
         assert rest.create_message.await_args.kwargs['role_mentions'] == [456]
         assert not worker.queue
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('with_base', [False, True])
+@pytest.mark.parametrize('reason,expected_line', [
+    ('no_link', '**Not linked to a Discord account.**'),
+    ('multiple_owners', '**Linked to two Discord users.**'),
+    ('owner_not_in_server', '**Linked Discord user is not in this server.**'),
+    ('lookup_failed', '**Link check failed.**'),
+    (None, None),
+])
+def test_real_alert_reason_and_durable_claim(monkeypatch, with_base, reason, expected_line):
+    from utils import th_upgrade_alerts as domain
+
+    async def check():
+        candidates = {} if reason == 'no_link' else {'#PYL': {'789'}}
+        if reason == 'multiple_owners':
+            candidates['#PYL'] = {'789', '987', '654'}
+        owners = AsyncMock(return_value=candidates)
+        if reason == 'lookup_failed':
+            owners.side_effect = LinksUnavailable()
+        worker, rest, event, now = setup(monkeypatch, owners=owners)
+        if reason == 'owner_not_in_server':
+            rest.fetch_member.side_effect = hikari.NotFoundError(url='fixture', headers={}, raw_body=b'')
+        base = {'friendly_name': 'Town Hall 16 Non-merged', 'level': 16,
+                'war_image': '', 'active_image': '', 'upgrade_notes': 'Fixture notes',
+                'link': 'https://link.clashofclans.com/en?action=OpenLayout&id=fixture'}
+        worker.domain.build_alert = domain.build_alert
+        worker.domain.upgrade_base = lambda _: base if with_base else None
+        collection = SimpleNamespace(insert_one=AsyncMock(), update_one=AsyncMock())
+        store = domain.ThUpgradeAlertStore(SimpleNamespace(th_upgrade_alerts=collection))
+        store.active_fwa_clan = AsyncMock(return_value=True)
+        store.event_enabled = AsyncMock(return_value=True)
+        worker.store = store
+        worker.enqueue(event)
+        await worker.tick()
+        if reason == 'lookup_failed':
+            collection.insert_one.assert_not_awaited()
+            rest.create_message.assert_not_awaited()
+            assert worker.queue[0][0] == 300
+            now[0] = 300
+            await worker.tick()
+            assert owners.await_count == 2
+        else:
+            assert not worker.queue
+        row = collection.insert_one.await_args.args[0]
+        assert row['ping_reason'] == reason
+        assert row['ping_kind'] == ('user' if reason is None else 'rep_role')
+        kwargs = rest.create_message.await_args.kwargs
+        payload = [part.build()[0] for part in kwargs['components']]
+        assert payload[0] == {'type': 10, 'content': '<@789>' if reason is None else '<@&456>'}
+        if expected_line is None:
+            assert payload[1]['type'] == 17
+            assert not any(line in str(payload) for line in domain.PING_REASONS.values())
+        else:
+            assert payload[1] == {'type': 10, 'content': expected_line}
+            assert payload[2]['type'] == 17
+            assert str(payload).count(expected_line) == 1
+            assert '<@' not in expected_line
+        containers = [part for part in payload if part['type'] == 17]
+        assert len(containers) == (3 if with_base else 2)
+        assert containers[-1]['components'][-2]['content'] == '-# Clan'
+        assert containers[-1]['components'][-1]['items'][0]['media']['url'] == 'attachment://Gold_Footer.png'
+        assert kwargs['user_mentions'] == ([789] if reason is None else False)
+        assert kwargs['role_mentions'] == (False if reason is None else [456])
+        assert kwargs['mentions_everyone'] is False
+        assert kwargs['nonce'] == store.nonce(event)
+        if reason in ('no_link', 'multiple_owners', 'lookup_failed'):
+            rest.fetch_member.assert_not_awaited()
+        else:
+            rest.fetch_member.assert_awaited_once()
     asyncio.run(check())
 
 
@@ -271,8 +342,8 @@ def test_type_flip_after_durable_claim_can_finish(monkeypatch):
             return row if is_active_clan(row) and row['type'] == 'FWA' else None
         worker.store.active_fwa_clan = active
         original = worker.store.claim
-        async def claim_then_flip(*args):
-            result = await original(*args)
+        async def claim_then_flip(*args, **kwargs):
+            result = await original(*args, **kwargs)
             row['type'] = AWAITING
             return result
         worker.store.claim = claim_then_flip

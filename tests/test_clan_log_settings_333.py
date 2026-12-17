@@ -301,10 +301,10 @@ def test_th_off_committed_inside_claim_insert_is_suppressed(monkeypatch):
         async def current(_):return enabled
         worker.store.event_enabled=current
         original=worker.store.claim
-        async def concurrent_off(*args):
+        async def concurrent_off(*args, **kwargs):
             nonlocal enabled
             enabled=False
-            return await original(*args)
+            return await original(*args, **kwargs)
         worker.store.claim=concurrent_off
         worker.enqueue(event);await worker.tick()
         assert worker.store.suppressed==[worker.store.key(event)]

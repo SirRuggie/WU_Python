@@ -9,7 +9,7 @@ from dataclasses import replace
 import hikari
 
 from utils import constants
-from utils.account_links import linked_owners
+from utils.account_links import linked_owner_sets
 from utils.background import run_periodic
 
 log = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ REQUEST_TIMEOUT = 30
 
 
 class UpgradeAlertWorker:
-    def __init__(self, mongo, client, rest, *, domain=None, owners=linked_owners,
+    def __init__(self, mongo, client, rest, *, domain=None, owners=linked_owner_sets,
                  clock=time.monotonic):
         if domain is None:
             from utils import th_upgrade_alerts as domain
@@ -53,20 +53,22 @@ class UpgradeAlertWorker:
 
     async def ping(self, event):
         owners = await self.owners([event.player_tag])
-        owner = owners.get(event.player_tag)
-        if owner is not None:
+        candidates = owners.get(event.player_tag, set())
+        reason = 'multiple_owners' if len(candidates) > 1 else 'no_link'
+        if len(candidates) == 1:
+            owner = next(iter(candidates))
             try:
                 member = await self.rest.fetch_member(constants.WARRIORS_UNITED_GUILD_ID, int(owner))
             except hikari.NotFoundError:
-                pass
+                reason = 'owner_not_in_server'
             else:
                 if (int(member.id) != int(owner)
                         or int(getattr(member, 'guild_id', constants.WARRIORS_UNITED_GUILD_ID))
                         != constants.WARRIORS_UNITED_GUILD_ID):
                     raise ValueError('Member identity mismatch')
-                return f'<@{int(owner)}>', 'user', [int(owner)], False
+                return f'<@{int(owner)}>', 'user', [int(owner)], False, None
         role = constants.FWA_REP_ROLE_ID
-        return f'<@&{role}>', 'rep_role', False, [role]
+        return f'<@&{role}>', 'rep_role', False, [role], reason
 
     async def deliver(self, event, attempt):
         try:
@@ -77,7 +79,7 @@ class UpgradeAlertWorker:
             return True
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                ping, kind, users, roles = await self.ping(event)
+                ping, kind, users, roles, reason = await self.ping(event)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -87,6 +89,7 @@ class UpgradeAlertWorker:
                 return False
             role = constants.FWA_REP_ROLE_ID
             ping, kind, users, roles = f'<@&{role}>', 'rep_role', False, [role]
+            reason = 'lookup_failed'
 
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
@@ -101,10 +104,10 @@ class UpgradeAlertWorker:
                 return True
             percent = self.domain.remaining_upgrades(event.player, self.client, event.town_hall)
             components = self.domain.build_alert(event, ping=ping, remaining_percent=percent,
-                base=self.domain.upgrade_base(event.town_hall))
+                base=self.domain.upgrade_base(event.town_hall), ping_reason=reason)
             if not await self.store.event_enabled(event) or not await self.store.active_fwa_clan(event.clan_tag):
                 return True
-            if not await self.store.claim(event, event.channel_id, kind):
+            if not await self.store.claim(event, event.channel_id, kind, ping_reason=reason):
                 return True
         except asyncio.CancelledError:
             raise

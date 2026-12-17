@@ -19,6 +19,16 @@ FWA Rep role. A link service failure or an inconclusive member lookup gets one
 retry after five minutes, then uses the role. Allowed mentions are limited to
 that one member or role.
 
+When the FWA Rep role is mentioned, one bold line directly below the mention
+explains the fallback, before the alert header:
+
+- `no_link` — **Not linked to a Discord account.**
+- `multiple_owners` — **Linked to two Discord users.**
+- `owner_not_in_server` — **Linked Discord user is not in this server.**
+- `lookup_failed` — **Link check failed.**
+
+The line appears with either base layout. An owner mention has no reason line.
+
 ## Base and remaining upgrades
 
 The alert shares the upgrade-notes block with `/fwa new-th-upgrade`. It uses the
@@ -41,7 +51,9 @@ percentage. A zero denominator or unavailable data also omits it.
 
 `utils/th_upgrade_alerts.py` owns the `th_upgrade_alerts` collection. The
 permanent unique `_id` is the normalized player tag and new TH joined by a colon.
-The claim records the clan, channel, mention kind and timestamps. Delivery
+The claim records the clan, channel, mention kind and timestamps. New claims also
+record `ping_reason`, one of the four fallback reasons above for a Rep mention
+and null for a user mention. Existing rows remain as recorded. Delivery
 moves it from `claimed` to `sent` with the Discord message ID, or to `failed`
 only after a confirmed rejection.
 
