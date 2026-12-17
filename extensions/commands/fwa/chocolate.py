@@ -1,4 +1,5 @@
 import lightbulb
+from utils.command_scope import refuse_outside_server
 import hikari
 
 from extensions.commands.fwa import loader, fwa
@@ -46,6 +47,8 @@ class ChocolateCommand(
 
     @lightbulb.invoke
     async def invoke(self, ctx: lightbulb.Context, bot: hikari.GatewayBot = lightbulb.di.INJECTED) -> None:
+        if await refuse_outside_server(ctx):
+            return
         await ctx.defer(ephemeral=True)
 
         # Check that exactly one option was provided

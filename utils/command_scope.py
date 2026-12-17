@@ -3,7 +3,7 @@
 With User Install on, Discord offers every command that has no
 integration_types in DMs and group DMs too. Those commands expect a server, so
 mark them as server-install only. Commands that set their own value (such as
-/fwa-base) keep it. Contexts stay unset, so bot DMs work as before.
+/fwa, which allows DMs for /fwa bases) keep it. Contexts stay unset, so bot DMs work as before.
 """
 import hikari
 import lightbulb
@@ -25,3 +25,14 @@ def apply_server_install_default(commands) -> list[str]:
             object.__setattr__(data, "integration_types", GUILD_ONLY)
             changed.append(data.name)
     return changed
+
+SERVER_ONLY = "Use this in the server."
+
+
+async def refuse_outside_server(ctx) -> bool:
+    """Answer and return True when a server command runs in a DM."""
+    interaction = getattr(ctx, "interaction", None)
+    if getattr(ctx, "guild_id", None) is None and getattr(interaction, "guild_id", None) is None:
+        await ctx.respond(SERVER_ONLY, ephemeral=True)
+        return True
+    return False

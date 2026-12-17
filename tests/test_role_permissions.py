@@ -53,7 +53,7 @@ class FakeCollection:
 
 def test_help_catalog_covers_every_registered_slash_path_after_role_addition():
     paths = command_paths()
-    expected_catalog_total = 34
+    expected_catalog_total = 33
 
     # Retired event and management commands are absent; management lives in /manage.
     assert len(paths) == expected_catalog_total
@@ -70,7 +70,7 @@ def test_help_catalog_covers_every_registered_slash_path_after_role_addition():
     assert "/cards" not in paths
     assert "/ping" in paths
     assert "/clear-my-dms" in paths
-    assert "/fwa-base" in paths
+    assert "/fwa-base" not in paths and "/fwa bases" in paths
     assert {"/role add", "/role remove", "/role manage"}.isdisjoint(paths)
     assert {"/poll create", "/poll view", "/poll active"} <= paths
     assert not any(path == "/cwl-announcement" or path.startswith("/cwl-reminder ") for path in paths)

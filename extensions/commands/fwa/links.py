@@ -6,6 +6,7 @@ from utils.clan_directory import active_clan_query
 
 import hikari
 import lightbulb
+from utils.command_scope import refuse_outside_server
 import uuid
 from typing import List
 
@@ -42,6 +43,8 @@ class Links(
         mongo: MongoClient = lightbulb.di.INJECTED,
         bot: hikari.GatewayBot = lightbulb.di.INJECTED,
     ) -> None:
+        if await refuse_outside_server(ctx):
+            return
         await ctx.defer()
         
         action_id = str(uuid.uuid4())
