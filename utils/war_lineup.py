@@ -104,25 +104,39 @@ def _safe(value, length):
             .replace('`', 'ˋ').replace('*', '∗').replace('_', '＿')[:length])
 
 
-def _owners(owners, player_tag):
+def _owners(owners, player_tag, names):
     ids = owners.get(player_tag) or ()
-    return ' · '.join(f'<@{uid}>' for uid in sorted(ids)) if ids else 'Not linked'
+    if not ids:
+        return 'Not linked'
+    # A plain-text name stays readable for every viewer; the mention opens the profile.
+    return ' · '.join(f"{_safe(names[uid], 32)} <@{uid}>" if names.get(uid) else f'<@{uid}>'
+                      for uid in sorted(ids))
 
 
-def _row(prefix, member, owners):
+def _row(prefix, member, owners, names):
     hall = member.get('town_hall')
     hall_text = f' · TH{hall}' if isinstance(hall, int) else ''
     return (f"{prefix} **{_safe(member.get('name') or member['tag'], 20)}**{hall_text} · "
-            f"{_owners(owners, member['tag'])}")
+            f"{_owners(owners, member['tag'], names)}")
 
 
-def lineup_blocks(lineups, owners):
-    """Render one text block per clan. owners maps tag -> set of Discord IDs."""
+def discord_ids(owners):
+    return sorted({uid for ids in owners.values() for uid in ids})
+
+
+def lineup_blocks(lineups, owners, names=None, *, now=None):
+    """Render one text block per clan.
+
+    owners maps tag -> set of Discord IDs; names maps Discord ID -> name text.
+    """
+    names = names or {}
+    now = _utc(now or datetime.now(timezone.utc))
     blocks = []
     for lineup in lineups:
         ended = int(lineup['end_time'].timestamp())
         which = ('Current war', 'Previous war', 'Two wars ago')[min(lineup['index'], 2)]
-        state = STATES.get(lineup.get('state'), 'Ended')
+        state = ('Ended' if lineup['end_time'] <= now
+                 else STATES.get(lineup.get('state'), 'Ended'))
         heading = (f"## {_safe(lineup['clan_name'], 40)}\n"
                    f"{which} · {KINDS.get(lineup.get('type'), 'War')} · {state} · "
                    f"{'ended' if state == 'Ended' else 'ends'} <t:{ended}:D>")
@@ -132,10 +146,10 @@ def lineup_blocks(lineups, owners):
         for member in lineup['members']:
             position = member.get('map_position')
             label = f'`#{position:>2}`' if isinstance(position, int) else '`# ?`'
-            lines.append(_row(label, member, owners))
+            lines.append(_row(label, member, owners, names))
         if lineup['bench']:
             lines.append('**Earlier CWL rounds only**')
-            lines.extend(_row('•', member, owners) for member in lineup['bench'])
+            lines.extend(_row('•', member, owners, names) for member in lineup['bench'])
         blocks.append('\n'.join(lines))
     return blocks
 

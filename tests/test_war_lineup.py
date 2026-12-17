@@ -91,10 +91,11 @@ def test_blocks_show_numbers_mentions_and_escape_names():
     lineups = asyncio.run(war_lineup.load_lineups(Snapshots(rows()), GUILD, 'cwl', now=NOW))
     lineups[0]['members'][0]['name'] = '@everyone <x>'
     owners = {'#P1': {'111'}, '#P9': {'222', '333'}}
-    text = '\n\n'.join(war_lineup.lineup_blocks(lineups, owners))
-    assert '`# 1` **＠everyone ‹x›** · TH16 · <@111>' in text
+    names = {'111': 'Sensai | GMT+5:30', '333': '<@999>'}
+    text = '\n\n'.join(war_lineup.lineup_blocks(lineups, owners, names, now=NOW))
+    assert '`# 1` **＠everyone ‹x›** · TH16 · Sensai | GMT+5:30 <@111>' in text
     assert '`# 2` **Two** · TH16 · Not linked' in text
-    assert '• **Bench** · TH16 · <@222> · <@333>' in text
+    assert '• **Bench** · TH16 · <@222> · ‹＠999› <@333>' in text
     assert '@everyone' not in text
     assert 'Current war · CWL · Ended · ended <t:' in text
 
@@ -118,3 +119,32 @@ def test_owners_fall_back_when_a_link_source_is_down():
 
     assert asyncio.run(war_lineup.owners_for(['#P1'], lookup=down, fallback=king)) == ({'#P1': {'111'}}, False)
     assert asyncio.run(war_lineup.owners_for(['#P1'], lookup=ok)) == ({'#P1': {'111', '222'}}, True)
+
+
+def test_past_end_time_shows_ended_even_if_snapshot_says_in_war():
+    lineups = asyncio.run(war_lineup.load_lineups(Snapshots(rows()), GUILD, 'regular', now=NOW))
+    lineups[0]['state'] = 'inWar'
+    text = war_lineup.lineup_blocks(lineups, {}, now=NOW)[0]
+    assert 'Regular war · Ended · ended <t:' in text
+    text = war_lineup.lineup_blocks(lineups, {}, now=NOW - timedelta(days=2))[0]
+    assert 'Regular war · In war · ends <t:' in text
+
+
+def test_discord_names_use_server_name_then_account_name():
+    from types import SimpleNamespace
+    from extensions.commands.lineup import discord_names
+
+    class Cache:
+        def get_member(self, guild, uid):
+            return SimpleNamespace(display_name='Sensai') if uid == 1 else None
+
+        def get_user(self, uid):
+            return SimpleNamespace(global_name=None, username='gone') if uid == 2 else None
+
+    class Rest:
+        async def fetch_user(self, uid):
+            return SimpleNamespace(global_name='Far', username='far')
+
+    bot = SimpleNamespace(cache=Cache(), rest=Rest())
+    assert asyncio.run(discord_names(bot, GUILD, ['1', '2', '3'])) == {
+        '1': 'Sensai', '2': 'gone (not in server)', '3': 'Far (not in server)'}
