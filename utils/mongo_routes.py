@@ -86,6 +86,7 @@ DEFAULT_ROUTES = MappingProxyType({
     'member_events': Namespace("settings", 'member_events'),
     'member_event_test_audit': Namespace("settings", 'member_event_test_audit'),
     'member_invites': Namespace("settings", 'member_invites'),
+    'clashperk_link_sync': Namespace("settings", 'clashperk_link_sync'),
 })
 
 
