@@ -14,6 +14,7 @@ from hikari.impl import (
 
 from utils import town_halls
 from utils.mongo import MongoClient
+from utils.command_scope import refuse_outside_server
 
 def current_ranges():
     snapshot = town_halls.snapshot()
@@ -239,6 +240,8 @@ class WeightCommand(
 
     @lightbulb.invoke
     async def invoke(self, ctx: lightbulb.Context, bot: hikari.GatewayBot = lightbulb.di.INJECTED, mongo: MongoClient = lightbulb.di.INJECTED) -> None:
+        if await refuse_outside_server(ctx):
+            return
         await ctx.defer(ephemeral=True)
 
         try:

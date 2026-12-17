@@ -6,6 +6,7 @@ Handles Win, Lose, Blacklisted, and Mismatch war scenarios.
 
 import hikari
 import lightbulb
+from utils.command_scope import refuse_outside_server
 import coc
 
 from extensions.commands.fwa import loader, fwa
@@ -72,6 +73,8 @@ class WarPlans(
             mongo: MongoClient = lightbulb.di.INJECTED,
             coc_client: coc.Client = lightbulb.di.INJECTED,
     ) -> None:
+        if await refuse_outside_server(ctx):
+            return
         await ctx.defer(ephemeral=True)
 
         from extensions.fwa_war_plan_delivery import service, repeat_guard, receipt_display
@@ -127,6 +130,8 @@ class WarCopy(lightbulb.SlashCommand, name='war-copy', description='Get private 
     @lightbulb.di.with_di
     async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED,
                      coc_client: coc.Client = lightbulb.di.INJECTED):
+        if await refuse_outside_server(ctx):
+            return
         from extensions.fwa_war_plan_delivery import buttons, container, current, text
         from utils.fwa_war_plan_auto import war_token
         await ctx.defer(ephemeral=True)

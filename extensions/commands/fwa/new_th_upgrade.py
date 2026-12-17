@@ -12,6 +12,7 @@ from utils.component_state import insert_state
 from utils.mongo import MongoClient
 from utils.constants import WU_GOLD
 from utils.town_hall_base_views import base_menu, base_choice, upgrade_components
+from utils.command_scope import refuse_outside_server
 
 
 @fwa.register()
@@ -21,6 +22,8 @@ class NewThUpgrade(lightbulb.SlashCommand, name="new-th-upgrade", description="D
     @lightbulb.invoke
     @lightbulb.di.with_di
     async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED) -> None:
+        if await refuse_outside_server(ctx):
+            return
         await ctx.defer(ephemeral=True)
         action_id = str(uuid.uuid4())
         menu = base_menu(f"fwa_new_th_upgrade_th_select:{action_id}")

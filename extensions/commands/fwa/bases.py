@@ -10,8 +10,18 @@ from extensions.components import register_action
 from extensions.commands.fwa import loader, fwa
 from utils.component_state import insert_state
 from utils.mongo import MongoClient
-from utils.constants import WU_GOLD
+from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD
 from utils.town_hall_base_views import base_menu, base_choice
+
+NOT_MEMBER = "Only Warriors United members can send bases."
+
+
+async def is_family_member(rest, user_id: int) -> bool:
+    try:
+        await rest.fetch_member(WARRIORS_UNITED_GUILD_ID, user_id)
+    except hikari.NotFoundError:
+        return False
+    return True
 
 
 @fwa.register()
@@ -23,6 +33,10 @@ class Bases(lightbulb.SlashCommand, name="bases", description="Select and displa
     @lightbulb.di.with_di
     async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED) -> None:
         await ctx.defer(ephemeral=True)
+        # In a DM (user install) anyone with the app could run this.
+        if ctx.guild_id is None and not await is_family_member(ctx.client.rest, ctx.user.id):
+            await ctx.respond(NOT_MEMBER, ephemeral=True)
+            return
         action_id = str(uuid.uuid4())
         menu = base_menu(f"fwa_bases_th_select:{action_id}")
         if menu is None:
@@ -62,6 +76,17 @@ async def fwa_bases_th_select(user_id: int, base_only: bool, bot: hikari.Gateway
     base = base_choice(choice)
     if base is None:
         await ctx.respond(f"No base link is set for {choice}.", ephemeral=True)
+        return
+    if ctx.guild_id is None:
+        # The bot is not in the DM: post as an interaction follow-up.
+        if not await is_family_member(bot.rest, ctx.user.id):
+            await ctx.respond(NOT_MEMBER, ephemeral=True)
+            return
+        await ctx.respond(
+            components=base_components(base, base_only=base_only, user_mention=f"<@{int(user_id)}>",
+                                       requester_mention=ctx.user.mention),
+            ephemeral=False, user_mentions=[int(user_id)] if not base_only else [], role_mentions=False,
+        )
         return
     user = await bot.rest.fetch_member(ctx.guild_id, user_id)
     await bot.rest.create_message(
