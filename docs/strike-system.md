@@ -39,6 +39,47 @@ Find slots keeps its FWA source and uses these shared list selections.
 
 Strike notices: optional per-clan post after each war; see [strike-notices.md](strike-notices.md).
 
+## Strike DMs (358)
+
+Members get a DM for each new war or manual strike when **Strike DMs** is On.
+Imports never send DMs. An official war groups all newly struck accounts for
+the same linked member into one DM. A manual strike has its own delivery.
+Expired and removed strikes, exemptions, single misses and neutral rows never
+send. A DM result does not change a strike, streak or clan notice.
+
+When a grouped DM exceeds Discord's message limit, it keeps the exact total
+and uses one compact line per account. If those lines still exceed the limit,
+the DM lists as many complete lines as fit and directs the member to
+**My strikes** for the rest.
+
+The switch is Off by default and applies across the guild. Staff with the
+existing Strikes settings permission can save the switch and select **Send
+test DM**. The test sends a sample to the signed-in staff member only and
+creates no delivery receipt or strike. A member who has closed DMs or left the
+server can have a strike without receiving the message. Staff can see the
+delivery status in the strike details.
+
+`utils/strike_dm_store.py` owns both Mongo collections:
+
+- `strike_dm_settings` stores one current setting per guild, keyed by guild ID.
+  It records the switch, revision and last editor and update time.
+- `strike_dm_deliveries` stores one durable claim per guild, member and event.
+  The event is the war key for an official war and the saved strike ID for a
+  manual strike. The receipt associates the affected strikes with the delivery
+  state. Receipts have no automatic expiry because removing a claim also
+  removes the duplicate-send guard.
+
+Delivery starts after the strike is saved. The war monitor records enrollment
+and the settings revision on its existing observation before finalization.
+The recovery worker reads only the exact official capture for an enrolled,
+finalized observation and queues its member groups. It checks current account
+ownership before sending. Dashboard manual requests save the delivery intent
+and return without waiting for Discord.
+A restart or an uncertain result never resends a claimed DM. The feature
+does not migrate or backfill strike history. Release requires the owner to
+name both collections. Turning the switch On and sending a production test
+are separate owner actions.
+
 ## No-war-strikes-1 — released October 30, 2026
 
 Tag `no-war-strikes-1` at `73eda11a1e883b711bc40494f023b4d87efd5a6b` is live across

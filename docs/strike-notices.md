@@ -1,5 +1,8 @@
 # Strike notices
 
+Strike DMs are separate from clan notices. A DM with an uncertain delivery
+result is never retried automatically.
+
 Strike notices are optional per-clan posts after an automatically captured regular
 war. They start off for every clan. Open **Clan logs → Strike notices**, choose a
 text or announcement channel in Warriors United, save it, then turn notices on.

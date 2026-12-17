@@ -7,6 +7,8 @@ writes use a deterministic primary key, so concurrent scans cannot double count.
 from __future__ import annotations
 from utils.clan_directory import active_clan_query
 
+from utils.strike_dm_rules import REMOVE_ONE_WARS, REMOVE_ALL_WARS
+
 import asyncio
 from copy import deepcopy
 from time import monotonic
@@ -515,7 +517,7 @@ class StrikeService:
             if (previous is None or previous['player_tag'] != player
                     or previous['reason'] != reason or previous.get('member_id') != row['member_id']):
                 raise ValueError('This request ID was already used for a different strike.')
-            return {**previous, 'status': status_of(previous)}
+            return {**previous, 'status': status_of(previous), 'existing': True}
         return {**row, 'status': 'active'}
 
     async def no_attack_correction(self, guild_id: int, *, reviewed_fingerprint=None):
@@ -1664,10 +1666,10 @@ class StrikeService:
             reason = None
             if row['kind'] != 'exempt' and not row.get('exemption'):
                 count = count + 1 if row['missed_attacks'] == 0 else 0
-                if count == 6:
+                if count == REMOVE_ALL_WARS:
                     reason = 'Reset by streak (6 wars played)'
                     count = 0
-                elif count in (2, 4):
+                elif count > 0 and count % REMOVE_ONE_WARS == 0:
                     reason = 'Cleared by streak (2 wars played)'
             now = datetime.now(timezone.utc)
             targets = []
@@ -1807,15 +1809,20 @@ class StrikeService:
                 'deferred_accounts': deferred, 'deferred_count': len(deferred),
                 'resolved_conflicts': resolved_conflicts}
 
-    async def official_strike_cohort(self, guild_id, war, *, as_of=None, through=None, include_totals=True):
-        """Only rows first inserted by this official capture, across partial retries."""
-        if as_of is None and include_totals:
-            await notice_causal_fence()
+    async def official_strike_rows(self, guild_id, war):
+        """Exact committed rows from this official capture; no totals or history scan."""
         rows = await self.mongo.strike_records.find({
             'guild_id': int(guild_id), 'war_key': war_key(war), 'kind': 'strike',
             'source': 'war', 'capture_source': 'clash_api', 'import_id': {'$exists': False},
             'official_capture_token': f'notice-v1:{int(guild_id)}:{war_key(war)}',
         }).sort('player_tag', 1).to_list(length=None)
+        return [row for row in rows if row.get('notice_owner_suppressed') is not True]
+
+    async def official_strike_cohort(self, guild_id, war, *, as_of=None, through=None, include_totals=True):
+        """Only rows first inserted by this official capture, across partial retries."""
+        if as_of is None and include_totals:
+            await notice_causal_fence()
+        rows = await self.official_strike_rows(guild_id, war)
         result = []
         for row in rows:
             if row.get('notice_owner_suppressed') is True:

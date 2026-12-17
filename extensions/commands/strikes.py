@@ -128,6 +128,23 @@ def service(mongo, bot):
     return StrikeService(mongo, role_resolver=lambda guild, member: roles(guild, member, bot))
 
 
+def dm_service(mongo, bot=None):
+    from utils.strike_dm_store import StrikeDMStore
+    from utils.strike_dm_service import StrikeDMService
+    from extensions.strike_dm_delivery import BotStrikeDMRest
+    return StrikeDMService(StrikeDMStore(mongo), BotStrikeDMRest())
+
+
+async def manual_dm(mongo, row):
+    try:
+        async with asyncio.timeout(2):
+            await dm_service(mongo).enqueue_manual(row)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logging.getLogger(__name__).warning('Strike DM delivery unavailable')
+
+
 async def history_panel(store, state, page=0):
     result = await store.history(state['guild_id'], member_id=state.get('member_id'),
         player_tag=state.get('player_tag'), clan_tag=state.get('clan_tag'), status=state.get('status', 'strikes'),
@@ -222,7 +239,8 @@ class Add(lightbulb.SlashCommand, name='add', description='Give one player accou
 
     @lightbulb.invoke
     @lightbulb.di.with_di
-    async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED):
+    async def invoke(self, ctx: lightbulb.Context, mongo: MongoClient = lightbulb.di.INJECTED,
+                     coc_client: coc.Client = lightbulb.di.INJECTED):
         await ctx.defer(ephemeral=True)
         if not await authorized(ctx, mongo, 'strikes_add'):
             await ctx.respond('Staff access required.', ephemeral=True)
@@ -249,6 +267,7 @@ class Add(lightbulb.SlashCommand, name='add', description='Give one player accou
             except Exception:
                 await ctx.respond('Player lookup is unavailable. Try again later.', ephemeral=True)
                 return
+            await manual_dm(mongo, row)
             await ctx.respond(components=panel('Strike added',
                 f"`{row['player_tag']}` · Expires in {STRIKE_DAYS} days\n{safe(row['reason'], 500)}"),
                 ephemeral=True, **NO_MENTIONS)
@@ -300,6 +319,7 @@ async def pick(ctx, action_id, mongo: MongoClient = lightbulb.di.INJECTED,
         return panel('Strike', safe(error, 250), accent=WU_RED)
     except Exception:
         return panel('Strike', 'Player lookup is unavailable. Try again later.', accent=WU_RED)
+    await manual_dm(mongo, row)
     return panel('Strike added', f"`{row['player_tag']}` · Expires in {STRIKE_DAYS} days\n{safe(row['reason'], 500)}")
 
 
@@ -814,7 +834,7 @@ async def _warm_weight_cache(mongo):
         pass
 
 
-async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, deferred_details=None,
+async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, dms=None, deferred_details=None,
                                resolved_conflicts=None, already_observed=False):
     """Only a previously observed, complete official final may write records."""
     if war.get('state') != 'warEnded':
@@ -855,6 +875,14 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice preparation unavailable')
+        if dms is not None:
+            try:
+                async with asyncio.timeout(5):
+                    await dms.prepare_official(tracking, store, guild_id, war)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning('Strike DM enrollment unavailable')
         won_finalization = await tracking.finalized(guild_id, war, notice_enrolled=True)
         if notices is not None and won_finalization is not False:
             try:
@@ -961,6 +989,11 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
     store.role_resolver = monitor_state['roles']
     tracking = StrikeTracking(mongo)
     notices = None
+    dms = None
+    try:
+        dms = dm_service(mongo, bot)
+    except Exception:
+        logging.getLogger(__name__).warning('Strike DM storage unavailable')
     try:
         from utils.strike_notice_store import StrikeNoticeStore
         from utils.strike_notice_service import StrikeNoticeService
@@ -1206,12 +1239,12 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                         budget = asyncio.timeout_at(catchup_deadline)
                         async with budget:
                             r, c, d, s = await _finish_official_war(
-                                tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices,
+                                tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices, dms=dms,
                                 deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
                                 already_observed=key in observed_finals)
                     else:
                         r, c, d, s = await _finish_official_war(
-                            tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices,
+                            tracking, store, WARRIORS_UNITED_GUILD_ID, war, notices=notices, dms=dms,
                             deferred_details=deferred_details, resolved_conflicts=resolved_conflicts,
                             already_observed=key in observed_finals)
                     regular_count += r
@@ -1324,6 +1357,14 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                                     tag(clan['tag']) in clan_tags])
         behind = sum(row['status'] == 'behind' for row in rows)
         print(f'[strikes] pass: {checked} clans, {finalized_total} wars finalized, {behind} behind')
+    if dms is not None:
+        try:
+            async with asyncio.timeout(30):
+                await dms.recover(tracking, WARRIORS_UNITED_GUILD_ID)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).warning('Strike DM recovery unavailable')
     return successful
 
 

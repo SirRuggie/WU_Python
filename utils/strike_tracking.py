@@ -263,6 +263,36 @@ class StrikeTracking:
         await self.mongo.strike_war_snapshots.update_one({'_id': key, 'status': 'finalized'},
             {'$set': {'strike_notice_done': True}})
 
+    async def prepare_dm(self, guild_id, war, envelope):
+        """Enroll the full cohort before finalization without replacing an earlier enrollment."""
+        result = await self.mongo.strike_war_snapshots.update_one(
+            {'_id': self.snapshot_key(guild_id, war), 'guild_id': int(guild_id),
+             'status': 'observing', 'seen_active': True, 'strike_dm': {'$exists': False},
+             'strike_dm_done': {'$exists': False}},
+            {'$set': {'strike_dm': envelope}},
+        )
+        return bool(result.matched_count)
+
+    async def pending_dms(self, guild_id, *, after_key=None, limit=20):
+        """Page enrolled, finalized war envelopes without reopening historic wars."""
+        query = {'guild_id': int(guild_id), 'status': 'finalized', 'strike_dm': {'$exists': True},
+                 'strike_dm_done': {'$ne': True}}
+        if after_key is not None:
+            query['_id'] = {'$gt': after_key}
+        limit = min(20, max(1, int(limit)))
+        return await self.mongo.strike_war_snapshots.find(
+            query, {'_id': 1, 'strike_dm': 1},
+        ).sort('_id', 1).limit(limit).to_list(length=limit)
+
+    async def dm_done(self, snapshot_id):
+        """Remove the expansion payload once member claims are durable."""
+        result = await self.mongo.strike_war_snapshots.update_one(
+            {'_id': snapshot_id, 'status': 'finalized', 'strike_dm': {'$exists': True},
+             'strike_dm_done': {'$ne': True}},
+            {'$set': {'strike_dm_done': True}, '$unset': {'strike_dm': ''}},
+        )
+        return bool(result.matched_count)
+
     async def incomplete(self, guild_id: int, war: dict, reason: str, *, now=None):
         now = utc(now or datetime.now(timezone.utc))
         purge = snapshot_purge_after({'end_time': war['end_time'], 'status': 'incomplete'})
