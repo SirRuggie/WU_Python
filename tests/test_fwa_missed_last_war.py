@@ -3,7 +3,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -11,6 +11,7 @@ from utils import fwa_missed_last_war as missed
 from utils.fwa_war_plan_auto import war_token
 from utils.fwa_war_plan_store import capture_binding
 from utils.strike_tracking import StrikeTracking
+from utils.strike_store import war_key
 
 GUILD = 7
 CLAN = '#P2Y'
@@ -31,6 +32,25 @@ class Snapshots:
                 and row['war'].get('type') != query['war.type']['$ne']
                 and row['end_time'] <= query['end_time']['$lte']]
         return deepcopy(max(rows, key=lambda row: row['end_time'])) if rows else None
+
+
+class Records:
+    def __init__(self, rows):
+        self.rows = rows
+        self.reads = []
+
+    def find(self, query):
+        self.reads.append(deepcopy(query))
+        rows = [row for row in self.rows if all(row.get(key) == value for key, value in query.items())]
+        return SimpleNamespace(to_list=AsyncMock(return_value=deepcopy(rows)))
+
+
+def imported_row(*, saved=None, **overrides):
+    return {'guild_id': GUILD, 'clan_tag': CLAN,
+            'war_key': war_key((saved or snapshot())['war']),
+            'capture_source': 'clashking_import', 'player_tag': '#P2L',
+            'player_name': 'Imported Zero', 'missed_attacks': 2, 'kind': 'strike',
+            **overrides}
 
 
 def snapshot(*, days_ago=1, kind='regular', complete=True, attacks=(0, 1, 0)):
@@ -61,11 +81,12 @@ def client():
                            get_clan=AsyncMock(return_value=roster)), war
 
 
-async def fixture(rows=None):
+async def fixture(rows=None, *, records=()):
     coc, war = client()
     binding = await capture_binding(coc, CLAN, 'Opponent')
     coc.get_clan_war.reset_mock()
-    mongo = SimpleNamespace(strike_war_snapshots=Snapshots(rows if rows is not None else [snapshot()]))
+    mongo = SimpleNamespace(strike_war_snapshots=Snapshots(rows if rows is not None else [snapshot()]),
+                            strike_records=Records(list(records)))
     return mongo, coc, war, war_token(binding)
 
 
@@ -86,6 +107,7 @@ def test_zero_attack_only_and_current_base_or_absence():
         assert result == 'Zero — #2\nAbsent — not in this war'
         assert 'Once' not in result
         assert mongo.strike_war_snapshots.rows == before
+        assert not mongo.strike_records.reads
         coc.get_clan_war.assert_awaited_once_with(CLAN)
     asyncio.run(run())
 
@@ -336,4 +358,189 @@ def test_full_roster_text_preserves_all_lines_for_private_chunk_renderer():
         assert len(result) > 2000
         assert all('\\[Safe\\]' in line and '@\u200ball' in line
                    and line.endswith('not in this war') for line in result.splitlines())
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status', ['incomplete', 'abandoned'])
+@pytest.mark.parametrize('kind', ['strike', 'exempt', 'plan_neutral', 'mismatch', 'missed'])
+def test_imported_two_misses_any_kind_positions_membership_and_exact_read(status, kind):
+    async def run():
+        saved = {**snapshot(complete=False), 'status': status}
+        rows = [imported_row(kind=kind),
+                imported_row(player_tag='#P2G', player_name='Imported Absent', kind=kind),
+                imported_row(player_tag='#P2Q', player_name='Once', missed_attacks=1)]
+        mongo, coc, _, token = await fixture([snapshot(days_ago=3), saved], records=rows)
+        before = deepcopy((mongo.strike_war_snapshots.rows, mongo.strike_records.rows))
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'Imported Zero — #2\nImported Absent — not in this war\n-# From imported records.')
+        assert mongo.strike_records.reads == [{
+            'guild_id': GUILD, 'clan_tag': CLAN, 'war_key': war_key(saved['war']),
+            'capture_source': 'clashking_import'}]
+        assert len(mongo.strike_war_snapshots.reads) == 1
+        assert (mongo.strike_war_snapshots.rows, mongo.strike_records.rows) == before
+        coc.get_clan_war.assert_awaited_once_with(CLAN)
+        coc.get_clan.assert_awaited_once_with(CLAN)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('misses,kind', [(1, 'strike'), (0, 'plan_neutral')])
+def test_imported_war_without_two_misses_is_known_empty(misses, kind):
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(complete=False)], records=[
+            imported_row(missed_attacks=misses, kind=kind)])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'No missed attacks in the imported records.')
+        assert len(mongo.strike_records.reads) == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('records', [[],
+    [imported_row(saved=snapshot(days_ago=3))],
+    [imported_row(guild_id=8)], [imported_row(clan_tag='#8GG8')],
+    [imported_row(capture_source='clash_api')], [imported_row(capture_source='clashking')],
+    [imported_row(capture_source=None)]])
+def test_missing_exact_import_never_uses_older_or_foreign_rows(records):
+    async def run():
+        mongo, coc, _, token = await fixture(
+            [snapshot(days_ago=3), snapshot(complete=False)], records=records)
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+        assert len(mongo.strike_war_snapshots.reads) == 1
+        assert len(mongo.strike_records.reads) == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status', ['finalized', 'observing'])
+def test_usable_snapshot_ignores_contradictory_import(status):
+    async def run():
+        saved = {**snapshot(attacks=(1, 2, 1)), 'status': status}
+        mongo, coc, _, token = await fixture([saved], records=[imported_row()])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.EMPTY
+        assert not mongo.strike_records.reads
+    asyncio.run(run())
+
+
+def test_import_filters_departed_member_and_escapes_external_name():
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(complete=False)], records=[
+            imported_row(), imported_row(player_tag='#P2G', player_name='**A** <@123>\n@everyone')])
+        roster = coc.get_clan.return_value
+        roster.members = [member for member in roster.members if member.tag != '#P2L']
+        roster.member_count = len(roster.members)
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            '\\*\\*A\\*\\* \\<@\u200b123\\>@\u200beveryone — not in this war\n-# From imported records.')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda war: war.update(type='unknown'), lambda war: war.pop('type'),
+    lambda war: war.update(type='friendly'), lambda war: war.update(clan_tag='#8GG8'),
+    lambda war: war.pop('opponent_tag'), lambda war: war.update(opponent_tag='invalid'),
+    lambda war: war.pop('end_time'), lambda war: war.update(end_time='invalid'),
+    lambda war: war.update(end_time=END),
+])
+def test_import_does_not_repair_unknown_or_malformed_war_identity(mutation):
+    async def run():
+        saved = snapshot(complete=False)
+        mutation(saved['war'])
+        mongo, coc, _, token = await fixture([snapshot(days_ago=3), saved], records=[imported_row()])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+        assert not mongo.strike_records.reads
+    asyncio.run(run())
+
+
+def test_import_uses_identity_without_snapshot_completion_evidence_or_preview():
+    async def run():
+        saved = snapshot(complete=False)
+        saved['manual_review_required'] = True
+        saved['war'] = {key: saved['war'][key]
+                        for key in ('type', 'clan_tag', 'opponent_tag', 'end_time')}
+        # A stale stored key cannot substitute for the selected war's identity.
+        saved['war_key'] = war_key(snapshot(days_ago=3)['war'])
+        mongo, coc, _, token = await fixture([saved], records=[imported_row()])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'Imported Zero — #2\n-# From imported records.')
+    asyncio.run(run())
+
+
+def test_import_storage_failure_does_not_reveal_details_or_use_older_war():
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(days_ago=3), snapshot(complete=False)])
+        mongo.strike_records.find = Mock(side_effect=RuntimeError('private storage detail'))
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+        assert len(mongo.strike_war_snapshots.reads) == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('overrides', [
+    {'missed_attacks': True}, {'missed_attacks': None}, {'missed_attacks': 3},
+    {'player_name': None}, {'player_name': ' '}, {'player_tag': 'invalid'},
+])
+def test_malformed_import_fails_closed(overrides):
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(complete=False)], records=[imported_row(**overrides)])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+    asyncio.run(run())
+
+
+def test_import_accepts_bson_integer_misses():
+    from bson.int64 import Int64
+
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(complete=False)], records=[
+            imported_row(missed_attacks=Int64(2))])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'Imported Zero — #2\n-# From imported records.')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status', ['resolved', 'unknown', None])
+def test_other_snapshot_status_never_uses_imported_rows(status):
+    async def run():
+        saved = {**snapshot(), 'status': status}
+        mongo, coc, _, token = await fixture([saved], records=[imported_row()])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+        assert not mongo.strike_records.reads
+    asyncio.run(run())
+
+
+def test_imported_rows_cannot_select_a_war_without_snapshot():
+    async def run():
+        mongo, coc, _, token = await fixture([], records=[imported_row()])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == missed.UNAVAILABLE
+        assert not mongo.strike_records.reads
+    asyncio.run(run())
+
+
+def test_imported_war_ending_at_preparation_preserves_selection_cutoff():
+    async def run():
+        saved = snapshot(days_ago=0, complete=False)
+        mongo, coc, _, token = await fixture([saved], records=[imported_row(saved=saved)])
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'Imported Zero — #2\n-# From imported records.')
+    asyncio.run(run())
+
+
+def test_partial_import_ledger_never_claims_whole_war_attacked():
+    async def run():
+        # An accepted source war can have a partial saved ledger after exclusions
+        # or interrupted insertion. A saved one-miss row proves no more than itself.
+        saved = snapshot(complete=False)
+        assert [member['attacks'] for member in saved['war']['members']] == [0, 1, 0]
+        mongo, coc, _, token = await fixture([saved], records=[
+            imported_row(player_tag='#P2Q', player_name='Once', missed_attacks=1)])
+        result = await missed.missed_last_war(mongo, coc, GUILD, CLAN, token)
+        assert result == 'No missed attacks in the imported records.'
+        assert 'Everyone attacked' not in result
+        assert len(mongo.strike_records.reads) == 1
+    asyncio.run(run())
+
+
+def test_all_imported_two_miss_accounts_departed_uses_current_members_scoped_empty():
+    async def run():
+        mongo, coc, _, token = await fixture([snapshot(complete=False)], records=[imported_row()])
+        roster = coc.get_clan.return_value
+        roster.members = [member for member in roster.members if member.tag != '#P2L']
+        roster.member_count = len(roster.members)
+        assert await missed.missed_last_war(mongo, coc, GUILD, CLAN, token) == (
+            'No missed attacks for current clan members in the imported records.')
     asyncio.run(run())

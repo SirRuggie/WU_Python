@@ -210,6 +210,13 @@ class StrikeService:
         self.role_resolver = role_resolver
         self._notice_timing_available = True
 
+    async def imported_war_records(self, guild_id: int, clan_tag: str, war: dict) -> list:
+        """Read one exact imported war using the existing guild/war-key index."""
+        return await self.mongo.strike_records.find({
+            'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
+            'war_key': war_key(war), 'capture_source': 'clashking_import',
+        }).to_list(length=None)
+
     async def ensure_indexes(self):
         with pymongo.timeout(30):
             await self.mongo.strike_records.create_index([('guild_id', 1), ('player_tag', 1), ('occurred_at', -1)])
