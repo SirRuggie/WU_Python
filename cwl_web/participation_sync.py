@@ -56,6 +56,9 @@ def _explicit_month(value):
         return None
     if _CYCLE.fullmatch(value):
         return value
+    date_month = _DATE_MONTH.fullmatch(value)
+    if date_month is not None:
+        return date_month[1]
     return None
 
 
@@ -421,7 +424,7 @@ async def _fetch_groups(providers, clans: list[str], cycle: str, known_groups=No
                 ):
                     raise ProviderUnavailable("Clash CWL month is unavailable")
                 # A local effective copy leaves the provider's observed month
-                # untouched. Only valid YYYY-MM values are explicit cycle evidence.
+                # untouched. Month and date shapes provide explicit cycle evidence.
                 effective = dict(group, season=cycle if inferred else observed)
                 validated = _valid_group(
                     effective, cycle if inferred else observed, clan_tag
@@ -831,7 +834,8 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                     waiting_candidates[clan_tag] = error
                 else:
                     failures.append(error or "unavailable")
-                    record_failure(error or 'unavailable', clan_tag=clan_tag)
+                    if error != "season_later":
+                        record_failure(error or 'unavailable', clan_tag=clan_tag)
                 continue
             rounds, members, state, league, missing = result
             if missing:

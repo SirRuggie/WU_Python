@@ -1,4 +1,4 @@
-"""Log-only date shapes and scoped NOT_IN_WAR waits through public HTTP parsers."""
+"""Explicit date-shaped months and scoped waits through public HTTP parsers."""
 
 import asyncio
 from contextlib import contextmanager
@@ -17,26 +17,59 @@ import test_participation_waiting as waiting
 
 @pytest.mark.parametrize("state", ["PREPARATION", "inWar", "warEnded", "ended"])
 @pytest.mark.parametrize("value", ["2026-11-02", "2026-10-02", "2026-12-02"])
-def test_public_group_parser_date_is_no_month(state, value, caplog):
+def test_public_group_parser_date_is_explicit_month(state, value, caplog):
     with caplog.at_level(logging.INFO):
         row = asyncio.run(capture(body(state, value)))
-    ended = state in {"warEnded", "ended"}
-    assert row[2] == ("no_group" if ended else None)
-    assert (row[1] is not None) == (not ended)
+    category = {"2026-10": "season_older", "2026-12": "season_later"}.get(value[:7])
+    assert row[2] == category
+    assert (row[1] is not None) == (category is None)
     if row[1] is not None:
-        assert row[1][-1] is True
+        assert row[1][-1] is False
+    assert "inferred_current=True" not in caplog.text
+    assert "matching_final=True" not in caplog.text
     assert "season_kind=date" in caplog.text
     assert f"season_shape={value[:7]}-dd" in caplog.text
     assert value not in caplog.text
 
 
 @pytest.mark.parametrize("value", ["2026-11-02", "2026-10-02", "2026-12-02"])
-def test_date_ended_requires_own_containment(value):
+def test_date_ended_month_wins_over_own_containment(value):
     raw = body("ended", value)
     known = {"#C2Y": {"rounds": [{"war_tags": ["#Y2Y"]}]}}
     row = asyncio.run(capture(raw, known=known))
-    assert row[1] is not None and row[2] is None
-    assert row[1][2] == "ENDED"
+    category = {"2026-10": "season_older", "2026-12": "season_later"}.get(value[:7])
+    assert row[2] == category
+    if category is None:
+        assert row[1][2] == "ENDED" and row[1][-1] is False
+
+
+def test_december_date_group_for_november_with_nonmatching_tags_is_later(caplog):
+    known = {"#C2Y": {"rounds": [{"war_tags": ["#V2Y"]}]}}
+    with caplog.at_level(logging.INFO):
+        row = asyncio.run(capture(body("ended", "2026-12-01"), known=known))
+    assert row == ("#C2Y", None, "season_later")
+    assert "unavailable" not in caplog.text
+    assert "missing_month" not in caplog.text
+    assert "CWL capture failure" not in caplog.text
+
+
+def test_december_date_group_for_december_is_explicit_without_saved_tags(caplog):
+    with caplog.at_level(logging.INFO):
+        row = asyncio.run(capture(body("ended", "2026-12-01"), cycle="2026-12"))
+    assert row[2] is None and row[1][2] == "ENDED" and row[1][-1] is False
+    assert "inferred_current=True" not in caplog.text
+    assert "matching_final=True" not in caplog.text
+
+
+@pytest.mark.parametrize("value", ["2026-12", "2026-12-01", "2026-12-00", "2026-12-99"])
+def test_explicit_month_uses_date_shape_without_calendar_day_validation(value):
+    assert sync._explicit_month(value) == "2026-12"
+
+
+@pytest.mark.parametrize("value", [None, "", "2026-13-01", "Dec 2026", False, 0, [], {}])
+def test_missing_and_invalid_explicit_month_stays_unchanged(value):
+    assert sync._explicit_month(value) is None
+    assert sync._missing_month(value) is (value is None or isinstance(value, str))
 
 
 @pytest.mark.parametrize("value", [None, "2026-12", "2026-10-02", "2026-12-02"])
@@ -111,12 +144,12 @@ def http(groups, wars=None):
     "value,matched",
     [
         ("2026-11-02", True),
-        ("2026-10-02", True),
-        ("2026-12-02", True),
+        ("2026-10-02", False),
+        ("2026-12-02", False),
         ("2026/11/02", True),
     ],
 )
-def test_public_war_parser_dates_remain_no_month(value, matched, caplog):
+def test_public_war_parser_dates_match_only_their_month(value, matched, caplog):
     async def run():
         with http({}, {"#Y2Y": war_body(value)}) as (real, calls):
             war = await real.league_war("#Y2Y")
@@ -127,6 +160,7 @@ def test_public_war_parser_dates_remain_no_month(value, matched, caplog):
         asyncio.run(run())
     if value != "2026/11/02":
         assert "'date': 1" in caplog.text and value[:7] + "-dd" in caplog.text
+    assert f"month_mismatches={int(not matched)}" in caplog.text
     assert value not in caplog.text
 
 
@@ -198,6 +232,63 @@ class DateCaptureTests(unittest.IsolatedAsyncioTestCase):
                 ).fetchone()[0]
                 == 0
             )
+
+    async def test_date_month_refresh_preserves_saved_rows_and_protected_counts(self):
+        await self.prepare()
+        protected = (
+            "signups", "roster_entries", "roster_meta", "roster_publications",
+            "publication_accounts",
+        )
+        captured = (
+            "participation_group_observations", "participation_war_observations",
+            "participation_war_fetches", "bonus_allowance_wars",
+        )
+
+        def snapshot(tables):
+            with self.app["store"].tx() as db:
+                return {
+                    table: [tuple(row) for row in db.execute(
+                        f"SELECT * FROM {table} ORDER BY rowid"
+                    )]
+                    for table in tables
+                }
+
+        before = snapshot(protected)
+        raw = body("ended", "2026-11")
+        _, baseline = await self.refresh({"#C2Y": raw}, {"#Y2Y": war_body("2026-11")})
+        saved = snapshot(captured)
+        assert len(saved["participation_group_observations"]) == 1
+        assert len(saved["participation_war_observations"]) == 1
+        raw["season"] = "2026-11-01"
+        row, data = await self.refresh({"#C2Y": raw}, {"#Y2Y": war_body("2026-11-01")})
+        assert row["source_attacks"] == 1
+        assert data["sync"]["warning"] == baseline["sync"]["warning"]
+        assert data["sync"]["status"] == baseline["sync"]["status"]
+        assert snapshot(captured) == saved
+        assert snapshot(protected) == before
+
+    async def test_later_ended_date_group_has_only_normal_month_mismatch(self):
+        await self.prepare("2026-11")
+        await self.refresh(
+            {"#C2Y": body("ended", "2026-11")},
+            {"#Y2Y": war_body("2026-11")},
+        )
+        raw = body("ended", "2026-12-01")
+        raw["rounds"] = [{"warTags": ["#V2Y"]}]
+        with self.assertLogs("cwl_web.participation_sync", level="INFO") as logs:
+            with http({"#C2Y": raw}, {"#Y2Y": war_body("2026-11")}) as (real, calls):
+                self.providers.league_group = real.league_group
+                self.providers.league_war = real.league_war
+                result = await sync.sync_season(self.app, self.sid, force=True)
+        assert result["sync"]["status"] == "season_mismatch"
+        assert result["sync"]["warning"] == (
+            "Clash reports a later CWL month than the selected month"
+        )
+        assert result["failures"] == []
+        assert "CWL capture failure" not in "\n".join(logs.output)
+        assert "missing_month" not in "\n".join(logs.output)
+        assert "could not be refreshed" not in result["sync"]["warning"]
+        assert not any("#V2Y" in unquote(url) for url in calls)
 
     async def test_mixed_active_older_404_not_in_war_is_partial_without_warning(self):
         await self.prepare()

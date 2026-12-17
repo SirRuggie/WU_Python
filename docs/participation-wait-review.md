@@ -6,6 +6,8 @@ wars, change manual results, or alter authorization and refresh intervals.
 
 ## Rule
 
+Clash may report the CWL month as a date (YYYY-MM-DD); the refresh reads its month.
+
 A normal wait requires all of the following:
 
 - The selected cycle is the current or next month in UTC, including year rollover.
