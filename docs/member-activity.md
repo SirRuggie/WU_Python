@@ -72,10 +72,10 @@ online-presence guarantee.
 Strike profiles already persist `streak_count`, the latest war watermark and
 pending delivery receipts. Retention never recomputes those values from history.
 Records expire 90 days after `occurred_at` (war end or manual creation). Only finalized
-snapshots expire after 30 days. Incomplete/abandoned placeholders remain for 90
+snapshots expire after 60 days. Incomplete/abandoned placeholders remain for 90
 days, beyond the 60-day import window. Unresolved observing snapshots and old-war
 staff-review quarantines never receive a TTL date. The gate reports unresolved
-snapshots older than 30 days; staff review remains visible until resolved. Strike active expiry remains 60 days. Imports already
+snapshots older than 60 days; staff review remains visible until resolved. Strike active expiry remains 60 days. Imports already
 reject wars older than 60 days; direct ingestion also rejects outside 90 days.
 Replacement marks, notes, leave/settings data and exempt roles receive no TTL.
 
@@ -132,16 +132,15 @@ counts, streaks, expiries, replacement eligibility and protected collection size
 and record readiness and first-hour worker logs. No production TTL is enabled by
 this development batch.
 
-## One-time ClashKing seed
+## One-time ClashPerk seed
 
-The approved source correction is the public
-`GET /v2/player/{tag}/battlelog/history?time[after]=<90-days-ago ISO>` endpoint,
-already used by the gold-loot tool. It needs no DeveloperToken and uses no limit
-parameter. The newest valid `battleTime` becomes `last_seen_at` only when no
-existing last-seen value exists. Source is explicitly `clashking_seed`.
-This is the last attack ClashKing observed (farming/ranked/legend), not last login;
-it may be older than the player's actual activity. PR B labels seeded values.
-Empty data, non-200, malformed data and timeouts never create a guessed date.
+The tracker reads `GET /v1/clans/{clan}/lastseen` once per active clan with eligible
+players lacking a last-seen value. A valid `lastSeen` within the last 90 days and
+no later than the current time becomes `last_seen_at` only when no value exists.
+New observations are labeled `clashperk_seed`; old `clashking_seed` values keep
+their historical label. This is a provider observation and may be older than the
+player's actual activity. Empty data, non-200 responses, malformed data and
+timeouts never create a guessed date.
 
 After the first official sweep the bot launches a background seed with at most
 five concurrent reads, a 30 second request timeout and a 120 second overall deadline.
@@ -161,7 +160,7 @@ results, not evidence of production activity or a production restore.
 
 Capacity planning: at roughly one regular war every two days, 90 days retains
 about 45 N per-player war rows for N lineup accounts, plus manual/CWL rows in
-that window; 30 days retains about 15 C clan-war snapshots for C clans. TTL deletion
+that window; 60 days retains about 30 C clan-war snapshots for C clans. TTL deletion
 is asynchronous, so allow a background-sweep margin and index/storage overhead.
 The activity collection adds only one bounded document per current or recently
 departed player. A representative full baseline is about 7.8 KB (174 keys), so 1000 players
@@ -208,7 +207,7 @@ three concurrent reads, 120 seconds per clan and 600 seconds per job. The activi
 storage owner retains one player document with fourteen recent observations and
 one clan cache of at most sixty wars. Player readers exclude clan metadata;
 inactive caches use the existing 90-day departure TTL. No new collection or index
-is required. Version 3 replaces old completion/status fields on the next write.
+is required. Version 4 refreshes history from local `strike_war_snapshots` through its storage owner. A clan without a recent snapshot has zero saved wars. Individual incomplete or abandoned snapshots produce only their own unusable markers.
 
 No-plan FWA wars count normally; only a matching Mismatch plan is neutral.
 Friendly and CWL wars are ignored. Failed reads and malformed lineups stop only
@@ -239,3 +238,8 @@ therefore be unknown, and known-war chains may cross that interval until newer
 monitored wars replace it. No missing activity is invented or written. The live
 sample returned only ended wars across three family clans; this does not prove
 complete historical coverage.
+
+
+Batch 367 uses local finalized strike war snapshots for the 60-day activity history. Individual incomplete observations remain unusable barriers. ClashPerk supplies import war summaries and complete war details, with a 7-day default and a 1–60 day range. New imports use `clashperk_import`; historical `clashking_import` rows remain imports and both sources are excluded from strike DMs. Last-seen start values use one ClashPerk clan lookup for eligible unobserved members, accept only the last 90 days, and never overwrite an existing observation. Only finalized snapshots expire after 60 days. Enabling or changing production TTL indexes requires separate authorization.
+
+The version 4 refresh preserves existing version 3 per-player observations until normal expiry. When both sources describe the same clan and war end, one observation is retained with the version 4 key and attack count, even if the war keys differ. A neutral decision from either observation remains neutral so exemptions survive ledger retention.

@@ -275,7 +275,7 @@ def test_expired_incomplete_is_quarantined_without_a_past_ttl_and_resolution_is_
         receipt=await tracking.resolve_review(GUILD,row['war_key'],row['review_revision'],'Reviewed old war',123,now=now)
         saved=await db.strike_war_snapshots.find_one({'war_key':row['war_key']})
         assert saved['status']=='resolved' and not saved['manual_review_required']
-        assert saved['purge_after']==now+timedelta(days=30) and saved['review_resolution']==receipt
+        assert saved['purge_after']==now+timedelta(days=60) and saved['review_resolution']==receipt
         assert receipt['reason']=='Reviewed old war' and receipt['actor_id']==123
         assert not await tracking.incomplete_wars(GUILD)
         from extensions.commands.strikes import _finish_official_war

@@ -59,31 +59,29 @@ def test_background_seed_failures_are_counted_and_rerun_is_safe():
     asyncio.run(run())
 
 
-def test_seed_http_contract_newest_attack_and_non_200():
-    from datetime import datetime, timezone
-    import pytest
-    from utils.player_activity_seed import fetch_battle_last_seen, SeedHTTPError
-    class Response:
-        status = 200
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            pass
-        async def json(self):
-            return {'items': [{'battleTime': '20261030T120000.000Z'},
-                              {'battleTime': '2026-10-29T12:00:00Z'}]}
-    class HTTP:
-        def get(self, url, **kwargs):
-            assert '%23PC9YGL0JL' in url and url.endswith('/battlelog/history')
-            assert set(kwargs['params'])=={'time[after]'}
-            assert kwargs['allow_redirects'] is False
-            return response
+def test_clashperk_seed_reads_once_per_clan_and_keeps_existing(monkeypatch):
+    from unittest.mock import AsyncMock
+    from utils import clashperk_reads
+    from utils.player_activity_seed import seed_from_clashperk
     async def run():
-        assert await fetch_battle_last_seen(HTTP(), PLAYER, now=NOW)==datetime(2026,10,30,12,tzinfo=timezone.utc)
-        response.status = 503
-        with pytest.raises(SeedHTTPError):
-            await fetch_battle_last_seen(HTTP(), PLAYER, now=NOW)
-    response = Response()
+        store = PlayerActivityStore(SimpleNamespace(player_activity=ActivityCollection()))
+        for player in (PLAYER, '#8GG8', '#PYY'):
+            await store.record({'tag': player, 'attackWins': 1}, CLAN, now=NOW)
+        await store.seed('#PYY', NOW-timedelta(days=1), now=NOW)
+        lookup = AsyncMock(return_value={'items': [
+            {'tag': PLAYER, 'lastSeen': (NOW-timedelta(days=4)).isoformat()},
+            {'tag': '#8GG8', 'lastSeen': (NOW-timedelta(days=91)).isoformat()},
+            {'tag': '#PYY', 'lastSeen': NOW.isoformat()},
+        ]})
+        monkeypatch.setattr(clashperk_reads, 'last_seen', lookup)
+        result = await seed_from_clashperk(store, now=NOW)
+        assert result['seeded'] == 1
+        lookup.assert_awaited_once_with(CLAN)
+        assert (await store.get(PLAYER))['last_seen_source'] == 'clashperk_seed'
+        assert (await store.get('#PYY'))['last_seen_at'] == NOW-timedelta(days=1)
+        lookup.reset_mock()
+        await seed_from_clashperk(store, now=NOW)
+        lookup.assert_not_awaited()
     asyncio.run(run())
 
 

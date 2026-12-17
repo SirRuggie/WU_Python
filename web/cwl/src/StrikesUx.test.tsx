@@ -497,7 +497,7 @@ it.each([1, 2])(
     expect(countText(host.querySelector(".strikes-import-apply"))).toContain(
       `1 war selected · ${count} ${count === 1 ? "record" : "records"}`,
     );
-    expect(host.textContent).toContain("ClashKing");
+    expect(host.textContent).toContain("ClashPerk");
     await click(`Add ${count} ${count === 1 ? "strike" : "strikes"}`);
     expect(transport).toHaveBeenCalledWith("/strikes/import/apply", "POST", {
       preview_id: "preview",

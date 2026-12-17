@@ -127,7 +127,7 @@ def test_cwl_import_requires_preview_approval_and_stays_view_only_on_retry():
         assert first['cwl_wars'] == 1 and first['cwl_records'] == 2
         assert first['cwl_missed'] == 1
         assert {item['kind'] for item in first['items']} == {'cwl'}
-        assert {item['capture_source'] for item in first['items']} == {'clashking_import'}
+        assert {item['capture_source'] for item in first['items']} == {'clashperk_import'}
         ids = {item['player_tag']: item['_id'] for item in first['items']}
         imported = await service.apply_import(123, first['preview_id'], 789,
                                               excluded_keys=[ids[PLAYER_ONE]], war_keys=[war['war_key'] for war in first['war_list']])

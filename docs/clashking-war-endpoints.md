@@ -1,3 +1,5 @@
+> Historical reference. Batch 367 replaces all war reads with ClashPerk. These ClashKing endpoints are no longer used for wars.
+
 # ClashKing war/CWL data, and what their own bot does
 
 > ## THERE IS NO `/war/bulk`. DO NOT LOOK FOR IT AGAIN.

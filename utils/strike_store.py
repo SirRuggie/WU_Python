@@ -201,6 +201,17 @@ class StrikeNoticeTotalsUnavailable(RuntimeError):
     """Retained intake history cannot establish an exact finalization-time total."""
 
 
+IMPORT_CAPTURE_SOURCES = ('clashking_import', 'clashperk_import')
+
+
+def import_source_label(row):
+    if row.get('capture_source') == 'clashperk_import':
+        return 'ClashPerk (import)'
+    if row.get('capture_source') in IMPORT_CAPTURE_SOURCES or row.get('import_id'):
+        return 'ClashKing (import)'
+    return None
+
+
 class StrikeService:
     def __init__(self, mongo, *, link_resolver=None, role_resolver=None):
         self.mongo = mongo
@@ -214,7 +225,7 @@ class StrikeService:
         """Read one exact imported war using the existing guild/war-key index."""
         return await self.mongo.strike_records.find({
             'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
-            'war_key': war_key(war), 'capture_source': 'clashking_import',
+            'war_key': war_key(war), 'capture_source': {'$in': list(IMPORT_CAPTURE_SOURCES)},
         }).to_list(length=None)
 
     async def ensure_indexes(self):
@@ -955,8 +966,7 @@ class StrikeService:
                 'neutral_reason': reasons[0] if len(reasons) == 1 else None,
                 'war_type': row.get('war_type') or 'regular',
                 'source_label': ('Clash API' if row.get('capture_source') == 'clash_api' else
-                                 'ClashKing (import)' if row.get('import_id') or
-                                 row.get('capture_source') == 'clashking_import' else
+                                 import_source_label(row) if import_source_label(row) else
                                  'ClashKing (legacy)')}
 
     async def war_list(self, guild_id: int, *, clan_tag=None, query=None, limit=1000) -> list[dict]:
@@ -1359,7 +1369,7 @@ class StrikeService:
                 rows = await self._war_rows(guild_id, war, owner_cache=owner_cache,
                                             leave_cache=leave_cache, deferred=report['deferred_accounts'])
                 for row in rows:
-                    row['capture_source'] = 'clashking_import'
+                    row['capture_source'] = 'clashperk_import'
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
                 report['skipped'].append({'war': str(war.get('clan_tag', '?')), 'reason': str(error)})
                 continue
@@ -1400,7 +1410,7 @@ class StrikeService:
                     raise ValueError('Outside the 60-day import window.')
                 rows = await self._cwl_rows(guild_id, war, owner_cache=cwl_owner_cache)
                 for row in rows:
-                    row['capture_source'] = 'clashking_import'
+                    row['capture_source'] = 'clashperk_import'
             except (ValueError, RuntimeError, KeyError, TypeError) as error:
                 report['skipped'].append({'war': str(war.get('clan_tag', '?')),
                                           'reason': str(error), 'war_type': 'cwl'})
@@ -1976,7 +1986,7 @@ class StrikeService:
                     row['exemption'] = 'preview_exempt' if original == 'exempt' else None
                 row['created_by'] = int(actor_id)
                 row['import_id'] = str(preview_id)
-                row['capture_source'] = 'clashking_import'
+                row['capture_source'] = 'clashperk_import'
                 try:
                     await self._insert_record(row)
                     results['applied'] += 1
@@ -2008,7 +2018,7 @@ class StrikeService:
                     continue
                 row['created_by'] = int(actor_id)
                 row['import_id'] = str(preview_id)
-                row['capture_source'] = 'clashking_import'
+                row['capture_source'] = 'clashperk_import'
                 try:
                     await self.mongo.strike_records.insert_one(row)
                     results['applied'] += 1

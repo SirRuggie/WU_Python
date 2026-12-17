@@ -35,7 +35,7 @@ def test_purge_dates_and_persistent_streak_active_count_invariance():
                  await service.replacement(GUILD))
         assert before == after
         assert set(mongo.strike_records.rows) == {'expired', 'active'}
-        assert snapshot_purge_after({'end_time': NOW, 'status': 'finalized'}) == NOW + timedelta(days=30)
+        assert snapshot_purge_after({'end_time': NOW, 'status': 'finalized'}) == NOW + timedelta(days=60)
         assert record_purge_after({'occurred_at': NOW}) == NOW + timedelta(days=90)
     asyncio.run(run())
 
@@ -67,7 +67,7 @@ def test_manual_regular_cwl_and_snapshot_writers_use_policy_dates():
         pending=await tracking.observe(GUILD,regular)
         assert 'purge_after' not in pending
         await tracking.finalized(GUILD,regular)
-        assert (await tracking.snapshot(GUILD,regular))['purge_after']==regular['end_time']+timedelta(days=30)
+        assert (await tracking.snapshot(GUILD,regular))['purge_after']==regular['end_time']+timedelta(days=60)
         await tracking.observe(GUILD,cwl)
         await tracking.incomplete(GUILD,cwl,'Incomplete fixture')
         assert (await tracking.snapshot(GUILD,cwl))['purge_after'] >= cwl['end_time']+timedelta(days=60)

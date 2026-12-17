@@ -59,7 +59,7 @@ class Session:
         return Response(self.pages.pop(0))
 
 
-def test_history_paginates_past_full_page_of_ineligible_wars():
+def test_history_paginates_past_full_page_of_ineligible_wars(monkeypatch):
     # A whole first page can be CWL or incomplete. The cursor must still use
     # raw end times to discover older two-attack wars.
     first = []
@@ -68,13 +68,23 @@ def test_history_paginates_past_full_page_of_ineligible_wars():
         del row['attacksPerMember']
         first.append(row)
     second = [raw_war(NOW - timedelta(hours=2))]
-    session = Session([{'items': first}, {'items': second}])
-    report = asyncio.run(fetch_history_report('#2UVGQU9', days=2, session=session))
-    assert len(session.calls) == 2
+    from unittest.mock import AsyncMock
+    from utils import clashperk_reads
+    summaries = [{**row, 'id': str(i), 'warType': 1} for i, row in enumerate(first)]
+    pages = AsyncMock(side_effect=[{'items': summaries, 'next': 123},
+                                 {'items': [{**second[0], 'id': 'last', 'warType': 1}], 'next': None}])
+    details = {str(i): row for i, row in enumerate(first)}
+    details['last'] = second[0]
+    async def detail(_clan, identifier, **_): return details[identifier]
+    monkeypatch.setattr(clashperk_reads, 'war_page', pages)
+    monkeypatch.setattr(clashperk_reads, 'war_detail', detail)
+    report = asyncio.run(fetch_history_report('#2UVGQU9', days=2, session=object()))
+    assert pages.await_count == 2
     assert len(report['wars']) == 1
     assert len(report['skipped']) == 100
     assert report['source_count'] == 101
-    assert session.calls[1][1]['time[before]'] < session.calls[0][1]['time[before]']
+    assert pages.await_args.kwargs['before'] == 123
+
 
 
 class Rows:

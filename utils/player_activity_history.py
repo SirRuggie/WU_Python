@@ -11,25 +11,27 @@ from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.fwa_war_plan_store import WarPlanStore
 from utils.player_activity_store import PlayerActivityStore
 from utils.strike_store import StrikeService, tag, stamp, validate_war, war_key
-from utils.strike_wars import fetch_history_report
+from utils.strike_tracking import StrikeTracking
 from utils.ints import strict_int
 
 log = logging.getLogger(__name__)
-HISTORY_VERSION = 3
+HISTORY_VERSION = 4
 HISTORY_TIMEOUT_SECONDS = 600
 
 
 def recent_wars(existing, incoming):
     # A successful refresh replaces old gap markers. Neutral decisions survive
     # ledger retention, while all timestamps normalize BSON's naive UTC values.
-    indexed = {}
-    for row in [*(r for r in existing if not r.get("unusable")), *incoming]:
+    indexed, identities = {}, {}
+    for row in [*(r for r in existing if not r.get("unusable") or r.get("neutral")), *incoming]:
         key = row.get("war_key")
         if not isinstance(key, str) or not 1 <= len(key) <= 256:
             raise ValueError("Invalid war observation key")
         value = {"war_key": key, "occurred_at": stamp(row["occurred_at"])}
         if row.get("unusable"):
             value["unusable"] = True
+            if row.get("neutral") or indexed.get(key, {}).get("neutral"):
+                value["neutral"] = True
         else:
             used, available = row.get("attacks_used"), row.get("attacks_available")
             if not strict_int(used) or available != 2 or not 0 <= used <= 2:
@@ -39,6 +41,20 @@ def recent_wars(existing, incoming):
                 attacks_available=2,
                 neutral=bool(row.get("neutral") or indexed.get(key, {}).get("neutral")),
             )
+        parts = key.split(':')
+        clan_part = parts[1] if parts[0] == 'unusable' and len(parts) > 2 else parts[0]
+        try:
+            clan = tag(clan_part) if len(parts) > 1 else None
+        except (TypeError, ValueError):
+            clan = None
+        if clan is not None:
+            identity = (clan, value["occurred_at"])
+            previous_key = identities.get(identity)
+            if previous_key is not None and previous_key != key:
+                previous = indexed.pop(previous_key, None)
+                if previous and previous.get("neutral"):
+                    value["neutral"] = True
+            identities[identity] = key
         indexed[key] = value
     return sorted(indexed.values(), key=lambda r: (r["occurred_at"], r["war_key"]), reverse=True)[
         :14
@@ -210,6 +226,22 @@ async def _backfill(mongo, fetch, now):
     }
 
 
-async def backfill_recent_wars(mongo, *, fetch=fetch_history_report, now=None):
+async def backfill_recent_wars(mongo, *, fetch=None, now=None):
+    now = now or datetime.now(timezone.utc)
+    if fetch is None:
+        async def fetch(clan, *, days):
+            rows = await StrikeTracking(mongo).activity_history(
+                WARRIORS_UNITED_GUILD_ID, clan, since=now-timedelta(days=days), before=now)
+            wars, skipped = [], []
+            for row in rows:
+                war = row.get('war')
+                if isinstance(war, dict) and ignored(war):
+                    continue
+                if row.get('status') == 'finalized' and isinstance(war, dict):
+                    wars.append(war)
+                else:
+                    skipped.append({'end_time': row.get('end_time'),
+                                    'reason': 'Saved war is incomplete.', 'ignored': False})
+            return {'wars': wars, 'skipped': skipped}
     async with asyncio.timeout(HISTORY_TIMEOUT_SECONDS):
         return await _backfill(mongo, fetch, now or datetime.now(timezone.utc))

@@ -10,7 +10,7 @@ import coc
 
 from utils.player_activity_store import PlayerActivityStore
 from utils.player_activity_raids import capture_raids
-from utils.player_activity_seed import seed_from_clashking
+from utils.player_activity_seed import seed_from_clashperk
 from utils.strike_store import tag, utc
 from utils.ints import strict_int
 
@@ -293,7 +293,7 @@ async def run(mongo, client, *, on_upgrade=None):
                                                 or seed_paused_tags != sweep.paused_clan_tags))):
                     seed_paused_tags = sweep.paused_clan_tags
                     seed_task = asyncio.create_task(
-                        seed_from_clashking(store, paused_clan_tags=seed_paused_tags),
+                        seed_from_clashperk(store, paused_clan_tags=seed_paused_tags),
                         name='player-activity-seed',
                     )
                 elif seed_task.done() and not seed_task.cancelled() and seed_task.exception():
