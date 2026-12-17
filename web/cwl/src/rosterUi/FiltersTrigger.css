@@ -14,17 +14,18 @@
 .roster-filters-trigger[data-filter-count]::after {
   content: attr(data-filter-count);
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: -2px;
+  right: -1px;
   box-sizing: border-box;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding-inline: 3px;
-  border-radius: 50%;
+  border-radius: 50% 50% 50% 0;
   background: var(--wu-accent);
   color: var(--wu-surface);
   font-size: 10px;
-  line-height: 16px;
+  font-weight: 600;
+  line-height: 18px;
   text-align: center;
   pointer-events: none;
 }
