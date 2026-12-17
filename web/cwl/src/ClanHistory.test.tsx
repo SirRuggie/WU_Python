@@ -81,7 +81,7 @@ it("does not display a stale response after the history filter changes", async (
   vi.mocked(api).mockResolvedValue({ events: [], more: false });
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Filters")!
+      .find((button) => button.getAttribute("aria-label") === "Filters")!
       .click(),
   );
   await act(async () => {
@@ -138,7 +138,7 @@ it("keeps the Show choice inside Filters until applied", async () => {
   expect(host.querySelector("select")).toBeNull();
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Filters")!
+      .find((button) => button.getAttribute("aria-label") === "Filters")!
       .click(),
   );
   expect(document.querySelector("dialog label")?.textContent).toContain("Show");

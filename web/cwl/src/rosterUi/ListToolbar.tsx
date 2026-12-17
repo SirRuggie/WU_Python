@@ -30,9 +30,13 @@ export default function ListToolbar({
     >
       {search}
       {scope}
-      {filters}
-      {sort}
-      {actions}
+      {(filters || sort || actions) && (
+        <div className="list-toolbar-tools">
+          {filters}
+          {sort}
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

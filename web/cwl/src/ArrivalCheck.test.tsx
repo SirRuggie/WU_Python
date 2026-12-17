@@ -163,7 +163,9 @@ it("filters extra-member clans without changing the pool-wide ping count", async
   expect(count).toBe("2");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
   const filter = [...document.querySelectorAll("dialog label")]
@@ -277,8 +279,17 @@ it("filters ready clans without changing pool-wide ready counts and exposes a co
   const pools = host.querySelector('[aria-label="CWL pool"]')!;
   const beforeCounts = pools.textContent;
   expect(pools.getAttribute("role")).toBe("group");
+  const toolbar = host.querySelector(".declaration-toolbar")!;
+  expect(
+    toolbar.firstElementChild?.querySelector('input[type="search"]'),
+  ).not.toBeNull();
+  expect(
+    pools.compareDocumentPosition(
+      toolbar.querySelector(".roster-filters-trigger")!,
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   const trigger = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Filters",
+    (button) => button.getAttribute("aria-label") === "Filters",
   )!;
   await act(async () => trigger.click());
   const checkbox = [...document.querySelectorAll("dialog label")]
@@ -288,7 +299,7 @@ it("filters ready clans without changing pool-wide ready counts and exposes a co
   expect(toggles()).toHaveLength(1);
   expect(toggles()[0].textContent).toContain("Blaze");
   expect(pools.textContent).toBe(beforeCounts);
-  expect(trigger.textContent).toBe("Filters · 1");
+  expect(trigger.getAttribute("aria-label")).toBe("Filters, 1 active");
   expect(document.querySelector("dialog")?.textContent).not.toContain(
     "Clans with players who are not on the roster",
   );
@@ -324,6 +335,9 @@ it("desktop permits multiple open clans; search opens and highlights a match", a
   });
   expect(host.querySelectorAll(".declaration-player")).toHaveLength(1);
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(
+    input.closest(".roster-ui-input")?.querySelector(".roster-ui-input-icon"),
+  ).not.toBeNull();
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -1002,7 +1016,9 @@ it("includes unpublished-only clans in both extras filters and the separate top-
     ?.getAttribute("data-ping-count");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
   const filter = [...document.querySelectorAll("dialog label")]
@@ -1483,7 +1499,12 @@ it("integrates moved Ping callbacks and pool discard without clearing held fille
   const dialogButton = (label: string) =>
     [
       ...document.querySelectorAll<HTMLButtonElement>(".confirm-dialog button"),
-    ].find((b) => b.textContent?.trim() === label)!;
+    ].find(
+      (b) =>
+        (label.startsWith("Filters")
+          ? b.getAttribute("aria-label")
+          : b.textContent?.trim()) === label,
+    )!;
   await act(async () => main().click());
   await act(async () => dialogButton("Cancel").click());
   expect(main().getAttribute("aria-pressed")).toBe("false");
@@ -1512,7 +1533,10 @@ it("pool discard Cancel keeps the pool and confirmation changes it without a wri
   await act(async () => root.render(<ArrivalCheck seasonId="1" />));
   const button = (name: string, within: ParentNode = document) =>
     [...within.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === name,
+      (b) =>
+        (name.startsWith("Filters")
+          ? b.getAttribute("aria-label")
+          : b.textContent?.trim()) === name,
     )!;
   await act(async () => button("Edit local ping channel").click());
   const pools = host.querySelector('[aria-label="CWL pool"]')!;
@@ -1643,7 +1667,7 @@ it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
     ).toHaveLength(17);
     await act(async () =>
       [...host.querySelectorAll<HTMLButtonElement>("button")]
-        .find((button) => button.textContent === "Filters")!
+        .find((button) => button.getAttribute("aria-label") === "Filters")!
         .click(),
     );
     await act(async () =>
@@ -2288,7 +2312,7 @@ it("omits newer departed marked unpublished accounts from every extra display an
   ).toBeNull();
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Filters")!
+      .find((button) => button.getAttribute("aria-label") === "Filters")!
       .click(),
   );
   const label = [...document.querySelectorAll("dialog label")].find(

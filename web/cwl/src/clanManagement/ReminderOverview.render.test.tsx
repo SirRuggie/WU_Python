@@ -100,7 +100,10 @@ const button = (scope: ParentNode, text: string) =>
       "button, a",
     ),
   ].find(
-    (b) => b.textContent?.replace(/\s+/g, " ").trim() === text,
+    (b) =>
+      (text.startsWith("Filters")
+        ? b.getAttribute("aria-label")
+        : b.textContent?.replace(/\s+/g, " ").trim()) === text,
   ) as HTMLButtonElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -353,8 +356,20 @@ it("keeps ordered status counts visible and folds unset clans until selected", a
   );
   await act(async () => button(panel, "Apply").click());
   expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
-  expect(button(host, "Filters · 1")).toBeTruthy();
-  await act(async () => button(host, "Clear all").click());
+  expect(button(host, "Filters, 1 active")).toBeTruthy();
+  expect(
+    [...host.querySelectorAll("button")].some(
+      (b) => b.textContent === "Clear all",
+    ),
+  ).toBe(false);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove filter FWA"]')!
+      .click(),
+  );
+  expect(location.search).toBe("?reminder-status=not_set_up");
+  expect(host.querySelectorAll("li.overview-row")).toHaveLength(1);
+  await act(async () => button(group, "All 4").click());
   expect(location.search).toBe("");
   expect(host.querySelectorAll("li.overview-row")).toHaveLength(4);
 });

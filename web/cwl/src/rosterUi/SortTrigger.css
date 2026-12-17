@@ -16,13 +16,16 @@
   white-space: nowrap;
 }
 .roster-filters-toolbar {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .roster-filters-toolbar > .roster-ui-input {
   flex: 1 1 200px;
   min-width: 0;
 }
-.roster-ui .roster-filters-toolbar > .roster-sort-trigger {
+.roster-ui
+  .roster-filters-toolbar
+  > .list-toolbar-tools
+  > .roster-sort-trigger {
   flex: 1 1 0;
   max-width: 100%;
 }
@@ -33,11 +36,11 @@
   .roster-filters-toolbar {
     gap: 5px;
   }
-  .roster-filters-toolbar > .roster-ui-button {
+  .roster-filters-toolbar > .list-toolbar-tools > .roster-ui-button {
     padding: 6px 8px;
     font-size: var(--wu-text-xs);
   }
-  .roster-filters-toolbar > .roster-sort-trigger {
+  .roster-filters-toolbar > .list-toolbar-tools > .roster-sort-trigger {
     max-width: 100%;
   }
   .roster-filters-toolbar > .roster-ui-input input {

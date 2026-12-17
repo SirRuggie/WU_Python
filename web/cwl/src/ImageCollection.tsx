@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
@@ -473,23 +474,19 @@ export default function ImageCollection({
         <ListToolbar
           className="gallery-filters"
           search={
-            <div className="roster-ui roster-ui-input">
-              <div className="roster-ui-input-control">
-                <input
-                  aria-label="Find an image"
-                  {...searchInputProps}
-                  type="search"
-                  value={query}
-                  onChange={async (e) => {
-                    const value = e.currentTarget.value;
-                    if (!(await guard())) return;
-                    setEditing(null);
-                    setQuery(value);
-                  }}
-                  placeholder="Name, category or command"
-                />
-              </div>
-            </div>
+            <Input
+              aria-label="Find an image"
+              {...searchInputProps}
+              type="search"
+              value={query}
+              onChange={async (e) => {
+                const value = e.currentTarget.value;
+                if (!(await guard())) return;
+                setEditing(null);
+                setQuery(value);
+              }}
+              placeholder="Name, category or command"
+            />
           }
           scope={
             <>

@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import HelpButton from "./HelpButton";
@@ -373,18 +374,14 @@ export default function TextCommands({
           </p>
           <ListToolbar
             search={
-              <div className="roster-ui roster-ui-input">
-                <div className="roster-ui-input-control">
-                  <input
-                    aria-label="Find a command"
-                    {...searchInputProps}
-                    type="search"
-                    placeholder="!trigger"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-              </div>
+              <Input
+                aria-label="Find a command"
+                {...searchInputProps}
+                type="search"
+                placeholder="!trigger"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
             }
           />
           {loading ? (

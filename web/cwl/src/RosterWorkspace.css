@@ -179,7 +179,7 @@ body:has(.roster-workspace)
   :is(
     .roster-ui-button.roster-ui[aria-pressed="true"],
     .roster-menu-item:has(.roster-menu-item-check),
-    .roster-ui-chip:has(button)
+    .roster-ui-chip:has(button):not(:where(.applied-filters *))
   ) {
   color: var(--wu-accent);
   -webkit-text-fill-color: currentColor;
@@ -255,7 +255,11 @@ body:has(.roster-workspace)
     min-height: 44px;
   }
   .roster-pool-label-extra,
-  .roster-workspace .roster-filters-toolbar > .roster-ui-button > span {
+  .roster-workspace
+    .roster-filters-toolbar
+    > .list-toolbar-tools
+    > .roster-ui-button
+    > span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -263,8 +267,14 @@ body:has(.roster-workspace)
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .roster-workspace .roster-filters-toolbar > .roster-ui-button,
-  .roster-workspace .roster-filters-toolbar > .roster-sort-trigger {
+  .roster-workspace
+    .roster-filters-toolbar
+    > .list-toolbar-tools
+    > .roster-ui-button,
+  .roster-workspace
+    .roster-filters-toolbar
+    > .list-toolbar-tools
+    > .roster-sort-trigger {
     flex: 0 0 44px;
     width: 44px;
     min-width: 44px;

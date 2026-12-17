@@ -1,3 +1,4 @@
+import AppliedFilters from "../rosterUi/AppliedFilters";
 import ListToolbar from "../rosterUi/ListToolbar";
 import { useEffect, useMemo, useState } from "react";
 import { searchInputProps } from "../inputProps";
@@ -187,13 +188,9 @@ export default function ClanDirectory<T extends Row>({
         }
         filters={
           <FiltersTrigger
-            className="clan-directory-filters-trigger"
-            aria-label="Filters"
-            title={!awaiting && clanType ? "Filters · 1 active" : "Filters"}
             aria-description={
               !awaiting && clanType ? "1 active clan type filter" : undefined
             }
-            data-filter-count={!awaiting && clanType ? 1 : undefined}
             count={!awaiting && clanType ? 1 : 0}
             open={!!filterTrigger}
             disabled={disabled || awaiting}
@@ -218,11 +215,11 @@ export default function ClanDirectory<T extends Row>({
         }
       />
       {!awaiting && clanType && (
-        <div className="family-clans-filter-chips">
+        <AppliedFilters>
           <Chip onRemove={() => onType("")} removeLabel="Clear clan type">
             {clanType}
           </Chip>
-        </div>
+        </AppliedFilters>
       )}
       {filterTrigger && (
         <ActionPanel

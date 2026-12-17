@@ -15,7 +15,7 @@ import AccessPermissions from "./AccessPermissions";
 import "./AccessSettings.css";
 import DiscordIdentity, { discordIdentityName } from "./DiscordIdentity";
 import DashboardIcon from "./DashboardIcon";
-import { Button } from "./rosterUi/primitives";
+import { Input, Button } from "./rosterUi/primitives";
 
 type Grant = {
   kind: "user" | "role";
@@ -321,18 +321,14 @@ export default function AccessSettings({
             </button>
             <ListToolbar
               search={
-                <div className="roster-ui roster-ui-input">
-                  <div className="roster-ui-input-control">
-                    <input
-                      aria-label="Find existing access"
-                      {...searchInputProps}
-                      type="search"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Name, username or ID"
-                    />
-                  </div>
-                </div>
+                <Input
+                  aria-label="Find existing access"
+                  {...searchInputProps}
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Name, username or ID"
+                />
               }
             />
             {!matches.length && (

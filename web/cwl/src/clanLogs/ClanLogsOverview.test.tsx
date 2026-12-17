@@ -61,7 +61,10 @@ const props = {
 };
 const button = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button, a")].find(
-    (item) => item.textContent?.replace(/\s+/g, " ").trim() === name,
+    (item) =>
+      (name.startsWith("Filters")
+        ? item.getAttribute("aria-label")
+        : item.textContent?.replace(/\s+/g, " ").trim()) === name,
   )!;
 async function render() {
   await act(async () => root.render(<ClanLogsOverview {...props} />));
@@ -386,7 +389,10 @@ it("places counted status scopes in the shared toolbar before Filters", async ()
   expect(children[1].textContent).toContain("Off 1");
   expect(children[1].textContent).toContain("Not set up 1");
   expect(children[1].textContent).toContain("Needs attention");
-  expect(children[2].textContent).toBe("Filters");
+  expect(children[2].classList.contains("list-toolbar-tools")).toBe(true);
+  expect(children[2].firstElementChild?.getAttribute("aria-label")).toBe(
+    "Filters",
+  );
   await act(async () => button("Off 1").click());
   expect(location.search).toContain("status=off");
   expect(host.querySelectorAll(".overview-row")).toHaveLength(1);

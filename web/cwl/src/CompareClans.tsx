@@ -262,7 +262,6 @@ export default function CompareClans({
         scope={toolbarScope}
         filters={
           <FiltersTrigger
-            className="compare-filters-trigger"
             count={filterCount}
             open={panel === "filters"}
             disabled={busy}

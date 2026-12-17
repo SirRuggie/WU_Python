@@ -86,11 +86,18 @@ it("keeps one header Refresh that actually rereads the roster", async () => {
     expect(toolbar.classList.contains("list-toolbar")).toBe(true);
     const filtersTrigger = [
       ...toolbar.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent === "Filters")!;
+    ].find((button) => button.getAttribute("aria-label") === "Filters")!;
     expect(filtersTrigger.getAttribute("aria-expanded")).toBe("false");
     expect([...toolbar.children].map((node) => node.className)).toEqual([
       expect.stringContaining("roster-ui-input"),
       expect.stringContaining("roster-list-pool-tabs"),
+      "list-toolbar-tools",
+    ]);
+    expect(
+      [...toolbar.querySelector(".list-toolbar-tools")!.children].map(
+        (node) => node.className,
+      ),
+    ).toEqual([
       expect.stringContaining("roster-ui-button"),
       expect.stringContaining("roster-sort-trigger"),
       "roster-toolbar-signup",

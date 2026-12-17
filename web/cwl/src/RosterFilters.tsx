@@ -1,3 +1,4 @@
+import AppliedFilters from "./rosterUi/AppliedFilters";
 import { countLabel } from "./countLabel";
 import RosterFilterOptions from "./RosterFilterOptions";
 import { useEffect, useState, type ReactNode } from "react";
@@ -24,6 +25,7 @@ type Props = {
   disabled: boolean;
   children?: ReactNode;
   poolControl?: ReactNode;
+  sortControl?: ReactNode;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -95,6 +97,7 @@ export default function RosterFilters({
   disabled,
   children,
   poolControl,
+  sortControl,
   onOpenChange,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -164,7 +167,7 @@ export default function RosterFilters({
         className="roster-filters-toolbar"
         search={
           <Input
-            label="Search accounts"
+            aria-label="Search accounts"
             type="search"
             icon={Search}
             value={value.search}
@@ -186,12 +189,14 @@ export default function RosterFilters({
             onClick={(event) => openPanel(event.currentTarget)}
           />
         }
+        sort={sortControl}
         actions={children}
       />
       {(count > 0 || !!value.search.trim()) && (
-        <div
-          className="roster-filters-active"
-          aria-label="Active roster filters"
+        <AppliedFilters
+          label="Active roster filters"
+          onClear={() => onChange(clearRosterFiltersPreservingPool(value))}
+          disabled={disabled}
         >
           {value.search.trim() && (
             <Chip
@@ -261,14 +266,7 @@ export default function RosterFilters({
               {clanNames.get(tag) || tag}
             </Chip>
           ))}
-          <Button
-            className="roster-filters-clear"
-            disabled={disabled}
-            onClick={() => onChange(clearRosterFiltersPreservingPool(value))}
-          >
-            Clear all
-          </Button>
-        </div>
+        </AppliedFilters>
       )}
       {open && (
         <ActionPanel

@@ -290,8 +290,7 @@
     flex: 1 1 auto;
     min-width: 0;
   }
-  .participation-list-toolbar > .participation-filters-trigger,
-  .participation-list-toolbar > .roster-sort-trigger {
+  .participation-list-toolbar > .list-toolbar-tools > .roster-sort-trigger {
     box-sizing: border-box;
     flex: 0 0 44px;
     width: 44px;
@@ -299,8 +298,10 @@
     height: 44px;
     padding: 0;
   }
-  .participation-filters-trigger > span,
-  .participation-list-toolbar > .roster-sort-trigger > span {
+  .participation-list-toolbar
+    > .list-toolbar-tools
+    > .roster-sort-trigger
+    > span {
     position: absolute;
     width: 1px;
     height: 1px;

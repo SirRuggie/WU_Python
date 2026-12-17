@@ -77,7 +77,10 @@ async function mount(url: string, narrow = false) {
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (node) =>
-      node.textContent === label || node.getAttribute("aria-label") === label,
+      (label.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent) === label ||
+      node.getAttribute("aria-label") === label,
   )!;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -227,12 +230,12 @@ it("groups by clan from the Sort panel and keeps it in the URL", async () => {
   ).toContain("Grouped");
 });
 
-it("keeps search, Clan type, Clans, Sort, Filters and a menu with the view rule visible", async () => {
+it("keeps search, Clan type, Clans, Filters, Sort and a menu with the view rule visible", async () => {
   await mount("/strikes?activity_view=all", true);
   const controls = host.querySelectorAll(
-    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar .strike-toolbar-tools button",
+    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar .list-toolbar-tools > button, .strike-activity-toolbar .roster-action-trigger",
   );
-  // Four views, search, three Clan types, Clans, Sort, Filters and the menu.
+  // Four views, search, three Clan types, Clans, Filters, Sort and the menu.
   expect(controls).toHaveLength(12);
   expect(host.querySelector(".strike-activity-toolbar select")).toBeNull();
   expect(host.querySelector('[aria-label^="Ascending order"]')).toBeNull();

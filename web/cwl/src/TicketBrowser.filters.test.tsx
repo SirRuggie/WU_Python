@@ -32,7 +32,7 @@ const statusSelect = () =>
     .querySelector("select")!;
 const filtersButton = () =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-    button.textContent?.startsWith("Filters"),
+    button.getAttribute("aria-label")?.startsWith("Filters"),
   )!;
 const openFilters = () => act(async () => filtersButton().click());
 
@@ -60,7 +60,7 @@ it("Clear filters returns to the default Open status", async () => {
     select.value = "closed";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  expect(filtersButton().textContent).toBe("Filters · 1");
+  expect(filtersButton().getAttribute("aria-label")).toBe("Filters, 1 active");
   expect(host.querySelector(".ticket-list-summary")?.textContent).toContain(
     "Closed tickets",
   );
@@ -74,7 +74,7 @@ it("Clear filters returns to the default Open status", async () => {
   );
   expect(clear).toBeTruthy();
   await act(async () => clear!.click());
-  expect(filtersButton().textContent).toBe("Filters");
+  expect(filtersButton().getAttribute("aria-label")).toBe("Filters");
   await openFilters();
   expect(statusSelect().value).toBe("open");
   expect(String(api.mock.calls.at(-1)?.[0])).toContain("status=open");
@@ -199,7 +199,12 @@ it("counts the non-default status, applicant flag and both dates in Filters", as
       ["To", "2026-11-20"],
     ]) {
       const input = labels
-        .find((node) => node.textContent?.trim() === label)!
+        .find(
+          (node) =>
+            (label.startsWith("Filters")
+              ? node.getAttribute("aria-label")
+              : node.textContent?.trim()) === label,
+        )!
         .querySelector("input")!;
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
@@ -208,7 +213,7 @@ it("counts the non-default status, applicant flag and both dates in Filters", as
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }
   });
-  expect(filtersButton().textContent).toBe("Filters · 4");
+  expect(filtersButton().getAttribute("aria-label")).toBe("Filters, 4 active");
   expect(document.querySelector("dialog")?.textContent).toContain(
     "Dates use UTC.",
   );

@@ -1,3 +1,4 @@
+import { Input } from "./rosterUi/primitives";
 import ListToolbar from "./rosterUi/ListToolbar";
 import HelpButton from "./HelpButton";
 import { formatTime } from "./format";
@@ -393,40 +394,36 @@ export default function TodoWorkspace({
               className="todo-toolbar"
               search={
                 searchVisible ? (
-                  <div
-                    className="roster-ui roster-ui-input todo-search-row"
+                  <Input
+                    className="todo-search-row"
                     id="todo-search"
-                  >
-                    <div className="todo-search roster-ui-input-control">
-                      <Search aria-hidden="true" size={16} />
-                      <input
-                        aria-label="Search tasks"
-                        {...searchInputProps}
-                        ref={searchInput}
-                        type="search"
-                        name="todo-search"
-                        autoComplete="off"
-                        value={search}
-                        onFocus={() => setSearchOpen(true)}
-                        onChange={(event) => {
-                          setSearchOpen(true);
-                          setSearch(event.target.value);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") closeSearch();
-                        }}
-                        placeholder="Account, tag or clan…"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="todo-icon-button"
-                      aria-label="Clear and close search"
-                      onClick={closeSearch}
-                    >
-                      <X aria-hidden="true" size={16} />
-                    </button>
-                  </div>
+                    aria-label="Search tasks"
+                    {...searchInputProps}
+                    ref={searchInput}
+                    type="search"
+                    name="todo-search"
+                    autoComplete="off"
+                    value={search}
+                    onFocus={() => setSearchOpen(true)}
+                    onChange={(event) => {
+                      setSearchOpen(true);
+                      setSearch(event.target.value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") closeSearch();
+                    }}
+                    placeholder="Account, tag or clan…"
+                    trailingControl={
+                      <button
+                        type="button"
+                        className="roster-ui-input-clear"
+                        aria-label="Clear and close search"
+                        onClick={closeSearch}
+                      >
+                        <X aria-hidden="true" size={16} />
+                      </button>
+                    }
+                  />
                 ) : undefined
               }
               scope={

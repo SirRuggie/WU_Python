@@ -75,16 +75,24 @@ it("gives the native selects an explicit background and text colour from tokens"
 });
 
 it("matches the phone Sort and Filters round 44px controls without changing desktop sort", () => {
-  const phone = roster.slice(roster.indexOf("@media (max-width: 650px)"));
+  const phone =
+    roster.match(
+      /@media \(max-width:\s*650px\)\s*\{\s*\.strike-activity-toolbar\s*\{[\s\S]*?\n\}/,
+    )?.[0] || "";
+  expect(phone).not.toBe("");
   const controls = block(
     phone,
-    ".strike-activity-toolbar .roster-sort-trigger",
+    ".strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger",
   );
   expect(controls).toMatch(/width:\s*44px/);
   expect(controls).toMatch(/height:\s*44px/);
-  expect(controls).toMatch(/border-radius:\s*var\(--roster-radius-pill\)/);
+  expect(controls).toMatch(/border-radius:\s*50%/);
+  expect(controls).toMatch(/align-items:\s*center/);
   expect(controls).toMatch(/justify-content:\s*center/);
-  expect(block(roster, ".strike-activity-sort .roster-sort-trigger")).toMatch(
-    /border-radius:\s*var\(--wu-radius-sm\)/,
-  );
+  expect(
+    block(
+      roster,
+      ".strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger",
+    ),
+  ).toMatch(/border-radius:\s*var\(--wu-radius-sm\)/);
 });

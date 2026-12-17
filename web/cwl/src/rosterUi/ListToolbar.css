@@ -11,8 +11,26 @@
   min-width: min(100%, 220px);
 }
 
-.list-toolbar > .roster-ui-button {
+.list-toolbar-tools {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.list-toolbar-tools:empty,
+.list-toolbar-tools:has(> .roster-toolbar-signup:only-child:empty) {
+  display: none;
+}
+.list-toolbar-tools > .roster-ui-button,
+.list-toolbar-tools > .roster-player-menu {
   flex: 0 0 auto;
+}
+.list-toolbar-tools > .roster-sort-trigger {
+  flex: 0 1 auto;
+  min-width: 44px;
 }
 
 @media (max-width: 650px) {
@@ -26,7 +44,7 @@
 .hosting-list-toolbar,
 .weight-queue-toolbar,
 .return-list-toolbar {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
 }
 .compare-list-toolbar > *,
@@ -61,14 +79,6 @@
   .return-list-toolbar {
     gap: 6px;
   }
-  .hosting-add-trigger {
-    width: 44px;
-    min-width: 44px;
-    padding-inline: 0;
-  }
-  .hosting-add-trigger span {
-    display: none;
-  }
   .compare-list-toolbar .roster-sort-trigger span,
   .weight-queue-toolbar .roster-sort-trigger span {
     display: none;
@@ -78,23 +88,6 @@
     width: 44px;
     min-width: 44px;
     padding-inline: 0;
-  }
-}
-
-@media (max-width: 650px) {
-  .compare-list-toolbar .compare-filters-trigger {
-    width: 44px;
-    min-width: 44px;
-    padding-inline: 0;
-  }
-  .compare-filters-trigger > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 
@@ -139,23 +132,6 @@
 }
 .bonus-pool-toolbar {
   margin-block: var(--wu-space-3);
-}
-
-@media (max-width: 650px) {
-  .return-list-toolbar .return-filters-trigger {
-    width: 44px;
-    min-width: 44px;
-    padding-inline: 0;
-  }
-  .return-filters-trigger > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
 }
 
 /* Page list searches share the Build roster search row. */

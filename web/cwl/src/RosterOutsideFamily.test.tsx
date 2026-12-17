@@ -33,7 +33,7 @@ const roster: RosterSnapshot = {
   clans: [],
   undo: null,
 };
-it("adds the counted checkbox, applies it, shows the active chip and clears it with Clear all", async () => {
+it("adds the counted checkbox, applies it, shows the active chip and removes only that filter", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -68,7 +68,10 @@ it("adds the counted checkbox, applies it, shows the active chip and clears it w
   }
   const button = (text: string) =>
     [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent?.trim() === text,
+      (node) =>
+        (text.startsWith("Filters")
+          ? node.getAttribute("aria-label")
+          : node.textContent?.trim()) === text,
     )!;
   try {
     await act(async () => root.render(<Page />));
@@ -85,7 +88,16 @@ it("adds the counted checkbox, applies it, shows the active chip and clears it w
     expect(
       host.querySelector('[aria-label="Remove Outside family filter"]'),
     ).not.toBeNull();
-    await act(async () => button("Clear all").click());
+    expect(host.querySelector(".applied-filters")?.textContent).not.toContain(
+      "Clear all",
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Remove Outside family filter"]',
+        )!
+        .click(),
+    );
     expect(host.querySelector("output")?.textContent).toBe("Outside,Inside");
     expect(
       host.querySelector('[aria-label="Remove Outside family filter"]'),
@@ -94,5 +106,55 @@ it("adds the counted checkbox, applies it, shows the active chip and clears it w
     await act(async () => root.unmount());
     host.remove();
     go.mockRestore();
+  }
+});
+
+it("counts only rendered roster chips for zero, one and multiple filters", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let value: RosterReleaseFilters = { ...DEFAULT_ROSTER_RELEASE_PREFERENCES };
+  const change = vi.fn((next: RosterReleaseFilters) => {
+    value = next;
+  });
+  const render = () =>
+    root.render(
+      <RosterFilters
+        roster={roster}
+        value={value}
+        onChange={change}
+        disabled={false}
+      />,
+    );
+  try {
+    await act(async () => render());
+    expect(host.querySelector(".applied-filters")).toBeNull();
+    value = { ...value, statuses: ["missing_weight"] };
+    await act(async () => render());
+    expect(
+      host.querySelectorAll(".applied-filters .roster-ui-chip"),
+    ).toHaveLength(1);
+    expect(host.querySelector(".applied-filters")?.textContent).not.toContain(
+      "Clear all",
+    );
+    value = { ...value, townHalls: [16] };
+    await act(async () => render());
+    expect(
+      host.querySelectorAll(".applied-filters .roster-ui-chip"),
+    ).toHaveLength(2);
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>(".applied-filters button")]
+        .find((button) => button.textContent === "Clear all")!
+        .click(),
+    );
+    expect(value.statuses).toEqual([]);
+    expect(value.townHalls).toEqual([]);
+    expect(value.pool).toBe(DEFAULT_ROSTER_RELEASE_PREFERENCES.pool);
+    await act(async () => render());
+    expect(host.querySelector(".applied-filters")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

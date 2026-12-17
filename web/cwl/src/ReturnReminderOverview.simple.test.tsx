@@ -46,7 +46,9 @@ const button = (label: string) =>
     ...document.querySelectorAll("button"),
   ].find(
     (node) =>
-      node.textContent?.trim() === label ||
+      (label.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent?.trim()) === label ||
       node.getAttribute("aria-label") === label,
   )!;
 async function press(element: Element) {
@@ -87,7 +89,10 @@ async function click(label: string) {
       document.querySelector('[aria-label="Actions for Return reminders"]')!,
   );
   const item = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (node) => node.textContent?.trim() === label,
+    (node) =>
+      (label.startsWith("Filters")
+        ? node.getAttribute("aria-label")
+        : node.textContent?.trim()) === label,
   )!;
   return press(item);
 }
@@ -408,6 +413,16 @@ it("selection has no preselected action and survives a filter edit without an au
   expect(host.querySelector(".return-batch")).toBeNull();
   expect(host.querySelector('select[aria-label="Action"]')).toBeNull();
   const search = host.querySelector('input[type="search"]') as HTMLInputElement;
+  const toolbar = host.querySelector(".return-list-toolbar")!;
+  const scope = toolbar.querySelector('[aria-label="Home clan type"]')!;
+  const filters = toolbar.querySelector(".roster-filters-trigger")!;
+  expect(toolbar.firstElementChild?.contains(search)).toBe(true);
+  expect(
+    scope.compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    search.closest(".roster-ui-input")?.querySelector(".roster-ui-input-icon"),
+  ).not.toBeNull();
   await act(async () => {
     search.value = "B";
     search.dispatchEvent(new Event("input", { bubbles: true }));

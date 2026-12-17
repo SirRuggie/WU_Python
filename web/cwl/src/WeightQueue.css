@@ -21,16 +21,6 @@
   white-space: nowrap;
   font-size: var(--wu-text-md);
 }
-.weight-queue-search {
-  display: grid;
-  gap: var(--wu-space-1);
-  font-size: var(--wu-text-sm);
-  font-weight: var(--wu-weight-regular);
-}
-.weight-queue-search input {
-  width: 100%;
-  min-height: 44px;
-}
 .weight-queue .weight-queue-help,
 .weight-queue .weight-queue-meta,
 .weight-queue .compact-weight-feedback,
@@ -189,9 +179,6 @@
     font-weight: var(--wu-weight-bold);
     line-height: 1.2;
     text-wrap: balance;
-  }
-  .weight-queue-search input {
-    margin: 0;
   }
 }
 @media (max-width: 650px) {

@@ -149,7 +149,9 @@ const chip = (label: string) =>
 const openFilters = () =>
   act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
 
@@ -252,10 +254,12 @@ it("outcome chips count and filter, and the count line uses the selected pool", 
     host.querySelector(".participation-list-heading span")?.textContent,
   ).toBe("1 of 3 players · Lazy CWL · Below rule");
   expect(
-    [...host.querySelectorAll("button")].find((button) =>
-      button.textContent?.startsWith("Filters"),
-    )?.textContent,
-  ).toBe("Filters · 1");
+    [...host.querySelectorAll("button")]
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )
+      ?.getAttribute("aria-label"),
+  ).toBe("Filters, 1 active");
   expect(urlState).toHaveBeenLastCalledWith("pool=lazy&outcome=below", true);
   expect(api.mock.calls.every((call) => !call[1] || call[1] === "GET")).toBe(
     true,

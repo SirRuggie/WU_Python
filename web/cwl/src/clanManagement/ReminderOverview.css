@@ -19,16 +19,9 @@
   min-height: 44px;
   box-sizing: border-box;
 }
-.overview-tools button,
-.overview-applied button {
+.overview-tools button {
   min-height: 44px;
   flex-shrink: 0;
-}
-.overview-applied {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wu-space-2);
-  margin-bottom: var(--wu-space-3);
 }
 .overview-meta {
   margin: 0 0 var(--wu-space-3);

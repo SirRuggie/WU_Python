@@ -864,7 +864,6 @@ export default function ArrivalCheck({
                 }
                 filters={
                   <FiltersTrigger
-                    className="declaration-filters-trigger"
                     count={
                       Number(onlyNotReady) +
                       Number(pool === "lazy" && onlyExtras)

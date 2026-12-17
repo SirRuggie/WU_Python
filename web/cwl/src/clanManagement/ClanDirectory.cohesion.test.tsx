@@ -61,7 +61,12 @@ async function click(text: string, inPanel = false) {
         inPanel ? "dialog button" : ".clan-directory-page button",
       ),
     ]
-      .find((button) => button.textContent?.trim() === text)!
+      .find(
+        (button) =>
+          (text.startsWith("Filters")
+            ? button.getAttribute("aria-label")
+            : button.textContent?.trim()) === text,
+      )!
       .click(),
   );
 }
@@ -100,7 +105,7 @@ it("applies clan type from Filters and exposes a removable filter chip", async (
 });
 it("puts Add clan last and keeps its shared primary style and icon", async () => {
   const toolbar = host.querySelector(".list-toolbar")!;
-  const last = toolbar.lastElementChild!;
+  const last = toolbar.querySelector(".list-toolbar-tools")!.lastElementChild!;
   expect(last.textContent).toBe("Add clan");
   expect(last.classList.contains("is-primary")).toBe(true);
   expect(last.querySelector("svg")).not.toBeNull();
@@ -134,7 +139,7 @@ it("clears a search without leaving the Awaiting scope", async () => {
 
 it("keeps the compact Filters trigger named and reports its active count", async () => {
   const trigger = host.querySelector<HTMLButtonElement>(
-    ".clan-directory-filters-trigger",
+    ".roster-filters-trigger",
   )!;
   expect(trigger.getAttribute("aria-label")).toBe("Filters");
   expect(trigger.title).toBe("Filters");
@@ -147,8 +152,8 @@ it("keeps the compact Filters trigger named and reports its active count", async
       .click(),
   );
   await click("Apply", true);
-  expect(trigger.getAttribute("aria-label")).toBe("Filters");
-  expect(trigger.title).toBe("Filters · 1 active");
+  expect(trigger.getAttribute("aria-label")).toBe("Filters, 1 active");
+  expect(trigger.title).toBe("Filters, 1 active");
   expect(trigger.getAttribute("aria-description")).toBe(
     "1 active clan type filter",
   );

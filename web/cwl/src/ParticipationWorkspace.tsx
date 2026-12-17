@@ -5,7 +5,7 @@ import EmptyState from "./EmptyState";
 import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
 import LoadError from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
-import { Button } from "./rosterUi/primitives";
+import { Input, Button } from "./rosterUi/primitives";
 import BonusHelpPanel from "./BonusHelpPanel";
 import useConfirmDialog from "./useConfirmDialog";
 import { exportMonthLabel } from "./exportPreview";
@@ -740,21 +740,17 @@ export default function ParticipationWorkspace({
             <ListToolbar
               className="participation-list-toolbar"
               search={
-                <div className="roster-ui roster-ui-input">
-                  <div className="roster-ui-input-control">
-                    <input
-                      aria-label="Find a player"
-                      {...searchInputProps}
-                      type="search"
-                      name="search"
-                      autoComplete="off"
-                      value={search}
-                      disabled={controlsLocked}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Name or #TAG…"
-                    />
-                  </div>
-                </div>
+                <Input
+                  aria-label="Find a player"
+                  {...searchInputProps}
+                  type="search"
+                  name="search"
+                  autoComplete="off"
+                  value={search}
+                  disabled={controlsLocked}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Name or #TAG…"
+                />
               }
               scope={
                 <CwlPoolTabs
@@ -771,7 +767,6 @@ export default function ParticipationWorkspace({
               }
               filters={
                 <FiltersTrigger
-                  className="participation-filters-trigger"
                   count={Number(activeOutcome !== "all")}
                   open={listPanel === "filters"}
                   disabled={controlsLocked || !ruleShown}

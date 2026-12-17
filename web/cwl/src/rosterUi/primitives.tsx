@@ -3,8 +3,9 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
 } from "react";
-import type { LucideIcon } from "lucide-react";
+import { Search, X, type LucideIcon } from "lucide-react";
 import { mobileInputProps } from "../inputProps";
 import "./tokens.css";
 import "./primitives.css";
@@ -120,7 +121,10 @@ export function Chip({
 }
 
 export function Input({
-  icon: Icon,
+  icon,
+  ref,
+  onClear,
+  trailingControl,
   label,
   hint,
   error,
@@ -129,10 +133,14 @@ export function Input({
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & {
   icon?: LucideIcon;
+  ref?: Ref<HTMLInputElement>;
+  onClear?: () => void;
+  trailingControl?: ReactNode;
   label?: string;
   hint?: ReactNode;
   error?: string;
 }) {
+  const Icon = icon || (props.type === "search" ? Search : undefined);
   const generatedId = useId();
   const inputId = id || generatedId;
   const hintId = hint ? `${inputId}-hint` : undefined;
@@ -150,10 +158,23 @@ export function Input({
         <input
           {...props}
           {...mobileInputProps(props.type)}
+          ref={ref}
           id={inputId}
           aria-invalid={error ? true : props["aria-invalid"]}
           aria-describedby={describedBy}
         />
+        {trailingControl}
+        {onClear && props.value && (
+          <button
+            type="button"
+            className="roster-ui-input-clear"
+            aria-label="Clear search"
+            disabled={props.disabled}
+            onClick={onClear}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {hint && <small id={hintId}>{hint}</small>}
       {error && (

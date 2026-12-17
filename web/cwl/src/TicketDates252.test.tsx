@@ -60,7 +60,9 @@ it("keeps the UTC-labelled ticket list on January 2 for a January 1 viewer", asy
   });
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.startsWith("Filters"))!
+      .find((button) =>
+        button.getAttribute("aria-label")?.startsWith("Filters"),
+      )!
       .click(),
   );
   expect(document.querySelector("dialog")?.textContent).toContain(

@@ -353,7 +353,13 @@ right and bottom borders. Primary section-tab underlines retain their existing
 edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
-- Pattern D puts search first in the toolbar row and gives it the free width; at 650 px or less search takes row 1 and the controls row 2. Search has no visible label; it keeps an aria-label and placeholder. Main/Lazy underline tabs are retired; only the member Sign up form keeps a pool choice outside pattern D. Results uses segmented Main/Lazy in its existing row; Bonus steps places the same segmented scope above its clan select. Strikes uses the full search field, an underline view row and a segmented Clan type scope (All/Main/FWA), like Build roster. Strikes adds a Clans button after the All/Main/FWA scope; it opens a sheet (phone) or anchored panel (desktop) with Find a clan and the clan list, scoped by All/Main/FWA. Optional slots do not introduce a sort where none exists.
+- Pattern D orders the shared search field, segmented scope, any extra scope control, Filters, Sort, then page actions. Filters, Sort and actions stay together in one wrap unit after the search and scope controls. Search takes the full first row at ≤650px and keeps its placeholder, accessible name and query/clear behavior. Input supplies its magnifier.
+- FiltersTrigger is icon-only at every width, with a round 44×44 SlidersHorizontal control. Its accessible name and tooltip are "Filters" or "Filters, N active". A positive count uses the shared 16px gold badge with 10px text.
+- AppliedFilters sits directly below the toolbar. Grey removable chips use a compact 36px visible height, 14px labels and a close × beside the label. The close control keeps a 44×44 effective hit target. Each chip clears one filter. Clear all appears only for two or more chips. Tab-imposed rules stay outside this row; Build roster Missing weight uses the shared grey chip.
+- The actions slot places the labelled gold main action before the actions menu. Refresh stays in the page header. Page CSS must not restyle FiltersTrigger, the shared search field or the applied-filter chips row.
+- The standalone Clan logs fallback for a missing or malformed clan tag retains toolbar Refresh when the shared page header is absent.
+- The control order follows [VA.gov search filter](https://design.va.gov/components/search-filter), [VA.gov sort](https://design.va.gov/components/sort/) and [Baymard applied-filter guidance](https://baymard.com/research-articles/how-to-design-applied-filters).
+
 - Family clans (Clans, Clan logs, History) uses pattern D; Clans scope Active · Awaiting, type in Filters, + Add clan last.
 - Every tab and chip rail scrolls inside its own strip and fades the edge that hides items (`useChoiceRail`, `has-horizontal-fades`). The page never scrolls sideways at 320, 360 and 390px.
 - Targets are at least 44px high.
@@ -1272,7 +1278,7 @@ retain group-end data when it fetches the group. Coming up omits the CWL end.
 Status: implemented for review in batch 336. Isolated narrow/wide evidence is recorded in the review artifact.
 
 - D1. The four activity views use a named underline button group with counts, 44px targets and local scrolling.
-- D2. The unfilled toolbar orders search, Clan type scope, Filters, Sort and the actions menu.
+- D2. The unfilled toolbar follows shared pattern D: search, Clan type scope, All clans, Filters, Sort and the actions menu. Filters and Sort use their own ListToolbar slots.
 - D3. Full search is visible on load with its existing query behavior and clear control; Refresh stays in the page header.
 - D4. The existing result, activity and tracking summary precedes the view row; removable filter chips follow the toolbar.
 - D5. Replacements keeps Clan and Town Hall controls in Filters and its automatic Find slots form below the toolbar.

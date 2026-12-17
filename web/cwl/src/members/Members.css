@@ -45,20 +45,6 @@
   width: 22px;
   height: 22px;
 }
-.members-active-filters {
-  display: flex;
-  gap: var(--wu-space-2);
-  overflow-x: auto;
-  padding-block: var(--wu-space-1);
-}
-.members-active-filters button {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-height: 44px;
-}
 .members-bulk-bar {
   position: sticky;
   top: var(--wu-topbar-h, 0px);

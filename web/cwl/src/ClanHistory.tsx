@@ -1,3 +1,4 @@
+import AppliedFilters from "./rosterUi/AppliedFilters";
 import ListToolbar from "./rosterUi/ListToolbar";
 import ActionPanel from "./ActionPanel";
 import FiltersTrigger from "./rosterUi/FiltersTrigger";
@@ -195,7 +196,7 @@ export default function ClanHistory({
         }
       />
       {kind !== "all" && (
-        <div className="family-clans-filter-chips">
+        <AppliedFilters>
           <Chip
             onRemove={() => {
               setKind("all");
@@ -205,7 +206,7 @@ export default function ClanHistory({
           >
             {historyKinds[kind]}
           </Chip>
-        </div>
+        </AppliedFilters>
       )}
       {filterTrigger && (
         <ActionPanel

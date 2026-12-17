@@ -247,30 +247,13 @@
   overflow-wrap: anywhere;
 }
 
-.strike-activity-search .roster-ui-input-control {
-  position: relative;
-}
-.strike-activity-search input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  height: 44px;
-  padding-right: 44px;
-  margin: 0;
-}
-.strike-activity-search-clear {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.strike-activity-toolbar > .roster-player-menu {
+.strike-activity-toolbar > .list-toolbar-tools > .roster-player-menu {
   flex: 0 0 44px;
 }
-.strike-activity-toolbar > .roster-player-menu .roster-action-trigger {
+.strike-activity-toolbar
+  > .list-toolbar-tools
+  > .roster-player-menu
+  .roster-action-trigger {
   width: 44px;
   height: 44px;
 }
@@ -296,16 +279,6 @@
 }
 .strike-filter-scope select {
   min-height: 44px;
-}
-
-.strike-activity-applied {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wu-space-1);
-}
-.strike-activity-applied button {
-  font-size: var(--wu-text-md);
-  padding: var(--wu-space-1) var(--wu-space-2);
 }
 .strike-activity-one-summary {
   color: var(--wu-text-muted);
@@ -705,17 +678,13 @@
   }
 }
 
-.strike-activity-sort {
-  min-width: 0;
-}
-.strike-activity-sort .roster-sort-trigger {
-  width: 100%;
+.strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger {
   min-height: 44px;
   justify-content: flex-start;
   border-radius: var(--wu-radius-sm);
   font-weight: inherit;
 }
-.strike-activity-sort .roster-sort-trigger > span {
+.strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger > span {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
@@ -1085,37 +1054,17 @@
     padding-inline: 4px;
     font-size: 12px;
   }
-  .strike-activity-toolbar .strike-activity-filters-button,
-  .strike-activity-toolbar .roster-sort-trigger {
+  .strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger {
     width: 44px;
     min-width: 44px;
     height: 44px;
     min-height: 44px;
     padding: 0;
-    border-radius: var(--roster-radius-pill);
+    border-radius: 50%;
+    align-items: center;
     justify-content: center;
   }
-  .strike-activity-toolbar .strike-activity-filters-button[data-filter-count] {
-    position: relative;
-  }
-  .strike-activity-toolbar
-    .strike-activity-filters-button[data-filter-count]::after {
-    content: attr(data-filter-count);
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    min-width: 16px;
-    height: 16px;
-    padding-inline: 3px;
-    border-radius: 50%;
-    background: var(--wu-accent);
-    color: var(--wu-surface);
-    font-size: 10px;
-    line-height: 16px;
-    text-align: center;
-  }
-  .strike-activity-toolbar .strike-activity-filters-button > span,
-  .strike-activity-toolbar .roster-sort-trigger > span {
+  .strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger > span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1134,13 +1083,6 @@
     gap: 2px;
     font-size: 12px;
   }
-}
-
-.strike-toolbar-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
 }
 
 .strike-clan-search input::-webkit-search-cancel-button {

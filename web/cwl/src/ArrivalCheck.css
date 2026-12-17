@@ -327,23 +327,6 @@
     padding-inline: var(--wu-space-1);
     white-space: normal;
   }
-  .declaration-toolbar > .declaration-filters-trigger {
-    box-sizing: border-box;
-    flex: 0 0 44px;
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    padding: 0;
-  }
-  .declaration-filters-trigger > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
 }
 
 .arrival-check .declaration-clan.is-started,

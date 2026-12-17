@@ -415,3 +415,27 @@
 .roster-menu-status-dot.is-warning {
   background: var(--wu-warning);
 }
+
+.roster-ui-input-control:has(.roster-ui-input-clear) > input {
+  padding-inline-end: 44px;
+}
+.roster-ui-input-clear {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wu-text-muted);
+}
+
+.roster-ui-input-control:has(.roster-ui-input-clear)
+  input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}

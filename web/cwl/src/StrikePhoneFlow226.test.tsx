@@ -181,7 +181,7 @@ it("search is visible immediately and Clear retains the field", async () => {
   expect(
     host.querySelector(".strike-activity-toolbar")!.contains(searchField()),
   ).toBe(true);
-  expect(host.querySelector(".strike-activity-sort")).not.toBeNull();
+  expect(host.querySelector(".roster-sort-trigger")).not.toBeNull();
   const calls = vi.mocked(fetch).mock.calls.length;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -200,7 +200,7 @@ it("search is visible immediately and Clear retains the field", async () => {
   );
   expect(searchField()!.value).toBe("");
   expect(params().get("q")).toBeNull();
-  expect(host.querySelector(".strike-activity-sort")).not.toBeNull();
+  expect(host.querySelector(".roster-sort-trigger")).not.toBeNull();
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(3);
 });
 
@@ -265,7 +265,7 @@ const applyFilters = async () => {
 const openFilters = async () => {
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((node) => node.textContent?.startsWith("Filters"))!
+      .find((node) => node.getAttribute("aria-label")?.startsWith("Filters"))!
       .click(),
   );
   return document.querySelector<HTMLElement>("dialog .strike-activity-more")!;

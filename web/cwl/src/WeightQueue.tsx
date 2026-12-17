@@ -7,7 +7,7 @@ import SectionTabs from "./SectionTabs";
 import ListToolbar from "./rosterUi/ListToolbar";
 import SortTrigger from "./rosterUi/SortTrigger";
 import ActionPanel from "./ActionPanel";
-import { Button } from "./rosterUi/primitives";
+import { Input, Button } from "./rosterUi/primitives";
 import { compactWeightState } from "./CompactWeightField";
 import type { ManualWeightDraft } from "./manualWeight";
 import type { RosterAccount, RosterClan } from "./roster";
@@ -195,22 +195,23 @@ export default function WeightQueue({
           owner.
         </p>
       )}
-      <label className="weight-queue-search">
-        <span className="sr-only">Find account</span>
-        <input
-          {...searchInputProps}
-          ref={searchInput}
-          type="search"
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setLimit(50);
-          }}
-          placeholder="Name or player tag"
-        />
-      </label>
+
       <ListToolbar
         className="weight-queue-toolbar"
+        search={
+          <Input
+            aria-label="Find account"
+            {...searchInputProps}
+            ref={searchInput}
+            type="search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setLimit(50);
+            }}
+            placeholder="Name or player tag"
+          />
+        }
         scope={
           <SectionTabs
             mode="segmented"
