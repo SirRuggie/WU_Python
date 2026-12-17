@@ -57,7 +57,7 @@
   gap: var(--wu-space-2);
   min-height: 44px;
 }
-.reminder-list-toolbar > .refresh-icon-button {
+.reminder-list-toolbar > .list-toolbar-tools > .refresh-icon-button {
   box-sizing: border-box;
   width: 44px;
   height: 44px;
@@ -106,7 +106,7 @@
   min-height: 44px;
   padding-inline: var(--wu-space-2);
 }
-.reminder-list-toolbar > button {
+.reminder-list-toolbar > .list-toolbar-tools > button {
   min-height: 44px;
   min-width: 44px;
   padding-inline: var(--wu-space-2);
@@ -384,7 +384,7 @@
     height: 44px;
     padding: 0;
   }
-  .reminder-list-toolbar > .roster-ui-button {
+  .reminder-list-toolbar > .list-toolbar-tools > .roster-ui-button {
     gap: var(--wu-space-1);
     font-size: var(--wu-text-xs);
     padding-inline: var(--wu-space-1);

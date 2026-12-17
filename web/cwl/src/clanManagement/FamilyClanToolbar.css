@@ -27,7 +27,7 @@
   .family-clans-toolbar .section-tabs button {
     padding-inline: 6px;
   }
-  .family-clans-toolbar > .roster-ui-button {
+  .family-clans-toolbar > .list-toolbar-tools > .roster-ui-button {
     padding-inline: 8px;
   }
 }

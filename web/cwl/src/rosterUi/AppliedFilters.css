@@ -2,16 +2,20 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--wu-space-1);
+  gap: var(--wu-space-2);
   min-width: 0;
   margin-block: var(--wu-space-2);
+  padding-block: 4px;
 }
 .roster-ui.applied-filters .roster-ui-chip:has(button) {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  min-height: 44px;
-  padding-inline-start: var(--wu-space-2);
+  min-height: 36px;
+  gap: 2px;
+  padding: 2px var(--wu-space-2);
+  font-size: var(--wu-text-sm);
+  line-height: 20px;
   background: var(--wu-surface-raised);
   color: var(--wu-text);
   border: 1px solid var(--roster-border);
@@ -19,10 +23,27 @@
   overflow-wrap: anywhere;
 }
 .roster-ui.applied-filters .roster-ui-chip > button {
-  min-width: 44px;
-  min-height: 44px;
+  position: relative;
+  flex: 0 0 12px;
+  width: 12px;
+  min-width: 12px;
+  height: 24px;
+  min-height: 24px;
+  font-size: inherit;
+  line-height: 20px;
   padding: 0;
   color: var(--wu-text);
   background: transparent;
   border: 0;
+}
+
+/* The visible × stays compact; its effective pointer target is 44×44. */
+.roster-ui.applied-filters .roster-ui-chip > button::before {
+  content: "";
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
 }

@@ -85,6 +85,9 @@ it("matches the phone Sort and Filters round 44px controls without changing desk
   expect(controls).toMatch(/border-radius:\s*var\(--roster-radius-pill\)/);
   expect(controls).toMatch(/justify-content:\s*center/);
   expect(
-    block(roster, ".strike-activity-toolbar > .roster-sort-trigger"),
+    block(
+      roster,
+      ".strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger",
+    ),
   ).toMatch(/border-radius:\s*var\(--wu-radius-sm\)/);
 });

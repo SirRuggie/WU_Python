@@ -73,12 +73,16 @@ it("family selection is read-only until explicit Confirm uses the existing add P
       ),
     );
     const toolbar = host.querySelector(".hosting-list-toolbar")!;
-    expect(toolbar.firstElementChild?.getAttribute("aria-label")).toBe(
-      "Add hosting clan",
-    );
-    expect(toolbar.firstElementChild?.classList.contains("is-primary")).toBe(
-      true,
-    );
+    expect(
+      toolbar
+        .querySelector(".list-toolbar-tools")
+        ?.firstElementChild?.getAttribute("aria-label"),
+    ).toBe("Add hosting clan");
+    expect(
+      toolbar
+        .querySelector(".list-toolbar-tools")
+        ?.firstElementChild?.classList.contains("is-primary"),
+    ).toBe(true);
     await click("Add hosting clan");
     await click("New family clan · #P2Y");
     expect(api.mock.calls.every((c) => !c[1])).toBe(true);

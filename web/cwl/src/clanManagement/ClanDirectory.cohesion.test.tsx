@@ -105,7 +105,7 @@ it("applies clan type from Filters and exposes a removable filter chip", async (
 });
 it("puts Add clan last and keeps its shared primary style and icon", async () => {
   const toolbar = host.querySelector(".list-toolbar")!;
-  const last = toolbar.lastElementChild!;
+  const last = toolbar.querySelector(".list-toolbar-tools")!.lastElementChild!;
   expect(last.textContent).toBe("Add clan");
   expect(last.classList.contains("is-primary")).toBe(true);
   expect(last.querySelector("svg")).not.toBeNull();

@@ -55,7 +55,10 @@ it("keeps status and actions visible while Filters counts roles, bots and select
         toolbar.querySelector(".roster-sort-trigger")!,
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(toolbar.lastElementChild?.textContent).toBe("Existing action");
+    expect(
+      toolbar.querySelector(".list-toolbar-tools")?.lastElementChild
+        ?.textContent,
+    ).toBe("Existing action");
     expect(host.querySelector("details")).toBeNull();
     const applied = () => host.querySelector(".applied-filters")!;
     expect(

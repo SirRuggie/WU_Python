@@ -91,6 +91,13 @@ it("keeps one header Refresh that actually rereads the roster", async () => {
     expect([...toolbar.children].map((node) => node.className)).toEqual([
       expect.stringContaining("roster-ui-input"),
       expect.stringContaining("roster-list-pool-tabs"),
+      "list-toolbar-tools",
+    ]);
+    expect(
+      [...toolbar.querySelector(".list-toolbar-tools")!.children].map(
+        (node) => node.className,
+      ),
+    ).toEqual([
       expect.stringContaining("roster-ui-button"),
       expect.stringContaining("roster-sort-trigger"),
       "roster-toolbar-signup",

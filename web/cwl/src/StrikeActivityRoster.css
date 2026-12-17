@@ -247,10 +247,13 @@
   overflow-wrap: anywhere;
 }
 
-.strike-activity-toolbar > .roster-player-menu {
+.strike-activity-toolbar > .list-toolbar-tools > .roster-player-menu {
   flex: 0 0 44px;
 }
-.strike-activity-toolbar > .roster-player-menu .roster-action-trigger {
+.strike-activity-toolbar
+  > .list-toolbar-tools
+  > .roster-player-menu
+  .roster-action-trigger {
   width: 44px;
   height: 44px;
 }
@@ -675,13 +678,13 @@
   }
 }
 
-.strike-activity-toolbar > .roster-sort-trigger {
+.strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger {
   min-height: 44px;
   justify-content: flex-start;
   border-radius: var(--wu-radius-sm);
   font-weight: inherit;
 }
-.strike-activity-toolbar > .roster-sort-trigger > span {
+.strike-activity-toolbar > .list-toolbar-tools > .roster-sort-trigger > span {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;

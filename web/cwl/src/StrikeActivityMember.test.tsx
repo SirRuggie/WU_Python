@@ -233,7 +233,7 @@ it("groups by clan from the Sort panel and keeps it in the URL", async () => {
 it("keeps search, Clan type, Clans, Filters, Sort and a menu with the view rule visible", async () => {
   await mount("/strikes?activity_view=all", true);
   const controls = host.querySelectorAll(
-    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar .roster-action-trigger",
+    ".strike-activity-tabs button, .strike-activity-toolbar input, .strike-activity-toolbar > .section-tabs button, .strike-activity-toolbar > button, .strike-activity-toolbar .list-toolbar-tools > button, .strike-activity-toolbar .roster-action-trigger",
   );
   // Four views, search, three Clan types, Clans, Filters, Sort and the menu.
   expect(controls).toHaveLength(12);

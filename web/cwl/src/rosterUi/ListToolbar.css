@@ -11,8 +11,26 @@
   min-width: min(100%, 220px);
 }
 
-.list-toolbar > .roster-ui-button {
+.list-toolbar-tools {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.list-toolbar-tools:empty,
+.list-toolbar-tools:has(> .roster-toolbar-signup:only-child:empty) {
+  display: none;
+}
+.list-toolbar-tools > .roster-ui-button,
+.list-toolbar-tools > .roster-player-menu {
   flex: 0 0 auto;
+}
+.list-toolbar-tools > .roster-sort-trigger {
+  flex: 0 1 auto;
+  min-width: 44px;
 }
 
 @media (max-width: 650px) {

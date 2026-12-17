@@ -11,7 +11,9 @@
   ):not([role="tab"]):not(.roster-assign-clan):not(.roster-player-body):not(
     .roster-clan-chip
   ):not(.cwl-pool-tabs > button):not(.roster-list-pool-tabs > button):where(
-    :not(.section-tabs--flow > button):not(.filter-chips--flow > button)
+    :not(.section-tabs--flow > button):not(.filter-chips--flow > button):not(
+        .applied-filters .roster-ui-chip > button
+      )
   ) {
   min-height: var(--roster-height-control);
   border-radius: var(--roster-radius-pill);

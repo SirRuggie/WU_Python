@@ -287,3 +287,32 @@ it("ignores empty conditional text when counting applied chips", async () => {
   expect(host.querySelectorAll(".roster-ui-chip")).toHaveLength(1);
   expect(host.textContent).not.toContain("Clear all");
 });
+
+it("keeps Filters, Sort and actions in a single wrap unit after search and scope", async () => {
+  await act(async () =>
+    root.render(
+      <ListToolbar
+        search={<Input type="search" aria-label="Find fixture" />}
+        scope={<button>All clans</button>}
+        filters={<FiltersTrigger count={1} open={false} />}
+        sort={<SortTrigger label="Name" />}
+        actions={<button>Page action</button>}
+      />,
+    ),
+  );
+  const toolbar = host.querySelector(".list-toolbar")!;
+  expect(toolbar.children).toHaveLength(3);
+  expect(toolbar.children[0].querySelector("input")).not.toBeNull();
+  expect(toolbar.children[1].textContent).toBe("All clans");
+  const tools = toolbar.children[2];
+  expect(tools.classList.contains("list-toolbar-tools")).toBe(true);
+  expect(
+    [...tools.children].map(
+      (control) => control.getAttribute("aria-label") || control.textContent,
+    ),
+  ).toEqual(["Filters, 1 active", "Sort: Name", "Page action"]);
+  await act(async () =>
+    root.render(<ListToolbar scope={<button>All clans</button>} />),
+  );
+  expect(host.querySelector(".list-toolbar-tools")).toBeNull();
+});

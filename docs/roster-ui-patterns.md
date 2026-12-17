@@ -353,9 +353,9 @@ right and bottom borders. Primary section-tab underlines retain their existing
 edge treatment.
 
 - No solid-gold selected state. Segmented control only as the scope control in pattern D. Unselected navigation items keep the normal button look.
-- Pattern D orders the shared search field, segmented scope, any extra scope control, Filters, Sort, then page actions. Search takes the full first row at ≤650px and keeps its placeholder, accessible name and query/clear behavior. Input supplies its magnifier.
+- Pattern D orders the shared search field, segmented scope, any extra scope control, Filters, Sort, then page actions. Filters, Sort and actions stay together in one wrap unit after the search and scope controls. Search takes the full first row at ≤650px and keeps its placeholder, accessible name and query/clear behavior. Input supplies its magnifier.
 - FiltersTrigger is icon-only at every width, with a round 44×44 SlidersHorizontal control. Its accessible name and tooltip are "Filters" or "Filters, N active". A positive count uses the shared 16px gold badge with 10px text.
-- AppliedFilters sits directly below the toolbar. Grey removable chips clear one filter each. Clear all appears only for two or more chips. Tab-imposed rules stay outside this row; Build roster Missing weight uses the shared grey chip.
+- AppliedFilters sits directly below the toolbar. Grey removable chips use a compact 36px visible height, 14px labels and a close × beside the label. The close control keeps a 44×44 effective hit target. Each chip clears one filter. Clear all appears only for two or more chips. Tab-imposed rules stay outside this row; Build roster Missing weight uses the shared grey chip.
 - The actions slot places the labelled gold main action before the actions menu. Refresh stays in the page header. Page CSS must not restyle FiltersTrigger, the shared search field or the applied-filter chips row.
 - The standalone Clan logs fallback for a missing or malformed clan tag retains toolbar Refresh when the shared page header is absent.
 - The control order follows [VA.gov search filter](https://design.va.gov/components/search-filter), [VA.gov sort](https://design.va.gov/components/sort/) and [Baymard applied-filter guidance](https://baymard.com/research-articles/how-to-design-applied-filters).

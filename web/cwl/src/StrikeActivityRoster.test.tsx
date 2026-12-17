@@ -980,10 +980,13 @@ it("keeps visible search and Clan type before Clans, Filters, Sort and the menu"
   expect(children[0].querySelector('input[type="search"]')).not.toBeNull();
   expect(children[1].getAttribute("aria-label")).toBe("Clan type");
   expect(children[2].classList.contains("strike-clans-trigger")).toBe(true);
-  expect(children[3].classList.contains("roster-filters-trigger")).toBe(true);
-  expect(children[4].classList.contains("roster-sort-trigger")).toBe(true);
+  expect(children).toHaveLength(4);
+  expect(children[3].classList.contains("list-toolbar-tools")).toBe(true);
+  const tools = [...children[3].children];
+  expect(tools[0].classList.contains("roster-filters-trigger")).toBe(true);
+  expect(tools[1].classList.contains("roster-sort-trigger")).toBe(true);
   expect(
-    children[5].matches('[aria-label="Actions for Activity"]'),
+    tools[2].querySelector('[aria-label="Actions for Activity"]'),
   ).not.toBeNull();
   const summary = host.querySelector(".strike-activity-status")!;
   const views = host.querySelector('[aria-label="Account views"]')!;
@@ -999,8 +1002,8 @@ it("keeps visible search and Clan type before Clans, Filters, Sort and the menu"
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
   expect(host.textContent).not.toContain("Clan type: FWA");
   expect(children[2].textContent).toBe("Family");
-  expect(children[3].getAttribute("aria-label")).toBe("Filters");
-  await act(async () => (children[3] as HTMLButtonElement).click());
+  expect(tools[0].getAttribute("aria-label")).toBe("Filters");
+  await act(async () => (tools[0] as HTMLButtonElement).click());
   const panel = document.querySelector("dialog.action-panel")!;
   await act(async () =>
     [...panel.querySelectorAll<HTMLButtonElement>("button")]
@@ -1010,7 +1013,7 @@ it("keeps visible search and Clan type before Clans, Filters, Sort and the menu"
   expect(new URLSearchParams(location.search).get("clans")).toBe("#PQQ");
   expect(new URLSearchParams(location.search).get("clan_type")).toBe("fwa");
   expect(scope.querySelector('[aria-pressed="true"]')?.textContent).toBe("FWA");
-  expect(children[3].getAttribute("aria-label")).toBe("Filters");
+  expect(tools[0].getAttribute("aria-label")).toBe("Filters");
   expect(host.querySelectorAll(".strike-activity-row")).toHaveLength(1);
   await act(async () =>
     [...panel.querySelectorAll<HTMLButtonElement>("button")]
