@@ -1,0 +1,9 @@
+{
+  "remove_one_wars": 2,
+  "remove_all_wars": 6,
+  "reminders": [
+    "Use both attacks in 2 wars in a row: 1 strike is removed.",
+    "Use both attacks in 6 wars in a row: all strikes are removed."
+  ],
+  "dm_removal": "Use both attacks in 2 wars in a row: 1 strike removed. 6 in a row: all removed."
+}

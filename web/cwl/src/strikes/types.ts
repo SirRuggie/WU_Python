@@ -12,6 +12,7 @@ export type Account = {
 export type Member = { id: string; name: string; accounts: Account[] };
 export type Entry = {
   id: string;
+  dm_status?: "sent" | "dms_closed" | "left_server" | "uncertain" | null;
   war_key?: string | null;
   opponent_name?: string | null;
   player_tag: string;

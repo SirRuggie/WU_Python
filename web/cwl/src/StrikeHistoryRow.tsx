@@ -12,6 +12,13 @@ import {
 import type { Entry } from "./StrikesWorkspace";
 import { planNeutralLabel } from "./strikeHistoryView";
 
+const dmLabels = {
+  sent: "DM sent",
+  dms_closed: "DM not delivered · DMs closed",
+  left_server: "DM not delivered · left server",
+  uncertain: "DM status unknown",
+};
+
 function statusText(item: Entry) {
   if (item.kind === "mismatch") return "Mismatch war (no strike)";
   if (item.kind === "no_attack") return "No-attack war (no strike)";
@@ -155,6 +162,12 @@ export default function StrikeHistoryRow({
               · {item.current_clan_name || "Current clan unavailable"}
             </p>
           )}
+          {item.kind === "strike" &&
+            item.dm_status &&
+            Object.hasOwn(dmLabels, item.dm_status) &&
+            dmLabels[item.dm_status] && (
+              <p className="strike-dm-status">{dmLabels[item.dm_status]}</p>
+            )}
           {item.war_plan_reason && <p>{item.war_plan_reason}</p>}
           {item.removed_reason && <p>Removed: {item.removed_reason}</p>}
           {item.exemption && <p>Exemption: {item.exemption}</p>}

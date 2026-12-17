@@ -7,7 +7,7 @@ import asyncio
 import json
 import aiohttp
 from datetime import datetime, timezone
-from functools import wraps
+from functools import partial, wraps
 import re
 import logging
 import time
@@ -29,6 +29,7 @@ from utils.replacement_view import member_slot_tags
 
 API = '/api/cwl/strikes'
 GUILD_ID = shared.GUILD_ID
+DM_ENQUEUE_TIMEOUT_SECONDS = 2
 _OPPONENT_NAME_CACHE = {}
 
 
@@ -109,6 +110,31 @@ async def service(request, db):
         return role_cache[member_id]
 
     return StrikeService(db, role_resolver=roles)
+
+
+def dm_service(request, db):
+    """Adapt HTTP transport while keeping delivery policy in the shared service."""
+    injected = request.app.get('strike_dm_service')
+    if injected is not None:
+        return injected
+    from extensions.strike_dm_delivery import HTTPStrikeDMRest
+    from utils.strike_dm_service import StrikeDMService
+    from utils.strike_dm_store import StrikeDMStore
+    return StrikeDMService(StrikeDMStore(db), HTTPStrikeDMRest(partial(shared.discord, request)))
+
+
+def dm_status(receipt):
+    """Expose only the approved status vocabulary, never receipt identities."""
+    if not receipt:
+        return None
+    state = receipt.get('state')
+    if state == 'sent':
+        return 'sent'
+    if state == 'not_delivered' and receipt.get('reason') in ('dms_closed', 'left_server'):
+        return receipt['reason']
+    if state in ('uncertain', 'claimed'):
+        return 'uncertain'
+    return None
 
 
 async def clan_rows(db):
@@ -413,8 +439,24 @@ async def overview(request):
             if profile is not None:
                 by_tag[value] = profile
         streak = await ledger.streak(GUILD_ID, args['player_tag']) if args.get('player_tag') else None
+        entries = [entry(row, names, by_tag.get(row['player_tag'])) for row in data['items']]
+        if data['items']:
+            try:
+                from utils.strike_dm_store import StrikeDMStore
+                statuses = await StrikeDMStore(db).status_for_strikes(GUILD_ID, data['items'])
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Receipt metadata must not hide the existing strike ledger.
+                # Avoid logging receipt contents or upstream exception text.
+                logging.getLogger(__name__).warning('Strike DM statuses unavailable')
+                statuses = {}
+            for item in entries:
+                status = dm_status(statuses.get(item['id']))
+                if status:
+                    item['dm_status'] = status
         return web.json_response({
-            'entries': [entry(row, names, by_tag.get(row['player_tag'])) for row in data['items']],
+            'entries': entries,
             'clans': clans, 'members': [], 'streak': streak,
             'total': data['total'], 'limit': limit, 'offset': offset,
         })
@@ -699,6 +741,13 @@ async def manual(request):
         async with changing_observations(request.app, GUILD_ID):
             row = await ledger.add_manual(GUILD_ID, player, reason, int(_session(request)['user_id']),
                                           member_id=owners.owners.get(player), clan_tag=account.get('current_clan_tag'), player_name=account['name'], request_id=request_id)
+        # Persist intent only; the bot's recovery worker owns Discord delivery.
+        # Duplicate requests share the committed strike's durable receipt key.
+        try:
+            async with asyncio.timeout(DM_ENQUEUE_TIMEOUT_SECONDS):
+                await dm_service(request, db).enqueue_manual(row)
+        except Exception:
+            logging.getLogger(__name__).warning('Post-commit strike DM enqueue failed')
     return web.json_response({'id': row['_id']}, status=201)
 
 
@@ -713,6 +762,55 @@ async def remove(request):
         async with changing_observations(request.app, GUILD_ID):
             await ledger.revoke(GUILD_ID, request.match_info['strike_id'], int(_session(request)['user_id']), data['reason'])
     return web.json_response({'ok': True})
+
+
+@endpoint(scope='strikes')
+async def dm_settings(request):
+    from utils.strike_dm_store import StrikeDMStore
+    async with shared.mongo(request) as db:
+        config = await StrikeDMStore(db).get_settings(GUILD_ID)
+    return web.json_response({'enabled': config['enabled'], 'revision': config['revision']})
+
+
+@endpoint(scope='strikes')
+async def save_dm_settings(request):
+    from utils.strike_dm_store import StrikeDMStore, SettingsConflict
+    data = await body(request, {'enabled', 'revision'})
+    if not isinstance(data.get('enabled'), bool):
+        raise ValueError('Select On or Off for Strike DMs.')
+    revision = number(data.get('revision'), 0, 2**53 - 1)
+    from .app import _session
+    async with shared.mongo(request) as db:
+        try:
+            config = await StrikeDMStore(db).update_settings(
+                GUILD_ID, data['enabled'], revision, int(_session(request)['user_id']))
+        except SettingsConflict:
+            raise web.HTTPConflict(text='Strike DMs changed. Reload before saving.') from None
+    return web.json_response({'enabled': config['enabled'], 'revision': config['revision']})
+
+
+@endpoint(scope='strikes')
+async def test_dm(request):
+    # Never accept a target: the only destination is the signed-in actor.
+    await body(request, set())
+    from .app import _session
+    actor_id = int(_session(request)['user_id'])
+    try:
+        async with shared.mongo(request) as db:
+            receipt = await dm_service(request, db).test(GUILD_ID, actor_id)
+        status = dm_status(receipt)
+        if status in ('sent', 'dms_closed', 'uncertain'):
+            result = status
+        elif receipt and receipt.get('state') == 'not_delivered':
+            result = 'failed'
+        else:
+            result = 'uncertain'
+    except Exception:
+        logging.getLogger(__name__).exception('Strike test DM failed')
+        # A transport exception may follow an accepted Discord POST. Preserve
+        # ambiguity so the UI cannot invite another send.
+        result = 'uncertain'
+    return web.json_response({'result': result})
 
 
 @endpoint
@@ -1401,6 +1499,9 @@ routes = [web.get(API + '/tracking', tracking_status),
           web.get(API + '/members', members), web.get(API + '/targets', targets),
           web.get(API + '/members/{member_id}/accounts', member_accounts),
           web.post(API + '/manual', manual), web.post(API + '/{strike_id}/remove', remove),
+          web.get(API + '/settings/dms', dm_settings),
+          web.put(API + '/settings/dms', save_dm_settings),
+          web.post(API + '/settings/dms/test', test_dm),
           web.get(API + '/settings', settings), web.put(API + '/settings/roles', save_roles),
           web.get(API + '/settings/leaves/{member_id}', leave_state),
           web.post(API + '/settings/leaves', save_leave), web.delete(API + '/settings/leaves/{member_id}', remove_leave),
