@@ -789,6 +789,27 @@ edited or saved; this is not proof of live Discord delivery.
 
 ## Bounded activity and strike-history retention (prompt54 PR A)
 
+Missed last war uses the saved war record. If that record is incomplete, it uses imported ClashKing records for the same war.
+
+For incomplete or abandoned snapshots, this read-only fallback requires at least
+one `capture_source='clashking_import'` row for the exact guild, clan and derived
+war key. The import write path runs `validate_war` with `complete=True` before
+saving these rows; this is evidence of accepted complete source data, not proof
+of an atomic or exhaustive ledger import. Preview expiry does not affect it.
+Regular win-plan wars save only missed rows; neutral plans can save every
+member. Imports can save only a partial ledger, so the fallback never claims
+that everyone attacked. If no imported row has two misses, it says
+`No missed attacks in the imported records.` If all accounts with two misses
+have left, it says
+`No missed attacks for current clan members in the imported records.` Rows
+with two misses count regardless of strike kind. Current clan members are
+shown with current-war positions, followed by grey Discord subtext
+`-# From imported records.` Without an imported
+row, the result stays unavailable; an older war is never substituted and the
+button never calls ClashKing. Finalized and observing snapshots retain the
+saved-snapshot path. The query uses the existing `(guild_id, war_key)` index;
+there is no new index, schema change, migration or write.
+
 See [member activity](member-activity.md) for the official API signal list,
 hourly rate, bounded player documents, raid evidence rules and rollout gate.
 Strike records receive a dedicated `purge_after` 90 days after war end/manual
