@@ -14,6 +14,7 @@ import hikari
 from utils.clan_directory import is_active_clan
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.strike_store import utc
+from utils.strike_warning import warning_context
 from utils.strike_notices import FOOTER, render_notice, sample_notice, serialize_notice
 
 
@@ -39,6 +40,10 @@ async def send_notice(store, rest, event, rows, *, test=False, request_id=None, 
     event_key = store.key(event['guild_id'], event['war_key'])
     phase = 'preparation'
     try:
+        # send_test prepares its synthetic rows from this same context. Reuse
+        # that read so a settings change cannot invalidate the sample warning.
+        if not test or 'strike_limit' not in event:
+            event = {**event, **await warning_context(store.db, event['guild_id'])}
         parts = render_notice(event, rows, test=test)
         if not parts:
             return None
@@ -114,7 +119,8 @@ async def send_notice(store, rest, event, rows, *, test=False, request_id=None, 
 
 
 async def send_test(store, rest, clan, channel_id, request_id, actor_id):
-    event, rows = sample_notice(clan)
+    context = await warning_context(store.db, WARRIORS_UNITED_GUILD_ID)
+    event, rows = sample_notice(clan, **context)
     event.update(guild_id=WARRIORS_UNITED_GUILD_ID, channel_id=str(channel_id))
     return await send_notice(store, rest, event, rows, test=True, request_id=request_id, actor_id=actor_id)
 

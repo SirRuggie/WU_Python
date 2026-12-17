@@ -27,6 +27,7 @@ import CwlPoolTabs, { useCwlPool } from "./CwlPoolTabs";
 import useUnsavedWork from "./useUnsavedWork";
 import BonusStepBar, { bonusStepHref } from "./BonusStepBar";
 import BonusCandidateReview from "./BonusCandidateReview";
+import BonusMainExclusion from "./BonusMainExclusion";
 import BonusStepPanel from "./BonusStepPanel";
 import BonusResultsStep from "./BonusResultsStep";
 import BonusMainRulesPreview from "./BonusMainRulesPreview";
@@ -169,6 +170,7 @@ export default function BonusWorkspace({
   );
   const path = `/seasons/${encodeURIComponent(seasonId)}/bonus-raffle`;
   const archived = data?.season_status !== "draft";
+  const mainSetting = data?.main_settings?.find((row) => row.tag === clanTag);
   const policyDirty =
     pool === "main" && !!data && minimum !== String(data.policies.main ?? "");
   const formDirty =
@@ -228,6 +230,11 @@ export default function BonusWorkspace({
       item.cycle === data.cycle &&
       !item.cancelled_at,
   );
+  const mainRules =
+    pool === "main" &&
+    data?.main_rules_version === 2 &&
+    (!draw || draw.snapshot.rules_version === 2);
+  const liveMainRules = mainRules && !archived;
   const allowance = data?.allowances?.[clanTag];
   const statusSummary = participationSummary(
     data?.accounts.filter(
@@ -263,19 +270,22 @@ export default function BonusWorkspace({
     (account) => !account.did_not_join,
   );
   // A saved staff reason covers a player with nothing captured.
-  const unchecked = resultAccounts.filter(
-    (account) =>
-      (account.attacks === null || !account.source_complete) &&
-      !(
-        account.attacks === null &&
-        account.stars === null &&
-        account.bonus_review?.override_reason
-      ),
+  const unchecked = resultAccounts.filter((account) =>
+    liveMainRules
+      ? !account.main_rules || account.main_rules.reasons.length > 0
+      : (account.attacks === null || !account.source_complete) &&
+        !(
+          account.attacks === null &&
+          account.stars === null &&
+          account.bonus_review?.override_reason
+        ),
   );
   const allMissing =
     resultAccounts.length > 0 &&
-    resultAccounts.every(
-      (account) => account.attacks === null || !account.source_complete,
+    resultAccounts.every((account) =>
+      liveMainRules
+        ? !account.main_rules || account.main_rules.reasons.length > 0
+        : account.attacks === null || !account.source_complete,
     );
   const clanWide = clanWideReasons(clanAccounts);
   const canReviewUnchecked = pool === "lazy" && canManage && !archived;
@@ -831,8 +841,15 @@ export default function BonusWorkspace({
     if (unchecked[0]) await openReview(unchecked[0], null);
   };
   const locked = !canManage || busy || !!archived || !!draw;
-  const meetsRule =
-    pool === "main" && chipMinimum === null
+  const mainMeetsRule =
+    clanAccounts.every((account) => account.main_rules) && savedMinimum !== null
+      ? clanAccounts.filter(
+          (account) => account.main_rules?.eligible && !account.main_exclusion,
+        ).length
+      : null;
+  const meetsRule = mainRules
+    ? mainMeetsRule
+    : pool === "main" && chipMinimum === null
       ? null
       : clanAccounts.filter(
           (account) => participationOutcome(account, chipMinimum) === "meets",
@@ -846,14 +863,18 @@ export default function BonusWorkspace({
         : null;
   const summaries: Record<BonusStep, string> = {
     results: `${countLabel(clanAccounts.length, "player")}${
-      pool === "main" && savedMinimum === null
-        ? ""
-        : `, ${
-            clanAccounts.filter(
-              (account) =>
-                participationOutcome(account, savedMinimum) === "meets",
-            ).length
-          } meet rule`
+      liveMainRules
+        ? mainMeetsRule === null
+          ? " · Main checks unavailable"
+          : `, ${mainMeetsRule} meet Main rules`
+        : pool === "main" && savedMinimum === null
+          ? ""
+          : `, ${
+              clanAccounts.filter(
+                (account) =>
+                  participationOutcome(account, savedMinimum) === "meets",
+              ).length
+            } meet rule`
     }`,
     rules: `${
       pool === "main" && savedMinimum !== null
@@ -1135,8 +1156,9 @@ export default function BonusWorkspace({
                     fix={blockerFix}
                     accounts={clanAccounts}
                     minimum={savedMinimum}
+                    mainRules={liveMainRules}
                     onReview={
-                      pool === "lazy"
+                      pool === "lazy" || mainRules
                         ? (account, opener) => void openReview(account, opener)
                         : undefined
                     }
@@ -1147,6 +1169,7 @@ export default function BonusWorkspace({
                   "rules",
                   <BonusRulesStep
                     pool={pool}
+                    mainRules={liveMainRules}
                     sitOutMonths={
                       data.sit_out_settings?.find((row) => row.tag === clanTag)
                         ?.months ?? 3
@@ -1203,7 +1226,7 @@ export default function BonusWorkspace({
                     chipMinimum={chipMinimum}
                     meetsRule={meetsRule}
                     onReview={
-                      pool === "lazy"
+                      pool === "lazy" || mainRules
                         ? (account, opener) => void openReview(account, opener)
                         : undefined
                     }
@@ -1344,6 +1367,9 @@ export default function BonusWorkspace({
                     gate={gateFor("announce")}
                     draw={draw}
                     disabled={busy || !!archived}
+                    configuredChannel={
+                      mainRules ? mainSetting?.channel_id || "" : undefined
+                    }
                     onSend={(channel, retry = false) =>
                       void mutate(
                         `/${draw!.id}/send`,
@@ -1353,7 +1379,37 @@ export default function BonusWorkspace({
                     }
                   />,
                 )}
-                {reviewAccount && (
+                {reviewAccount && mainRules && (
+                  <BonusMainExclusion
+                    key={reviewAccount.tag}
+                    account={reviewAccount}
+                    trigger={reviewOpener.current}
+                    busy={busy}
+                    readOnly={!!draw || !canManage || !!archived}
+                    error={error}
+                    onDirty={setReviewDirty}
+                    onCancel={async () => {
+                      if (await canLeaveEditor()) closeReview();
+                    }}
+                    onSave={async (reason) => {
+                      const saved = await mutate(
+                        "/main-exclusion",
+                        {
+                          tag: reviewAccount.tag,
+                          reason,
+                          revision: data.revision,
+                        },
+                        reason
+                          ? "Account excluded from Main bonuses."
+                          : "Main bonus exclusion removed.",
+                        "PATCH",
+                      );
+                      if (saved) closeReview();
+                      return saved;
+                    }}
+                  />
+                )}
+                {reviewAccount && !mainRules && (
                   <BonusCandidateReview
                     key={reviewAccount.tag}
                     account={reviewAccount}

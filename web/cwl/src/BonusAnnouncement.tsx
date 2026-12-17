@@ -11,10 +11,16 @@ import type { SavedDraw } from "./bonusRaffle";
 type Props = {
   draw: SavedDraw;
   disabled: boolean;
+  configuredChannel?: string;
   onSend: (channel: string, retry?: boolean) => void;
 };
 
-export default function BonusAnnouncement({ draw, disabled, onSend }: Props) {
+export default function BonusAnnouncement({
+  draw,
+  disabled,
+  configuredChannel,
+  onSend,
+}: Props) {
   const canManage = useDashboardPermission("cwl_send");
   const [channels, setChannels] = useState<AnnouncementChannel[]>([]);
   const [channel, setChannel] = useState("");
@@ -42,6 +48,12 @@ export default function BonusAnnouncement({ draw, disabled, onSend }: Props) {
       active = false;
     };
   }, [draw.id, !!draw.delivery, retry]);
+  useEffect(() => {
+    if (configuredChannel !== undefined) {
+      setChannel(configuredChannel);
+      setReviewed(false);
+    }
+  }, [configuredChannel]);
   const delivery = draw.delivery;
   return (
     <section className="bonus-announcement">
@@ -98,11 +110,25 @@ export default function BonusAnnouncement({ draw, disabled, onSend }: Props) {
         </>
       ) : (
         <>
+          {configuredChannel !== undefined && !configuredChannel && (
+            <p className="bonus-action-blocker">
+              Set the clan chat channel in Settings.
+            </p>
+          )}
           <ChannelCombobox
-            label="Announcement channel"
+            label={
+              configuredChannel !== undefined
+                ? "Clan chat channel"
+                : "Announcement channel"
+            }
             channels={channels}
             value={channel}
-            disabled={!canManage || disabled || loading}
+            disabled={
+              !canManage ||
+              disabled ||
+              loading ||
+              configuredChannel !== undefined
+            }
             onChange={(value) => {
               setChannel(value);
               setReviewed(false);
@@ -150,7 +176,10 @@ export default function BonusAnnouncement({ draw, disabled, onSend }: Props) {
           </label>
           <div className="bonus-action-bar">
             <span>
-              {countLabel(draw.messages.length, "message")} · No pings
+              {countLabel(draw.messages.length, "message")} ·{" "}
+              {configuredChannel !== undefined
+                ? "Mentions winners only"
+                : "No pings"}
             </span>
             <button
               className="primary"

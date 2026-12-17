@@ -497,6 +497,11 @@ async def void_confirmation(request):
             _fail(404, "Bonus confirmation not found")
         if row["voided_at"] is not None:
             _fail(409, "Bonus confirmation was already voided")
+        from utils.cwl_bonus_raffle_store import RaffleConflict, RaffleStore
+        try:
+            RaffleStore(db, sid).require_confirmation_not_sending(history_id)
+        except RaffleConflict as exc:
+            _fail(409, str(exc))
         stamp = _now()
         db.execute(
             "UPDATE bonus_confirmations SET voided_by=?,voided_at=?,void_reason=? WHERE id=?",

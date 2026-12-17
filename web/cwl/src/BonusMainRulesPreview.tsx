@@ -247,7 +247,7 @@ export default function BonusMainRulesPreview({
               />
               {preview.partial && (
                 <p className="notice" role="status">
-                  Partial: {incomplete.length} accounts not ranked
+                  Partial: {countLabel(incomplete.length, "account")} not ranked
                 </p>
               )}
               {warning && (
@@ -284,8 +284,9 @@ export default function BonusMainRulesPreview({
               {incomplete.length > 0 && (
                 <section aria-label="Incomplete accounts">
                   <h4>
-                    {incomplete.length} accounts have incomplete or changed
-                    results
+                    {countLabel(incomplete.length, "account")}{" "}
+                    {incomplete.length === 1 ? "has" : "have"} incomplete or
+                    changed results
                   </h4>
                   <ul className="main-rules-preview-failures">
                     {incomplete.map((account) => (

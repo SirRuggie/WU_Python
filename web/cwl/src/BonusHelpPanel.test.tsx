@@ -64,14 +64,23 @@ const status = {
 };
 const headings = [
   "Bonus count",
-  "Who qualifies",
+  "Main CWL bonuses",
+  "Who qualifies for Lazy",
   "Infractions (Lazy)",
   "Sit-out after a win (Lazy)",
-  "Draw",
+  "Draw (Lazy)",
 ];
 const paragraphs = [
   "It comes from the CWL league, plus 1 for each war win.",
-  "Main: the minimum attacks in the Rules step. Lazy: 4+ attacks, or 3 attacks and 8+ stars. One bonus per account each month.",
+  "From January 2027.",
+  "Miss one rule and you get no bonus this CWL.",
+  "The 3 eligible players with the most stars get a bonus. Destruction % breaks a tie. A random draw breaks a full tie.",
+  "All other eligible players go into a random draw for the bonuses that are left.",
+  "If you win the draw, you sit out the draw for the next 2 CWLs. You can still get a Top 3 spot.",
+  "Example: win in January, sit out February and March, back in April.",
+  "Results are posted in your clan's Discord chat.",
+  "Leaders can remove a player from bonuses for sabotage, ignoring war plans again and again, or behavior that hurts the clan.",
+  "4+ attacks, or 3 attacks and 8+ stars. One bonus per account each month.",
   "Missed sync, Lingering or Left family removes the account this month. A staff reason can put it back.",
   "A winner sits out for a set number of months. Each clan sets its number in Settings. Default 3. Example: October win, 3 months → can win again in February. FWA Rep accounts do not sit out.",
   "Winners are drawn at random. FWA Rep accounts (1 per member, selected in Settings) have 2× the chance in Lazy.",
@@ -168,7 +177,7 @@ it("is available with no season and without the Bonuses grant, with no reads or 
   expect(api.mock.calls).toHaveLength(before);
   expect(fetchMock).not.toHaveBeenCalled();
 });
-it("opens the shared side dialog with exactly the approved five headings and paragraphs and no footer", async () => {
+it("opens the shared side dialog with the approved Main and Lazy rules and no footer", async () => {
   await mount();
   const before = api.mock.calls.length;
   await act(async () => {
@@ -330,7 +339,7 @@ it.each([
     const before = api.mock.calls.length;
     await act(async () => help().click());
     expect(panel()?.open).toBe(true);
-    expect(panel()?.querySelectorAll("h3")).toHaveLength(5);
+    expect(panel()?.querySelectorAll("h3")).toHaveLength(6);
     await act(async () =>
       panel()!.querySelector<HTMLButtonElement>(".action-panel-close")!.click(),
     );

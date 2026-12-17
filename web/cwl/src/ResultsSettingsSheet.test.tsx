@@ -1147,3 +1147,185 @@ it("a successful finder add clears only its note and keeps the tag form/draft an
   expect(summaryText("FWA Rep accounts")).toContain("Unsaved");
   expect(writes()).toHaveLength(1);
 });
+
+describe("Main bonus settings", () => {
+  it("saves only the explicit Main clan change with the current revision", async () => {
+    const main = {
+      ...raffle,
+      main_rules_version: 2,
+      main_settings: [
+        {
+          tag: "#C2Y",
+          name: "Main One",
+          months: 2,
+          channel_id: "123456789012345678",
+        },
+      ],
+    };
+    api.mockImplementation(async (route: string) => {
+      if (route === "/announcement-channels")
+        return {
+          channels: [{ id: "123456789012345678", name: "main-chat", type: 0 }],
+        };
+      if (route.endsWith("/bonus-raffle/main-settings"))
+        return {
+          ...main,
+          revision: 8,
+          main_settings: [{ ...main.main_settings[0], months: 0 }],
+        };
+      return route.endsWith("/bonus-raffle") ? main : participation;
+    });
+    await open();
+    expect(writes()).toHaveLength(0);
+    const section = [
+      ...document.querySelectorAll<HTMLDetailsElement>("details"),
+    ].find((node) =>
+      node
+        .querySelector("summary")
+        ?.textContent?.startsWith("Main bonus settings"),
+    )!;
+    await act(async () => {
+      section.open = true;
+      section.dispatchEvent(new Event("toggle"));
+    });
+    const select = section.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      select.value = "0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(writes()).toHaveLength(0);
+    expect(onDirty).toHaveBeenLastCalledWith(true);
+    await act(async () => button("Save Main One bonus settings").click());
+    expect(writes()).toEqual([
+      [
+        "/seasons/1/bonus-raffle/main-settings",
+        "PATCH",
+        {
+          clan_tag: "#C2Y",
+          months: 0,
+          channel_id: "123456789012345678",
+          revision: 7,
+        },
+      ],
+    ]);
+    expect(onSaved).toHaveBeenCalledWith({ kind: "odds" });
+    expect(onDirty).toHaveBeenLastCalledWith(false);
+  });
+  it("keeps Main settings hidden in legacy season data", async () => {
+    await open();
+    expect(document.body.textContent).not.toContain("Main bonus settings");
+    expect(
+      api.mock.calls.some(([route]) => route === "/announcement-channels"),
+    ).toBe(false);
+  });
+});
+
+it("retains an unsaved Main cooldown when the settings save fails", async () => {
+  const main = {
+    ...raffle,
+    main_rules_version: 2,
+    main_settings: [
+      { tag: "#C2Y", name: "Main One", months: 2, channel_id: "" },
+    ],
+  };
+  api.mockImplementation(async (route: string) => {
+    if (route === "/announcement-channels") return { channels: [] };
+    if (route.endsWith("/bonus-raffle/main-settings"))
+      throw new Error("Settings service unavailable");
+    return route.endsWith("/bonus-raffle") ? main : participation;
+  });
+  await open();
+  const section = [
+    ...document.querySelectorAll<HTMLDetailsElement>("details"),
+  ].find((node) =>
+    node
+      .querySelector("summary")
+      ?.textContent?.startsWith("Main bonus settings"),
+  )!;
+  await act(async () => {
+    section.open = true;
+    section.dispatchEvent(new Event("toggle"));
+  });
+  const select = section.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    select.value = "6";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => button("Save Main One bonus settings").click());
+  expect(section.querySelector<HTMLSelectElement>("select")!.value).toBe("6");
+  expect(document.body.textContent).toContain("Settings service unavailable");
+  expect(onDirty).toHaveBeenLastCalledWith(true);
+  expect(onSaved).not.toHaveBeenCalled();
+});
+
+it("rebases the revision after a Main conflict and preserves every Main and Lazy draft", async () => {
+  const main = {
+    ...raffle,
+    main_rules_version: 2,
+    main_settings: [
+      { tag: "#C2Y", name: "Main One", months: 2, channel_id: "" },
+      { tag: "#Q2Y", name: "Main Two", months: 2, channel_id: "" },
+    ],
+  };
+  let revision = 7;
+  api.mockImplementation(async (route: string, method?: string) => {
+    if (route === "/announcement-channels") return { channels: [] };
+    if (route.endsWith("/bonus-raffle/main-settings") && method === "PATCH") {
+      revision = 8;
+      throw new ApiError(
+        "Settings changed. Review your edits and save again.",
+        409,
+      );
+    }
+    return route.endsWith("/bonus-raffle")
+      ? { ...main, revision }
+      : participation;
+  });
+  await open();
+  const section = [
+    ...document.querySelectorAll<HTMLDetailsElement>("details"),
+  ].find((node) =>
+    node
+      .querySelector("summary")
+      ?.textContent?.startsWith("Main bonus settings"),
+  )!;
+  await act(async () => {
+    section.open = true;
+    section.dispatchEvent(new Event("toggle"));
+  });
+  const selects = section.querySelectorAll<HTMLSelectElement>("select");
+  const lazy = document.querySelector<HTMLSelectElement>(
+    'select[name="sit-out-#C2Y"]',
+  )!;
+  await act(async () => {
+    selects[0].value = "6";
+    selects[0].dispatchEvent(new Event("change", { bubbles: true }));
+    selects[1].value = "1";
+    selects[1].dispatchEvent(new Event("change", { bubbles: true }));
+    lazy.value = "5";
+    lazy.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => button("Save Main One bonus settings").click());
+  expect(writes()).toHaveLength(1);
+  expect(section.querySelectorAll<HTMLSelectElement>("select")[0].value).toBe(
+    "6",
+  );
+  expect(section.querySelectorAll<HTMLSelectElement>("select")[1].value).toBe(
+    "1",
+  );
+  expect(
+    document.querySelector<HTMLSelectElement>('select[name="sit-out-#C2Y"]')!
+      .value,
+  ).toBe("5");
+  expect(document.body.textContent).toContain(
+    "Settings changed. Review your edits and save again.",
+  );
+  expect(onDirty).toHaveBeenLastCalledWith(true);
+  expect(onSaved).not.toHaveBeenCalled();
+  await act(async () => button("Save Main Two bonus settings").click());
+  expect(writes()[1]).toEqual([
+    "/seasons/1/bonus-raffle/main-settings",
+    "PATCH",
+    { clan_tag: "#Q2Y", months: 1, channel_id: "", revision: 8 },
+  ]);
+});

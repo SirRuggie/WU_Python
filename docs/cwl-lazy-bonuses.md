@@ -33,15 +33,16 @@ data once when it opens and replaces it after a save; a save also rereads
 footer Cancel and Save: Save writes the changed notes, then the changed
 infractions, and names the part that failed ("Notes not saved", "Infractions not
 saved"). After the clan's draw is saved, approved or sent, and in archived
-seasons, the flags are read only. Main has no Infractions. The clan steps cards
-show one chip per set flag and "Staff reason"; the overview cards show none.
+seasons, the flags are read only. Main staff exclusions follow the
+[Main bonus rules](cwl-main-bonuses.md). The clan steps cards show one chip per set flag and "Staff reason"; the overview cards show none.
 
 A Lazy win from either a non-voided dashboard confirmation or the imported
 winner history starts a sit-out. Each season's Lazy hosting clan has a saved
 **Sit-out after a win** length: None, or 1–6 calendar CWL months, default 3.
 The account's hosting clan in the new draw decides the length; the old winning
-clan does not matter. Main never has a sit-out. An October win with length 2
-sits out November and December; with length 3 it also sits out January, and
+clan does not matter. Main draw cooldown follows the
+[Main bonus rules](cwl-main-bonuses.md). An October win with length 2 sits out
+November and December; with length 3 it also sits out January, and
 can enter in February. New seasons copy each hosting clan's length with its
 season rules. Settings requires Bonuses access, a non-archived season and the
 current bonus revision; every changed length records actor and before/after

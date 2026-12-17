@@ -29,6 +29,24 @@ export type RaffleAccount = BonusAccount & {
   sit_out_exempt?: boolean;
   is_representative?: boolean;
   representative_status?: string;
+  destruction?: number | null;
+  award_type?: "top" | "draw";
+  rank?: number | null;
+  main_exclusion?: {
+    reason: string;
+    updated_by: string;
+    updated_at: string;
+  } | null;
+  main_rules?: {
+    eligible: boolean;
+    failures: { code: string; message: string }[];
+    reasons: { code: string; message: string }[];
+    destruction: number | null;
+  };
+  main_cooldown?: {
+    eligible_again?: string | null;
+    three_cycle_cooldown?: boolean;
+  };
 };
 export type BonusAllowance = {
   status: "ready" | "pending" | "unavailable";
@@ -59,6 +77,11 @@ export type RafflePreview = {
   excluded: RaffleAccount[];
   blocking_reasons: string[];
   fingerprint: string;
+  top_three?: RaffleAccount[];
+  top_ties?: { spots: number; accounts: RaffleAccount[] }[];
+  draw_pool?: RaffleAccount[];
+  draw_winners?: RaffleAccount[];
+  tie_draws?: unknown[];
 };
 export type SavedDraw = {
   id: number;
@@ -89,6 +112,13 @@ export type RepAccount = {
 };
 export type RaffleData = Omit<BonusData, "accounts"> & {
   season_status: string;
+  main_rules_version?: number;
+  main_settings?: {
+    tag: string;
+    name: string;
+    months: number;
+    channel_id: string;
+  }[];
   historical_accounts_count: number;
   sync: {
     enabled: boolean;

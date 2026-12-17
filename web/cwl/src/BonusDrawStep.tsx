@@ -49,6 +49,26 @@ export default function BonusDrawStep({
             <span>Bonus allowance</span>
           </div>
         </div>
+        {pool === "main" && draw.snapshot.rules_version === 2 && (
+          <>
+            <h3>Top 3</h3>
+            <BonusAccountList
+              accounts={draw.snapshot.winners.filter(
+                (account) => account.award_type === "top",
+              )}
+              mode="winners"
+              minimum={draw.snapshot.minimum}
+            />
+            <h3>Draw winners</h3>
+            <BonusAccountList
+              accounts={draw.snapshot.winners.filter(
+                (account) => account.award_type === "draw",
+              )}
+              mode="winners"
+              minimum={draw.snapshot.minimum}
+            />
+          </>
+        )}
         <details className="bonus-secondary">
           <summary>Draw details and all eligible accounts</summary>
           <p>
@@ -74,7 +94,26 @@ export default function BonusDrawStep({
         {busy ? "Working…" : "The draw preview is not loaded."}
       </p>
     );
+  const mainRules = pool === "main" && preview.rules_version === 2;
   const all = preview.available >= preview.eligible.length;
+  const drawPool = preview.draw_pool || [];
+  const topGroups = [
+    ...(preview.top_three || []).map((account) => ({
+      key: `account:${account.tag}`,
+      rank: account.rank ?? Number.MAX_SAFE_INTEGER,
+      accounts: [account],
+      tie: null,
+    })),
+    ...(preview.top_ties || []).map((tie, index) => ({
+      key: `tie:${index}`,
+      rank:
+        "first_rank" in tie && typeof tie.first_rank === "number"
+          ? tie.first_rank
+          : Number.MAX_SAFE_INTEGER,
+      accounts: tie.accounts,
+      tie,
+    })),
+  ].sort((left, right) => left.rank - right.rank);
   return (
     <section className="bonus-preview" aria-label="Draw preview">
       <div className="bonus-section-heading">
@@ -93,7 +132,44 @@ export default function BonusDrawStep({
           ? ` · Minimum ${preview.minimum} attacks`
           : ""}
       </p>
-      {all && <p>Every eligible account will win. Unused slots remain open.</p>}
+      {all && !mainRules && (
+        <p>Every eligible account will win. Unused slots remain open.</p>
+      )}
+      {mainRules && (
+        <>
+          <h4>Top 3</h4>
+          <p>
+            Top places receive the first {Math.min(3, preview.available)}{" "}
+            bonuses. Stars rank first, then total destruction.
+          </p>
+          {topGroups.length === 0 && (
+            <BonusAccountList accounts={[]} mode="eligible" minimum={minimum} />
+          )}
+          {topGroups.map((group) =>
+            group.tie ? (
+              <section key={group.key} aria-label="Tie for top places">
+                <p>
+                  {group.tie.spots} open top{" "}
+                  {group.tie.spots === 1 ? "place" : "places"} · A random draw
+                  breaks this full tie when winners are saved.
+                </p>
+                <BonusAccountList
+                  accounts={group.accounts}
+                  mode="eligible"
+                  minimum={minimum}
+                />
+              </section>
+            ) : (
+              <BonusAccountList
+                key={group.key}
+                accounts={group.accounts}
+                mode="eligible"
+                minimum={minimum}
+              />
+            ),
+          )}
+        </>
+      )}
       {!!preview.blocking_reasons.length && (
         <div className="notice error" role="alert">
           {preview.blocking_reasons.map((reason) => (
@@ -105,12 +181,22 @@ export default function BonusDrawStep({
           <p>Check Clash now before you draw.</p>
         </div>
       )}
-      <h4>In the draw</h4>
-      <BonusAccountList
-        accounts={preview.eligible}
-        mode="eligible"
-        minimum={minimum}
-      />
+      <h4>{mainRules ? "Remaining draw pool" : "In the draw"}</h4>
+      {mainRules && preview.available <= 3 ? (
+        <p>These bonuses go to the top places. There is no remaining draw.</p>
+      ) : (
+        <BonusAccountList
+          accounts={mainRules ? drawPool : preview.eligible}
+          mode="eligible"
+          minimum={minimum}
+        />
+      )}
+      {mainRules && (
+        <p>
+          Only remaining eligible accounts can win the draw. Accounts on draw
+          cooldown can still take a Top 3 place.
+        </p>
+      )}
       <details className="bonus-secondary">
         <summary>Excluded ({preview.excluded.length})</summary>
         <BonusAccountList
@@ -127,7 +213,11 @@ export default function BonusDrawStep({
           disabled={!canSave}
           onClick={onDraw}
         >
-          {all ? "Save all winners" : "Draw and save winners"}
+          {mainRules
+            ? "Select and save winners"
+            : all
+              ? "Save all winners"
+              : "Draw and save winners"}
         </button>
       </div>
       {blocker && <p className="bonus-action-blocker">{blocker}</p>}

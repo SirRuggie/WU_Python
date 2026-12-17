@@ -345,7 +345,7 @@ it("shows partial rankings and named causes in neutral blocker styling", async (
   await render("1", "#PQQ", 1, 4, refresh);
   await toggle(true);
   for (const text of [
-    "Partial: 1 accounts not ranked",
+    "Partial: 1 account not ranked",
     "Unknown player",
     "#QQY",
     "War 3 results were not captured",

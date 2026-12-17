@@ -23,6 +23,13 @@ A war finalized more than six hours after its end records a skipped notice with
 the reason **Finalized late**. Clan logs shows that outcome in history without
 raising a problem. No notice is sent.
 
+A row at one below the saved strike limit shows
+**⚠️ 1 more strike = removal.** If the Warrior Help Desk has a saved posted
+panel binding in this server, the line adds **Appeal in #channel** using that
+binding's channel. A selected but unposted channel supplies no link. The sample
+uses the same saved limit and panel binding. The warning is informational and
+does not remove a member. Notices remain Off until explicitly enabled.
+
 ## Finalization and restart contract
 
 `StrikeService.process_war(..., official_capture=True)` adds an
