@@ -67,13 +67,14 @@ class WarMonthTests(unittest.IsolatedAsyncioTestCase):
             "cwl_web.providers.aiohttp.ClientSession", side_effect=lambda **kw: HTTP()
         ), patch.object(sync, "datetime", November):
             result = await sync.sync_season(self.app, self.sid, force=True)
-            if value != "2026-10":
+            if value not in ("2026-10", "2026-10-01", "2026-12-01"):
                 active, _ = await self.account()
                 assert active["source_attacks"] == 7 and active["source_stars"] == 21
                 self.league.groups["#C2Y"]["state"] = "ENDED"
                 await sync.sync_season(self.app, self.sid, force=True)
         assert raw == original
-        assert len(calls) == (7 if value == "2026-10" else 14) and all(
+        matched = value not in ("2026-10", "2026-10-01", "2026-12-01")
+        assert len(calls) == (14 if matched else 7) and all(
             "/clanwarleagues/wars/" in url for url in calls
         )
         row, data = await self.account()
@@ -104,6 +105,14 @@ class WarMonthTests(unittest.IsolatedAsyncioTestCase):
         assert groups == 0 and captures == 0
         assert row["source_complete"] is False
         assert data["sync"]["status"] != "complete"
+
+    async def test_date_shaped_mismatching_war_rejects_capture_without_store(self):
+        for value in ["2026-10-01", "2026-12-01"]:
+            with self.subTest(value=value):
+                row, data, groups, captures = await self.capture(value)
+                assert groups == 0 and captures == 0
+                assert row["source_attacks"] is None
+                assert data["sync"]["status"] == "season_mismatch"
 
 
 def test_summary_masks_caps_shapes_and_reports_rejection(caplog):

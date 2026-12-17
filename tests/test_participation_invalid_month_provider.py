@@ -11,7 +11,7 @@ from test_cwl_web_league_provider import Response
 from test_participation_waiting import November
 
 ABSENT = object()
-VALUES = [ABSENT, None, "", " ", "2026-11-01", "202611", "November", "2026-13"]
+VALUES = [ABSENT, None, "", " ", "2026-13-01", "202611", "Dec 2026", "2026-13"]
 
 
 def body(state, season):
@@ -64,7 +64,7 @@ async def capture(raw, *, cycle="2026-11", known=None):
 @pytest.mark.parametrize(
     "season",
     VALUES,
-    ids=["absent", "null", "empty", "space", "date", "compact", "word", "badmonth"],
+    ids=["absent", "null", "empty", "space", "invalid-date", "compact", "word", "badmonth"],
 )
 def test_real_parser_unreadable_month_active_infers_but_ended_waits(
     state, season, caplog
@@ -79,9 +79,7 @@ def test_real_parser_unreadable_month_active_infers_but_ended_waits(
     kind = (
         "none"
         if season is ABSENT or season is None
-        else (
-            "empty" if season == "" else "date" if season == "2026-11-01" else "invalid"
-        )
+        else "empty" if season == "" else "invalid"
     )
     assert "season_kind=" + kind in text
     if kind == "invalid":
