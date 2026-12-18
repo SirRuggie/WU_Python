@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import uuid
 import asyncio
+import logging
 
 import pymongo
 from pymongo.errors import DuplicateKeyError
@@ -131,6 +132,19 @@ async def regular_before_prep(collection, guild_id: int, clan_tag: str, before):
     return war
 
 
+def preparation_identity(war):
+    """Only a validated regular-war preparation can survive an end-time move."""
+    if war.get('type') != 'regular':
+        return None
+    try:
+        preparation = utc(war['preparation_start_time'])
+        if preparation >= utc(war['end_time']):
+            return None
+        return tag(war['clan_tag']), tag(war['opponent_tag']), preparation
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class StrikeTracking:
     def __init__(self, mongo):
         self.mongo = mongo
@@ -141,11 +155,45 @@ class StrikeTracking:
 
     @staticmethod
     def snapshot_key(guild_id: int, war: dict) -> str:
+        identity = preparation_identity(war)
+        if identity is not None:
+            clan, opponent, preparation = identity
+            return f'{int(guild_id)}:{clan}:{opponent}:prep:{preparation.isoformat()}'
         return f'{int(guild_id)}:{war_key(war)}'
 
     async def snapshot(self, guild_id: int, war: dict):
-        return await self.mongo.strike_war_snapshots.find_one(
-            {'_id': self.snapshot_key(guild_id, war)})
+        collection = self.mongo.strike_war_snapshots
+        # Existing exact end-time keys retain priority, including terminal rows.
+        legacy = f'{int(guild_id)}:{war_key(war)}'
+        row = await collection.find_one({'_id': legacy})
+        identity = preparation_identity(war)
+        if row is not None and (identity is None
+                or preparation_identity(row.get('war') or {}) in (None, identity)):
+            return row
+        key = self.snapshot_key(guild_id, war)
+        if key != legacy:
+            row = await collection.find_one({'_id': key})
+            if row is not None:
+                return row
+            identity = preparation_identity(war)
+            with pymongo.timeout(30):
+                candidates = await collection.find({
+                    'guild_id': int(guild_id), 'clan_tag': identity[0],
+                    'war.opponent_tag': identity[1],
+                    'war.preparation_start_time': identity[2],
+                }).to_list(length=None)
+            matches = [item for item in candidates
+                       if preparation_identity(item.get('war') or {}) == identity]
+            if len(matches) > 1:
+                raise StrikeConflict('Several snapshots have the same preparation.')
+            return matches[0] if matches else None
+        return None
+
+    async def snapshot_guard(self, guild_id, war):
+        """Resolve legacy storage identity while guarding the current payload."""
+        row = await self.snapshot(guild_id, war)
+        return {'_id': row['_id'] if row else self.snapshot_key(guild_id, war),
+                'end_time': war['end_time']}
 
     async def activity_history(self, guild_id: int, clan_tag: str, *, since, before):
         """Read local observations including individual incomplete-war barriers."""
@@ -182,9 +230,15 @@ class StrikeTracking:
         """Persist an official observation before any strike processing."""
         now = utc(now or datetime.now(timezone.utc))
         key = self.snapshot_key(guild_id, war)
-        existing = await self.mongo.strike_war_snapshots.find_one({'_id': key})
+        existing = await self.snapshot(guild_id, war)
         if existing and existing.get('status') in ('finalized', 'incomplete', 'abandoned', 'resolved'):
             return existing
+        if existing is not None:
+            key = existing['_id']
+            if (existing.get('strike_processing_end_time') is not None
+                    or utc(existing.get('updated_at', now)) > now
+                    or existing['war'].get('state') == 'warEnded' and war['state'] != 'warEnded'):
+                return existing
         active = war['state'] in ('preparation', 'inWar')
         ended = utc(war['end_time'])
         attempts = (int(existing.get('final_check_attempts') or 0) + 1
@@ -201,12 +255,40 @@ class StrikeTracking:
                 await self.mongo.strike_war_snapshots.insert_one(
                     {'_id': key, 'first_seen_at': now, 'seen_active': active, **fields})
             except DuplicateKeyError:
-                pass
+                if active:
+                    # A final can win the first insert while an already-read
+                    # active capture is in flight. Preserve that capture proof
+                    # without replacing the winning final payload.
+                    await self.mongo.strike_war_snapshots.update_one(
+                        {'_id': key, 'status': 'observing'},
+                        {'$set': {'seen_active': True}})
         else:
-            await self.mongo.strike_war_snapshots.update_one(
-                {'_id': key, 'status': 'observing'},
+            shifted = utc(existing['end_time']) != ended
+            history = list(existing.get('end_time_history') or [])
+            if shifted and utc(existing['end_time']) not in [utc(item) for item in history]:
+                history.append(existing['end_time'])
+            if shifted:
+                fields['end_time_history'] = history
+            guard = {'_id': key, 'status': 'observing', 'end_time': existing['end_time'],
+                     'updated_at': existing.get('updated_at')}
+            if shifted:
+                # Once final ledger processing starts, its saved end owns the
+                # event through restart. The retained complete final can resume.
+                guard['strike_processing_end_time'] = {'$exists': False}
+            unset = {'purge_after': ''}
+            if shifted:
+                unset['strike_rule_context'] = ''
+            result = await self.mongo.strike_war_snapshots.update_one(
+                guard,
                 {'$set': {**fields, 'seen_active': bool(existing.get('seen_active')) or active},
-                 '$unset': {'purge_after': ''}})
+                 '$unset': unset})
+            if shifted and result.matched_count:
+                old_rows = await self.mongo.strike_records.find({
+                    'guild_id': int(guild_id), 'war_key': existing['war_key'],
+                    'source': 'war',
+                }, {'_id': 1}).to_list(length=None)
+                logging.getLogger(__name__).info(
+                    'War end moved; preserved old-key strike records count=%d', len(old_rows))
         return await self.mongo.strike_war_snapshots.find_one({'_id': key})
 
     async def finalized(self, guild_id: int, war: dict, *, now=None, notice_enrolled=False):
@@ -221,7 +303,7 @@ class StrikeTracking:
         if notice_enrolled:
             purge = max(purge, now + timedelta(days=SNAPSHOT_DAYS))
         result = await self.mongo.strike_war_snapshots.update_one(
-            {'_id': self.snapshot_key(guild_id, war), 'status': 'observing'},
+            {**await self.snapshot_guard(guild_id, war), 'status': 'observing'},
             {'$set': {**enrollment, 'war': war, 'status': 'finalized', 'finalized_at': now,
                       'next_check_at': None, 'updated_at': now,
                       'purge_after': purge}})
@@ -231,7 +313,7 @@ class StrikeTracking:
             try:
                 async with asyncio.timeout(NOTICE_METADATA_TIMEOUT):
                     await self.mongo.strike_war_snapshots.update_one({
-                        '_id': self.snapshot_key(guild_id, war), 'status': 'finalized',
+                        **await self.snapshot_guard(guild_id, war), 'status': 'finalized',
                         'finalization_token': token, 'finalization_confirmed_at': None},
                         {'$set': {'finalization_confirmed_at': confirmed}})
             except Exception:
@@ -245,14 +327,14 @@ class StrikeTracking:
         """Freeze an envelope only on a fresh observation or an explicitly enrolled final."""
         guard = {'strike_notice_enrolled': True, 'strike_notice_done': False} if finalized else {'seen_active': True}
         await self.mongo.strike_war_snapshots.update_one({
-            '_id': self.snapshot_key(guild_id, war), 'status': 'finalized' if finalized else 'observing',
+            **await self.snapshot_guard(guild_id, war), 'status': 'finalized' if finalized else 'observing',
             **guard, 'strike_notice': {'$exists': False}},
             {'$set': {'strike_notice': notice, 'strike_notice_done': False,
                       'strike_notice_confirmed': bool(confirmed)}})
 
     async def confirm_notice(self, guild_id, war, notice):
         await self.mongo.strike_war_snapshots.update_one({
-            '_id': self.snapshot_key(guild_id, war), 'status': 'finalized',
+            **await self.snapshot_guard(guild_id, war), 'status': 'finalized',
             'strike_notice_enrolled': True, 'strike_notice_done': False,
             'strike_notice_confirmed': {'$ne': True}},
             {'$set': {'strike_notice': notice, 'strike_notice_confirmed': True}})
@@ -274,7 +356,7 @@ class StrikeTracking:
     async def prepare_dm(self, guild_id, war, envelope):
         """Enroll the full cohort before finalization without replacing an earlier enrollment."""
         result = await self.mongo.strike_war_snapshots.update_one(
-            {'_id': self.snapshot_key(guild_id, war), 'guild_id': int(guild_id),
+            {**await self.snapshot_guard(guild_id, war), 'guild_id': int(guild_id),
              'status': 'observing', 'seen_active': True, 'strike_dm': {'$exists': False},
              'strike_dm_done': {'$exists': False}},
             {'$set': {'strike_dm': envelope}},
@@ -306,21 +388,23 @@ class StrikeTracking:
         purge = snapshot_purge_after({'end_time': war['end_time'], 'status': 'incomplete'})
         if purge <= now:
             return await self.quarantine_old(guild_id, war, now=now, reason=reason)
-        await self.mongo.strike_war_snapshots.update_one(
-            {'_id': self.snapshot_key(guild_id, war), 'status': 'observing'},
+        result = await self.mongo.strike_war_snapshots.update_one(
+            {**await self.snapshot_guard(guild_id, war), 'status': 'observing'},
             {'$set': {'war': war, 'status': 'incomplete', 'incomplete_at': now,
                       'incomplete_reason': reason, 'next_check_at': None,
                       'purge_after': purge, 'updated_at': now}})
+        return bool(result.matched_count)
 
     async def quarantine_old(self, guild_id, war, *, now=None, reason=None):
         """Keep unresolved evidence visible and held until an audited staff action."""
         now = utc(now or datetime.now(timezone.utc))
-        await self.mongo.strike_war_snapshots.update_one(
-            {'_id': self.snapshot_key(guild_id, war), 'status': 'observing'},
+        result = await self.mongo.strike_war_snapshots.update_one(
+            {**await self.snapshot_guard(guild_id, war), 'status': 'observing'},
             {'$set': {'status': 'incomplete', 'manual_review_required': True,
                       'incomplete_reason': reason or 'Outside retention window: staff review required',
                       'next_check_at': None, 'updated_at': now},
              '$unset': {'purge_after': ''}, '$inc': {'review_revision': 1}})
+        return bool(result.matched_count)
 
     async def review(self, guild_id, key):
         if not isinstance(key, str) or not 1 <= len(key) <= 256:
@@ -354,20 +438,24 @@ class StrikeTracking:
             raise StrikeConflict('Review changed or was already resolved. Refresh it.')
         return receipt
 
-    async def abandon_older(self, guild_id: int, clan_tag: str, current_keys=(), *, now=None):
+    async def abandon_older(self, guild_id: int, clan_tag: str, current_keys=(), *, now=None, observed_wars=()):
         now = utc(now or datetime.now(timezone.utc))
         with pymongo.timeout(30):
             rows = await self.mongo.strike_war_snapshots.find(
                 {'guild_id': int(guild_id), 'clan_tag': tag(clan_tag),
                  'status': 'observing'}).to_list(length=None)
+        identities = {identity for war in observed_wars
+                      if (identity := preparation_identity(war)) is not None}
         count = 0
         for row in rows:
-            if (row['_id'] not in current_keys and utc(row['end_time']) <= now
+            if (row['_id'] not in current_keys
+                    and preparation_identity(row.get('war') or {}) not in identities
+                    and utc(row['end_time']) <= now
                     and (row['war'].get('state') != 'warEnded'
                          or not row['war'].get('complete'))):
-                await self.incomplete(guild_id, row['war'],
-                                      'War ended before final check: review in Find war', now=now)
-                count += 1
+                changed = await self.incomplete(
+                    guild_id, row['war'], 'War ended before final check: review in Find war', now=now)
+                count += bool(changed)
         return count
 
     async def abandon_untracked(self, guild_id: int, tracked_tags: set[str], *, now=None):

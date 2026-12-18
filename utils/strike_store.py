@@ -1926,13 +1926,31 @@ class StrikeService:
     async def process_war(self, guild_id: int, war: dict, *, official_capture=False) -> dict:
         deferred = []
         if official_capture:
-            snapshot = await self.mongo.strike_war_snapshots.find_one(
-                {'_id': f'{int(guild_id)}:{war_key(war)}'})
-            if (not snapshot or not snapshot.get('seen_active')
+            from utils.strike_tracking import StrikeTracking
+            snapshot = await StrikeTracking(self.mongo).snapshot(guild_id, war)
+            if (not snapshot or utc(snapshot['end_time']) != utc(war['end_time'])
+                    or not snapshot.get('seen_active')
                     or snapshot.get('status') != 'observing' or not war.get('complete')):
-                return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
+                return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0,
+                        'capture_deferred': True}
         rule_context = None
         if official_capture:
+            validate_war(war)
+            # Claim the saved final end before any player ledger write. An end
+            # move and this claim compete on the same document, so an old-end
+            # worker cannot race a new-end worker into two player events.
+            await self.mongo.strike_war_snapshots.update_one(
+                {'_id': snapshot['_id'], 'end_time': war['end_time'],
+                 'status': 'observing', 'seen_active': True,
+                 'strike_processing_end_time': {'$exists': False}},
+                {'$set': {'strike_processing_end_time': war['end_time']}})
+            snapshot = await self.mongo.strike_war_snapshots.find_one({'_id': snapshot['_id']})
+            if (snapshot is None or snapshot.get('status') != 'observing'
+                    or utc(snapshot['end_time']) != utc(war['end_time'])
+                    or snapshot.get('strike_processing_end_time') is None
+                    or utc(snapshot['strike_processing_end_time']) != utc(war['end_time'])):
+                return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0,
+                        'capture_deferred': True}
             rule_context = snapshot.get('strike_rule_context')
             if rule_context is None:
                 clan = await self.mongo.clans.find_one({'tag': tag(war['clan_tag'])}, {'type': 1})
@@ -1951,21 +1969,39 @@ class StrikeService:
                 candidate = {'clan_type': clan.get('type'), 'outcome': outcome,
                              'plan_reason': plan_reason, 'legacy': legacy}
                 await self.mongo.strike_war_snapshots.update_one(
-                    {'_id': snapshot['_id'], 'status': 'observing', 'seen_active': True,
+                    {'_id': snapshot['_id'], 'end_time': war['end_time'],
+                     'status': 'observing', 'seen_active': True,
                      'strike_rule_context': {'$exists': False}},
                     {'$set': {'strike_rule_context': candidate}})
                 saved_snapshot = await self.mongo.strike_war_snapshots.find_one({'_id': snapshot['_id']})
-                if saved_snapshot.get('status') != 'observing' or not saved_snapshot.get('seen_active'):
-                    return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0}
+                if (saved_snapshot.get('status') != 'observing'
+                        or utc(saved_snapshot['end_time']) != utc(war['end_time'])
+                        or not saved_snapshot.get('seen_active')):
+                    return {'applied': 0, 'existing': 0, 'strikes': 0, 'deferred_count': 0,
+                        'capture_deferred': True}
                 rule_context = saved_snapshot.get('strike_rule_context')
                 if rule_context is None:
                     raise RuntimeError('Strike rule context unavailable; war scan deferred.')
+        preserved_players = set()
+        if official_capture and snapshot.get('end_time_history'):
+            old_keys = [war_key({**war, 'end_time': old_end})
+                        for old_end in snapshot['end_time_history']]
+            with pymongo.timeout(30):
+                preserved = await self.mongo.strike_records.find({
+                    'guild_id': int(guild_id), 'war_key': {'$in': old_keys},
+                    'source': 'war',
+                }, {'player_tag': 1}).to_list(length=None)
+            preserved_players = {item['player_tag'] for item in preserved}
         rows = await self._war_rows(guild_id, war, deferred=deferred,
                                     check_all=official_capture, rule_context=rule_context,
                                     rules334=not (rule_context or {}).get('legacy', False))
-        applied = existing = strikes = 0
+        deferred = [item for item in deferred if item['player_tag'] not in preserved_players]
+        applied = strikes = 0
+        existing = len(preserved_players)
         resolved_conflicts = []
         for row in rows:
+            if row['player_tag'] in preserved_players:
+                continue
             if official_capture and row['kind'] not in NEUTRAL_KINDS:
                 row['streak_eligible'] = True
             if official_capture and row['kind'] == 'strike':

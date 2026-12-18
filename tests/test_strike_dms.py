@@ -267,7 +267,7 @@ def test_finalization_and_clan_notice_complete_when_dm_fails():
         from extensions.commands.strikes import _finish_official_war
         war = {'state': 'warEnded', 'type': 'regular', 'attacks_per_member': 2,
                'complete': True, 'end_time': NOW}
-        tracking = SimpleNamespace(snapshot=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
+        tracking = SimpleNamespace(snapshot=AsyncMock(return_value={'status': 'observing', 'seen_active': True, 'end_time': NOW}),
             finalized=AsyncMock(return_value=True))
         store = SimpleNamespace(process_war=AsyncMock(return_value={}))
         notices = SimpleNamespace(prepare=AsyncMock(), after_finalized=AsyncMock())
@@ -615,7 +615,7 @@ def test_finalization_only_enrolls_and_never_sends_discord():
     async def run():
         from extensions.commands.strikes import _finish_official_war
         war = {'state': 'warEnded', 'type': 'regular', 'attacks_per_member': 2, 'complete': True, 'end_time': NOW}
-        tracking = SimpleNamespace(snapshot=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
+        tracking = SimpleNamespace(snapshot=AsyncMock(return_value={'status': 'observing', 'seen_active': True, 'end_time': NOW}),
                                    finalized=AsyncMock(return_value=True))
         store = SimpleNamespace(process_war=AsyncMock(return_value={}))
         dms = SimpleNamespace(prepare_official=AsyncMock(), official=AsyncMock())
