@@ -319,9 +319,9 @@ def test_shifted_win_plan_creates_strike_at_final_end_without_changing_plan():
     asyncio.run(run())
 
 
-def test_conflicting_shifted_plans_are_unclear_even_when_posted_at_different_times():
+def test_later_shifted_plan_correction_wins_and_creates_strike():
     async def run():
-        _, service, store = fixture()
+        db, service, store = fixture()
         original = war(0, attacks=0)
         await record(store, original, outcome='lose')
         await record(store, original, outcome='win', message=2,
@@ -329,8 +329,11 @@ def test_conflicting_shifted_plans_are_unclear_even_when_posted_at_different_tim
         shifted = {**original,
                    'preparation_start_time': original['end_time'] - timedelta(days=2),
                    'end_time': original['end_time'] + timedelta(minutes=51)}
-        assert await store.outcome(GUILD, shifted) == (None, 'War plan unclear')
-        assert (await service.process_war(GUILD, shifted))['strikes'] == 0
+        assert await store.outcome(GUILD, shifted) == ('win', 'Confirmed war plan used (end time moved)')
+        assert (await service.process_war(GUILD, shifted))['strikes'] == 1
+        receipt = next(iter(db.strike_records.rows.values()))
+        assert receipt['war_key'] == war_key(shifted)
+        assert receipt['war_plan_reason'] == 'Confirmed war plan used (end time moved)'
     asyncio.run(run())
 
 

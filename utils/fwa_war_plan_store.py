@@ -140,7 +140,7 @@ class WarPlanStore:
             rows.sort(key=lambda row: instant(row['posted_at']), reverse=True)
             latest = rows[0]
             tied = [row for row in rows if instant(row['posted_at']) == instant(latest['posted_at'])]
-            if len({row['outcome'] for row in (rows if moved else tied)}) > 1:
+            if len({row['outcome'] for row in tied}) > 1:
                 return None, 'War plan unclear'
             if moved:
                 return latest['outcome'], 'Confirmed war plan used (end time moved)'
