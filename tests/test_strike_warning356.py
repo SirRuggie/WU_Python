@@ -67,14 +67,14 @@ def test_context_reads_saved_limit_and_only_valid_posted_same_server_binding(doc
     asyncio.run(run())
 
 
-def test_renderer_keeps_warning_under_its_row_and_respects_payload_budget():
+def test_renderer_marks_rows_and_warns_once_per_part_within_payload_budget():
     selected = [row | {'active_strikes': Int64(3)} for row in rows(50)]
     parts = serialize_notice(render_notice(event() | {
         'strike_limit': Int64(4), 'help_desk_channel_id': CHANNEL}, selected))
     assert len(parts) > 1
     text = str(parts)
-    assert text.count('1 more strike = removal.') == 50
-    assert text.count(f'Appeal in <#{CHANNEL}>.') == 50
+    assert text.count('1 more strike = removal.') == len(parts)
+    assert text.count(f'Appeal in <#{CHANNEL}>.') == len(parts)
     assert '@everyone' not in text and '<@999>' not in text
     for part in parts:
         count, size = payload_budget(part)
@@ -82,9 +82,8 @@ def test_renderer_keeps_warning_under_its_row_and_respects_payload_budget():
         content = next(child['content'] for container in part for child in container['components']
                        if child.get('type') == 10 and '0/2' in child.get('content', ''))
         lines = content.splitlines()
-        assert len(lines) % 2 == 0
-        assert all('active strikes' in lines[index] and lines[index + 1].startswith('⚠️')
-                   for index in range(0, len(lines), 2))
+        assert lines[-1] == strike_warning(3, 4, CHANNEL)
+        assert all(line.endswith('3 active strikes ⚠️') for line in lines[:-1])
 
 
 def test_live_and_test_transport_use_saved_context_without_widening_mentions():
