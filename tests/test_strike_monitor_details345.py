@@ -28,8 +28,8 @@ def test_scan_names_safe_reason_counts_and_passes_details_to_tracking(monkeypatc
         newest_ended=AsyncMock(return_value=None), catching_up=AsyncMock(return_value=0),
 
         ensure_indexes=AsyncMock(), begin=AsyncMock(return_value='token'),
-        snapshot_key=lambda *_: 'key', snapshot=AsyncMock(return_value={'seen_active': True}),
-        observe=AsyncMock(return_value={'status': 'observing', 'seen_active': True}),
+        snapshot_key=lambda *_: 'key', snapshot=AsyncMock(side_effect=lambda guild, observed: {'seen_active': True, 'end_time': observed['end_time']}),
+        observe=AsyncMock(side_effect=lambda guild, observed: {'status': 'observing', 'seen_active': True, 'end_time': observed['end_time']}),
         finalized=AsyncMock(), abandon_older=AsyncMock(return_value=0),
         abandon_untracked=AsyncMock(return_value=set()), pending_finals=AsyncMock(return_value=[]),
         defer_due=AsyncMock(), finish=AsyncMock(), rows=AsyncMock(return_value=[{'status': 'behind'}]),

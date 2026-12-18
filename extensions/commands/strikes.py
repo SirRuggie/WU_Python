@@ -845,7 +845,8 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
         # monitor was deployed. Do not report or backfill that historical gap.
         return 0, 0, 0, 0
     snapshot = prior if already_observed else await tracking.observe(guild_id, war)
-    if snapshot.get('status') in ('finalized', 'incomplete', 'abandoned', 'resolved'):
+    if (snapshot is None or utc(snapshot['end_time']) != utc(war['end_time'])
+            or snapshot.get('status') in ('finalized', 'incomplete', 'abandoned', 'resolved')):
         return 0, 0, 0, 0
     if not snapshot.get('seen_active'):
         # An already-ended war first seen at startup belongs to the old gap.
@@ -860,6 +861,8 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
         return 0, 0, 0, 1
     if war['type'] == 'regular' and war['attacks_per_member'] == 2:
         result = await store.process_war(guild_id, war, official_capture=True)
+        if result.get('capture_deferred'):
+            return 0, 0, 0, 1
         deferred = result.get('deferred_count', 0)
         if deferred_details is not None:
             deferred_details.extend(result.get('deferred_accounts') or [])
@@ -891,11 +894,11 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice delivery unavailable')
-        return 1, 0, 0, 0
+        return (0, 0, 0, 0) if won_finalization is False else (1, 0, 0, 0)
     if war['type'] == 'cwl' and war['attacks_per_member'] == 1:
         await store.process_cwl_war(guild_id, war)
-        await tracking.finalized(guild_id, war)
-        return 0, 1, 0, 0
+        won_finalization = await tracking.finalized(guild_id, war)
+        return (0, 0, 0, 0) if won_finalization is False else (0, 1, 0, 0)
     # Friendly and other non-two-attack wars are retained as observations only.
     await tracking.finalized(guild_id, war)
     return 0, 0, 0, 0
@@ -1098,6 +1101,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 problem = 'Clan roster unavailable'
                 print(f'[strikes] roster refresh deferred for {clan_tag}')
             current_keys = set()
+            observed_wars = []
             final_wars = {}
             observed_finals = set()
             failed_final_observations = set()
@@ -1110,17 +1114,23 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 current_state = observed['state'] if observed else 'notInWar'
                 regular_ok = True
                 if observed:
-                    current_keys.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
+                    observed_wars.append(observed)
+                    key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
                     if observed['state'] == 'warEnded':
-                        key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
+                        saved = await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed)
+                        key = (saved or {}).get('_id') or key
+                        current_keys.add(key)
                         final_wars[key] = observed
                         failed_final_observations.add(key)
-                        if await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed):
-                            await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        if saved:
+                            captured = await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                            if captured and captured.get('strike_processing_end_time') is not None:
+                                final_wars[key] = captured['war']
                             observed_finals.add(key)
                         failed_final_observations.discard(key)
                     else:
-                        await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        captured = await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        current_keys.add((captured or {}).get('_id') or key)
             except coc.PrivateWarLog as error:
                 forbidden_results.append((clan_tag, started))
                 reason = str(getattr(error, 'reason', '') or '').lower()
@@ -1140,17 +1150,23 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                                                          league_cache, ended_cache)
                 league_ok = True
                 for observed in league_wars:
-                    current_keys.add(tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed))
+                    observed_wars.append(observed)
+                    key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
                     if observed['state'] == 'warEnded':
-                        key = tracking.snapshot_key(WARRIORS_UNITED_GUILD_ID, observed)
+                        saved = await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed)
+                        key = (saved or {}).get('_id') or key
+                        current_keys.add(key)
                         final_wars[key] = observed
                         failed_final_observations.add(key)
-                        if await tracking.snapshot(WARRIORS_UNITED_GUILD_ID, observed):
-                            await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        if saved:
+                            captured = await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                            if captured and captured.get('strike_processing_end_time') is not None:
+                                final_wars[key] = captured['war']
                             observed_finals.add(key)
                         failed_final_observations.discard(key)
                     else:
-                        await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        captured = await tracking.observe(WARRIORS_UNITED_GUILD_ID, observed)
+                        current_keys.add((captured or {}).get('_id') or key)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -1159,7 +1175,7 @@ async def scan_once(mongo: MongoClient, bot: hikari.GatewayBot, coc_client: coc.
                 print(f'[strikes] official CWL check deferred for {clan_tag}')
             if regular_ok and league_ok:
                 skipped_count += await tracking.abandon_older(
-                    WARRIORS_UNITED_GUILD_ID, clan_tag, current_keys)
+                    WARRIORS_UNITED_GUILD_ID, clan_tag, current_keys, observed_wars=observed_wars)
             # Persist current finals first, then process the oldest held final
             # before the newest one so account streak ordering stays durable.
             current_final_keys = set(final_wars)

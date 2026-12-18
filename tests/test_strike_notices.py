@@ -1033,7 +1033,7 @@ def test_enrolled_deferred_31_day_war_has_recovery_window_from_finalization():
         # Existing non-enrolled retention stays anchored to war end.
         other = item | {'opponent_tag': '#8GG9'}
         other_key = f'{GUILD}:{war_key(other)}'
-        db.strike_war_snapshots.rows[other_key] = bson_copy({'_id': other_key, 'status': 'observing', 'war': other})
+        db.strike_war_snapshots.rows[other_key] = bson_copy({'_id': other_key, 'status': 'observing', 'end_time': other['end_time'], 'war': other})
         await tracking.finalized(GUILD, other)
         assert (await tracking.snapshot(GUILD, other))['purge_after'] == bson_copy(item['end_time'] + timedelta(days=60))
     asyncio.run(run())

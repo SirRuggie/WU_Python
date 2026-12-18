@@ -95,9 +95,11 @@ def test_old_unresolved_final_is_quarantined_and_next_war_still_processes():
     from extensions.commands.strikes import _finish_official_war
     from tests.test_strike_streaks import war
     async def run():
-        tracking=SimpleNamespace(snapshot=AsyncMock(return_value={'seen_active':True}),
-            observe=AsyncMock(return_value={'seen_active':True,'status':'observing'}),
-            quarantine_old=AsyncMock(),finalized=AsyncMock())
+        tracking=SimpleNamespace(snapshot=AsyncMock(side_effect=lambda guild, observed: {
+                'seen_active':True,'end_time':observed['end_time']}),
+            observe=AsyncMock(side_effect=lambda guild, observed: {
+                'seen_active':True,'status':'observing','end_time':observed['end_time']}),
+            quarantine_old=AsyncMock(),finalized=AsyncMock(return_value=True))
         ledger=SimpleNamespace(process_war=AsyncMock(return_value={'deferred_count':0}))
         old={**war(1),'end_time':NOW-timedelta(days=100)}
         assert await _finish_official_war(tracking,ledger,GUILD,old)==(0,0,0,1)

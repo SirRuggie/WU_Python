@@ -101,28 +101,33 @@ class WarPlanStore:
     async def outcome(self, guild_id, war, *, ignore_late=False):
         """Match the war identity; ambiguous or late plans leave FWA wars neutral.
 
+        Exact end-time receipts take precedence over a preparation fallback.
         The historical cleanup opts into ignoring provably late posts.
         Existing intake callers keep their conservative neutral behavior.
         """
         try:
             ended = instant(war['end_time'])
             preparation = war.get('preparation_start_time')
+            opponent = clan_tag(war['opponent_tag'])
             query = {'guild_id': int(guild_id), 'clan_tag': clan_tag(war['clan_tag'])}
-            if preparation is None:
-                query['war_end'] = ended
             with pymongo.timeout(30):
-                rows = await self.collection.find(query).to_list(length=None)
+                rows = await self.collection.find({**query, 'war_end': ended}).to_list(length=None)
             if preparation is not None:
                 preparation = instant(preparation)
-                opponent = clan_tag(war['opponent_tag'])
                 rows = [row for row in rows
                         if row.get('opponent_tag') == opponent
                         and _preparation_matches(row, preparation)]
+            moved = not rows and preparation is not None
+            if moved:
+                with pymongo.timeout(30):
+                    candidates = await self.collection.find({
+                        **query, 'opponent_tag': opponent, 'bound': True,
+                    }).to_list(length=None)
+                rows = [row for row in candidates if _preparation_matches(row, preparation)]
             if ignore_late:
                 rows = [row for row in rows if instant(row['posted_at']) <= ended]
             if not rows:
                 return None, 'War plan not found'
-            opponent = clan_tag(war['opponent_tag'])
             if any(row.get('bound') and row.get('opponent_tag') == opponent for row in rows):
                 rows = [row for row in rows if row.get('bound')]
             if any(not row.get('bound') or row.get('opponent_tag') != opponent for row in rows):
@@ -135,8 +140,10 @@ class WarPlanStore:
             rows.sort(key=lambda row: instant(row['posted_at']), reverse=True)
             latest = rows[0]
             tied = [row for row in rows if instant(row['posted_at']) == instant(latest['posted_at'])]
-            if len({row['outcome'] for row in tied}) > 1:
+            if len({row['outcome'] for row in (rows if moved else tied)}) > 1:
                 return None, 'War plan unclear'
+            if moved:
+                return latest['outcome'], 'Confirmed war plan used (end time moved)'
             reason = 'Latest confirmed war plan used' if len(rows) > 1 else 'Confirmed war plan used'
             return latest['outcome'], reason
         except Exception:

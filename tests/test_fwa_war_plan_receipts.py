@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from utils.fwa_war_plan_store import WarPlanStore, capture_binding
+from utils.strike_store import war_key
 from tests.test_strike_streaks import Collection, setup, war, GUILD, CLAN
 
 
@@ -221,7 +222,7 @@ def test_shifted_war_end_uses_preparation_identity_and_keeps_receipt_immutable()
         saved = dict(next(iter(db.fwa_war_plans.rows.values())))
         shifted = {**original, 'preparation_start_time': preparation,
                    'end_time': original['end_time'] + timedelta(minutes=33)}
-        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used')
+        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used (end time moved)')
         assert await store.outcome(GUILD, {key: value for key, value in shifted.items()
                                          if key != 'preparation_start_time'}) == (None, 'War plan not found')
         assert next(iter(db.fwa_war_plans.rows.values())) == saved
@@ -246,7 +247,8 @@ def test_shifted_war_end_keeps_receipt_ambiguity_guards(change):
         await record(store, original, **overrides)
         if change == 'tie':
             await record(store, original, outcome='win', message=2)
-        assert await store.outcome(GUILD, shifted) == (None, 'War plan unclear')
+        reason = 'War plan not found' if change == 'unbound' else 'War plan unclear'
+        assert await store.outcome(GUILD, shifted) == (None, reason)
     asyncio.run(run())
 
 
@@ -263,7 +265,7 @@ def test_modern_outcome_excludes_receipts_from_other_war_identity(changed):
                    'end_time': original['end_time'] + timedelta(minutes=33)}
         assert await store.outcome(GUILD, shifted) == (None, 'War plan not found')
         await record(store, original, outcome='win', message=2)
-        assert await store.outcome(GUILD, shifted) == ('win', 'Confirmed war plan used')
+        assert await store.outcome(GUILD, shifted) == ('win', 'Confirmed war plan used (end time moved)')
     asyncio.run(run())
 
 
@@ -274,7 +276,7 @@ def test_shifted_war_end_allows_plan_posted_before_new_end():
         await record(store, original, posted_at=original['end_time'] + timedelta(minutes=1))
         shifted = {**original, 'preparation_start_time': original['end_time'] - timedelta(days=2),
                    'end_time': original['end_time'] + timedelta(minutes=33)}
-        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used')
+        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used (end time moved)')
     asyncio.run(run())
 
 
@@ -294,5 +296,94 @@ def test_unrelated_malformed_historical_receipt_does_not_hide_current_identity(o
                    'end_time': original['end_time'] + timedelta(minutes=33)}
         binding = {**saved, 'war_end': shifted['end_time']}
         assert (await store.latest(GUILD, binding))['message_id'] == saved['message_id']
-        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used')
+        assert await store.outcome(GUILD, shifted) == ('mismatch', 'Confirmed war plan used (end time moved)')
+    asyncio.run(run())
+
+
+def test_shifted_win_plan_creates_strike_at_final_end_without_changing_plan():
+    async def run():
+        db, service, store = fixture()
+        original = war(0, attacks=0)
+        await record(store, original, outcome='win')
+        saved = dict(next(iter(db.fwa_war_plans.rows.values())))
+        shifted = {**original,
+                   'preparation_start_time': original['end_time'] - timedelta(days=2),
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        assert await store.outcome(GUILD, shifted) == ('win', 'Confirmed war plan used (end time moved)')
+        assert (await service.process_war(GUILD, shifted))['strikes'] == 1
+        receipt = next(iter(db.strike_records.rows.values()))
+        assert receipt['occurred_at'] == shifted['end_time']
+        assert receipt['war_key'] == war_key(shifted)
+        assert receipt['war_plan_reason'] == 'Confirmed war plan used (end time moved)'
+        assert next(iter(db.fwa_war_plans.rows.values())) == saved
+    asyncio.run(run())
+
+
+def test_conflicting_shifted_plans_are_unclear_even_when_posted_at_different_times():
+    async def run():
+        _, service, store = fixture()
+        original = war(0, attacks=0)
+        await record(store, original, outcome='lose')
+        await record(store, original, outcome='win', message=2,
+                     posted_at=original['end_time'] - timedelta(minutes=1))
+        shifted = {**original,
+                   'preparation_start_time': original['end_time'] - timedelta(days=2),
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        assert await store.outcome(GUILD, shifted) == (None, 'War plan unclear')
+        assert (await service.process_war(GUILD, shifted))['strikes'] == 0
+    asyncio.run(run())
+
+
+def test_exact_end_plan_wins_over_conflicting_preparation_fallback():
+    async def run():
+        _, _, store = fixture()
+        original = war(0)
+        preparation = original['end_time'] - timedelta(days=2)
+        await record(store, original, outcome='lose')
+        shifted = {**original, 'preparation_start_time': preparation,
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        await record(store, shifted, outcome='win', message=2, preparation_start=preparation)
+        assert await store.outcome(GUILD, shifted) == ('win', 'Confirmed war plan used')
+    asyncio.run(run())
+
+
+def test_shifted_ignore_late_keeps_historical_cleanup_semantics():
+    async def run():
+        _, _, store = fixture()
+        original = war(0)
+        preparation = original['end_time'] - timedelta(days=2)
+        shifted = {**original, 'preparation_start_time': preparation,
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        await record(store, original, outcome='win')
+        await record(store, original, outcome='lose', message=2,
+                     posted_at=shifted['end_time'] + timedelta(seconds=1))
+        assert await store.outcome(GUILD, shifted) == (None, 'War plan unclear')
+        assert await store.outcome(GUILD, shifted, ignore_late=True) == (
+            'win', 'Confirmed war plan used (end time moved)')
+    asyncio.run(run())
+
+
+def test_invalid_exact_plan_does_not_fall_back_to_an_older_plan():
+    async def run():
+        _, _, store = fixture()
+        original = war(0)
+        preparation = original['end_time'] - timedelta(days=2)
+        shifted = {**original, 'preparation_start_time': preparation,
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        await record(store, original, outcome='win')
+        await record(store, shifted, outcome='lose', message=2, preparation_start=preparation,
+                     posted_at=shifted['end_time'] + timedelta(seconds=1))
+        assert await store.outcome(GUILD, shifted) == (None, 'War plan unclear')
+    asyncio.run(run())
+
+
+def test_shifted_plan_stays_with_its_guild_and_clan():
+    async def run():
+        _, _, store = fixture()
+        original = war(0)
+        await record(store, original, outcome='win')
+        shifted = {**original, 'preparation_start_time': original['end_time'] - timedelta(days=2),
+                   'end_time': original['end_time'] + timedelta(minutes=51)}
+        assert await store.outcome(GUILD + 1, shifted) == (None, 'War plan not found')
+        assert await store.outcome(GUILD, shifted | {'clan_tag': '#P2Y'}) == (None, 'War plan not found')
     asyncio.run(run())

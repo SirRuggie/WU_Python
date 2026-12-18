@@ -29,7 +29,9 @@ class Rows:
     @staticmethod
     def matches(row, query):
         for field, expected in query.items():
-            value = row.get(field)
+            value = row
+            for segment in field.split('.'):
+                value = value.get(segment) if isinstance(value, dict) else None
             if isinstance(expected, dict):
                 if '$lte' in expected and (value is None or value > expected['$lte']):
                     return False
@@ -188,7 +190,8 @@ def test_no_active_capture_or_missing_final_makes_zero_strikes_and_review_row():
         assert await owner.snapshot(GUILD, final) is None
         active = normalize(real_war('inWar', end=final['end_time']), CLAN)
         await owner.observe(GUILD, active)
-        next_war = {**active, 'end_time': active['end_time'] + timedelta(days=2)}
+        next_war = {**active, 'end_time': active['end_time'] + timedelta(days=2),
+                    'preparation_start_time': active['preparation_start_time'] + timedelta(days=2)}
         assert await owner.abandon_older(GUILD, CLAN,
                 {owner.snapshot_key(GUILD, next_war)}, now=active['end_time'] + timedelta(minutes=1)) == 1
         incomplete = await owner.incomplete_wars(GUILD)
@@ -312,7 +315,8 @@ def test_source_failure_backoff_and_final_payload_survive_new_prep():
         assert row['next_check_at'] >= due + timedelta(seconds=60)
         final = normalize(real_war('warEnded', end=active['end_time']), CLAN)
         await owner.observe(GUILD, final)
-        next_war = {**active, 'end_time': active['end_time'] + timedelta(days=2)}
+        next_war = {**active, 'end_time': active['end_time'] + timedelta(days=2),
+                    'preparation_start_time': active['preparation_start_time'] + timedelta(days=2)}
         await owner.abandon_older(GUILD, CLAN,
                                   {owner.snapshot_key(GUILD, next_war)},
                                   now=active['end_time'] + timedelta(minutes=2))

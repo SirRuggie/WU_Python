@@ -1,5 +1,6 @@
 """Verify strike DM enrollment uses the existing observed snapshot boundary."""
 import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,12 +11,13 @@ def test_enrollment_and_completion_are_state_guarded():
     async def run():
         collection = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)))
         tracking = StrikeTracking(SimpleNamespace(strike_war_snapshots=collection))
-        tracking.snapshot_key = lambda guild_id, war: '123:fixture-war'
+        ended = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        tracking.snapshot = AsyncMock(return_value={'_id': '123:fixture-war'})
         envelope = {'revision': 4, 'groups': [{'member_id': 99, 'rows': []}]}
 
-        assert await tracking.prepare_dm(123, {}, envelope)
+        assert await tracking.prepare_dm(123, {'end_time': ended}, envelope)
         collection.update_one.assert_awaited_once_with(
-            {'_id': '123:fixture-war', 'guild_id': 123, 'status': 'observing', 'seen_active': True,
+            {'_id': '123:fixture-war', 'end_time': ended, 'guild_id': 123, 'status': 'observing', 'seen_active': True,
              'strike_dm': {'$exists': False}, 'strike_dm_done': {'$exists': False}},
             {'$set': {'strike_dm': envelope}},
         )
