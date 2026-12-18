@@ -98,8 +98,12 @@ class WarPlanStore:
             ):
                 raise ValueError('Confirmed message already has a different receipt')
 
-    async def outcome(self, guild_id, war):
-        """Match the war identity; ambiguous or late plans leave FWA wars neutral."""
+    async def outcome(self, guild_id, war, *, ignore_late=False):
+        """Match the war identity; ambiguous or late plans leave FWA wars neutral.
+
+        The historical cleanup opts into ignoring provably late posts.
+        Existing intake callers keep their conservative neutral behavior.
+        """
         try:
             ended = instant(war['end_time'])
             preparation = war.get('preparation_start_time')
@@ -114,6 +118,8 @@ class WarPlanStore:
                 rows = [row for row in rows
                         if row.get('opponent_tag') == opponent
                         and _preparation_matches(row, preparation)]
+            if ignore_late:
+                rows = [row for row in rows if instant(row['posted_at']) <= ended]
             if not rows:
                 return None, 'War plan not found'
             opponent = clan_tag(war['opponent_tag'])

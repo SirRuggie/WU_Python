@@ -577,6 +577,217 @@ class StrikeService:
             raise StrikeConflict('Unrelated records changed during correction; stop for review.')
         return {**after, 'applied': len(changed), 'changed_ids': changed}
 
+    async def fwa_non_win_cleanup_plan(self, *, target, now=None):
+        """Read-only, all-guild plan. Unknown evidence is reported, never guessed."""
+        from utils.strike_fwa_cleanup import active, creation_time, make_plan, CUTOFF
+        now = utc(now or datetime.now(timezone.utc))
+        rows = await self.mongo.strike_records.find({}).to_list(length=None)
+        snapshots = await self.mongo.strike_war_snapshots.find({}).to_list(length=None)
+        snapshot_by_war = {(row.get('guild_id'), row.get('war_key')): row for row in snapshots}
+        clan_types = {}
+        selected, skipped, outcomes, created_after = [], [], {}, []
+        for row in sorted(rows, key=lambda row: str(row['_id'])):
+            if (not active(row, now) or row.get('source') != 'war'
+                    or row.get('capture_source') not in ('clash_api', *IMPORT_CAPTURE_SOURCES)):
+                continue
+            identity = (row.get('guild_id'), row.get('war_key'))
+            snapshot = snapshot_by_war.get(identity, {})
+            context = row.get('strike_rule_context') or snapshot.get('strike_rule_context') or {}
+            clan_type = row.get('clan_type') or context.get('clan_type')
+            if not clan_type:
+                try:
+                    clan_tag = tag(row.get('clan_tag'))
+                except (TypeError, ValueError) as error:
+                    skipped.append({'guild_id': row.get('guild_id'), 'war_key': row.get('war_key'),
+                                    'row_id': row['_id'], 'reason': str(error)})
+                    continue
+                if clan_tag not in clan_types:
+                    # Exact identity fallback for historical records, not a
+                    # directory of current choices. Preserve archived/removed
+                    # clans' persisted type without inferring a historical type.
+                    clan = await self.mongo.clans.find_one({'tag': clan_tag}, {'type': 1})
+                    clan_types[clan_tag] = (clan or {}).get('type')
+                clan_type = clan_types[clan_tag]
+            if not clan_type:
+                skipped.append({'guild_id': row.get('guild_id'), 'war_key': row.get('war_key'),
+                                'row_id': row['_id'], 'reason': 'Clan type unknown'})
+                continue
+            if clan_type != 'FWA':
+                continue
+            try:
+                if stamp(row['occurred_at']) > CUTOFF:
+                    continue
+                if creation_time(row) is not None and creation_time(row) > CUTOFF:
+                    created_after.append({'row_id': row['_id'], 'war_key': row.get('war_key'),
+                                          'reason': 'created after the rule change'})
+                    continue
+                if 'revoked_at' in row:
+                    raise ValueError('revoked_at is present but false; requires manual review')
+                if any(key in row for key in ('rule_cleanup', 'rule_cleanup_plan', 'rule_cleanup_receipt')):
+                    raise ValueError('Existing cleanup metadata; requires manual review')
+                war = snapshot.get('war')
+                if not war:
+                    clan, opponent, ended = row['war_key'].split(':', 2)
+                    war = {'clan_tag': clan, 'opponent_tag': opponent, 'end_time': stamp(ended)}
+                if (war_key(war) != row['war_key'] or tag(war['clan_tag']) != row['clan_tag']
+                        or tag(war['opponent_tag']) != row['opponent_tag']
+                        or stamp(war['end_time']) != stamp(row['occurred_at'])):
+                    raise ValueError('Inconsistent war identity')
+                if identity not in outcomes:
+                    outcome, reason = await WarPlanStore(self.mongo).outcome(row['guild_id'], war, ignore_late=True)
+                    if reason in ('War plan check failed', 'War plan unclear'):
+                        raise ValueError(reason)
+                    if outcome is None and reason not in ('War plan not found', 'War plan unclear'):
+                        raise ValueError('Unknown war plan result: ' + str(reason))
+                    if outcome not in (None, 'win', 'lose', 'blacklisted', 'mismatch'):
+                        raise ValueError('Unknown war plan outcome')
+                    outcomes[identity] = (outcome or 'no_plan', reason)
+                outcome, reason = outcomes[identity]
+                if outcome != 'win':
+                    selected.append({'before': row, 'outcome': outcome, 'plan_reason': reason})
+            except Exception as error:
+                skipped.append({'guild_id': row.get('guild_id'), 'war_key': row.get('war_key'),
+                                'row_id': row['_id'], 'reason': str(error)})
+        limits = {guild: (await self.settings(guild))['strike_limit']
+                  for guild in {row['guild_id'] for row in rows if active(row, now)}}
+        return make_plan(rows, selected, skipped, created_after=created_after,
+                         limits=limits, now=now, target=target)
+
+    async def fwa_non_win_cleanup_prepare(self, plan, *, target, now=None):
+        """Reconcile the reviewed writes before backup verification or mutation."""
+        from utils.strike_fwa_cleanup import validate_plan, reconcile_plan
+        validate_plan(plan)
+        now = utc(now or datetime.now(timezone.utc))
+        if target != plan['target']:
+            raise ValueError('Apply target does not match plan')
+        fresh = await self.fwa_non_win_cleanup_plan(target=target, now=now)
+        rows = await self.mongo.strike_records.find({}).to_list(length=None)
+        return reconcile_plan(plan, fresh, rows, now=now)
+
+    async def fwa_non_win_cleanup_apply(self, plan, *, target, now=None, backed_applicable_ids=None):
+        """Revalidate writes; tolerate live intake, expiry and staff revocations.
+
+        A CLI backup gate freezes backed_applicable_ids. Revalidation may shrink
+        that set but can never introduce a write omitted from backup checking.
+        No notification/profile writes or ambiguous-write retries occur here.
+        """
+        from utils.strike_fwa_cleanup import revoked_row, FIELDS, digest, CLEANUP
+        reviewed = await self.fwa_non_win_cleanup_prepare(plan, target=target, now=now)
+        if reviewed['status'] != 'ready':
+            return reviewed
+        applicable = reviewed['applicable']
+        if backed_applicable_ids is not None and not {item['row_id'] for item in applicable} <= set(backed_applicable_ids):
+            return {'status': 'blocked', 'reason': 'Applicable rows expanded after backup verification; no writes',
+                    'changed_ids': [], 'remaining_ids': plan['row_ids']}
+        skipped = {key: reviewed[key] for key in ('expired_since_plan', 'revoked_since_plan')}
+        remaining_ids = [item['row_id'] for item in applicable]
+        if not applicable:
+            return {'status': 'noop', 'reason': 'No applicable plan rows; no writes',
+                    'changed_ids': [], 'remaining_ids': [], **skipped}
+        changed = []
+        for index, item in enumerate(applicable):
+            try:
+                before = await self.mongo.strike_records.find_one({'_id': item['row_id']})
+                if before is None or digest(before) != item['before_hash']:
+                    return {'status': 'blocked', 'reason': 'Selected row changed before apply',
+                            'changed_ids': changed, 'remaining_ids': remaining_ids[index:], **skipped}
+                # Expiry can cross while earlier rows are acknowledged. Check
+                # the clock again immediately before this unchanged-row CAS.
+                if stamp(before['expires_at']) <= utc(now or datetime.now(timezone.utc)):
+                    skipped['expired_since_plan'].append(item['row_id'])
+                    skipped['expired_since_plan'].sort()
+                    continue
+                after = revoked_row({**item, 'before': before}, plan['plan_hash'], notice_instant(datetime.now(timezone.utc)))
+                # Keep full-document equality and check expiry at Mongo's
+                # query clock, closing client-to-server submission delay.
+                clock = utc(now) if now is not None else '$$NOW'
+                expiry = {'$convert': {'input': '$expires_at', 'to': 'date',
+                                       'onError': None, 'onNull': None}}
+                unchanged = {'$eq': ['$$ROOT', {'$literal': before}]}
+                result = await self.mongo.strike_records.update_one(
+                    {'_id': before['_id'], 'revoked_at': {'$exists': False},
+                     '$expr': {'$and': [unchanged, {'$gt': [expiry, clock]}]}},
+                    {'$set': {key: after[key] for key in FIELDS}})
+                if not result.matched_count:
+                    expired = await self.mongo.strike_records.find_one(
+                        {'_id': before['_id'], 'revoked_at': {'$exists': False},
+                         '$expr': {'$and': [unchanged, {'$lte': [expiry, clock]}]}})
+                    if expired == before and digest(expired) == item['before_hash']:
+                        skipped['expired_since_plan'].append(item['row_id'])
+                        skipped['expired_since_plan'].sort()
+                        continue
+                    raise StrikeConflict('Selected row changed during apply')
+                changed.append(before['_id'])
+                # Bound the network write: the confirmation clock is sampled
+                # only after the revoke has been acknowledged, as in revoke().
+                stored = await self.mongo.strike_records.find_one({'_id': before['_id']})
+                if stored != after:
+                    raise StrikeConflict('Revoked row changed before confirmation')
+                confirmed = revoked_row({**item, 'before': before}, plan['plan_hash'],
+                    after['revoked_at'], notice_instant(datetime.now(timezone.utc)))
+                result = await self.mongo.strike_records.update_one(
+                    {'_id': before['_id'], '$expr': {'$eq': ['$$ROOT', {'$literal': stored}]}},
+                    {'$set': {'revocation_recorded_at': confirmed['revocation_recorded_at'],
+                              'rule_cleanup_receipt': confirmed['rule_cleanup_receipt']}})
+                if not result.matched_count:
+                    raise StrikeConflict('Revocation confirmation changed; review receipt')
+            except Exception as error:
+                return {'status': 'blocked', 'reason': str(error), 'changed_ids': changed,
+                        'remaining_ids': remaining_ids[index:], 'uncertain_id': item['row_id'], **skipped}
+        try:
+            rows = await self.mongo.strike_records.find({}).to_list(length=None)
+            same_plan = sorted(row['_id'] for row in rows if row.get('rule_cleanup_plan') == plan['plan_hash'])
+            outside = sorted(row['_id'] for row in rows if 'rule_cleanup' in row
+                             and row['_id'] not in set(plan['row_ids']))
+        except Exception as error:
+            return {'status': 'blocked', 'reason': 'Cleanup-write audit unavailable: ' + str(error),
+                    'changed_ids': changed, 'remaining_ids': [], **skipped}
+        audit_ok = same_plan == sorted(changed) and not outside
+        return {'status': 'applied' if audit_ok else 'blocked',
+                'reason': 'Only reviewed cleanup rows touched' if audit_ok else 'Cleanup receipt audit mismatch; review',
+                'changed_ids': changed, 'remaining_ids': [], 'same_plan_receipt_ids': same_plan,
+                'outside_plan_cleanup_ids': outside, **skipped}
+
+    async def fwa_non_win_cleanup_undo(self, plan, *, target):
+        """Undo only unchanged durable receipts belonging to this reviewed plan."""
+        from utils.strike_fwa_cleanup import validate_plan, revoked_row, FIELDS, digest, CLEANUP, external_revocation_matches
+        validate_plan(plan)
+        if target != plan['target']:
+            raise ValueError('Undo target does not match plan')
+        changed, remaining, untouched = [], [], []
+        for index, item in enumerate(plan['selected']):
+            try:
+                row = await self.mongo.strike_records.find_one({'_id': item['row_id']})
+                if row is not None and digest(row) == item['before_hash']:
+                    continue  # Never applied, or already undone.
+                if (row is not None and not any(key in row for key in
+                        ('rule_cleanup', 'rule_cleanup_plan', 'rule_cleanup_receipt'))
+                        and external_revocation_matches(row, item)):
+                    untouched.append(item['row_id'])
+                    continue
+                receipt = (row or {}).get('rule_cleanup_receipt') or {}
+                before = {key: deepcopy(value) for key, value in (row or {}).items() if key not in FIELDS}
+                before.update(deepcopy(receipt.get('previous', {})))
+                if (row is None or row.get('rule_cleanup') != CLEANUP
+                        or row.get('rule_cleanup_plan') != plan['plan_hash']
+                        or receipt.get('before_hash') != item['before_hash']
+                        or digest(before) != item['before_hash']
+                        or row != revoked_row({**item, 'before': before}, plan['plan_hash'], receipt.get('applied_at'), receipt.get('recorded_at'))):
+                    remaining = plan['row_ids'][index:]
+                    return {'status': 'blocked', 'reason': 'Undo row changed; no overwrite',
+                            'changed_ids': changed, 'remaining_ids': remaining, 'untouched_ids': untouched}
+                result = await self.mongo.strike_records.update_one(
+                    {'_id': row['_id'], '$expr': {'$eq': ['$$ROOT', {'$literal': row}]}},
+                    {'$set': {key: before[key] for key in FIELDS if key in before},
+                     '$unset': {key: '' for key in FIELDS if key not in before}})
+                if not result.matched_count:
+                    raise StrikeConflict('Row changed during undo')
+            except Exception as error:
+                return {'status': 'blocked', 'reason': str(error), 'changed_ids': changed,
+                        'remaining_ids': plan['row_ids'][index:], 'uncertain_id': item['row_id'], 'untouched_ids': untouched}
+            changed.append(before['_id'])
+        return {'status': 'undone', 'changed_ids': changed, 'remaining_ids': [], 'untouched_ids': untouched}
+
     async def _confirm_revocation(self, strike_id, started):
         await self._notice_metadata_update({
             '_id': strike_id, 'revocation_version': 1, 'revocation_started_at': started,
