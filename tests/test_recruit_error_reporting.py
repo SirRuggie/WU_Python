@@ -2,6 +2,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from utils import recruit_error_reporting as reporting
 
 
@@ -52,6 +54,31 @@ def test_secrets_redacted_and_message_bounded(monkeypatch):
     assert 'private-token-value' not in text
     assert '[redacted]' in text
     assert len(text) <= 2000
+
+
+@pytest.mark.parametrize('host', ['https://discord.com', 'https://discordapp.com', 'https://canary.discord.com', ''])
+@pytest.mark.parametrize('version', ['', 'v10/', 'v123/'])
+@pytest.mark.parametrize('endpoint', ['webhooks', 'interactions'])
+def test_interaction_credentials_redacted(host, version, endpoint):
+    url = f'{host}/api/{version}{endpoint}/123/synthetic-token/callback?wait=true&with_components=true'
+    assert reporting._safe(f'Failed `{url}` after reconnect') == "Failed '[redacted webhook] after reconnect"
+
+
+def test_versioned_credentials_redacted_from_alert_and_attachment():
+    ctx = context()
+    url = 'https://discord.com/api/v10/webhooks/123/synthetic-webhook?wait=true&with_components=true'
+    callback = '/api/v10/interactions/1/synthetic-interaction/callback'
+    issue = RuntimeError(f'{url} {callback} ' + 'x' * 1000)
+    asyncio.run(reporting.notify(ctx, f'Failed {callback}', error=issue))
+    sent = ctx.interaction.app.rest.create_message.call_args.kwargs
+    for text in (sent['content'], sent['attachment'].data.decode()):
+        assert 'synthetic-webhook' not in text
+        assert 'synthetic-interaction' not in text
+        assert '[redacted webhook]' in text
+
+
+def test_noncredential_discord_link_and_backtick_sanitization():
+    assert reporting._safe('`https://discord.com/channels/1/2`') == "'https://discord.com/channels/1/2'"
 
 
 def test_registry_scope_excludes_staff_settings():

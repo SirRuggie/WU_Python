@@ -19,7 +19,10 @@ def _safe(value: object) -> str:
     for key, secret in os.environ.items():
         if any(part in key.upper() for part in ('TOKEN', 'SECRET', 'PASSWORD', 'MONGODB_URI')) and len(secret) >= 8:
             text = text.replace(secret, '[redacted]')
-    text = re.sub(r'https://(?:[^/]+\.)?discord(?:app)?\.com/api/webhooks/\S+', '[redacted webhook]', text)
+    text = re.sub(
+        r'(?:https://(?:[^/\s]+\.)?discord(?:app)?\.com)?/api/(?:v\d+/)?(?:webhooks|interactions)/\S+',
+        '[redacted webhook]', text,
+    )
     return text.replace('`', "'")
 
 

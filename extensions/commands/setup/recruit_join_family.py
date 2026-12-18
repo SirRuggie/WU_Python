@@ -5,7 +5,7 @@ from __future__ import annotations
 import hikari
 import lightbulb
 
-from extensions.components import register_action
+from extensions.components import interaction_token_dead, register_action
 from utils.constants import WU_GOLD
 from utils.manage_ui import ICONS
 from utils.mongo import MongoClient
@@ -102,6 +102,9 @@ def _continue_components(guild_id: int, message: str, *, url: str | None = None)
 
 async def _private_continue(ctx, guild_id: int, message: str, *, bot) -> None:
     """Send a private V2 followup, never edit the public panel that was clicked."""
+    if interaction_token_dead(ctx):
+        gauntlet_event("reply_skipped_token_expired")
+        return
     components = _continue_components(guild_id, message, url=await observed("destination_lookup", start_url, bot.rest, "join-family", guild_id))
     await observed("reply", ctx.interaction.execute,
         components=components,
@@ -112,7 +115,13 @@ async def _private_continue(ctx, guild_id: int, message: str, *, bot) -> None:
 async def _private_error(ctx, message: str) -> None:
     """Errors are private and never promise access that was not granted."""
     gauntlet_event("rejected", reason=message)
+    token_dead = interaction_token_dead(ctx)
+    if token_dead:
+        message += " (not delivered: late click)"
     message = await notify_recruit_error(ctx, message)
+    if token_dead:
+        gauntlet_event("reply_skipped_token_expired")
+        return
     await observed("reply", ctx.interaction.execute, content=message, flags=hikari.MessageFlag.EPHEMERAL)
 
 

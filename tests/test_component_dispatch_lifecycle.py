@@ -25,10 +25,9 @@ from extensions.commands import cards as cards_command
 
 
 def _dead_token_error():
-    # hikari's HTTP errors are attrs classes with required constructor data
-    # the test does not have; an uninitialised instance raises fine and the
-    # dispatcher never formats it.
-    return hikari.NotFoundError.__new__(hikari.NotFoundError)
+    return hikari.NotFoundError(
+        "https://example.invalid", {}, b"", "Unknown interaction", 10062,
+    )
 
 
 class _RecorderCtx:
