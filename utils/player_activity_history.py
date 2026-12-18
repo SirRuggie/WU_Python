@@ -15,7 +15,7 @@ from utils.strike_tracking import StrikeTracking
 from utils.ints import strict_int
 
 log = logging.getLogger(__name__)
-HISTORY_VERSION = 4
+HISTORY_VERSION = 5
 HISTORY_TIMEOUT_SECONDS = 600
 
 
@@ -93,9 +93,9 @@ async def _backfill(mongo, fetch, now):
     states = {r["clan_tag"]: r for r in await store.history_clans()}
     semaphore, plans = asyncio.Semaphore(3), WarPlanStore(mongo)
 
-    async def read(clan):
+    async def read(clan, retry=0):
         key = tag(clan["tag"])
-        previous = states.get(key, {})
+        previous = (await store.history_clan(key) or {}) if retry else states.get(key, {})
         new_member = any(
             p.get("current_clan_tag") == key
             and p.get("tracking_started_at")
@@ -104,7 +104,8 @@ async def _backfill(mongo, fetch, now):
             for p in players
         )
         if (
-            previous.get("version") == HISTORY_VERSION
+            not retry
+            and previous.get("version") == HISTORY_VERSION
             and not previous.get("left_at")
             and previous.get("next_read_at")
             and stamp(previous["next_read_at"]) > now
@@ -112,12 +113,18 @@ async def _backfill(mongo, fetch, now):
         ):
             return
         async with semaphore:
-            # No pending write: cancellation/restart never consumes an attempt.
+            # Whole-clan failures retry; fallback receipts remain consumed.
+            current = await store.history_clan(key)
+            previous = current or {}
             wars, unusable = previous.get("wars", []), []
             read_failed = False
+            expected_revision = current.get("revision", 0) if current else -1
+            pending = False
             try:
                 async with asyncio.timeout(120):
                     report = await fetch(key, days=60)
+                    expected_revision = report.get("receipt_revision", expected_revision)
+                    pending = bool(report.get("pending"))
                     unusable = [
                         barrier_time(r, now)
                         for r in report.get("skipped", [])
@@ -157,13 +164,16 @@ async def _backfill(mongo, fetch, now):
             except Exception:
                 read_failed = True
                 unusable = [now]
-            failures = int(previous.get("failed_attempts", 0)) + 1 if unusable else 0
+            prior_failures = previous.get("failed_attempts", 0) if previous.get("version") == HISTORY_VERSION else 0
+            failures = int(prior_failures) + 1 if read_failed else 0
             delay = timedelta(days=1) if not read_failed else (
                 timedelta(hours=6)
                 if failures >= 3
                 else timedelta(minutes=5 * failures) if failures else timedelta(days=1)
             )
-            await store.save_history_clan(
+            if pending and not read_failed:
+                delay = timedelta(0)
+            saved = await store.save_history_clan(
                 key,
                 {
                     "version": HISTORY_VERSION,
@@ -174,13 +184,25 @@ async def _backfill(mongo, fetch, now):
                     "captured_at": now,
                 },
                 now=now,
+                expected_revision=expected_revision,
             )
+            if expected_revision is not None and not saved:
+                if read_failed:
+                    return  # A newer read owns this clan; do not replace it.
+                if retry >= 4:
+                    raise RuntimeError("Clan history changed concurrently")
+                return False
             if failures:
                 log.warning(
                     "Player activity history unavailable: clan=%s failures=%d", key, failures
                 )
 
-    await asyncio.gather(*(read(clan) for clan in clans))
+    async def refresh(clan):
+        for retry in range(5):
+            if await read(clan, retry=retry) is not False:
+                return
+
+    await asyncio.gather(*(refresh(clan) for clan in clans))
     states = [r for r in await store.history_clans() if r["clan_tag"] in tags]
     observed = defaultdict(list)
     # Pausing is not a successful empty refresh: leave cached gaps, observations
@@ -226,22 +248,107 @@ async def _backfill(mongo, fetch, now):
     }
 
 
+async def _fallback_war(clan, snapshot, *, now):
+    """Read one targeted page and verify both summary and complete detail."""
+    from utils import clashperk_reads
+    from utils.strike_wars import normalize, _date
+
+    ended = stamp(snapshot['end_time'])
+    opponent = tag((snapshot.get('war') or {}).get('opponent_tag')
+                   or snapshot.get('opponent_tag'))
+    page = await clashperk_reads.war_page(
+        clan, before=int((ended + timedelta(seconds=1)).timestamp() * 1000))
+    if not isinstance(page, dict) or not isinstance(page.get('items'), list):
+        return None
+    identifier = None
+    for summary in page['items'][:50]:
+        try:
+            if not isinstance(summary, dict) or _date(summary['endTime']) != ended:
+                continue
+            sides = [summary.get('clan'), summary.get('opponent')]
+            side_tags = {tag(side['tag']) for side in sides if isinstance(side, dict)}
+            if side_tags != {clan, opponent} or summary.get('warType') != 1:
+                continue
+            candidate = summary.get('id')
+            if not isinstance(candidate, (str, int)) or isinstance(candidate, bool):
+                continue
+            identifier = candidate
+            break
+        except (ValueError, TypeError, KeyError, OverflowError):
+            continue
+    if identifier is None:
+        return None
+    raw = await clashperk_reads.war_detail(clan, identifier)
+    if not isinstance(raw, dict):
+        return None
+    for field in ('type', 'warType'):
+        value = raw.get(field)
+        if isinstance(value, bool) or value not in (None, 'regular', 'random', 1):
+            return None
+    war = normalize({**raw, 'warType': 'regular'}, clan, now=now)
+    if war['opponent_tag'] == opponent and stamp(war['end_time']) == ended:
+        return war
+    return None
+
+
+async def _saved_history(mongo, clan, *, days, now):
+    rows = await StrikeTracking(mongo).activity_history(
+        WARRIORS_UNITED_GUILD_ID, clan, since=now-timedelta(days=days), before=now)
+    store = PlayerActivityStore(mongo)
+    await store.prune_history_fallbacks(clan, HISTORY_VERSION, now=now)
+    usable, gaps = [], []
+    pending = False
+    for row in rows:
+        war = row.get('war')
+        if isinstance(war, dict) and ignored(war):
+            continue
+        if row.get('status') == 'observing':
+            pending = True
+            continue
+        if isinstance(war, dict):
+            try:
+                validate_war(war, now=now)
+                usable.append(war)
+                continue
+            except (ValueError, TypeError, KeyError):
+                pass
+        ended = barrier_time(row, now)
+        identity = str(row.get('_id') or f"{clan}:{ended.isoformat()}")
+        key = store.history_fallback_key(identity, HISTORY_VERSION)
+        gaps.append((ended, key))
+        if row.get('status') not in ('incomplete', 'abandoned', 'resolved'):
+            continue
+        key, claimed = await store.claim_history_fallback(
+            clan, identity, HISTORY_VERSION, ended=ended, now=now)
+        if claimed:
+            try:
+                recovered = await _fallback_war(clan, row, now=now)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                recovered = None
+            await store.finish_history_fallback(clan, key, recovered)
+    # Rebuild from one receipt snapshot. The cache CAS rejects a stale gap if a
+    # concurrent resolver succeeds between this read and the cache write.
+    state = await store.history_clan(clan)
+    receipts = (state or {}).get('fallback_receipts', {})
+    skipped = []
+    for ended, key in gaps:
+        recovered = receipts.get(key, {}).get('war')
+        if isinstance(recovered, dict):
+            usable.append(recovered)
+        else:
+            skipped.append({'end_time': ended, 'ignored': False})
+    result = {'wars': usable, 'skipped': skipped, 'pending': pending}
+    if state is not None:
+        result['receipt_revision'] = state.get('revision', 0)
+    return result
+
+
 async def backfill_recent_wars(mongo, *, fetch=None, now=None):
     now = now or datetime.now(timezone.utc)
     if fetch is None:
         async def fetch(clan, *, days):
-            rows = await StrikeTracking(mongo).activity_history(
-                WARRIORS_UNITED_GUILD_ID, clan, since=now-timedelta(days=days), before=now)
-            wars, skipped = [], []
-            for row in rows:
-                war = row.get('war')
-                if isinstance(war, dict) and ignored(war):
-                    continue
-                if row.get('status') == 'finalized' and isinstance(war, dict):
-                    wars.append(war)
-                else:
-                    skipped.append({'end_time': row.get('end_time'),
-                                    'reason': 'Saved war is incomplete.', 'ignored': False})
-            return {'wars': wars, 'skipped': skipped}
+            return await _saved_history(mongo, clan, days=days, now=now)
     async with asyncio.timeout(HISTORY_TIMEOUT_SECONDS):
         return await _backfill(mongo, fetch, now or datetime.now(timezone.utc))

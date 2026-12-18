@@ -207,12 +207,12 @@ three concurrent reads, 120 seconds per clan and 600 seconds per job. The activi
 storage owner retains one player document with fourteen recent observations and
 one clan cache of at most sixty wars. Player readers exclude clan metadata;
 inactive caches use the existing 90-day departure TTL. No new collection or index
-is required. Version 4 refreshes history from local `strike_war_snapshots` through its storage owner. A clan without a recent snapshot has zero saved wars. Individual incomplete or abandoned snapshots produce only their own unusable markers.
+is required. Version 5 refreshes history from local `strike_war_snapshots` through its storage owner. A clan without a recent snapshot has zero saved wars. Ended observing snapshots remain pending until a later run. An incomplete saved war is read from ClashPerk. If ClashPerk has no complete copy, only that war is a gap. The page warning shows only when the saved wars cannot be read. The existing clan cache claims one attempt per saved war and history version before the request; failed or interrupted attempts remain gaps, and normalized successful copies survive ordinary refreshes. Receipts expire outside the 60-day horizon or on a new history version. No migration or new collection is required.
 
 No-plan FWA wars count normally; only a matching Mismatch plan is neutral.
 Friendly and CWL wars are ignored. Failed reads and malformed lineups stop only
 the affected current clan members' consecutive chains at their observation time;
-they never count as misses. A daily refresh heals these markers. Known wars still
+they never count as misses. A successful refresh heals read-failure markers; unresolved per-war gaps continue to stop the chain. Known wars still
 contribute totals, and monitored records win duplicate war keys. Exempt and
 revoked observations remain neutral after ledger retention.
 
