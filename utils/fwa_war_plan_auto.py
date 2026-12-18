@@ -14,6 +14,9 @@ from pymongo.errors import DuplicateKeyError
 from utils.fwa_war_plan_store import OUTCOMES, clan_tag, instant
 
 
+RECENT_SYNC_CYCLES = 8
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -196,12 +199,16 @@ class WarPlanAutomationStore:
     async def cycles_for_war(self, guild, binding):
         """Include a fallback-date alert after the points sync number arrives."""
         clan = clan_tag(binding['clan_tag']).lstrip('#')
-        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
-        return [d for d in docs if d.get('rows', {}).get(clan, {}).get('war_key') == binding_key(binding)]
+        return await self.alerts.find({'guild_id': int(guild),
+            f'rows.{clan}.war_key': binding_key(binding)}).to_list(length=None)
 
     async def newer_war_observed(self, guild, binding):
         clan = clan_tag(binding['clan_tag']).lstrip('#')
-        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        docs = await self.alerts.find(
+            {'guild_id': int(guild), f'rows.{clan}.binding.preparation_start': {'$exists': True}},
+            {'_id': 0, f'rows.{clan}.war_key': 1,
+             f'rows.{clan}.binding.preparation_start': 1},
+        ).to_list(length=None)
         preparation = instant(binding['preparation_start'])
         return any(row.get('war_key') != binding_key(binding)
                    and row.get('binding', {}).get('preparation_start')
@@ -296,6 +303,18 @@ class WarPlanAutomationStore:
                 changed.append(doc['cycle'])
         return changed
 
+    async def recent_sync_cycles(self, guild):
+        """Bound transferred history on Mongo, including the 999→1000 boundary.
+
+        Newest numeric cycles retain freshly replaced rows regardless of the
+        cycle document's age. No date-cycle placeholder or new index is needed.
+        """
+        return await self.alerts.find(
+            {'guild_id': int(guild), 'cycle': {'$regex': '^[0-9]+$'}},
+            {'_id': 1, 'guild_id': 1, 'cycle': 1, 'rows': 1, 'waiting_publish_pending': 1},
+        ).collation({'locale': 'en', 'numericOrdering': True}).sort(
+            'cycle', -1).limit(RECENT_SYNC_CYCLES).to_list(length=RECENT_SYNC_CYCLES)
+
     async def fill_waiting(self, guild):
         """Fill existing sync cycles only; never invent a date alert or delivery.
 
@@ -306,7 +325,7 @@ class WarPlanAutomationStore:
         clans = await self.mongo.clans.find(active_clan_query({'type': 'FWA'})).to_list(length=None)
         records = await self.mongo.fwa_points.find({'_id': {'$ne': 'config'}}).to_list(length=None)
         records = {str(record['_id']).lstrip('#'): record for record in records}
-        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        docs = await self.recent_sync_cycles(guild)
         syncs = sorted((doc for doc in docs if str(doc['cycle']).isdigit()),
                        key=lambda doc: int(doc['cycle']), reverse=True)
         eligible, placements, waiting_wars = set(), {}, {}
@@ -328,8 +347,8 @@ class WarPlanAutomationStore:
                 preparation = datetime.strptime(stamp, '%Y%m%dT%H%M%S.000Z').replace(tzinfo=timezone.utc)
                 binding = {'clan_tag': clan_tag(raw['tag']), 'opponent_tag': clan_tag(opponent),
                            'preparation_start': preparation.isoformat(), 'bound': False}
-                if any(doc.get('rows', {}).get(clan, {}).get('war_key') == key
-                       and doc['rows'][clan].get('state') != 'waiting' for doc in docs):
+                matching = await self.cycles_for_war(guild, binding)
+                if any(doc['rows'][clan].get('state') != 'waiting' for doc in matching):
                     continue
                 from utils.fwa_war_plan_store import WarPlanStore
                 if await WarPlanStore(self.mongo).latest(guild, {**binding, 'bound': True}):
@@ -449,7 +468,7 @@ class WarPlanAutomationStore:
         # Reconcile again after the writes: another process may have promoted a
         # row after our initial snapshot. Whichever operation finishes last
         # removes placeholders, while every removal still CAS-checks state/war.
-        latest = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        latest = await self.recent_sync_cycles(guild)
         waiting = {}
         for doc in latest:
             if doc.get('waiting_publish_pending'):
@@ -468,8 +487,14 @@ class WarPlanAutomationStore:
             # before any transport, without rereading directory/points data.
             from utils.fwa_war_plan_store import WarPlanStore
             receipt = await WarPlanStore(self.mongo).latest(guild, {**binding, 'bound': True})
-            changed.extend(await self.remove_waiting_other_cycles(
-                guild, None if receipt else cycle, binding, older_only=receipt is None))
+            matching = await self.cycles_for_war(guild, binding)
+            clan = clan_tag(binding['clan_tag']).lstrip('#')
+            real = next((doc for doc in matching if doc['rows'][clan].get('state') != 'waiting'), None)
+            if real is not None:
+                changed.extend(await self.remove_waiting_other_cycles(guild, real['cycle'], binding))
+            else:
+                changed.extend(await self.remove_waiting_other_cycles(
+                    guild, None if receipt else cycle, binding, older_only=receipt is None))
         return list(dict.fromkeys(changed))
 
     async def claim_open_ping(self, guild, cycle):

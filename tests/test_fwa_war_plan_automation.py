@@ -14,10 +14,22 @@ from extensions.tasks import fwa_points_monitor as monitor
 from utils.fwa_war_plan_auto import WarPlanAutomationStore, binding_key, cycle_key, war_token
 from utils.fwa_war_plan_service import GUILD, REP_CHANNEL, REP_ROLE, WarPlanPostingService
 from utils.fwa_war_plan_store import WarPlanStore, capture_binding
-from tests.test_strike_ux_backend import Collection as BaseCollection
+from tests.test_strike_ux_backend import Collection as BaseCollection, Cursor as BaseCursor, matches
 
 def bson_roundtrip(value):
     return BSON.encode(value).decode()
+
+
+class Cursor(BaseCursor):
+    def collation(self, options):
+        self.numeric_ordering = options.get('numericOrdering') is True
+        return self
+
+    def sort(self, keys, direction=None):
+        if keys == 'cycle' and getattr(self, 'numeric_ordering', False):
+            self.rows.sort(key=lambda row: int(row['cycle']), reverse=direction < 0)
+            return self
+        return super().sort(keys, direction)
 
 
 class Collection(BaseCollection):
@@ -27,7 +39,23 @@ class Collection(BaseCollection):
         return await super().find_one(bson_roundtrip(query), projection)
 
     def find(self, query, projection=None):
-        return super().find(bson_roundtrip(query), projection)
+        query = bson_roundtrip(query)
+        result = []
+        for row in self.rows.values():
+            flattened = dict(row)
+            for key in query:
+                if '.' in key:
+                    value, present = row, True
+                    for part in key.split('.'):
+                        if not isinstance(value, dict) or part not in value:
+                            present = False
+                            break
+                        value = value[part]
+                    if present:
+                        flattened[key] = value
+            if matches(flattened, query):
+                result.append(row)
+        return Cursor(result)
 
     async def insert_one(self, row):
         return await super().insert_one(bson_roundtrip(row))

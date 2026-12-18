@@ -566,3 +566,135 @@ def test_failed_new_insertion_verification_preserves_existing_verified_waiting(m
         sends = [call.kwargs for call in f.rest.create_message.call_args_list + f.rest.edit_message.call_args_list]
         assert all('ClashofThrones' not in str([component.build() for component in send.get('components', [])]) for send in sends)
     run(scenario())
+
+
+def test_fill_reads_only_eight_newest_numeric_cycles_on_both_server_queries(monkeypatch):
+    from utils.fwa_war_plan_auto import RECENT_SYNC_CYCLES
+    async def scenario():
+        f = await replay_fixture()
+        store = WarPlanAutomationStore(f.db)
+        bound = await seed_record(f, current_war_state='active')
+        old = {**bound, 'preparation_start': (instant(bound['preparation_start']) - timedelta(days=120)).isoformat()}
+        for cycle in map(str, range(900, 950)):
+            await store.add_row(GUILD, cycle, old, name='Old anchor', opponent='Enemy', reason='Unknown')
+        for cycle in ('999', '1000'):
+            await store.add_row(GUILD, cycle, bound, name='Current anchor', opponent='Enemy', reason='Unknown')
+            f.db.fwa_war_plan_alerts.rows[f'{GUILD}:{cycle}']['created_at'] = instant(old['preparation_start'])
+        await store.add_row(GUILD, '2099-01-01', bound, name='Date anchor', opponent='Enemy', reason='Unknown')
+        reads, server_limits, bounded_cycles = [], [], []
+        original = f.db.fwa_war_plan_alerts.find
+        def capture_find(query, projection=None):
+            cursor = original(query, projection)
+            original_list, original_limit = cursor.to_list, cursor.limit
+            def capture_limit(count):
+                server_limits.append(count)
+                return original_limit(count)
+            cursor.limit = capture_limit
+            async def capture_list(length=None):
+                rows = await original_list(length)
+                reads.append((deepcopy(query), projection, length, len(rows)))
+                if 'cycle' in query:
+                    bounded_cycles.append([row['cycle'] for row in rows])
+                return rows
+            cursor.to_list = capture_list
+            return cursor
+        monkeypatch.setattr(f.db.fwa_war_plan_alerts, 'find', capture_find)
+        await store.fill_waiting(GUILD)
+        numeric_reads = [entry for entry in reads if 'cycle' in entry[0]]
+        assert len(numeric_reads) == 2
+        assert server_limits == [RECENT_SYNC_CYCLES, RECENT_SYNC_CYCLES]
+        assert bounded_cycles[0] == ['1000', '999', '949', '948', '947', '946', '945', '944']
+        for query, projection, length, count in numeric_reads:
+            assert query == {'guild_id': GUILD, 'cycle': {'$regex': '^[0-9]+$'}}
+            assert projection == {'_id': 1, 'guild_id': 1, 'cycle': 1, 'rows': 1, 'waiting_publish_pending': 1}
+            assert length == count == RECENT_SYNC_CYCLES == 8
+        assert all(query != {'guild_id': GUILD} for query, *_ in reads)
+        assert (await store.row(GUILD, '1000', f.tags[2]))['state'] == 'waiting'
+        assert await store.row(GUILD, '999', f.tags[2]) is None
+        assert await store.row(GUILD, '2099-01-01', f.tags[2]) is None
+    run(scenario())
+
+
+def test_exact_war_query_retains_date_real_row_without_waiting_duplicate(monkeypatch):
+    async def scenario():
+        f = await replay_fixture()
+        store = WarPlanAutomationStore(f.db)
+        bound = await seed_record(f, current_war_state='active')
+        tag = f.tags[2]
+        binding = {**bound, 'clan_tag': tag}
+        await store.add_row(GUILD, '605', bound, name='Sync anchor', opponent='Enemy', reason='Unknown')
+        await store.add_row(GUILD, '2026-12-18', binding, name='Real date row', opponent='Enemy', reason='Check failed', state='unknown')
+        await store.add_row(GUILD, '604', {**binding, 'preparation_start': (instant(binding['preparation_start']) - timedelta(days=2)).isoformat()}, name='Other war', opponent='Enemy', reason='Unknown')
+        await store.add_row(GUILD + 1, '2026-12-18', binding, name='Other guild', opponent='Enemy', reason='Unknown')
+        queries = []
+        original = f.db.fwa_war_plan_alerts.find
+        def capture(query, projection=None):
+            queries.append(deepcopy(query))
+            return original(query, projection)
+        monkeypatch.setattr(f.db.fwa_war_plan_alerts, 'find', capture)
+        matching = await store.cycles_for_war(GUILD, binding)
+        assert [doc['cycle'] for doc in matching] == ['2026-12-18']
+        assert queries[-1] == {'guild_id': GUILD, f'rows.{tag.lstrip("#")}.war_key': binding_key(binding)}
+        before = deepcopy((await store.cycle(GUILD, '2026-12-18'))['rows'])
+        await store.fill_waiting(GUILD)
+        assert await store.row(GUILD, '605', tag) is None
+        assert (await store.cycle(GUILD, '2026-12-18'))['rows'] == before
+    run(scenario())
+
+
+def test_bounded_postfill_recheck_finds_concurrent_real_date_row(monkeypatch):
+    async def scenario():
+        f = await replay_fixture()
+        store = WarPlanAutomationStore(f.db)
+        bound = await seed_record(f, current_war_state='active')
+        await store.add_row(GUILD, '605', bound, name='Anchor', opponent='Enemy', reason='Unknown')
+        tag = f.tags[2]
+        real_binding = {**bound, 'clan_tag': tag}
+        original = store.change
+        inserted = False
+        async def add_date_before_fill_cas(guild, cycle, transform):
+            nonlocal inserted
+            if not inserted:
+                inserted = True
+                await WarPlanAutomationStore(f.db).add_row(guild, '2026-12-18', real_binding,
+                    name='Real date row', opponent='Enemy', reason='Check failed', state='unknown')
+            return await original(guild, cycle, transform)
+        monkeypatch.setattr(store, 'change', add_date_before_fill_cas)
+        await store.fill_waiting(GUILD)
+        assert inserted
+        assert await store.row(GUILD, '605', tag) is None
+        assert (await store.row(GUILD, '2026-12-18', tag))['state'] == 'unknown'
+    run(scenario())
+
+
+@pytest.mark.parametrize('newer_cycle', ['1', '2026-12-18'])
+def test_newer_war_guard_queries_exact_clan_history_without_numeric_limit(monkeypatch, newer_cycle):
+    async def scenario():
+        f = await replay_fixture()
+        store = WarPlanAutomationStore(f.db)
+        bound = await seed_record(f)
+        for cycle in map(str, range(900, 950)):
+            await store.add_row(GUILD, cycle, {**bound, 'clan_tag': f.tags[2]},
+                name='Unrelated clan', opponent='Enemy', reason='Unknown')
+        await store.add_row(GUILD, '1000', bound, name='Same war', opponent='Enemy', reason='Unknown')
+        newer = {**bound, 'preparation_start': (instant(bound['preparation_start']) + timedelta(days=2)).isoformat()}
+        await store.add_row(GUILD, newer_cycle, newer, name='Newer war', opponent='Enemy', reason='Unknown')
+        reads = []
+        original = f.db.fwa_war_plan_alerts.find
+        def capture(query, projection=None):
+            cursor = original(query, projection)
+            original_list = cursor.to_list
+            async def capture_list(length=None):
+                rows = await original_list(length)
+                reads.append((deepcopy(query), projection, length, len(rows)))
+                return rows
+            cursor.to_list = capture_list
+            return cursor
+        monkeypatch.setattr(f.db.fwa_war_plan_alerts, 'find', capture)
+        assert await store.newer_war_observed(GUILD, bound)
+        clan = CLAN.lstrip('#')
+        assert reads == [({'guild_id': GUILD, f'rows.{clan}.binding.preparation_start': {'$exists': True}},
+                          {'_id': 0, f'rows.{clan}.war_key': 1, f'rows.{clan}.binding.preparation_start': 1}, None, 2)]
+        del f.db.fwa_war_plan_alerts.rows[f'{GUILD}:{newer_cycle}']
+        assert not await store.newer_war_observed(GUILD, bound)
+    run(scenario())
