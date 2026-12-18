@@ -298,6 +298,8 @@ History and denies Send Messages, preserving other permission settings.
 
 ## Gauntlet help and inactivity reminders
 
+The diagnostic stage `reply_skipped_token_expired` records a late click that skipped an undeliverable private reply.
+
 `/manage` → Recruit Gauntlet → **Help & reminders** controls the reminder delay
 in whole minutes from 1 to 10,080 (default 30). Changes also retime pending
 reminders from each recruit’s latest completed step. The lounge is `1553128653645160479`; all four

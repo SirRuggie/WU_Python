@@ -6,6 +6,7 @@ import inspect
 import logging
 import os
 import uuid
+from contextvars import ContextVar
 from typing import Any, Callable, get_type_hints
 
 import hikari.events
@@ -22,6 +23,13 @@ from utils.component_state import get_state, prepare_storage
 loader = lightbulb.Loader()
 
 _log = logging.getLogger(__name__)
+_expired_interaction = ContextVar("expired_component_interaction", default=None)
+
+
+def interaction_token_dead(ctx) -> bool:
+    """Report expired acknowledgement for this handler without mutating slotted contexts."""
+    return ctx is not None and _expired_interaction.get() is ctx
+
 
 # The only copy a clicker ever sees from the dispatcher itself. It says what to
 # DO, because "unknown action" is never actionable to the person who clicked.
@@ -349,7 +357,9 @@ async def _dispatch_impl(
     if not action.is_modal and not action.opens_modal and not getattr(ctx, "_test_already_deferred", False):
         try:
             await observed("acknowledgement", ctx.defer, edit=True)
-        except hikari.NotFoundError:
+        except hikari.NotFoundError as exc:
+            if getattr(exc, "code", None) != 10062:
+                raise
             # (10062) Unknown interaction: the 3-second window was already
             # gone when the defer arrived - on a busy host the event loop can
             # stall that long. Live symptom: "WU Wizard didn't respond in
@@ -378,7 +388,20 @@ async def _dispatch_impl(
         # acknowledge first, then load and validate their own state.
         kw = {}
     kw = kw | {"color" : WU_GOLD, "action_id" : action_id, "ctx": ctx}
-    components = await action.fn(**kw)
+    token = _expired_interaction.set(ctx if token_dead else None)
+    try:
+        components = await action.fn(**kw)
+    except hikari.NotFoundError as exc:
+        if not interaction_token_dead(ctx) or getattr(exc, "code", None) not in (10015, 10062):
+            raise
+        _log.warning(
+            "skipped expired interaction reply custom_id=%r user=%s",
+            raw, ctx.user.id,
+        )
+        gauntlet_event("reply_skipped_token_expired")
+        return
+    finally:
+        _expired_interaction.reset(token)
 
     if not action.no_return:
         if token_dead:
