@@ -1,6 +1,7 @@
 """Single owner for bounded player_activity documents and optimistic writes."""
 
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import logging
 
 log = logging.getLogger(__name__)
@@ -329,26 +330,90 @@ class PlayerActivityStore:
         with pymongo.timeout(30):
             return await self.collection.find({"kind": "history_clan"}).to_list(length=None)
 
-    async def save_history_clan(self, clan_tag, fields, *, now=None):
+    async def history_clan(self, clan_tag):
+        return await self.collection.find_one({'_id': 'history-clan:' + tag(clan_tag)})
+
+    @staticmethod
+    def history_fallback_key(identity, version):
+        return sha256(f'{version}:{identity}'.encode()).hexdigest()
+
+    async def prune_history_fallbacks(self, clan_tag, version, *, now):
+        from utils.strike_store import stamp
+        row = await self.history_clan(clan_tag)
+        if row is None:
+            return
+        expired = { 'fallback_receipts.' + key: ''
+                    for key, receipt in row.get('fallback_receipts', {}).items()
+                    if receipt.get('version', 0) < version
+                    or (receipt.get('version') == version
+                        and stamp(receipt['end_time']) < now - timedelta(days=60))}
+        if expired:
+            await self.collection.update_one(
+                {'_id': row['_id'], 'revision': row.get('revision', 0)},
+                {'$unset': expired, '$inc': {'revision': 1}})
+
+    async def ensure_history_clan(self, clan_tag):
+        clan = tag(clan_tag)
+        try:
+            await self.collection.update_one(
+                {'_id': 'history-clan:' + clan}, {'$setOnInsert': {
+                    'kind': 'history_clan', 'clan_tag': clan, 'revision': 0}}, upsert=True)
+        except DuplicateKeyError:
+            pass  # A concurrent creator owns the same deterministic document.
+        return await self.history_clan(clan)
+
+    async def claim_history_fallback(self, clan_tag, identity, version, *, ended, now):
+        """Consume once before network I/O; an interrupted claim is not retried."""
+        clan = tag(clan_tag)
+        document = 'history-clan:' + clan
+        await self.ensure_history_clan(clan)
+        key = self.history_fallback_key(identity, version)
+        field = 'fallback_receipts.' + key
+        result = await self.collection.update_one(
+            {'_id': document, field: {'$exists': False}},
+            {'$set': {field: {'status': 'pending', 'version': version,
+                              'end_time': ended, 'attempted_at': now}},
+             '$inc': {'revision': 1}})
+        return key, bool(result.matched_count)
+
+    async def finish_history_fallback(self, clan_tag, key, war):
+        field = 'fallback_receipts.' + key
+        await self.collection.update_one(
+            {'_id': 'history-clan:' + tag(clan_tag), field + '.status': 'pending'},
+            {'$set': {field + '.status': 'complete' if war else 'unusable',
+                      field + '.war': war}, '$inc': {'revision': 1}})
+
+    async def save_history_clan(self, clan_tag, fields, *, now=None, expected_revision=None):
         """One bounded cache/receipt per clan, in this feature's existing collection."""
         now = utc(now or datetime.now(timezone.utc))
         clan = tag(clan_tag)
         if len(fields.get("wars", [])) > 60:
             raise ValueError("Clan history cache exceeds60 wars")
-        await self.collection.update_one(
-            {"_id": "history-clan:" + clan},
-            {
-                "$set": {
-                    **fields,
-                    "kind": "history_clan",
-                    "clan_tag": clan,
-                    "history_checked_at": now,
+        query = {"_id": "history-clan:" + clan}
+        if expected_revision == -1:
+            query['revision'] = {'$exists': False}
+        elif expected_revision is not None:
+            query['revision'] = expected_revision
+        try:
+            result = await self.collection.update_one(
+                query,
+                {
+                    "$set": {
+                        **fields,
+                        "kind": "history_clan",
+                        "clan_tag": clan,
+                        "history_checked_at": now,
+                    },
+                    "$unset": {"left_at": "", "status": "", "next_retry_at": ""},
+                    "$inc": {"revision": 1},
                 },
-                "$unset": {"left_at": "", "status": "", "next_retry_at": ""},
-                "$inc": {"revision": 1},
-            },
-            upsert=True,
-        )
+                upsert=expected_revision in (None, -1),
+            )
+        except DuplicateKeyError:
+            if expected_revision is None:
+                raise
+            return False
+        return bool(result.matched_count or getattr(result, "upserted_id", None))
 
     async def retire_history_clans(self, active, *, now=None):
         """Mark retired caches; the departed-player TTL excludes these rows."""

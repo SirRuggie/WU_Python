@@ -115,7 +115,7 @@ def test_import_pages_details_types_and_cutoff(monkeypatch):
     assert report['source']=='clashperk' and report['complete_90_days']
 
 
-def test_activity_history_uses_only_local_snapshots(monkeypatch):
+def test_activity_history_uses_usable_local_snapshots_without_provider(monkeypatch):
     from datetime import timedelta
     from types import SimpleNamespace
     from tests.test_strike_streaks import setup,war,NOW,PLAYER,CLAN,Collection
@@ -140,10 +140,18 @@ def test_activity_history_uses_only_local_snapshots(monkeypatch):
         await db.strike_war_snapshots.insert_one({'_id':'old','guild_id':644963518025826315,
             'clan_tag':CLAN,'end_time':NOW-timedelta(days=61),'status':'incomplete'})
         monkeypatch.setattr('aiohttp.ClientSession',lambda **_: (_ for _ in ()).throw(AssertionError('network')))
+        pages=AsyncMock(side_effect=AssertionError('usable local war needs no fallback'))
+        details=AsyncMock(side_effect=AssertionError('usable local war needs no fallback'))
+        monkeypatch.setattr(clashperk_reads,'war_page',pages)
+        monkeypatch.setattr(clashperk_reads,'war_detail',details)
         await backfill_recent_wars(db,now=NOW)
         player=await store.get(PLAYER)
         assert len(player['recent_wars'])==2
-        assert sum(bool(row.get('unusable')) for row in player['recent_wars'])==1
+        assert not any(row.get('unusable') for row in player['recent_wars'])
+        assert all(row['attacks_used']==0 for row in player['recent_wars'])
+        assert {row['occurred_at'] for row in player['recent_wars']}=={one['end_time'],two['end_time']}
+        pages.assert_not_awaited()
+        details.assert_not_awaited()
         db.strike_war_snapshots.rows.clear()
         await backfill_recent_wars(db,now=NOW+timedelta(days=2))
         state=(await store.history_clans())[0]
