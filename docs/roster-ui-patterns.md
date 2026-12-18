@@ -88,6 +88,7 @@ Home and My signups share a green confirmation naming signed accounts and pools.
 Optional campaign guidance uses local dates and minute-updated relative time, or the muted `Clans are not ready yet. Check back soon.` line. Missing guidance never hides saved signups. The member strip reuses the staff pattern: Sign up / My signups / My clan. My CWL starts expanded and remembers collapse.
 
 Every dashboard page uses the global color tokens in `web/cwl/src/tokens.css`.
+Text selection is gold (`--wu-accent`) with ink text (`--wu-accent-ink`); the caret in fields is gold. iPhone Safari ignores `::selection` and keeps the system colour.
 Roster primitives and states remain in `web/cwl/src/rosterUi/primitives.css`;
 the existing `--roster-*` color names are aliases for the shared `--wu-*` tokens.
 
