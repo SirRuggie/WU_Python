@@ -144,12 +144,22 @@ def test_rejection_is_mapped_and_not_retried(fake, code, text):
     assert len(fake.session.posts) == 1 and len(fake.lookups) == 1
 
 
-@pytest.mark.parametrize("failure", [asyncio.TimeoutError(), aiohttp.ClientConnectionError(), Response(500)])
+@pytest.mark.parametrize("failure", [asyncio.TimeoutError(), aiohttp.ClientConnectionError(), Response(500), Response(503)])
 def test_uncertain_write_is_never_retried(fake, failure):
     fake.session = Session([failure, Response(201)])
     result = run(123, "#P0Y")
     assert result.status == writes.UNKNOWN and result.wrote
     assert len(fake.session.posts) == 1
+
+
+
+def test_rate_limited_link_post_is_rejected_without_retry(fake):
+    success = Response(201)
+    fake.session = Session([Response(429), success])
+    result = run(123, "#P0Y")
+    assert result.status == writes.REJECTED and not result.wrote
+    assert len(fake.session.posts) == 1
+    assert fake.session.responses == [success]
 
 
 def test_uncertain_write_confirmed_by_read_back(fake):
