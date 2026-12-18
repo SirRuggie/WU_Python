@@ -20,12 +20,13 @@ def serialize_notice(parts):
     return [[component.build()[0] for component in part] for part in parts]
 
 
-def _part(event, lines, index, *, test):
+def _part(event, lines, index, *, test, warning=None):
     title = f"⚠️ {safe(event.get('clan_name') or event['clan_tag'], 80)} vs {safe(event.get('opponent_name') or 'Opponent', 80)} · Strikes"
     end = event.get('war_end') or datetime.now(timezone.utc)
     label = '**Test · sample data · no mentions**\n' if test else ''
     children = [Text(content=f"### {label}{title}" + (f' · Part {index + 1}' if index else '') +
-                     f"\nWar ended <t:{int(utc(end).timestamp())}:f>"), Text(content='\n'.join(lines)),
+                     f"\nWar ended <t:{int(utc(end).timestamp())}:f>"),
+                Text(content='\n'.join([*lines, warning] if warning else lines)),
                 ActionRow(components=[LinkButton(url=MY_STRIKES_URL, label='My strikes')]),
                 Media(items=[MediaItem(media='attachment://Gold_Footer.png')])]
     return [gold_container(children)]
@@ -62,18 +63,22 @@ def render_notice(event, rows, *, test=False):
         line = (f"{ping} · {safe(row.get('player_name') or row['player_tag'], 80)} {safe(row['player_tag'], 18)} "
                 f"{emoji} · 0/2 · {count} active strike{'s' if count != 1 else ''}")
         warning = strike_warning(count, event.get('strike_limit'), event.get('help_desk_channel_id'))
-        lines.append(line + ('\n' + warning if warning else ''))
+        lines.append((line + (' ⚠️' if warning else ''), warning))
     result, current = [], []
-    for line in lines:
-        candidate = _part(event, [*current, line], len(result), test=test)
+    current_warning = None
+    for line, warning in lines:
+        candidate_warning = current_warning or warning
+        candidate = _part(event, [*current, line], len(result), test=test, warning=candidate_warning)
         count, text = payload_budget(serialize_notice([candidate])[0])
         if current and (count > 40 or text > 4000 or len(current) >= 25):
-            result.append(_part(event, current, len(result), test=test))
+            result.append(_part(event, current, len(result), test=test, warning=current_warning))
             current = [line]
+            current_warning = warning
         else:
             current.append(line)
+            current_warning = candidate_warning
     if current:
-        result.append(_part(event, current, len(result), test=test))
+        result.append(_part(event, current, len(result), test=test, warning=current_warning))
     for part in serialize_notice(result):
         count, text = payload_budget(part)
         if count > 40 or text > 4000:
