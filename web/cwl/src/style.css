@@ -14,6 +14,16 @@
   font-size: var(--wu-text-md);
   font-weight: var(--wu-weight-regular);
 }
+/* Keep selected text and field carets visible on dashboard surfaces. */
+::selection {
+  background-color: var(--wu-accent);
+  color: var(--wu-accent-ink);
+  -webkit-text-fill-color: var(--wu-accent-ink);
+}
+input,
+textarea {
+  caret-color: var(--wu-accent);
+}
 * {
   box-sizing: border-box;
 }
