@@ -72,15 +72,130 @@ def make_plan(rows, selected, skipped, *, created_after, limits, now, target):
             'top_20_before': accounts[:20],
             'top_20_after': sorted(accounts, key=lambda row: (-row['after'], row['guild_id'], row['player_tag']))[:20]}
     # Reports can be regenerated later without their wall-clock timestamps changing the plan.
-    plan['plan_hash'] = digest(plan)
+    plan['plan_hash'] = write_hash(plan)
     plan['generated_at'] = now
     return plan
 
 
+def write_hash(plan):
+    return digest({key: plan[key] for key in ('cleanup', 'cutoff', 'target', 'selected')})
+
+
 def validate_plan(plan):
-    body = {key: value for key, value in plan.items() if key not in ('plan_hash', 'generated_at')}
-    if plan.get('cleanup') != CLEANUP or digest(body) != plan.get('plan_hash'):
-        raise ValueError('Invalid dry-run plan receipt')
+    """Validate safety inputs even though informational report sections are unhashed."""
+    import re
+    from utils.strike_store import stamp
+    try:
+        selected = plan['selected']
+        if not isinstance(selected, list) or not isinstance(plan['target'], dict):
+            raise ValueError
+        ids = []
+        for item in selected:
+            if (set(item) != {'row_id', 'before_hash', 'outcome', 'plan_reason'}
+                    or not isinstance(item['row_id'], str) or not item['row_id']
+                    or not re.fullmatch(r'[0-9a-f]{64}', item['before_hash'])
+                    or item['outcome'] not in ('lose', 'no_plan', 'blacklisted', 'mismatch')
+                    or not isinstance(item['plan_reason'], str) or not item['plan_reason']):
+                raise ValueError
+            ids.append(item['row_id'])
+        if (ids != sorted(set(ids)) or plan['row_ids'] != ids or plan['row_ids_hash'] != digest(ids)
+                or plan['cleanup'] != CLEANUP or stamp(plan['cutoff']) != CUTOFF
+                or write_hash(plan) != plan['plan_hash']):
+            raise ValueError
+        stamp(plan['generated_at'])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('Invalid dry-run plan receipt') from None
+
+
+def validate_review(plan, review):
+    """A storage-produced reconciliation partitions the original plan exactly."""
+    validate_plan(plan)
+    try:
+        checked = review['applicable']
+        original = {item['row_id']: item for item in plan['selected']}
+        ids = [item['row_id'] for item in checked]
+        partition = ids + review['expired_since_plan'] + review['revoked_since_plan']
+        if (review['status'] != 'ready' or review['plan_hash'] != plan['plan_hash']
+                or any(item != original.get(item['row_id']) for item in checked)
+                or len(partition) != len(set(partition)) or set(partition) != set(original)):
+            raise ValueError
+        return checked
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('Invalid reconciled cleanup selection') from None
+
+
+def external_revocation_matches(row, item):
+    """Recognize only ordinary staff-revoke fields over the original document.
+
+    An overwritten preexisting revocation metadata value cannot be recovered
+    from a digest. Such unusual rows require a fresh reviewed plan, not a guess.
+    """
+    fields = ('revoked_at', 'revoked_by', 'revoke_reason', 'revocation_version',
+              'revocation_started_at', 'revocation_recorded_at')
+    if any(key in row for key in ('rule_cleanup', 'rule_cleanup_plan', 'rule_cleanup_receipt')):
+        return False
+    try:
+        from utils.strike_store import stamp
+        if (not isinstance(row['revoked_at'], datetime)
+                or not isinstance(row['revocation_started_at'], datetime)
+                or not isinstance(row['revoked_by'], int) or isinstance(row['revoked_by'], bool)
+                or row['revoked_by'] <= 0 or row['revocation_version'] != 1
+                or isinstance(row['revocation_version'], bool)
+                or not isinstance(row['revoke_reason'], str) or not 1 <= len(row['revoke_reason']) <= 500):
+            return False
+        if (row['revocation_recorded_at'] is not None
+                and (not isinstance(row['revocation_recorded_at'], datetime)
+                     or stamp(row['revocation_recorded_at']) < stamp(row['revocation_started_at']))):
+            return False
+        if stamp(row['revoked_at']) != stamp(row['revocation_started_at']):
+            return False
+        return digest({key: value for key, value in row.items() if key not in fields}) == item['before_hash']
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def reconcile_plan(plan, fresh, rows, *, now):
+    """Only disappearance by expiry or external revocation can shrink the writes."""
+    from utils.strike_store import stamp
+    validate_plan(plan)
+    validate_plan(fresh)
+    original = {item['row_id']: item for item in plan['selected']}
+    current = {item['row_id']: item for item in fresh['selected']}
+    blocked = {'status': 'blocked', 'reason': 'Stale plan; no writes', 'changed_ids': [],
+               'remaining_ids': plan['row_ids']}
+    if (fresh['target'] != plan['target'] or set(current) - set(original)
+            or any(item != original[row_id] for row_id, item in current.items())):
+        return blocked
+    by_id = {row['_id']: row for row in rows}
+    if any(row_id not in by_id or digest(by_id[row_id]) != item['before_hash']
+           for row_id, item in current.items()):
+        return blocked
+    expired, revoked = [], []
+    for row_id in original.keys() - current.keys():
+        row = by_id.get(row_id)
+        if row is None or any(key in row for key in ('rule_cleanup', 'rule_cleanup_plan', 'rule_cleanup_receipt')):
+            return blocked
+        if row.get('revoked_at'):
+            if not external_revocation_matches(row, original[row_id]):
+                return blocked
+            revoked.append(row_id)
+            continue
+        try:
+            if stamp(row['expires_at']) <= now and digest(row) == original[row_id]['before_hash']:
+                expired.append(row_id)
+                continue
+        except (KeyError, TypeError, ValueError):
+            pass
+        return blocked
+    # Other completed/partial plans are evidence requiring review, never our writes.
+    outside = [row['_id'] for row in rows if 'rule_cleanup' in row
+               and row['_id'] not in original]
+    if outside and current:
+        return {**blocked, 'reason': 'Cleanup marker outside reviewed plan',
+                'outside_plan_cleanup_ids': sorted(outside)}
+    return {'status': 'ready', 'plan_hash': plan['plan_hash'],
+            'applicable': [item for item in plan['selected'] if item['row_id'] in current],
+            'expired_since_plan': sorted(expired), 'revoked_since_plan': sorted(revoked)}
 
 
 def revoked_row(item, plan_hash, now, recorded_at=None):

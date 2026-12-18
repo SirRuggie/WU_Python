@@ -16,7 +16,7 @@ from bson import json_util, decode_file_iter
 
 from utils.mongo import MongoClient
 from utils.mongo_routes import load_routes
-from utils.strike_fwa_cleanup import markdown, validate_plan, digest, rows_hash
+from utils.strike_fwa_cleanup import markdown, validate_plan, digest, validate_review
 from utils.strike_store import StrikeService, stamp
 
 REPORTS = Path('/home/ruggie/wu-handoff/reports')
@@ -27,8 +27,10 @@ def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def backup_gate(path, plan, report):
+def backup_gate(path, plan, report, *, review=None):
     """Read external normal-backup evidence; never invoke production adapters."""
+    validate_plan(plan)
+    checked = plan['selected'] if review is None else validate_review(plan, review)
     evidence = json_util.loads(Path(path).read_text())
     if (evidence.get('verified') is not True or evidence.get('target') != plan['target']
             or evidence.get('plan_hash') != plan['plan_hash']
@@ -58,10 +60,8 @@ def backup_gate(path, plan, report):
     with gzip.open(backup, 'rb') as stream:
         rows = list(decode_file_iter(stream))
     by_id = {row['_id']: row for row in rows}
-    if any(digest(by_id.get(item['row_id'])) != item['before_hash'] for item in plan['selected']):
+    if any(digest(by_id.get(item['row_id'])) != item['before_hash'] for item in checked):
         raise ValueError('Backup selected rows differ from reviewed plan')
-    if rows_hash([row for row in rows if row['_id'] not in set(plan['row_ids'])]) != plan['unrelated_hash']:
-        raise ValueError('Backup unrelated records differ from reviewed plan')
     if 'Mongo restore verified:' not in Path(evidence['verification_path']).read_text():
         raise ValueError('Expected normal Mongo isolated-restore verification output')
     if REPORTS.resolve() not in Path(report).resolve().parents:
@@ -108,8 +108,13 @@ async def run(args):
             if args.plan != plan['plan_hash'] or target != plan['target']:
                 raise ValueError('Plan hash or database target mismatch')
             if args.apply:
-                backup_gate(args.backup_evidence, plan, args.report)
-                result = await service.fwa_non_win_cleanup_apply(plan, target=target)
+                review = await service.fwa_non_win_cleanup_prepare(plan, target=target)
+                if review['status'] == 'ready':
+                    backup_gate(args.backup_evidence, plan, args.report, review=review)
+                    result = await service.fwa_non_win_cleanup_apply(plan, target=target,
+                        backed_applicable_ids=[item['row_id'] for item in review['applicable']])
+                else:
+                    result = review
             else:
                 result = await service.fwa_non_win_cleanup_undo(plan, target=target)
             result.update(plan_hash=args.plan, target=target)
