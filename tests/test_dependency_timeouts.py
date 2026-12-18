@@ -209,6 +209,10 @@ PREVIEW_IMPORT = next(
     node for node in ast.walk(ast.parse((ROOT / 'utils/strike_store.py').read_text(encoding='utf-8')))
     if isinstance(node, ast.AsyncFunctionDef) and node.name == 'preview_import'
 )
+APPLY_IMPORT = next(
+    node for node in ast.walk(ast.parse((ROOT / 'utils/strike_store.py').read_text(encoding='utf-8')))
+    if isinstance(node, ast.AsyncFunctionDef) and node.name == 'apply_import'
+)
 
 
 def _preview_save_operation(path, context):
@@ -218,7 +222,16 @@ def _preview_save_operation(path, context):
     return None
 
 
+def _apply_preview_operation(path, context):
+    if (path == 'utils/strike_store.py'
+            and APPLY_IMPORT.lineno < context.lineno <= APPLY_IMPORT.end_lineno):
+        return ast.unparse(context.body[0].value.value.func)
+    return None
+
+
 def _expected_budget(path, context):
+    if _apply_preview_operation(path, context) == 'self.mongo.strike_imports.find_one':
+        return 120
     return 90 if _preview_save_operation(path, context) == 'self.mongo.strike_imports.insert_one' else 30
 
 
@@ -248,6 +261,8 @@ def test_maintenance_scopes_contain_one_mongo_unit_and_no_workflow_or_task():
                     'self.mongo.strike_imports.insert_one',
                     'self.mongo.strike_imports.find_one',
                 }
+            elif _apply_preview_operation(path, context) is not None:
+                assert _apply_preview_operation(path, context) == 'self.mongo.strike_imports.find_one'
             else:
                 assert operation.attr in {"create_index", "delete_many", "to_list", "find"}
         assert not any(
@@ -259,6 +274,10 @@ def test_maintenance_scopes_contain_one_mongo_unit_and_no_workflow_or_task():
         _preview_save_operation(path, context)
         for path, context in CONTEXTS if _preview_save_operation(path, context) is not None
     ] == ['self.mongo.strike_imports.insert_one', 'self.mongo.strike_imports.find_one']
+    assert [
+        _apply_preview_operation(path, context)
+        for path, context in CONTEXTS if _apply_preview_operation(path, context) is not None
+    ] == ['self.mongo.strike_imports.find_one']
 
 
 @pytest.mark.parametrize("cancel", [False, True])

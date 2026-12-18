@@ -296,6 +296,24 @@ export default function StrikesImportPanel({
                 ? ` · ${strikeCountLabel(preview.incomplete_wars, "skipped war")}`
                 : ""}
             </p>
+            {preview.wars && preview.wars.length > 0 && (
+              <div className="strikes-import-bulk">
+                <button
+                  disabled={busy || !!importJob}
+                  onClick={() =>
+                    setSelectedWars(() => wars.map((war) => war.war_key))
+                  }
+                >
+                  Select all
+                </button>
+                <button
+                  disabled={busy || !!importJob}
+                  onClick={() => setSelectedWars(() => [])}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             <div className="strikes-import-review-body">
               {!preview.wars ? (
                 <p role="status">Create a new preview.</p>
@@ -321,6 +339,16 @@ export default function StrikesImportPanel({
                     const selectedCount = clan.wars.filter((war) =>
                       selected.has(war.war_key),
                     ).length;
+                    const selectClan = (checked: boolean) => {
+                      const keys = new Set(
+                        clan.wars.map((war) => war.war_key),
+                      );
+                      setSelectedWars((current) =>
+                        checked
+                          ? [...new Set([...current, ...keys])]
+                          : current.filter((key) => !keys.has(key)),
+                      );
+                    };
                     const heading = (
                       <>
                         <span className="strikes-import-clan-name">
@@ -353,6 +381,46 @@ export default function StrikesImportPanel({
                     return (
                       <details className="strikes-import-clan" key={clan.key}>
                         <summary>
+                          <label
+                            className="strikes-import-clan-select"
+                            onClickCapture={(event) => {
+                              // Stop before the summary's native activation.
+                              event.stopPropagation();
+                              if (busy || importJob) {
+                                event.preventDefault();
+                                return;
+                              }
+                              if (event.target instanceof HTMLInputElement)
+                                selectClan(event.target.checked);
+                              else {
+                                event.preventDefault();
+                                event.currentTarget.control?.focus({
+                                  preventScroll: true,
+                                });
+                                selectClan(selectedCount !== clan.wars.length);
+                              }
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Select all wars in ${clan.name}`}
+                              checked={selectedCount === clan.wars.length}
+                              ref={(input) => {
+                                if (input)
+                                  input.indeterminate =
+                                    selectedCount > 0 &&
+                                    selectedCount < clan.wars.length;
+                              }}
+                              disabled={busy || !!importJob}
+                              onKeyDown={(event) => {
+                                if (event.key === " " || event.key === "Enter")
+                                  event.stopPropagation();
+                              }}
+                              onChange={(event) =>
+                                selectClan(event.currentTarget.checked)
+                              }
+                            />
+                          </label>
                           <ChevronRight aria-hidden="true" />
                           {heading}
                         </summary>

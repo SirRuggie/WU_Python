@@ -1093,6 +1093,7 @@
   max-width: 120px;
 }
 .strikes-import-toolbar,
+.strikes-import-bulk,
 .strikes-import-confirm,
 .strikes-import-confirm > div {
   display: flex;
@@ -1102,6 +1103,9 @@
 }
 .strikes-import-toolbar {
   padding-top: var(--wu-space-4);
+}
+.strikes-import-bulk {
+  margin-bottom: var(--wu-space-3);
 }
 .strikes-import-toolbar label {
   display: flex;
@@ -1137,7 +1141,7 @@
 }
 .strikes-import-clan > summary {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  grid-template-columns: 44px 16px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--wu-space-2);
   list-style: none;
@@ -1145,6 +1149,15 @@
 }
 .strikes-import-clan > summary::-webkit-details-marker {
   display: none;
+}
+.strikes-import-clan-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
 }
 .strikes-import-clan > summary > svg {
   width: 16px;
@@ -1314,14 +1327,14 @@
     font-size: var(--wu-text-sm);
   }
   .strikes-import-clan > summary {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
+    grid-template-columns: 44px 16px minmax(0, 1fr) auto;
   }
   .strikes-import-clan-totals {
-    grid-column: 2 / -1;
+    grid-column: 3 / -1;
     grid-row: 2;
   }
   .strikes-import-selected {
-    grid-column: 3;
+    grid-column: 4;
     grid-row: 1;
   }
   .strikes-import-war {

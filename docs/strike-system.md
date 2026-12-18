@@ -371,6 +371,7 @@ Saved error details use plain, safe messages instead of raw provider responses.
 Retry queues a durable clan check for the bot and requires Add strikes access, because checking a war can create strikes. Automatic checks continue normally. Tracking status is shared through MongoDB, so dashboard and bot restarts do not erase the previous result.
 
 Import past wars is a collapsed section under Settings for occasional backfills. It requires Add strikes access; exempt-role settings still require Manage strikes access. Existing import jobs and previews can be resumed there. Choose how far back to check (default 7 days). Wars are grouped by clan; expand a clan and select its wars. No war is selected by default. Saving a large preview can take up to 90 seconds; if the save times out but the preview was stored, the preview still opens.
+Import apply checks the preview first, then loads the full preview in the background job.
 
 ## October 23 dashboard workflow review
 

@@ -2151,27 +2151,54 @@ class StrikeService:
             count += 1
         return count
 
-    async def validate_import_selection(self, guild_id: int, preview_id: str, actor_id: int,
-                                        war_keys) -> dict:
+    @staticmethod
+    def _validate_import_preview(preview, guild_id, actor_id):
         now = datetime.now(timezone.utc)
-        preview = await self.mongo.strike_imports.find_one({
-            '_id': str(preview_id), 'guild_id': int(guild_id),
-            'actor_id': int(actor_id), 'expires_at': {'$gt': now}})
         if (preview is None or preview.get('guild_id') != int(guild_id)
                 or preview.get('actor_id') != int(actor_id)
                 or utc(preview['expires_at']) <= now):
             raise ValueError('Import preview expired or belongs to another staff member.')
-        if not isinstance(preview.get('war_keys'), list) or not isinstance(preview.get('approved_row_wars'), dict):
+
+    @staticmethod
+    def _validate_import_war_keys(preview, war_keys):
+        if not isinstance(preview.get('war_keys'), list):
             raise ValueError('Create a new preview.')
         if (not isinstance(war_keys, list) or not 1 <= len(war_keys) <= 500
                 or any(not isinstance(key, str) or not 1 <= len(key) <= 250 for key in war_keys)
                 or not set(war_keys) <= set(preview['war_keys'])):
             raise ValueError('Select wars to import.')
+
+    async def validate_import_selection(self, guild_id: int, preview_id: str, actor_id: int,
+                                        war_keys) -> dict:
+        query = {'_id': str(preview_id), 'guild_id': int(guild_id),
+                 'actor_id': int(actor_id),
+                 'expires_at': {'$gt': datetime.now(timezone.utc)}}
+        projection = {'_id': 1, 'guild_id': 1, 'actor_id': 1,
+                      'expires_at': 1, 'war_keys': 1}
+        preview = await self.mongo.strike_imports.find_one({
+            **query, '$expr': {'$eq': [{'$type': '$approved_row_wars'}, 'object']}},
+            projection)
+        if preview is None:
+            # A narrow fallback preserves the legacy-preview error without
+            # transferring the potentially large approved-row maps.
+            legacy = await self.mongo.strike_imports.find_one(query, projection)
+            self._validate_import_preview(legacy, guild_id, actor_id)
+            raise ValueError('Create a new preview.')
+        self._validate_import_preview(preview, guild_id, actor_id)
+        self._validate_import_war_keys(preview, war_keys)
         return preview
 
     async def apply_import(self, guild_id: int, preview_id: str, actor_id: int,
                            excluded_keys=(), *, war_keys=None) -> dict:
-        preview = await self.validate_import_selection(guild_id, preview_id, actor_id, war_keys)
+        with pymongo.timeout(120):
+            preview = await self.mongo.strike_imports.find_one({
+                '_id': str(preview_id), 'guild_id': int(guild_id),
+                'actor_id': int(actor_id),
+                'expires_at': {'$gt': datetime.now(timezone.utc)}})
+        self._validate_import_preview(preview, guild_id, actor_id)
+        if not isinstance(preview.get('approved_row_wars'), dict):
+            raise ValueError('Create a new preview.')
+        self._validate_import_war_keys(preview, war_keys)
         now = datetime.now(timezone.utc)
         selected = set(war_keys)
         excluded = set(excluded_keys)
