@@ -289,3 +289,23 @@ it("shows full war totals before selecting despite restored exclusions", async (
     "1 war selected · 5 records",
   );
 });
+
+it.each(["ClashPerk rate limit", "ClashPerk unavailable"])(
+  "keeps %s coverage unavailable",
+  async (reason) => {
+    const value: ImportPreview = {
+      ...preview,
+      coverage: [
+        { clan_name: "Failed", clan_tag: "#FF", wars: 0, error: reason },
+      ],
+      wars: [],
+    };
+    await act(async () => root.render(<Review value={value} />));
+    const clan = host.querySelector(".strikes-import-clans > *")!;
+    expect(clan.textContent).toContain("Unavailable");
+    expect(clan.textContent).not.toContain("All recorded");
+    expect(host.querySelector(".strikes-import-apply")).toBeNull();
+    const coverage = host.querySelector(".strikes-coverage")!;
+    expect(coverage.textContent).toContain("Unavailable");
+  },
+);

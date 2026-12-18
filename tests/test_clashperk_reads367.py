@@ -78,9 +78,10 @@ def test_read_refreshes_once_and_hides_provider_errors(monkeypatch):
         assert session.calls[0][1]['params']=={'limit':50,'before':123}
         token.assert_awaited_with(session,rejected='first')
         monkeypatch.setattr(clashperk_links,'get_access_token',AsyncMock(return_value='fixture'))
+        monkeypatch.setattr(clashperk_reads, '_retry_delay', lambda *_: 0)
         assert await clashperk_reads.last_seen('#PYL',session=Session([404])) is None
         with pytest.raises(clashperk_reads.ReadUnavailable,match='War history unavailable'):
-            await clashperk_reads.last_seen('#PYL',session=Session([503]))
+            await clashperk_reads.last_seen('#PYL',session=Session([503] * 5))
     asyncio.run(run())
 
 

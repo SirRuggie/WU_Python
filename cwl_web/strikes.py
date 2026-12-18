@@ -1305,29 +1305,39 @@ async def strike_jobs_lifecycle(app):
 
 async def _preview_work(app, actor_id, days, actor=None):
     from utils.strike_wars import fetch_history_report
+    from utils.clashperk_reads import ReadUnavailable
     background = SimpleNamespace(app=app)
     async with shared.mongo(background) as db:
         if actor is not None and not await shared.allowed(actor, 'strikes_add', db, write=True):
             raise ValueError('Strike access changed. Start again from the dashboard.')
         ledger = await service(background, db)
         clans = await clan_rows(db)
-        semaphore = asyncio.Semaphore(6)
+        semaphore = asyncio.Semaphore(2)
         async def fetch(clan):
             async with semaphore:
+                started = time.monotonic()
+                wars = skipped = 0
                 try:
                     report = await fetch_history_report(clan['tag'], days=days)
+                    wars = len(report['wars']) + len(report.get('cwl_wars', []))
+                    skipped = sum(not item.get('ignored') for item in report['skipped'])
                     ends = sorted(public(row['end_time']) for row in
                                   report['wars'] + report.get('cwl_wars', []))
                     return report['wars'], report.get('cwl_wars', []), {'clan_tag': clan['tag'], 'clan_name': clan['name'],
-                        'wars': len(report['wars']) + len(report.get('cwl_wars', [])),
+                        'wars': wars,
                         'regular_wars': len(report['wars']), 'cwl_wars': len(report.get('cwl_wars', [])),
                         'earliest': ends[0] if ends else None, 'latest': ends[-1] if ends else None,
-                        'skipped': sum(not item.get('ignored') for item in report['skipped']),
-                        'source_count': report['source_count']}
-                except (RuntimeError, ProviderUnavailable, ValueError, aiohttp.ClientError, asyncio.TimeoutError):
+                        'skipped': skipped, 'source_count': report['source_count']}
+                except (RuntimeError, ProviderUnavailable, ValueError, aiohttp.ClientError, asyncio.TimeoutError) as error:
+                    reason = ('ClashPerk rate limit'
+                              if isinstance(error, ReadUnavailable) and getattr(error, 'status', None) == 429
+                              else 'ClashPerk unavailable')
                     return [], [], {'clan_tag': clan['tag'], 'clan_name': clan['name'], 'wars': 0,
                                     'regular_wars': 0, 'cwl_wars': 0, 'skipped': 0, 'source_count': 0,
-                                    'error': 'War history unavailable'}
+                                    'error': reason}
+                finally:
+                    _job_log.info('Strike import clan=%s wars=%d skipped=%d seconds=%.3f',
+                                  clan['tag'], wars, skipped, time.monotonic() - started)
         reports = await asyncio.gather(*(fetch(clan) for clan in clans))
         wars = [war for found, _cwl, _coverage in reports for war in found]
         cwl_wars = [war for _regular, found, _coverage in reports for war in found]
