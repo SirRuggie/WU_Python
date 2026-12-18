@@ -316,6 +316,7 @@ remain intact. Local fixture panels do not prove live Discord delivery.
 ## Import and monitoring
 
 ClashPerk reads wait and retry when ClashPerk is busy (rate limit).
+Imported wars retain preparation start so moved end times can use the existing opponent/preparation war-plan match while ledger identities continue to use the actual end time.
 
 Check past wars to preview up to 60 days of available saved history. Preview and apply run as background jobs; the dashboard polls short status requests so large imports do not hit the web proxy timeout. Reloading the page resumes the same job. Jobs stop if the web service restarts; retrying is safe because ledger records are deduplicated. Select the wars to import; no war is selected by default. Each war lists every record it would write, including records with no missed attack. Unselected wars write nothing. Availability depends on the external archive. The interface reports coverage and unavailable clans; incomplete or ambiguous wars are skipped rather than guessed.
 

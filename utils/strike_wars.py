@@ -39,9 +39,10 @@ def normalize(raw: dict, clan_tag: str, *, now=None) -> dict:
     kind = raw.get('type', raw.get('warType'))
     if kind not in (None, 'regular', 'random'):
         raise ValueError('Not a regular war.')
+    preparation = (_date(raw['preparationStartTime'])
+                   if raw.get('preparationStartTime') else None)
     war_type = classify_war_type(_date(raw.get('startTime')) if raw.get('startTime') else None,
-                                 _date(raw.get('preparationStartTime'))
-                                 if raw.get('preparationStartTime') else None,
+                                 preparation,
                                  war_tag=raw.get('tag'))
     if war_type != 'regular':
         raise ValueError(f'War preparation timing is {war_type}; not a regular war.')
@@ -69,7 +70,8 @@ def normalize(raw: dict, clan_tag: str, *, now=None) -> dict:
         raise ValueError('War attack totals do not match roster.')
     war = {'clan_tag': wanted, 'clan_name': our.get('name'),
            'opponent_tag': tag(other['tag']), 'opponent_name': other.get('name'),
-           'end_time': _date(raw['endTime']), 'type': 'regular',
+           'end_time': _date(raw['endTime']), 'preparation_start_time': preparation,
+           'type': 'regular',
            'state': 'warEnded', 'attacks_per_member': raw.get('attacksPerMember'),
            'complete': True, 'members': members}
     validate_war(war, now=now)
