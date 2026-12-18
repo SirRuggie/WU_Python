@@ -90,7 +90,27 @@ captured current war. Stale confirmations cannot bind to the next war.
 Every active family FWA clan observed in preparation or battle day appears in
 its cycle once the current war is bound to a sync number, or a confirmed receipt
 exists for that bound war. A clan whose points record still belongs to an older
-war waits without creating a date-keyed summary. A failed check retains the
+war appears as **waiting** in the newest existing numeric sync cycle with a row
+whose preparation start is within 60 minutes (inclusive) of its war's preparation
+start. The detector's active-war identity supplies an unbound placeholder; a
+confirmed receipt prevents it. With no matching sync document it waits without
+creating a message or date-keyed summary. Each publication and waiting observation
+fills matching active FWA clans using the cycle CAS. Discovery batches the active
+family and points records once; only new waiting insertions (including unfinished
+insertions recovered after restart) receive a bounded
+post-CAS directory/points revalidation before publication. New insertions persist
+`waiting_verified: false` and a unique verification token until an exact
+waiting/war/token CAS verifies eligibility;
+publication pauses while such rows exist, including across observers/restarts.
+If verification reads fail, only the exact still-unverified insertion is removed;
+real or already-verified rows are preserved. This prevents a first
+insert from resurrecting a clan that departed or whose war ended concurrently.
+Inactive or non-FWA waiting rows are removed on the next fill. The additive `waiting_publish_pending` marker
+survives a restart between a fill and publication; revision-checked publication
+release clears it only after the current snapshot is published or deduplicated.
+A real row for the same war replaces the placeholder in place, or removes it from the old cycle and republishes both
+cycles when its actual sync/date differs. Waiting rows never overwrite real
+rows, and late callbacks cannot overwrite a newer war. A failed check retains the
 existing preparation-day fallback. Confirmed automatic and manual receipts add
 or update the row directly as handled through the same cycle revision and
 war-token guards. An older scrape key alone cannot hide a receipt for the
@@ -102,7 +122,8 @@ The first row creates one summary message in the FWA reps chat. Later changes
 edit that message in place. The summary never mentions the rep role, including
 its first publication and a confirmed 404 recreation. The title is **FWA war
 plans · Sync N**, changing to **All plans posted · Sync N** only when every row
-is handled. Date fallback titles use the preparation day's Discord date. The
+is handled, including every waiting clan assigned to that sync. Waiting rows
+count in the total as not posted. Date fallback titles use the preparation day's Discord date. The
 small count line shows **handled of total posted** across every page.
 
 Each row starts with its status emoji and clan/opponent names. Handled rows use
@@ -112,7 +133,9 @@ Open rows use the animated hourglass application emoji
 `<a:hourglass:1582594822458573001>` and **Not posted · reason**. Bound rows keep
 the points-page link and **Post plan** accessory; unbound failure rows have no
 post action. Claimed and unknown rows use ❔ and **Status unknown · Check the
-clan channel.** Open rows come first, then claimed/unknown rows, then handled
+clan channel.** Waiting rows use the hourglass and **Not posted · Waiting for
+points**, with no points link or Post plan control. Open rows come first, then
+claimed/unknown rows, then waiting rows, then handled
 rows, keeping the prior order within each group. Nine rows fit each page;
 Previous/Next edit the same summary.
 
@@ -123,7 +146,9 @@ claims `open_ping_claimed` and `open_ping_claimed_at` before send. The nonce is
 stable for that guild and cycle. The claim survives restart and is retained after
 a timeout or other uncertain send, so another row or concurrent observer cannot
 send a second ping. If the summary send is uncertain, the ping can omit its link.
-A cycle containing only handled automatic posts sends no open-plan ping.
+Waiting rows never trigger an open-plan ping; a cycle containing only waiting
+rows and handled automatic posts sends none. At battle start the existing
+**Battle day started** open row replaces a waiting row and can ping.
 New cycles initialize the open-ping marker to false. Existing summaries whose
 cycle document has no marker keep their earlier notification history and do not
 send a second rep ping.

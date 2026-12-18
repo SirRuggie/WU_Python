@@ -3,7 +3,7 @@
 No claim expires: a process can die after Discord accepts a message. Only a
 confirmed receipt can authorize an explicit correction, never an automatic retry.
 """
-from utils.clan_directory import clan_rows, active_clan_query
+from utils.clan_directory import clan_rows, active_clan_query, is_active_clan
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
@@ -12,6 +12,9 @@ import uuid
 from pymongo.errors import DuplicateKeyError
 
 from utils.fwa_war_plan_store import OUTCOMES, clan_tag, instant
+
+
+RECENT_SYNC_CYCLES = 8
 
 
 def now():
@@ -196,12 +199,16 @@ class WarPlanAutomationStore:
     async def cycles_for_war(self, guild, binding):
         """Include a fallback-date alert after the points sync number arrives."""
         clan = clan_tag(binding['clan_tag']).lstrip('#')
-        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
-        return [d for d in docs if d.get('rows', {}).get(clan, {}).get('war_key') == binding_key(binding)]
+        return await self.alerts.find({'guild_id': int(guild),
+            f'rows.{clan}.war_key': binding_key(binding)}).to_list(length=None)
 
     async def newer_war_observed(self, guild, binding):
         clan = clan_tag(binding['clan_tag']).lstrip('#')
-        docs = await self.alerts.find({'guild_id': int(guild)}).to_list(length=None)
+        docs = await self.alerts.find(
+            {'guild_id': int(guild), f'rows.{clan}.binding.preparation_start': {'$exists': True}},
+            {'_id': 0, f'rows.{clan}.war_key': 1,
+             f'rows.{clan}.binding.preparation_start': 1},
+        ).to_list(length=None)
         preparation = instant(binding['preparation_start'])
         return any(row.get('war_key') != binding_key(binding)
                    and row.get('binding', {}).get('preparation_start')
@@ -260,6 +267,8 @@ class WarPlanAutomationStore:
                 doc['rows'][clan] = {'clan': clan, 'name': name, 'opponent': opponent,
                     'binding': binding, 'war_key': binding_key(binding), 'reason': reason,
                     'state': state, 'battle_day_pinged': False}
+            doc['rows'][clan].pop('waiting_verified', None)
+            doc['rows'][clan].pop('waiting_verification_token', None)
             if receipt is not None:
                 row = doc['rows'][clan]
                 row.update(state='handled', handled_by=int(receipt['actor_id']),
@@ -272,6 +281,221 @@ class WarPlanAutomationStore:
                     row.pop('review_note', None)
             return doc
         return await self.change(guild, cycle, add)
+
+    async def remove_waiting_other_cycles(self, guild, cycle, binding, *, older_only=False):
+        """A real row owns this war; CAS-remove only its waiting placeholders."""
+        changed = []
+        clan, key = clan_tag(binding['clan_tag']).lstrip('#'), binding_key(binding)
+        for old in await self.cycles_for_war(guild, binding):
+            if str(old['cycle']) == str(cycle):
+                continue
+            if older_only and (not str(old['cycle']).isdigit() or int(old['cycle']) >= int(cycle)):
+                continue
+            def remove(doc):
+                row = doc['rows'].get(clan, {})
+                if row.get('state') != 'waiting' or row.get('war_key') != key:
+                    return None
+                del doc['rows'][clan]
+                doc['waiting_publish_pending'] = True
+                return doc
+            doc, won = await self.change(guild, old['cycle'], remove)
+            if won:
+                changed.append(doc['cycle'])
+        return changed
+
+    async def recent_sync_cycles(self, guild):
+        """Bound transferred history on Mongo, including the 999→1000 boundary.
+
+        Newest numeric cycles retain freshly replaced rows regardless of the
+        cycle document's age. No date-cycle placeholder or new index is needed.
+        """
+        return await self.alerts.find(
+            {'guild_id': int(guild), 'cycle': {'$regex': '^[0-9]+$'}},
+            {'_id': 1, 'guild_id': 1, 'cycle': 1, 'rows': 1, 'waiting_publish_pending': 1},
+        ).collation({'locale': 'en', 'numericOrdering': True}).sort(
+            'cycle', -1).limit(RECENT_SYNC_CYCLES).to_list(length=RECENT_SYNC_CYCLES)
+
+    async def fill_waiting(self, guild):
+        """Fill existing sync cycles only; never invent a date alert or delivery.
+
+        Directory and points discovery each run once; new waiting insertions get a
+        bounded post-CAS eligibility recheck. CAS transforms recheck real rows
+        so a concurrent promotion in the target document always wins.
+        """
+        clans = await self.mongo.clans.find(active_clan_query({'type': 'FWA'})).to_list(length=None)
+        records = await self.mongo.fwa_points.find({'_id': {'$ne': 'config'}}).to_list(length=None)
+        records = {str(record['_id']).lstrip('#'): record for record in records}
+        docs = await self.recent_sync_cycles(guild)
+        syncs = sorted((doc for doc in docs if str(doc['cycle']).isdigit()),
+                       key=lambda doc: int(doc['cycle']), reverse=True)
+        eligible, placements, waiting_wars = set(), {}, {}
+        for raw in clans:
+            if (not is_active_clan(raw) or raw.get('type') != 'FWA'
+                    or raw.get('guild_id') is not None and str(raw['guild_id']) != str(guild)):
+                continue
+            try:
+                clan = clan_tag(raw['tag']).lstrip('#')
+                eligible.add(clan)
+                record = records.get(clan, {})
+                key = record.get('current_war_key')
+                # The detector persists active for preparation and inWar.
+                if record.get('current_war_state') not in ('active', 'preparation', 'inWar'):
+                    continue
+                if record.get('coc_war_key') == key and record.get('status') == 'caught_up':
+                    continue
+                opponent, stamp = key.split(':', 1)
+                preparation = datetime.strptime(stamp, '%Y%m%dT%H%M%S.000Z').replace(tzinfo=timezone.utc)
+                binding = {'clan_tag': clan_tag(raw['tag']), 'opponent_tag': clan_tag(opponent),
+                           'preparation_start': preparation.isoformat(), 'bound': False}
+                matching = await self.cycles_for_war(guild, binding)
+                if any(doc['rows'][clan].get('state') != 'waiting' for doc in matching):
+                    continue
+                from utils.fwa_war_plan_store import WarPlanStore
+                if await WarPlanStore(self.mongo).latest(guild, {**binding, 'bound': True}):
+                    continue
+                waiting_wars[clan] = key
+                target = next((doc for doc in syncs if any(
+                    row.get('binding', {}).get('preparation_start') and
+                    abs((instant(row['binding']['preparation_start']) - preparation).total_seconds()) <= 3600
+                    for row in doc.get('rows', {}).values())), None)
+                if target is None:
+                    continue
+                prior = target.get('rows', {}).get(clan, {})
+                verified = (prior.get('state') == 'waiting' and prior.get('war_key') == key
+                            and prior.get('waiting_verified') is not False)
+                placements.setdefault(str(target['cycle']), {})[clan] = {
+                    'clan': clan, 'name': raw.get('name') or 'Clan',
+                    'opponent': record.get('current_opponent_name') or 'Unavailable',
+                    'binding': binding, 'war_key': key, 'state': 'waiting', 'waiting_verified': verified,
+                    'reason': 'Waiting for points', 'battle_day_pinged': False}
+                if not verified:
+                    placements[str(target['cycle'])][clan]['waiting_verification_token'] = (
+                        prior.get('waiting_verification_token') or uuid.uuid4().hex)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # Partial upstream identity cannot become an actionable row.
+        changed, revalidate = [], {}
+        for snapshot in syncs:
+            cycle = str(snapshot['cycle'])
+            additions = placements.get(cycle, {})
+            def fill(doc):
+                dirty = False
+                removed_since_snapshot = {
+                    clan for clan, row in snapshot.get('rows', {}).items()
+                    if row.get('state') == 'waiting' and clan not in doc['rows']}
+                for clan, row in list(doc['rows'].items()):
+                    if (row.get('state') == 'waiting'
+                            and row == snapshot.get('rows', {}).get(clan)):
+                        # Cleanup belongs to the snapshot we observed. A CAS
+                        # retry must not erase a newer waiting war or edit that
+                        # another detector filled after the initial read.
+                        target = next((key for key, rows in placements.items() if clan in rows), None)
+                        if (clan not in eligible or waiting_wars.get(clan) != row.get('war_key')
+                                or target is not None and target != cycle):
+                            del doc['rows'][clan]
+                            dirty = True
+                for clan, row in additions.items():
+                    existing = doc['rows'].get(clan)
+                    if clan in removed_since_snapshot:
+                        # A newer fill removed this placeholder after our read
+                        # (departure, ended war, receipt or another cycle).
+                        # Its absence is a newer decision, not permission to
+                        # recreate a row from this stale snapshot.
+                        continue
+                    if (existing and existing.get('state') == 'waiting'
+                            and existing.get('waiting_verified') is False
+                            and existing != snapshot.get('rows', {}).get(clan)):
+                        continue  # Another observer owns this unfinished insertion.
+                    if (existing and existing.get('state') == 'waiting'
+                            and existing.get('war_key') == row['war_key']
+                            and existing.get('waiting_verified') is not False
+                            and row.get('waiting_verified') is False):
+                        continue  # A stale fill must not downgrade verified eligibility.
+                    if existing and (existing.get('state') != 'waiting' or
+                            instant(existing['binding']['preparation_start']) > instant(row['binding']['preparation_start'])):
+                        continue
+                    if existing != row:
+                        doc['rows'][clan] = row
+                        dirty = True
+                if dirty:
+                    doc['waiting_publish_pending'] = True
+                    return doc
+                return None
+            filled, won = await self.change(guild, cycle, fill)
+            if won:
+                changed.append(cycle)
+            for clan, row in additions.items():
+                if filled['rows'].get(clan) == row and row.get('waiting_verified') is False:
+                    revalidate[(cycle, clan, row['war_key'])] = (row['binding'], row.get('waiting_verification_token'))
+        if revalidate:
+            # A first insert has no prior row to CAS-compare. A concurrent
+            # departure/war-end observer can therefore be a no-op. Revalidate
+            # only unfinished insertions after CAS, not the whole family again.
+            tags = {clan for _, clan, _ in revalidate}
+            raw_tags = [value for tag in tags for value in (tag, '#' + tag)]
+            try:
+                fresh_clans = await self.mongo.clans.find(active_clan_query(
+                    {'type': 'FWA', 'tag': {'$in': raw_tags}})).to_list(length=None)
+                fresh_tags = {clan_tag(raw['tag']).lstrip('#') for raw in fresh_clans
+                              if is_active_clan(raw) and raw.get('type') == 'FWA'
+                              and (raw.get('guild_id') is None or str(raw['guild_id']) == str(guild))}
+                fresh_records = await self.mongo.fwa_points.find({'_id': {'$in': list(tags)}}).to_list(length=None)
+                fresh_records = {str(record['_id']).lstrip('#'): record for record in fresh_records}
+            except Exception:
+                # Unknown eligibility must never become visible. Only this
+                # exact still-unverified insertion can be removed below.
+                fresh_tags, fresh_records = set(), {}
+            for (cycle, clan, key), (binding, verification_token) in revalidate.items():
+                record = fresh_records.get(clan, {})
+                valid = (clan in fresh_tags and record.get('current_war_key') == key
+                         and record.get('current_war_state') in ('active', 'preparation', 'inWar')
+                         and not (record.get('coc_war_key') == key and record.get('status') == 'caught_up'))
+                def verify(doc):
+                    row = doc['rows'].get(clan, {})
+                    if (row.get('state') != 'waiting' or row.get('war_key') != key
+                            or row.get('waiting_verified') is not False
+                            or row.get('waiting_verification_token') != verification_token):
+                        return None
+                    if valid:
+                        row['waiting_verified'] = True
+                        row.pop('waiting_verification_token', None)
+                    else:
+                        del doc['rows'][clan]
+                    doc['waiting_publish_pending'] = True
+                    return doc
+                _, won = await self.change(guild, cycle, verify)
+                if won:
+                    changed.append(cycle)
+        # Reconcile again after the writes: another process may have promoted a
+        # row after our initial snapshot. Whichever operation finishes last
+        # removes placeholders, while every removal still CAS-checks state/war.
+        latest = await self.recent_sync_cycles(guild)
+        waiting = {}
+        for doc in latest:
+            if doc.get('waiting_publish_pending'):
+                changed.append(doc['cycle'])
+            for row in doc.get('rows', {}).values():
+                if row.get('state') != 'waiting':
+                    changed.extend(await self.remove_waiting_other_cycles(guild, doc['cycle'], row['binding']))
+                elif str(doc['cycle']).isdigit():
+                    key = (row['clan'], row['war_key'])
+                    prior = waiting.get(key)
+                    if prior is None or int(doc['cycle']) > int(prior[0]):
+                        waiting[key] = (doc['cycle'], row['binding'])
+        for cycle, binding in waiting.values():
+            # A receipt or a newer numeric placement may arrive after the
+            # initial read. Recheck exact war receipts and reconcile placements
+            # before any transport, without rereading directory/points data.
+            from utils.fwa_war_plan_store import WarPlanStore
+            receipt = await WarPlanStore(self.mongo).latest(guild, {**binding, 'bound': True})
+            matching = await self.cycles_for_war(guild, binding)
+            clan = clan_tag(binding['clan_tag']).lstrip('#')
+            real = next((doc for doc in matching if doc['rows'][clan].get('state') != 'waiting'), None)
+            if real is not None:
+                changed.extend(await self.remove_waiting_other_cycles(guild, real['cycle'], binding))
+            else:
+                changed.extend(await self.remove_waiting_other_cycles(
+                    guild, None if receipt else cycle, binding, older_only=receipt is None))
+        return list(dict.fromkeys(changed))
 
     async def claim_open_ping(self, guild, cycle):
         """Reserve one notification before transport, including uncertain sends."""
@@ -359,16 +583,20 @@ class WarPlanAutomationStore:
     async def claim_publication(self, guild, cycle):
         token = uuid.uuid4().hex
         def claim(doc):
-            if doc.get('publication_owner'):
+            if (doc.get('publication_owner') or any(
+                    row.get('waiting_verified') is False for row in doc.get('rows', {}).values())):
                 return None
             doc['publication_owner'] = token
             return doc
         _, won = await self.change(guild, cycle, claim)
         return token if won else None
 
-    async def release_publication(self, guild, cycle, token, revision):
+    async def release_publication(self, guild, cycle, token, revision, *, pending=False):
         """Release only if no row changed while its Discord edit was in flight."""
+        fields = {'publication_owner': ''}
+        if not pending:
+            fields['waiting_publish_pending'] = ''
         result = await self.alerts.update_one({'_id': f'{int(guild)}:{cycle}',
             'revision': revision, 'publication_owner': token},
-            {'$unset': {'publication_owner': ''}, '$inc': {'revision': 1}})
+            {'$unset': fields, '$inc': {'revision': 1}})
         return result.matched_count == 1

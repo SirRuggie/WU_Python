@@ -181,7 +181,7 @@ def test_classification_does_not_relax_other_delivery_gates(case):
         if case == 'stale':
             record['coc_war_key'] = 'prior-war'
         elif case == 'failed':
-            record['status'] = 'failed'
+            record.update(status='failed', current_war_state='active')
         elif case == 'claimed':
             await WarPlanAutomationStore(f.db).claim(GUILD, bound, 'blacklisted', 99)
         else:
@@ -196,8 +196,19 @@ def test_classification_does_not_relax_other_delivery_gates(case):
         assert not f.db.fwa_war_plans.rows
         assert all(c.kwargs['channel'] != 222 for c in f.rest.create_message.call_args_list)
         row = await WarPlanAutomationStore(f.db).row(GUILD, cycle_key(record, bound), CLAN)
-        if case == 'stale':
+        if case in ('stale', 'failed'):
+            # Passive not-caught-up observations wait for a sync anchor. Only
+            # an explicit monitor failure event opens Page not updated.
             assert row is None and not f.db.fwa_war_plan_alerts.rows
+            if case == 'failed':
+                store = WarPlanAutomationStore(f.db)
+                await store.add_row(GUILD, '8', {**bound, 'clan_tag': '#PPY'},
+                    name='Sync anchor', opponent='Enemy', reason='Unknown')
+                await delivery.observe(f.db, f.coc, f.rest, 99, CLAN)
+                row = await store.row(GUILD, '8', CLAN)
+                assert row['state'] == 'waiting' and row['reason'] == 'Waiting for points'
+                assert not f.db.fwa_war_plans.rows
+                assert all(c.kwargs['channel'] != 222 for c in f.rest.create_message.call_args_list)
             return
         assert row['reason'] == ('Page not updated' if case == 'stale' else delivery.UNKNOWN if case == 'claimed' else 'Unknown')
     asyncio.run(scenario())
