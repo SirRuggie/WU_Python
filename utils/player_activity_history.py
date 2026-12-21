@@ -292,7 +292,7 @@ async def _fallback_war(clan, snapshot, *, now):
 
 
 def _without_superseded_snapshots(rows, clan, *, since, now):
-    """Keep real gaps while ignoring incomplete copies with usable siblings."""
+    """Retain one moved-war observation, preserving a gap until a usable copy exists."""
     clan = tag(clan)
     preparations, finalized_ends = {}, defaultdict(list)
     for index, row in enumerate(rows):
@@ -301,24 +301,31 @@ def _without_superseded_snapshots(rows, clan, *, since, now):
                 or row.get('status') == 'observing'):
             continue
         try:
-            validate_war(war, now=now)
-            if not since <= stamp(war['end_time']) <= now:
+            ended = stamp(war['end_time'])
+            if not since <= ended <= now:
                 continue
             if tag(war['clan_tag']) != clan:
                 continue
             opponent = tag(war['opponent_tag'])
         except (KeyError, TypeError, ValueError):
             continue
+        usable = True
+        try:
+            validate_war(war, now=now)
+        except (KeyError, TypeError, ValueError):
+            usable = False
+        if not usable and row.get('status') not in ('incomplete', 'abandoned'):
+            continue
         identity = preparation_identity(war)
         if identity is not None:
-            # Prefer an ordinary full copy, then the latest complete terminal
-            # copy. One surviving sibling prevents both gaps and double counts.
-            rank = (row.get('status') not in ('incomplete', 'abandoned'),
-                    stamp(war['end_time']), str(row.get('_id') or ''), -index)
+            # A usable sibling wins. Otherwise keep the latest terminal copy
+            # as one genuine gap, with stable tie-breaking for moved end times.
+            rank = (usable, row.get('status') not in ('incomplete', 'abandoned'),
+                    ended, str(row.get('_id') or ''), -index)
             if identity not in preparations or rank > preparations[identity][0]:
                 preparations[identity] = (rank, index)
         if row.get('status') == 'finalized':
-            finalized_ends[opponent].append(stamp(war['end_time']))
+            finalized_ends[opponent].append(ended)
 
     retained = []
     for index, row in enumerate(rows):

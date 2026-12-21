@@ -192,3 +192,49 @@ def test_complete_abandoned_copy_is_removed_when_finalized_copy_exists(preparati
     old['war']['complete'] = True
     assert history._without_superseded_snapshots(
         [old, full], CLAN, since=NOW-timedelta(days=60), now=NOW) == [full]
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('status', ['incomplete', 'abandoned'])
+def test_two_incomplete_moved_copies_keep_the_latest_barrier(reverse, status):
+    old = saved(9, minute=12, status=status)
+    latest = saved(9, minute=45, status='incomplete')
+    old['war']['state'] = 'preparation'
+    latest['war']['state'] = 'inWar'
+    rows = [latest, old] if reverse else [old, latest]
+    before = deepcopy(rows)
+    assert history._without_superseded_snapshots(
+        rows, CLAN, since=NOW-timedelta(days=60), now=NOW) == [latest]
+    assert rows == before
+
+
+def test_usable_earlier_terminal_copy_wins_over_a_newer_incomplete_copy():
+    full = saved(9, minute=12, status='abandoned')
+    full['war']['complete'] = True
+    latest = saved(9, minute=45, status='incomplete')
+    latest['war']['state'] = 'inWar'
+    assert history._without_superseded_snapshots(
+        [latest, full], CLAN, since=NOW-timedelta(days=60), now=NOW) == [full]
+
+
+def test_two_incomplete_copies_make_one_fallback_attempt_and_one_chain_stopping_gap():
+    async def run():
+        db, store = await fixture()
+        old = saved(9, minute=12, status='incomplete')
+        latest = saved(9, minute=45, status='incomplete')
+        old['war']['state'] = 'preparation'
+        latest['war']['state'] = 'inWar'
+        rows = [saved(20), saved(13), latest, old, saved(8)]
+        before = deepcopy(rows)
+        fallback = AsyncMock(return_value=None)
+        with patch.object(history.StrikeTracking, 'activity_history', AsyncMock(return_value=rows)), \
+                patch.object(history, '_fallback_war', fallback):
+            await history.backfill_recent_wars(db, now=NOW)
+        fallback.assert_awaited_once_with(CLAN, latest, now=NOW)
+        activity = await store.get(PLAYER)
+        gaps = [row for row in activity['recent_wars'] if row.get('unusable')]
+        assert len(gaps) == 1 and gaps[0]['occurred_at'] == latest['end_time']
+        assert activity_signals(activity, [], now=NOW)['no_attack_wars'] == 2
+        assert len((await store.history_clan(CLAN))['fallback_receipts']) == 1
+        assert rows == before
+    asyncio.run(run())
