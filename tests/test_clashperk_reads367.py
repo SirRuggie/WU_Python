@@ -133,7 +133,9 @@ def test_activity_history_uses_usable_local_snapshots_without_provider(monkeypat
         store=PlayerActivityStore(db)
         await store.record({'tag':PLAYER,'attackWins':1},CLAN,now=NOW)
         one=war(1,0)
+        one['preparation_start_time']=one['end_time']-timedelta(days=2)
         two=war(2,0)
+        two['preparation_start_time']=two['end_time']-timedelta(days=2)
         await db.strike_war_snapshots.insert_one({'_id':'final','guild_id':644963518025826315,
             'clan_tag':CLAN,'end_time':one['end_time'],'status':'finalized','war':one})
         await db.strike_war_snapshots.insert_one({'_id':'bad','guild_id':644963518025826315,
