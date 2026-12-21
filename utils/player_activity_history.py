@@ -11,7 +11,7 @@ from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.fwa_war_plan_store import WarPlanStore
 from utils.player_activity_store import PlayerActivityStore
 from utils.strike_store import StrikeService, tag, stamp, validate_war, war_key
-from utils.strike_tracking import StrikeTracking
+from utils.strike_tracking import StrikeTracking, preparation_identity
 from utils.ints import strict_int
 
 log = logging.getLogger(__name__)
@@ -291,6 +291,66 @@ async def _fallback_war(clan, snapshot, *, now):
     return None
 
 
+def _without_superseded_snapshots(rows, clan, *, since, now):
+    """Retain one moved-war observation, preserving a gap until a usable copy exists."""
+    clan = tag(clan)
+    preparations, finalized_ends = {}, defaultdict(list)
+    for index, row in enumerate(rows):
+        war = row.get('war')
+        if (not isinstance(war, dict) or ignored(war)
+                or row.get('status') == 'observing'):
+            continue
+        try:
+            ended = stamp(war['end_time'])
+            if not since <= ended <= now:
+                continue
+            if tag(war['clan_tag']) != clan:
+                continue
+            opponent = tag(war['opponent_tag'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        usable = True
+        try:
+            validate_war(war, now=now)
+        except (KeyError, TypeError, ValueError):
+            usable = False
+        if not usable and row.get('status') not in ('incomplete', 'abandoned'):
+            continue
+        identity = preparation_identity(war)
+        if identity is not None:
+            # A usable sibling wins. Otherwise keep the latest terminal copy
+            # as one genuine gap, with stable tie-breaking for moved end times.
+            rank = (usable, row.get('status') not in ('incomplete', 'abandoned'),
+                    ended, str(row.get('_id') or ''), -index)
+            if identity not in preparations or rank > preparations[identity][0]:
+                preparations[identity] = (rank, index)
+        if row.get('status') == 'finalized':
+            finalized_ends[opponent].append(ended)
+
+    retained = []
+    for index, row in enumerate(rows):
+        war = row.get('war')
+        superseded = False
+        if row.get('status') in ('incomplete', 'abandoned') and isinstance(war, dict):
+            identity = preparation_identity(war)
+            sibling = preparations.get(identity)
+            superseded = sibling is not None and sibling[1] != index
+            if not superseded and war.get('preparation_start_time') is None:
+                try:
+                    if tag(war['clan_tag']) == clan and war.get('type') == 'regular':
+                        opponent = tag(war['opponent_tag'])
+                        ended = stamp(war['end_time'])
+                        superseded = any(
+                            abs(other - ended) <= timedelta(hours=3)
+                            for other in finalized_ends[opponent]
+                        )
+                except (KeyError, TypeError, ValueError):
+                    pass
+        if not superseded:
+            retained.append(row)
+    return retained
+
+
 async def _saved_history(mongo, clan, *, days, now):
     rows = await StrikeTracking(mongo).activity_history(
         WARRIORS_UNITED_GUILD_ID, clan, since=now-timedelta(days=days), before=now)
@@ -298,7 +358,8 @@ async def _saved_history(mongo, clan, *, days, now):
     await store.prune_history_fallbacks(clan, HISTORY_VERSION, now=now)
     usable, gaps = [], []
     pending = False
-    for row in rows:
+    since = now - timedelta(days=min(days, 60))
+    for row in _without_superseded_snapshots(rows, clan, since=since, now=now):
         war = row.get('war')
         if isinstance(war, dict) and ignored(war):
             continue

@@ -855,7 +855,7 @@ last 90 days. See [member activity](member-activity.md) for capture/retention an
 [page review](strikes-activity-page-review.md) for permissions, limits and checks.
 
 
-Batch 367 uses local finalized strike war snapshots for the 60-day activity history. Individual incomplete observations remain unusable barriers. ClashPerk supplies import war summaries and complete war details, with a 7-day default and a 1–60 day range. New imports use `clashperk_import`; historical `clashking_import` rows remain imports and both sources are excluded from strike DMs. Last-seen start values use one ClashPerk clan lookup for eligible unobserved members, accept only the last 90 days, and never overwrite an existing observation. Only finalized snapshots expire after 60 days. Enabling or changing production TTL indexes requires separate authorization.
+Batch 367 uses local finalized strike war snapshots for the 60-day activity history. Individual incomplete observations remain unusable barriers. An incomplete copy of a war whose end time moved is ignored when the full copy exists. ClashPerk supplies import war summaries and complete war details, with a 7-day default and a 1–60 day range. New imports use `clashperk_import`; historical `clashking_import` rows remain imports and both sources are excluded from strike DMs. Last-seen start values use one ClashPerk clan lookup for eligible unobserved members, accept only the last 90 days, and never overwrite an existing observation. Only finalized snapshots expire after 60 days. Enabling or changing production TTL indexes requires separate authorization.
 
 ## December 2026 historical FWA cleanup (batch 369)
 

@@ -54,6 +54,7 @@ async def fixture(clan=CLAN):
 
 def snapshot(status='incomplete', *, n=1, attacks=0, clan=CLAN):
     saved = {**war(n, attacks), 'clan_tag': clan}
+    saved['preparation_start_time'] = saved['end_time'] - timedelta(days=2)
     return {'_id': str(n), 'status': status, 'end_time': saved['end_time'],
             'war': {**saved, 'complete': False}}
 
