@@ -467,19 +467,22 @@ export default function ResultsSettingsSheet({
                       }}
                     />
                   </label>
-                  <label className="results-settings-toggle">
-                    <input
-                      type="checkbox"
-                      name="capture-enabled"
-                      checked={draft.enabled}
-                      disabled={captureLocked}
-                      onChange={(event) => {
-                        setDraft({ ...draft, enabled: event.target.checked });
-                        setCaptureDirty(true);
-                      }}
-                    />
-                    Check automatically every 15 minutes
-                  </label>
+                  <div>
+                    <label className="results-settings-toggle">
+                      <input
+                        type="checkbox"
+                        name="capture-enabled"
+                        checked={draft.enabled}
+                        disabled={captureLocked}
+                        onChange={(event) => {
+                          setDraft({ ...draft, enabled: event.target.checked });
+                          setCaptureDirty(true);
+                        }}
+                      />
+                      Check automatically every 15 minutes
+                    </label>
+                    <p>New months keep this setting.</p>
+                  </div>
                 </div>
                 <div className="results-settings-meta">
                   <small>

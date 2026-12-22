@@ -31,6 +31,28 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def carry_forward_capture(db, new_season_id, source_season_id, label, actor):
+    """Carry enabled capture into a new month within the caller's transaction."""
+    source = db.execute(
+        "SELECT enabled FROM participation_sync_settings WHERE season_id=?",
+        (source_season_id,),
+    ).fetchone()
+    if source is None or source["enabled"] != 1:
+        return
+    try:
+        cycle = datetime.strptime(label, "%B %Y").strftime("%Y-%m")
+    except ValueError:
+        return
+    if not _CYCLE.fullmatch(cycle):
+        return
+    db.execute(
+        "INSERT INTO participation_sync_settings("
+        "season_id,cycle,enabled,status,warning,last_checked_at,last_success_at,"
+        "updated_by,updated_at) VALUES (?,?,1,'never',NULL,NULL,NULL,?,?)",
+        (new_season_id, cycle, actor, now()),
+    )
+
+
 def _capture_failure(details, *, clan_tag, clan_name, reason, war_tag=None, round_number=None, diagnostic=None):
     """Record bounded capture diagnostics; never persist player or attack rows."""
     item = {

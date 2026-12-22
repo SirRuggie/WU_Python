@@ -167,3 +167,225 @@ class SeasonFlowTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call('GET', '/clans/lookup?tag=%23P2Y', None)
         self.assertEqual(response.status, 200)
         self.assertEqual(await response.json(), {'tag': '#P2Y', 'name': 'Preview'})
+
+    def capture_row(self, season_id):
+        with self.app['store'].tx() as db:
+            row = db.execute(
+                'SELECT * FROM participation_sync_settings WHERE season_id=?',
+                (season_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def seed_capture(self, season_id, enabled=1):
+        with self.app['store'].tx() as db:
+            db.execute(
+                'INSERT INTO participation_sync_settings('
+                'season_id,cycle,enabled,status,warning,last_checked_at,last_success_at,'
+                'updated_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                (season_id, '2027-01', enabled, 'success', 'Old warning',
+                 '2027-01-02T00:00:00+00:00', '2027-01-01T00:00:00+00:00',
+                 'prior-staff', '2027-01-02T00:00:00+00:00'),
+            )
+
+    def capture_view(self, season_id):
+        from cwl_web.participation_sync import settings_view
+        with self.app['store'].tx() as db:
+            return settings_view(db, season_id)
+
+    async def test_capture_on_carries_into_new_month_with_fresh_metadata(self):
+        from datetime import datetime, timezone
+        source = await self.seed()
+        self.seed_capture(source)
+        started = datetime.now(timezone.utc)
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        season_id = (await response.json())['id']
+        row = self.capture_row(season_id)
+        self.assertEqual(
+            {key: row[key] for key in row if key != 'updated_at'},
+            {'season_id': season_id, 'cycle': '2027-02', 'enabled': 1,
+             'status': 'never', 'warning': None, 'last_checked_at': None,
+             'last_success_at': None, 'updated_by': '505227988229554179'},
+        )
+        self.assertGreaterEqual(datetime.fromisoformat(row['updated_at']), started)
+        self.assertLessEqual(datetime.fromisoformat(row['updated_at']), datetime.now(timezone.utc))
+        view = self.capture_view(season_id)
+        self.assertTrue(view['enabled'])
+        self.assertEqual(view['cycle'], '2027-02')
+
+    async def test_capture_off_carries_forward_as_no_saved_row(self):
+        source = await self.seed()
+        self.seed_capture(source, enabled=0)
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        season_id = (await response.json())['id']
+        self.assertIsNone(self.capture_row(season_id))
+        self.assertFalse(self.capture_view(season_id)['enabled'])
+
+    async def test_capture_missing_source_setting_does_not_create_row(self):
+        await self.seed()
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        season_id = (await response.json())['id']
+        self.assertIsNone(self.capture_row(season_id))
+        self.assertFalse(self.capture_view(season_id)['enabled'])
+
+    async def test_capture_first_month_without_source_starts_off(self):
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        self.assertIsNone(self.capture_row((await response.json())['id']))
+
+    async def test_capture_unparseable_label_creates_season_without_setting(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        response = await self.create('Trial season')
+        self.assertEqual(response.status, 201)
+        self.assertIsNone(self.capture_row((await response.json())['id']))
+
+    async def test_capture_history_source_is_ignored(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        with self.app['store'].tx() as db:
+            history_id = db.execute(
+                "INSERT INTO seasons(label,history_only) VALUES ('History month',1)"
+            ).lastrowid
+            db.execute('INSERT INTO lineup(season_id,tag) VALUES (?,?)', (history_id, '#P2Y'))
+        self.seed_capture(history_id, enabled=0)
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        self.assertEqual(self.capture_row((await response.json())['id'])['enabled'], 1)
+
+    async def test_capture_uses_newest_empty_season_on_while_hosting_clans_use_older_source(self):
+        source = await self.seed()
+        self.seed_capture(source, enabled=0)
+        with self.app['store'].tx() as db:
+            empty_id = db.execute("INSERT INTO seasons(label) VALUES ('January 2027')").lastrowid
+        self.seed_capture(empty_id, enabled=1)
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        result = await response.json()
+        self.assertEqual(result['copied_clan_count'], 1)
+        self.assertEqual(self.capture_row(result['id'])['cycle'], '2027-02')
+        self.assertEqual(self.capture_row(result['id'])['enabled'], 1)
+        copied = self.app['store'].rows('SELECT tag FROM lineup WHERE season_id=?', (result['id'],))
+        self.assertEqual([row['tag'] for row in copied], ['#P2Y'])
+
+    async def test_capture_newest_empty_season_off_overrides_older_on(self):
+        source = await self.seed()
+        self.seed_capture(source, enabled=1)
+        with self.app['store'].tx() as db:
+            empty_id = db.execute("INSERT INTO seasons(label) VALUES ('January 2027')").lastrowid
+        self.seed_capture(empty_id, enabled=0)
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        result = await response.json()
+        self.assertIsNone(self.capture_row(result['id']))
+        self.assertEqual(result['copied_clan_count'], 1)
+        copied = self.app['store'].rows('SELECT tag FROM lineup WHERE season_id=?', (result['id'],))
+        self.assertEqual([row['tag'] for row in copied], ['#P2Y'])
+
+    async def test_capture_existing_rows_and_protected_fixture_counts_preserved(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        store = self.app['store']
+        protected = ['signups', 'roster_entries', 'roster_meta', 'roster_publications']
+        before = {table: store.rows(f'SELECT * FROM {table}') for table in protected}
+        with store.tx() as db:
+            capture_before = db.execute('SELECT * FROM participation_sync_settings ORDER BY season_id').fetchall()
+            serialized_before = [tuple(row) for row in capture_before]
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        season_id = (await response.json())['id']
+        self.assertEqual(before, {table: store.rows(f'SELECT * FROM {table}') for table in protected})
+        with store.tx() as db:
+            prior_rows = db.execute('SELECT * FROM participation_sync_settings WHERE season_id<>? ORDER BY season_id', (season_id,)).fetchall()
+            self.assertEqual(serialized_before, [tuple(row) for row in prior_rows])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM participation_sync_settings').fetchone()[0], len(capture_before) + 1)
+
+    async def test_capture_worker_query_selects_new_draft_and_skips_archived_source(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE seasons SET status='archived' WHERE id=?", (source,))
+        response = await self.create('February 2027')
+        self.assertEqual(response.status, 201)
+        season_id = (await response.json())['id']
+        with self.app['store'].tx() as db:
+            selected = [row['season_id'] for row in db.execute(
+                'SELECT s.season_id FROM participation_sync_settings s '
+                'JOIN seasons x ON x.id=s.season_id '
+                "WHERE s.enabled=1 AND x.status='draft'"
+            )]
+        self.assertEqual(selected, [season_id])
+
+    async def test_capture_duplicate_label_writes_nothing(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        store = self.app['store']
+        tables = ['seasons', 'lineup', 'lineup_rules', 'participation_sync_settings']
+        before = {table: store.rows(f'SELECT * FROM {table}') for table in tables}
+        response = await self.create('First season')
+        self.assertEqual(response.status, 409)
+        self.assertEqual(before, {table: store.rows(f'SELECT * FROM {table}') for table in tables})
+
+    async def test_capture_insert_failure_rolls_back_whole_season_transaction(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        store = self.app['store']
+        tables = ['seasons', 'lineup', 'lineup_rules', 'participation_sync_settings']
+        before = {table: store.rows(f'SELECT * FROM {table}') for table in tables}
+        with store.tx() as db:
+            db.execute(
+                'CREATE TRIGGER fail_capture BEFORE INSERT ON participation_sync_settings '
+                "WHEN NEW.season_id > 1 BEGIN SELECT RAISE(ABORT, 'capture fixture failure'); END"
+            )
+        with self.assertLogs('cwl.seasons', level='ERROR'):
+            response = await self.create('February 2027')
+        self.assertEqual(response.status, 500)
+        self.assertEqual(before, {table: store.rows(f'SELECT * FROM {table}') for table in tables})
+
+
+    async def test_capture_cycle_year_boundaries_match_supported_month_contract(self):
+        source = await self.seed()
+        self.seed_capture(source)
+        for index, (label, expected_cycle) in enumerate([
+            ('January 2000', '2000-01'),
+            ('December 2099', '2099-12'),
+            ('February 1999', None),
+            ('February 2100', None),
+            ('February 0001', None),
+        ]):
+            with self.subTest(label=label):
+                with self.app['store'].tx() as db:
+                    enabled_source = db.execute(
+                        'INSERT INTO seasons(label) VALUES (?)',
+                        (f'Boundary source {index}',),
+                    ).lastrowid
+                self.seed_capture(enabled_source)
+                response = await self.create(label)
+                self.assertEqual(response.status, 201)
+                season_id = (await response.json())['id']
+                row = self.capture_row(season_id)
+                if expected_cycle is None:
+                    self.assertIsNone(row)
+                else:
+                    self.assertEqual(row['cycle'], expected_cycle)
+                    self.assertTrue(self.capture_view(season_id)['enabled'])
+
+    async def test_capture_malformed_formatted_month_does_not_create_setting(self):
+        from unittest.mock import patch
+        source = await self.seed()
+        self.seed_capture(source)
+        for index, malformed_cycle in enumerate(['2027-2', '2027-13', '27-02', 'invalid']):
+            with self.subTest(cycle=malformed_cycle):
+                with self.app['store'].tx() as db:
+                    enabled_source = db.execute(
+                        'INSERT INTO seasons(label) VALUES (?)',
+                        (f'Formatter source {index}',),
+                    ).lastrowid
+                self.seed_capture(enabled_source)
+                with patch('cwl_web.participation_sync.datetime') as clock:
+                    clock.strptime.return_value.strftime.return_value = malformed_cycle
+                    response = await self.create(f'Formatter fixture {index}')
+                self.assertEqual(response.status, 201)
+                self.assertIsNone(self.capture_row((await response.json())['id']))
