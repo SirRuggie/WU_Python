@@ -208,8 +208,9 @@ describe("Settings sheet", () => {
     expect(toggle.textContent).toContain(
       "Check automatically every 15 minutes",
     );
-    expect(toggle.nextElementSibling?.tagName).toBe("P");
-    expect(toggle.nextElementSibling?.textContent).toBe(
+    const hint = toggle.nextElementSibling;
+    expect(hint?.classList.contains("results-settings-meta")).toBe(true);
+    expect(hint?.querySelector("small")?.textContent).toBe(
       "New months keep this setting.",
     );
     expect(writes()).toHaveLength(0);

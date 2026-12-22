@@ -481,7 +481,9 @@ export default function ResultsSettingsSheet({
                       />
                       Check automatically every 15 minutes
                     </label>
-                    <p>New months keep this setting.</p>
+                    <div className="results-settings-meta">
+                      <small>New months keep this setting.</small>
+                    </div>
                   </div>
                 </div>
                 <div className="results-settings-meta">
