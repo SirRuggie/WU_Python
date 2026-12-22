@@ -657,6 +657,7 @@ export default function BonusWorkspace({
       setClanTag("");
   }, [data, pool, clanTag]);
 
+  const strikeSaveWarning = useRef(false);
   const mutate = async (
     suffix: string,
     body: unknown,
@@ -674,10 +675,11 @@ export default function BonusWorkspace({
       const result = await api<RaffleData>(path + suffix, method, body);
       if (request !== generation.current || activeSeason.current !== sid)
         return false;
+      strikeSaveWarning.current = !!result.strike_warning;
       setData(result);
       clearPreview();
       setCancelReason("");
-      setNotice(success);
+      setNotice(result.strike_warning ? "" : success);
       void loadStatus();
       return true;
     } catch (cause) {
@@ -1411,6 +1413,8 @@ export default function BonusWorkspace({
                 )}
                 {reviewAccount && !mainRules && (
                   <BonusCandidateReview
+                    seasonId={seasonId}
+                    revision={data.revision}
                     key={reviewAccount.tag}
                     account={reviewAccount}
                     trigger={reviewOpener.current}
@@ -1447,6 +1451,11 @@ export default function BonusWorkspace({
                         : undefined
                     }
                     error={error}
+                    strikeWarning={
+                      data.strike_warning_tag === reviewAccount.tag
+                        ? data.strike_warning
+                        : undefined
+                    }
                     onSave={async (flags, overrideReason) => {
                       const saved = await mutate(
                         "/account-review",
@@ -1459,7 +1468,7 @@ export default function BonusWorkspace({
                         `Infractions saved · ${selectedClan?.name || "Hosting clan"} eligibility updated.`,
                         "PATCH",
                       );
-                      if (saved) closeReview();
+                      if (saved && !strikeSaveWarning.current) closeReview();
                       return saved;
                     }}
                   />

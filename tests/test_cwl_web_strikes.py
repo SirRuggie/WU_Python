@@ -161,7 +161,8 @@ def test_my_strikes_is_signed_in_own_account_read_and_serializes_dates():
              patch.object(strikes.recruit_links, 'resolve', own_links), \
              patch.object(strikes.shared, 'mongo', fake_mongo), \
              patch.object(strikes, 'service', AsyncMock(return_value=Ledger())), \
-             patch.object(strikes, 'clan_rows', fake_clans):
+             patch.object(strikes, 'clan_rows', fake_clans), \
+             patch('cwl_web.cwl_strike_records.summaries', AsyncMock(return_value={'#OWN': {'count': 0, 'months': [], 'items': []}})):
             response = await strikes.my_strikes(request)
         return json.loads(response.text)
 

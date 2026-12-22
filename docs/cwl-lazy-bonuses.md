@@ -23,6 +23,14 @@ Each normally excludes the account for that dashboard season. Staff can include
 an otherwise excluded account with a nonempty reason. The review records the
 actor and timestamp and preserves append-only before/after history.
 
+For FWA members on that cycle's Return reminders list, saving Missed sync
+or Lingering adds a regular 60-day CWL strike. Clearing the flag revokes its
+strike with the reason “Infraction cleared”. The Infractions panel shows
+“Still away” or “Home” when the current home-clan check confirms the status.
+Left Family remains available on its existing terms. If the strike ledger
+write fails, the review is saved and shows “Strike not saved”. A manual
+retry uses the same strike ID. The change applies prospectively.
+
 Staff call the flags and the reason "Infractions". They are edited in the player
 Details sheet on Results & bonuses (Lazy players with a hosting clan, needs the
 Bonuses grant) and in the Infractions panel in the clan steps (player name or

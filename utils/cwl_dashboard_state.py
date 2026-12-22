@@ -756,14 +756,16 @@ def lazy_hosting_clans(db):
         raise DashboardDurabilityError('Lazy CWL season unavailable.') from exc
 
 
-async def read_lazy_hosting_clans(mongo):
-    """Majority snapshot reader without SQLite file access or a writer lease."""
+async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False):
+    """Read hosting rules from the published image without leasing or touching disk."""
     import asyncio
 
     collection = mongo.cwl_dashboard_state.with_options(
         read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
     try:
         document = await collection.find_one({'_id': 'warriors-united-dashboard'})
+        if document is None and missing_as_empty:
+            return {}
         if (not document or not strict_int(document.get('revision'))
                 or document['revision'] < 0 or not document.get('owner')
                 or not isinstance(document.get('lease_until'), datetime)
@@ -772,16 +774,40 @@ async def read_lazy_hosting_clans(mongo):
                     else document['lease_until'].astimezone(timezone.utc)) <= utcnow()
                 or not isinstance(document.get('payload'), bytes)
                 or len(document['payload']) > MAX_COMPRESSED):
-            raise DashboardDurabilityError('Lazy CWL season state unavailable.')
+            raise DashboardDurabilityError('CWL season hosting state unavailable.')
 
         def read():
             db = decode(document)
             try:
-                return lazy_hosting_clans(db)
+                return read_rows(db)
             finally:
                 db.close()
         return await asyncio.to_thread(read)
     except DashboardDurabilityError:
         raise
     except Exception as exc:
-        raise DashboardDurabilityError('Lazy CWL season state unavailable.') from exc
+        raise DashboardDurabilityError('CWL season hosting state unavailable.') from exc
+
+
+async def read_lazy_hosting_clans(mongo):
+    """Read the current member season's Lazy hosts from the published snapshot."""
+    return await _read_hosting_snapshot(mongo, lazy_hosting_clans)
+
+
+def cwl_hosting_pools(db, cycle):
+    """Use only the published member season when it matches the war month."""
+    season = member_signup_state(db)
+    if season['cycle'] != cycle:
+        return {}
+    rows = db.execute(
+        "SELECT tag,pool FROM lineup_rules WHERE season_id=? AND pool IN ('main','lazy')",
+        (season['season_id'],),
+    )
+    return dict(rows)
+
+
+async def read_cwl_hosting_pools(mongo, cycle):
+    """Return explicit pools only for the same published member-season month."""
+    return await _read_hosting_snapshot(
+        mongo, lambda db: cwl_hosting_pools(db, cycle), missing_as_empty=True,
+    )

@@ -1,0 +1,36 @@
+.declaration-misses-summary {
+  overflow-wrap: anywhere;
+}
+.declaration-misses-summary strong {
+  color: var(--wu-warning);
+}
+.declaration-misses-history {
+  min-width: 0;
+  margin-block: 12px;
+}
+.declaration-misses-history summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+.declaration-misses-history ul {
+  padding-inline-start: 20px;
+}
+.declaration-misses-history li {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.declaration-misses-history button,
+.declaration-misses-history input {
+  min-height: 44px;
+  max-width: 100%;
+}
+.declaration-misses-history li > button {
+  margin-inline-start: 8px;
+}
+.declaration-misses-history form,
+.declaration-misses-history label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}

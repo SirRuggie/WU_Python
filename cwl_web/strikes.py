@@ -293,6 +293,8 @@ async def my_strikes(request):
                              if links.unavailable else None),
         })
 
+    from .cwl_strike_records import summaries as declaration_summaries
+    declaration_rows = await declaration_summaries(request, linked_tags, history=True)
     try:
         async with asyncio.timeout(12):
             async with shared.mongo(request) as db:
@@ -323,6 +325,10 @@ async def my_strikes(request):
                         'clan_tag': row.get('clan_tag'),
                         'clan_name': row.get('clan_name') or names.get(row.get('clan_tag')),
                         'reason': row.get('reason'),
+                        'source': row.get('source'),
+                        'war_type': row.get('war_type'),
+                        'cwl_cycle': row.get('cwl_cycle'),
+                        'cwl_day': row.get('cwl_day'),
                         'expires_at': public(row.get('expires_at')),
                     } for row in history['items']]
                     fallback_name = (history['items'][0].get('player_name')
@@ -335,6 +341,7 @@ async def my_strikes(request):
                         'current_clan_tag': clan_tag,
                         'current_clan_name': profile.get('current_clan_name') or names.get(clan_tag),
                         'link_status': 'partial' if links.unavailable else 'linked',
+                        'declaration_misses': declaration_rows[player_tag],
                         'active_strikes': history['total'],
                         'active': active,
                         'streak': {'wars_played': count, 'next_milestone': next_milestone,
@@ -385,6 +392,7 @@ def entry(row, clans, profile=None):
             'war_end': public(row['occurred_at']), 'expires_at': public(row.get('expires_at')),
             'kind': kind if kind in ('no_attack', 'mismatch', 'plan_neutral') else ('cwl' if kind == 'cwl' else ('strike' if kind == 'strike' else ('completed' if kind == 'completed' else 'miss'))),
             'source': row.get('source'),
+            'cwl_cycle': row.get('cwl_cycle'), 'cwl_day': row.get('cwl_day'),
             'source_label': ('Clash API' if row.get('capture_source') == 'clash_api' else
                              import_source_label(row) if import_source_label(row) else
                              'ClashKing (legacy)' if row.get('source') in ('war', 'cwl') else None),
@@ -1524,3 +1532,6 @@ routes = [web.get(API + '/tracking', tracking_status),
           web.delete(API + '/replacement-list/{player_tag}', delete_replacement_list),
           web.post(API + '/import/preview', import_preview), web.post(API + '/import/apply', import_apply),
           web.get(API + '/import/jobs/{job_id}', import_job)]
+
+from .cwl_strike_records import routes as declaration_routes
+routes += declaration_routes

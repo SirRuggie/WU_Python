@@ -70,6 +70,7 @@ const raffle = (revision: number, flags: string[]) => ({
   accounts: [
     {
       ...row("#P1", "Alpha"),
+      fwa_member: true,
       bonus_review: flags.length
         ? { flags, override_reason: "", revision, updated_at: "t" }
         : null,
@@ -93,6 +94,11 @@ beforeEach(() => {
   statusReads = 0;
   reportDirty.mockReset();
   api.mockReset().mockImplementation(async (route: string, method?: string) => {
+    if (route.includes("/return-status?"))
+      return {
+        tag: "#P1",
+        return_status: { state: "unknown", away_days: null },
+      };
     if (route.endsWith("/bonus-status"))
       return status(++statusReads === 1 ? 1 : 2);
     if (route.endsWith("/account-review") && method === "PATCH")

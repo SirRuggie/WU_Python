@@ -300,6 +300,29 @@ class RaffleStore:
         self.db.execute('DELETE FROM bonus_raffle_candidate_review_links WHERE season_id=? AND tag=?', (self.sid, tag))
         return {**after, 'revision': revision, 'updated_by': actor, 'updated_at': stamp}
 
+    def cwl_flag_intents(self, tag):
+        """Recover post-release intent from the existing authoritative review audit."""
+        from utils.cwl_strike_rollout import cwl_strikes_enabled_for
+        current = self.account_reviews().get(tag, self._review_view())
+        transitions = {}
+        for row in self.db.execute(
+                'SELECT before_json,after_json,created_at,actor_id FROM bonus_raffle_review_audit '
+                'WHERE season_id=? AND tag=? ORDER BY id', (self.sid, tag)):
+            before = json.loads(row['before_json'] or '{}').get('flags', [])
+            after = json.loads(row['after_json']).get('flags', [])
+            for flag in ('missed_sync', 'lingering'):
+                if flag in after and flag not in before:
+                    try:
+                        occurred = datetime.fromisoformat(row['created_at'])
+                    except (TypeError, ValueError):
+                        continue
+                    if cwl_strikes_enabled_for(occurred):
+                        transitions.setdefault(flag, (row['created_at'], row['actor_id']))
+        return {flag: {'enabled': flag in current['flags'],
+                       'occurred_at': transitions[flag][0], 'actor_id': transitions[flag][1]}
+                for flag in ('missed_sync', 'lingering')
+                if flag in transitions}
+
     def add_manual_candidate(self, identity, clan_tag, reason, actor):
         """Add a verified non-signup Lazy account without changing its assignment."""
         if not isinstance(identity, dict):

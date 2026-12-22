@@ -21,6 +21,7 @@ const account = (tag: string, name: string, clan: string, patch = {}) => ({
   tag,
   player_name: name,
   pool: "lazy",
+  fwa_member: true,
   assigned_clan_tag: clan,
   assigned_clan_name: clan === "#2YQ" ? "Lazy One" : "Lazy Two",
   town_hall: 16,

@@ -1,3 +1,4 @@
+import DeclarationMissHistory from "../DeclarationMissHistory";
 import type { RefObject } from "react";
 import DiscordIdentity from "../DiscordIdentity";
 import ReplacementDeparture from "../ReplacementDeparture";
@@ -131,6 +132,18 @@ export default function StrikesDetail({
               seenAt={selectedAccount.departed_at}
             />
           )}
+          <DeclarationMissHistory
+            key={selectedAccount.player_tag}
+            tag={selectedAccount.player_tag}
+            canRemove={access.remove}
+            busy={busy}
+            removeId={removeId}
+            removeReason={removeReason}
+            setRemoveId={setRemoveId}
+            setRemoveReason={setRemoveReason}
+            leaveDraft={leaveDraft}
+            run={run}
+          />
           <StrikeActivityDetail account={selectedAccount} />
           <StrikeReplacementRow
             key={selectedAccount.player_tag}

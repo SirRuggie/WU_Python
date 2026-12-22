@@ -408,6 +408,14 @@ async def list_active(mongo: MongoClient, *, section: str = DEFAULT_SECTION) -> 
     return await cursor.to_list(length=None)
 
 
+async def lists_for_cycle(mongo: MongoClient, cycle: str, *, section: str = "FWA") -> list[dict]:
+    """Read retained return lists for a CWL month, including closed lists."""
+    import re
+    if not isinstance(cycle, str) or not re.fullmatch(r'20\d\d-(0[1-9]|1[0-2])', cycle):
+        raise ValueError("Select a valid CWL month")
+    return await _coll(mongo).find({"cwl_season": cycle, "section": normalize_section(section)}).to_list(length=None)
+
+
 async def get_by_id(mongo: MongoClient, list_id) -> dict | None:
     """Return one saved list by _id, regardless of status. Used by the
     reminder job to re-read current state on every scheduled run."""

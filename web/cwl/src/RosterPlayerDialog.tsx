@@ -1,3 +1,5 @@
+import DeclarationMisses from "./DeclarationMisses";
+import type { DeclarationMisses as DeclarationSummary } from "./declarationMisses";
 import type { FillerMarkQueue } from "./fillerMarkQueue";
 import { formatNumber, formatDateTime } from "./format";
 import { useFillerQueueVersion } from "./useFillerMarkQueue";
@@ -30,6 +32,7 @@ import "./PlayerCard.css";
 import "./RosterPlayerDialog.css";
 
 type Props = {
+  declarationMisses?: DeclarationSummary;
   fillerQueue?: FillerMarkQueue;
   absenceQueue?: FillerMarkQueue;
   seasonId?: string;
@@ -83,6 +86,7 @@ export const detailsDate = (value?: string | null) =>
     : "Not recorded";
 
 export default function RosterPlayerDialog({
+  declarationMisses,
   fillerQueue,
   absenceQueue,
   seasonId,
@@ -314,6 +318,7 @@ export default function RosterPlayerDialog({
         )}
         <section aria-label="Summary">
           <h3>Summary</h3>
+          <DeclarationMisses data={declarationMisses} />
           <p>
             {currentHost
               ? `Assigned: ${currentHost.name}`

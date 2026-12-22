@@ -35,8 +35,13 @@ export const infractionChips = (
 ];
 
 /** The editable flags and staff reason, against the saved review. */
-export function useInfractionDraft(review: BonusReview | null | undefined) {
-  const savedFlags = review?.flags || [];
+export function useInfractionDraft(
+  review: BonusReview | null | undefined,
+  fwaMember = true,
+) {
+  const savedFlags = (review?.flags || []).filter(
+    (flag) => fwaMember || flag === "left_family",
+  );
   const savedReason = review?.override_reason || "";
   const [flags, setFlags] = useState<string[]>(savedFlags);
   const [reason, setReason] = useState(savedReason);
@@ -47,6 +52,7 @@ export function useInfractionDraft(review: BonusReview | null | undefined) {
 }
 
 type Props = {
+  fwaMember?: boolean;
   flags: string[];
   reason: string;
   disabled: boolean;
@@ -56,6 +62,7 @@ type Props = {
 
 /** Flag checkboxes and the staff exception, shared by every Infractions editor. */
 export default function InfractionFields({
+  fwaMember = false,
   flags,
   reason,
   disabled,
@@ -66,7 +73,9 @@ export default function InfractionFields({
     <>
       <fieldset disabled={disabled}>
         <legend>Season flags</legend>
-        {LAZY_FLAGS.map((flag) => (
+        {LAZY_FLAGS.filter(
+          (flag) => fwaMember || flag.id === "left_family",
+        ).map((flag) => (
           <label key={flag.id} className="bonus-flag">
             <input
               type="checkbox"

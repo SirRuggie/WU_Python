@@ -27,6 +27,8 @@ from utils.fwa_war_plan_store import WarPlanStore
 from utils.clash_tags import normalize
 from utils.ints import strict_int
 from utils.strike_links import StrikeOwner, choose_owner
+from utils.cwl_strike_rollout import cwl_strikes_enabled_for
+from utils.cwl_dashboard_state import read_cwl_hosting_pools, DashboardDurabilityError
 
 DEFAULT_EXEMPT_ROLES = (FWA_REP_ROLE_ID,)
 NEUTRAL_KINDS = ('no_attack', 'mismatch', 'plan_neutral')
@@ -157,7 +159,7 @@ def validate_war(war: dict, *, now: datetime | None = None) -> None:
 
 
 def validate_cwl_war(war: dict, *, now: datetime | None = None) -> None:
-    """CWL history is a separate one-attack record, never a strike source."""
+    """Require a complete, ended one-attack CWL roster."""
     if war.get('type') != 'cwl' or war.get('state') != 'warEnded':
         raise ValueError('Only ended CWL wars are eligible for CWL history.')
     if war.get('attacks_per_member') != 1 or war.get('complete') is not True:
@@ -213,9 +215,11 @@ def import_source_label(row):
 
 
 class StrikeService:
-    def __init__(self, mongo, *, link_resolver=None, role_resolver=None):
+    def __init__(self, mongo, *, link_resolver=None, role_resolver=None, cwl_pool_resolver=None):
         self.mongo = mongo
         self.link_resolver = link_resolver or recruit_links.resolve_players
+        self.cwl_pool_resolver = cwl_pool_resolver or read_cwl_hosting_pools
+        self._cwl_pools = {}
         # role_resolver(guild_id, member_id) -> iterable of role IDs or None.
         # Unknown roles defer automatic strikes rather than bypass exclusions.
         self.role_resolver = role_resolver
@@ -538,6 +542,104 @@ class StrikeService:
             return {**previous, 'status': status_of(previous), 'existing': True}
         return {**row, 'status': 'active'}
 
+    @staticmethod
+    def _cwl_flag_id(guild_id, cycle, player_tag, flag):
+        import re
+        if not isinstance(cycle, str) or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', cycle):
+            raise ValueError('Use a valid CWL month.')
+        if flag not in ('missed_sync', 'lingering'):
+            raise ValueError('Use a valid CWL infraction flag.')
+        return f'cwl_flag:{int(guild_id)}:{cycle}:{tag(player_tag)}:{flag}'
+
+    async def cwl_flag_saved(self, guild_id, cycle, player_tag, flag, enabled, *, occurred_at):
+        """Check whether the reviewed flag requires an explicit ledger retry."""
+        row_id = self._cwl_flag_id(guild_id, cycle, player_tag, flag)
+        if utc(occurred_at) + timedelta(days=RECORD_DAYS) <= datetime.now(timezone.utc):
+            return True
+        saved = await self.mongo.strike_records.find_one({'_id': row_id}, {'revoked_at': 1})
+        # An existing staff removal stands even while the eligibility box is set.
+        # A missing clear needs a tombstone until an uncertain set ages out.
+        return saved is not None and (enabled or bool(saved.get('revoked_at')))
+
+    async def cwl_final_round_after_activation(self, guild_id, cycle, clan_tag, final_round_war_tags):
+        """Check the existing official snapshot for one validated final-round war."""
+        clan = tag(clan_tag)
+        war_tags = sorted({tag(value) for value in final_round_war_tags})
+        if not 1 <= len(war_tags) <= 8:
+            return False
+        matches = await self.mongo.strike_war_snapshots.find({
+            'guild_id': int(guild_id), 'clan_tag': clan,
+            'war.type': 'cwl', 'war.cwl_cycle': cycle,
+            'war.war_tag': {'$in': war_tags},
+        }, {'war': 1, 'end_time': 1}).limit(2).to_list(length=2)
+        if len(matches) != 1:
+            return False
+        snapshot, = matches
+        try:
+            war = snapshot['war']
+            validate_cwl_war(war)
+            ended = stamp(war['end_time'])
+            return (war['clan_tag'] == clan and war['war_tag'] in war_tags
+                    and war.get('cwl_cycle') == cycle and stamp(snapshot['end_time']) == ended
+                    and cwl_strikes_enabled_for(ended))
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    async def set_cwl_flag(self, guild_id: int, cycle: str, player_tag: str, flag: str,
+                           enabled: bool, actor_id: int, *, occurred_at: datetime,
+                           player_name=None, clan_tag=None, known_set_intent=False):
+        """Reconcile one authoritative Lazy flag without reviving a removed strike.
+
+        A clear with proven post-release set intent may reserve the removed ID,
+        preventing an uncertain earlier insert from becoming an active strike.
+        """
+        if not isinstance(enabled, bool):
+            raise ValueError('Use a valid CWL infraction flag.')
+        labels = {'missed_sync': 'Missed sync', 'lingering': 'Lingering'}
+        player = tag(player_tag)
+        row_id = self._cwl_flag_id(guild_id, cycle, player, flag)
+
+        async def clear_saved():
+            try:
+                return await self.revoke(guild_id, row_id, actor_id, 'Infraction cleared')
+            except ValueError:
+                saved = await self.mongo.strike_records.find_one({'_id': row_id})
+                if saved and saved.get('revoked_at'):
+                    return saved
+                raise
+
+        previous = await self.mongo.strike_records.find_one({'_id': row_id})
+        if previous is not None:
+            if enabled or previous.get('revoked_at'):
+                return previous
+            return await clear_saved()
+        if not enabled and not known_set_intent:
+            return None
+        occurred = utc(occurred_at)
+        if (not cwl_strikes_enabled_for(occurred)
+                or occurred + timedelta(days=RECORD_DAYS) <= datetime.now(timezone.utc)):
+            return None
+        month = datetime.strptime(cycle, '%Y-%m').strftime('%b %Y')
+        row = {'_id': row_id, 'guild_id': int(guild_id), 'player_tag': player,
+               'player_name': player_name or player,
+               'clan_tag': tag(clan_tag) if clan_tag else None,
+               'member_id': None, 'kind': 'strike', 'source': 'cwl_flag',
+               'reason': f'CWL · {labels[flag]} · {month}', 'cycle': cycle,
+               'flag': flag, 'created_by': int(actor_id), 'missed_attacks': None,
+               'occurred_at': occurred, 'expires_at': occurred + timedelta(days=STRIKE_DAYS),
+               'purge_after': occurred + timedelta(days=RECORD_DAYS)}
+        if not enabled:
+            row.update(revoked_at=datetime.now(timezone.utc), revoked_by=int(actor_id),
+                       revoke_reason='Infraction cleared')
+        try:
+            await self._insert_record(row)
+        except DuplicateKeyError:
+            saved = await self.mongo.strike_records.find_one({'_id': row_id})
+            if not enabled and saved and not saved.get('revoked_at'):
+                return await clear_saved()
+            return saved
+        return row
+
     async def no_attack_correction(self, guild_id: int, *, reviewed_fingerprint=None):
         """Dry-run by default; apply only the exact reviewed, streak-neutral plan.
 
@@ -809,6 +911,15 @@ class StrikeService:
         await self._confirm_revocation(str(strike_id), now)
         return {**result, 'status': 'removed'}
 
+    async def _preferred_cwl_history(self, query):
+        """Exclude an imported CWL history row only when its official strike is visible."""
+        companions = await self.mongo.strike_records.find(
+            {**query, 'replaces_import_history_id': {'$exists': True}},
+            {'replaces_import_history_id': 1},
+        ).to_list(length=None)
+        replaced = [row['replaces_import_history_id'] for row in companions]
+        return {**query, '_id': {'$nin': replaced}} if replaced else query
+
     async def history(self, guild_id: int, *, player_tag=None, member_id=None,
                       clan_tag=None, status='strikes', limit=50, skip=0, now=None,
                       query=None, war_key=None) -> dict:
@@ -844,6 +955,7 @@ class StrikeService:
             query['kind'] = 'strike'
         elif status in (None, 'all'):
             query['kind'] = {'$ne': 'completed'}
+            query = await self._preferred_cwl_history(query)
         elif status == 'removed':
             query['revoked_at'] = {'$nin': [None, False, 0, '']}
         elif status in ('active', 'expired'):
@@ -1141,6 +1253,7 @@ class StrikeService:
                  'kind': {'$in': ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch', 'plan_neutral']}}
         if clan_tag:
             match['clan_tag'] = tag(clan_tag)
+        match = await self._preferred_cwl_history(match)
         pipeline = [
             {'$match': match},
             {'$sort': {'occurred_at': -1, '_id': 1}},
@@ -1162,9 +1275,9 @@ class StrikeService:
                 'missed_accounts': {'$sum': {'$cond': [{'$gt': ['$missed_attacks', 0]}, 1, 0]}},
                 'strikes': {'$sum': {'$cond': [{'$eq': ['$kind', 'strike']}, 1, 0]}},
                 'one_missed': {'$sum': {'$cond': [{'$and': [
-                    {'$ne': ['$kind', 'cwl']}, {'$eq': ['$missed_attacks', 1]}]}, 1, 0]}},
+                    {'$ne': ['$source', 'cwl']}, {'$eq': ['$missed_attacks', 1]}]}, 1, 0]}},
                 'cwl_missed': {'$sum': {'$cond': [{'$and': [
-                    {'$eq': ['$kind', 'cwl']}, {'$eq': ['$missed_attacks', 1]}]}, 1, 0]}},
+                    {'$eq': ['$source', 'cwl']}, {'$eq': ['$missed_attacks', 1]}]}, 1, 0]}},
             }},
             {'$sort': {'war_end': -1, '_id': 1}},
         ]
@@ -1760,13 +1873,33 @@ class StrikeService:
                          'expires_at': ended + timedelta(days=STRIKE_DAYS)})
         return rows
 
-    async def _cwl_rows(self, guild_id: int, war: dict, *, owner_cache=None) -> list[dict]:
+    async def _cwl_rows(self, guild_id: int, war: dict, *, owner_cache=None,
+                        automatic=False, deferred=None) -> list[dict]:
         validate_cwl_war(war)
         if stamp(war['end_time']) < datetime.now(timezone.utc) - timedelta(days=RECORD_DAYS):
             raise ValueError('War is outside the retention window.')
         clan = tag(war['clan_tag'])
-        if not await self.mongo.clans.find_one({'tag': clan}, {'_id': 1}):
+        registered = await self.mongo.clans.find_one({'tag': clan}, {'_id': 1})
+        if not registered:
             raise ValueError('Clan is not registered.')
+        ended = stamp(war['end_time'])
+        pool = None
+        pool_unavailable = False
+        if automatic and cwl_strikes_enabled_for(ended):
+            import re
+            cycle = war.get('cwl_cycle')
+            if not isinstance(cycle, str) or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', cycle):
+                pool_unavailable = True
+            else:
+                try:
+                    if cycle not in self._cwl_pools:
+                        self._cwl_pools[cycle] = await self.cwl_pool_resolver(self.mongo, cycle)
+                    pool = self._cwl_pools[cycle].get(clan)
+                except DashboardDurabilityError:
+                    pool_unavailable = True
+        main_strikes = pool == 'main'
+        settings = await self.settings(guild_id) if main_strikes else None
+        exempt_roles = {int(item) for item in settings['exempt_role_ids']} if settings else set()
         tags = [tag(member['tag']) for member in war['members']]
         resolved = {} if owner_cache is None else owner_cache
         missing = [player for player in tags if player not in resolved]
@@ -1778,18 +1911,42 @@ class StrikeService:
                              for player in missing}
             resolved.update(decisions)
         # Preview caches may contain decisions from a regular war for the same account.
-        if any(resolved[player].reason == 'multiple_provider_owners' for player in tags):
+        if not main_strikes and any(resolved[player].reason == 'multiple_provider_owners' for player in tags):
             raise RuntimeError('Link conflict · several owners; war scan deferred.')
-        if any(resolved[player].pending for player in tags):
+        if not main_strikes and any(resolved[player].pending for player in tags):
             raise RuntimeError('Discord roles unavailable; war scan deferred.')
-        ended = stamp(war['end_time'])
         key = cwl_war_key(war)
         rows = []
         for member in war['members']:
             player = tag(member['tag'])
             identity = resolved[player]
             used = member['attacks']
-            rows.append({'_id': f'cwl:{int(guild_id)}:{key}:{player}',
+            exemption = None
+            if pool_unavailable and used == 0:
+                if deferred is not None:
+                    deferred.append({'row_id': f'cwl:{int(guild_id)}:{key}:{player}',
+                                     'player_tag': player, 'player_name': member.get('name') or player,
+                                     'clan_tag': clan, 'clan_name': war.get('clan_name'),
+                                     'war_end': ended, 'missed_attacks': 1,
+                                     'reason': 'CWL hosting pool unavailable'})
+                continue
+            if main_strikes and used == 0:
+                reason = identity.reason if identity.pending or identity.status == 'unknown' else None
+                if reason is None:
+                    exemption = await self._exemption(
+                        guild_id, player, identity.member_id, ended, exempt_roles,
+                        fwa_rep_allowed=False, resolved_roles=identity.roles)
+                    if exemption == 'pending_role_check':
+                        reason = 'Discord roles unavailable'
+                if reason is not None:
+                    if deferred is not None:
+                        deferred.append({'row_id': f'cwl:{int(guild_id)}:{key}:{player}',
+                                         'player_tag': player, 'player_name': member.get('name') or player,
+                                         'clan_tag': clan, 'clan_name': war.get('clan_name'),
+                                         'war_end': ended, 'missed_attacks': 1, 'reason': reason})
+                    continue
+            kind = ('exempt' if exemption else 'strike') if main_strikes and used == 0 else 'cwl'
+            row = {'_id': f'cwl:{int(guild_id)}:{key}:{player}',
                          'guild_id': int(guild_id), 'player_tag': player,
                          'member_id': identity.member_id, 'link_status': identity.status,
                          'link_reason': identity.reason, 'link_candidates': identity.candidates,
@@ -1799,27 +1956,67 @@ class StrikeService:
                          'opponent_tag': tag(war['opponent_tag']),
                          'opponent_name': war.get('opponent_name'),
                          'war_key': key, 'war_type': 'cwl', 'war_tag': tag(war['war_tag']),
-                         'kind': 'cwl', 'source': 'cwl',
+                         'cwl_cycle': war.get('cwl_cycle'), 'cwl_day': war.get('cwl_day'),
+                         'kind': kind, 'source': 'cwl', 'exemption': exemption,
                          'capture_source': 'clash_api',
                          'reason': 'CWL attack missed' if used == 0 else 'CWL attack used',
                          'attacks_used': used, 'attacks_per_member': 1,
                          'missed_attacks': 1 - used, 'occurred_at': ended,
-                         'purge_after': ended + timedelta(days=RECORD_DAYS)})
+                         'purge_after': ended + timedelta(days=RECORD_DAYS)}
+            if kind == 'strike':
+                row['expires_at'] = ended + timedelta(days=STRIKE_DAYS)
+                row['official_capture_token'] = f'notice-v1:{int(guild_id)}:{war_key(war)}'
+                row['town_hall'] = member.get('town_hall')
+            rows.append(row)
         return rows
 
     async def process_cwl_war(self, guild_id: int, war: dict, *, owner_cache=None) -> dict:
-        """Record CWL participation only; these rows can never count as strikes."""
-        rows = await self._cwl_rows(guild_id, war, owner_cache=owner_cache)
-        added = existing = missed = 0
+        """Record CWL history and eligible Main missed attacks without streak events."""
+        deferred = []
+        rows = await self._cwl_rows(guild_id, war, owner_cache=owner_cache,
+                                    automatic=True, deferred=deferred)
+        added = existing = missed = strikes = 0
+        token = f'notice-v1:{int(guild_id)}:{war_key(war)}'
         for row in rows:
+            inserted = False
             try:
-                await self.mongo.strike_records.insert_one(row)
+                await self._insert_record(row)
+                inserted = True
+            except DuplicateKeyError:
+                saved = await self.mongo.strike_records.find_one({'_id': row['_id']})
+                if (saved and saved.get('kind') == 'cwl'
+                        and saved.get('capture_source') in IMPORT_CAPTURE_SOURCES):
+                    # A history import must not reserve the official strike ID.
+                    # Preserve the imported row and use a stable companion ID.
+                    history_id = row['_id']
+                    row = {**row, '_id': f'{history_id}:official', 'replaces_import_history_id': history_id}
+                    if row['kind'] == 'strike':
+                        try:
+                            await self._insert_record(row)
+                            inserted = True
+                        except DuplicateKeyError:
+                            saved = await self.mongo.strike_records.find_one({'_id': row['_id']})
+                    else:
+                        official = await self.mongo.strike_records.find_one({'_id': row['_id']})
+                        if official is not None:
+                            saved = official
+            if inserted:
                 added += 1
                 missed += row['missed_attacks']
-            except DuplicateKeyError:
+                strikes += row['kind'] == 'strike'
+            else:
                 existing += 1
+                if (saved and saved.get('official_capture_token') == token
+                        and saved.get('kind') == 'strike'
+                        and any(saved.get(field) != row.get(field) for field in
+                                ('member_id', 'link_status', 'kind', 'exemption'))):
+                    await self.mongo.strike_records.update_one(
+                        {'_id': row['_id'], 'official_capture_token': token,
+                         'member_id': saved.get('member_id'), 'kind': 'strike'},
+                        {'$set': {'notice_owner_suppressed': True}})
         return {'records': added, 'existing': existing, 'cwl_missed': missed,
-                'strikes': 0, 'war_key': cwl_war_key(war)}
+                'strikes': strikes, 'war_key': cwl_war_key(war),
+                'deferred_count': len(deferred), 'deferred_accounts': deferred}
 
     async def streak(self, guild_id: int, player_tag: str) -> dict:
         profile = await self.mongo.strike_profiles.find_one(
@@ -2076,8 +2273,8 @@ class StrikeService:
     async def official_strike_rows(self, guild_id, war):
         """Exact committed rows from this official capture; no totals or history scan."""
         rows = await self.mongo.strike_records.find({
-            'guild_id': int(guild_id), 'war_key': war_key(war), 'kind': 'strike',
-            'source': 'war', 'capture_source': 'clash_api', 'import_id': {'$exists': False},
+            'guild_id': int(guild_id), 'war_key': import_war_key(war), 'kind': 'strike',
+            'source': 'cwl' if war.get('type') == 'cwl' else 'war', 'capture_source': 'clash_api', 'import_id': {'$exists': False},
             'official_capture_token': f'notice-v1:{int(guild_id)}:{war_key(war)}',
         }).sort('player_tag', 1).to_list(length=None)
         return [row for row in rows if row.get('notice_owner_suppressed') is not True]

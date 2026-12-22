@@ -97,7 +97,7 @@ bound pending private/deferred-clan staff retries and consume removed-clan retri
 - Track registered family clans together. Strikes, streak and expiry belong to the player tag.
 - Regular two-attack wars: both attacks missed = 1 strike; one missed = history only.
 - FWA clans: only a war with a confirmed win plan gives strikes. Mismatch, lose, blacklisted and missing/unclear plans are neutral (no strike, no streak change).
-- CWL-type (Lazy) clans never give strikes. CWL league wars are history only.
+- CWL: a Main clan missed attack is a strike (one per war). Lazy missed attacks stay history. Lazy Missed sync and Lingering flags add a strike. A missed League Declaration is a permanent record, not a strike.
 - The FWA Rep role exempts only in FWA clans. In other clans a double miss is a strike. The FWA Rep account list is for bonuses only.
 - Active strikes expire 60 days after the war ended or a manual strike was added.
 
@@ -352,7 +352,26 @@ Archived wars are best effort, not a guaranteed 60-day history. A current roster
 
 Import eligibility is account-based. Both ClashKing and ClashPerk are checked; an account with no owner in either successful result can receive a strike and displays Not linked. Conflicting owners never hold a war: the strike monitor uses the owner who is in the server, otherwise the ClashPerk owner. Failed role checks still defer that account. A confirmed Discord member-not-found response means no current server roles; other Discord errors remain unknown. Provider-wide link outages still defer affected wars, preserving role exclusions. Deferred accounts must be checked again in a fresh preview before import; applying an older preview never adds newly resolved accounts without review.
 
-CWL wars are recorded separately as informational history. They show each account's single attack used or missed, and are labeled CWL · No strikes. They never add active strikes, strike totals, expiry penalties, or replacement priority. Regular wars still require an explicit two-attack limit. CWL history is visible through Find war and All records, while the default active-strike view stays unchanged. CWL records use separate IDs and are safe to load repeatedly.
+CWL war history remains visible through Find war and All records. A missed
+attack in a Main hosting clan can add one regular strike per war when the
+account was in the lineup and used zero attacks. The regular role, leave and
+link review rules apply. CWL wars do not build or break a streak, and a
+qualifying regular-war streak can clear an active CWL strike. Lazy, FWA and
+unclassified clans keep history only. Regular wars still require an explicit
+two-attack limit. CWL war records use deterministic IDs across repeated scans. The bot reads
+the explicit clan pool from the existing published dashboard member season.
+A missing snapshot, cycle mismatch or missing pool row creates history only.
+A failed snapshot read defers missed-attack processing. The rollout's UTC activation instant is shared between backend and
+bot via `CWL_STRIKES_EFFECTIVE_AT`. Missing or malformed configuration
+keeps new CWL strike and declaration recording disabled.
+
+A missed League Declaration is stored permanently per account and cycle
+after the assigned clan's league group ends. Only a verified Did not join
+result qualifies. Staff with Strikes · Remove can remove a record with a
+reason, preserving the removal in history. The declaration record only
+warns on future rosters and stays outside strike totals, limits, streaks,
+Replacements and notices. The rollout applies prospectively. Old records
+stay unchanged.
 
 ## Tracking health
 

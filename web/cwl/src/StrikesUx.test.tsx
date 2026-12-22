@@ -511,6 +511,8 @@ it.each([1, 2])(
 );
 it("paginates 28 detail records independently of the account page, retains filters across pages, and keeps removal behind row actions", async () => {
   transport.mockImplementation(async (path: string) => {
+    if (path.endsWith("/declaration-misses"))
+      return { count: 0, months: [], items: [] };
     if (path.startsWith("/strikes/accounts"))
       return {
         total: 300,
@@ -595,7 +597,11 @@ it("paginates 28 detail records independently of the account page, retains filte
   await click("Next");
   await settle();
   expect(host.querySelectorAll(".strike-compact-row")).toHaveLength(3);
-  expect(transport.mock.calls.at(-1)![0]).toContain("offset=25");
+  expect(
+    transport.mock.calls
+      .filter(([path]) => path.startsWith("/strikes/overview"))
+      .at(-1)![0],
+  ).toContain("offset=25");
   await click("← Players");
   await settle();
   expect(transport.mock.calls.at(-1)![0]).toBe(

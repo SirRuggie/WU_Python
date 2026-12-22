@@ -132,6 +132,10 @@ export default function ParticipationRecord({
     !!infractions && account.pool === "lazy" && !!account.assigned_clan_tag;
   const [infractionsDraft, setInfractionsDraft] = useState(noInfractionsDraft);
   const [infractionsError, setInfractionsError] = useState("");
+  const [recoveredStrikeWarning, setRecoveredStrikeWarning] = useState("");
+  useEffect(() => {
+    setRecoveredStrikeWarning("");
+  }, [open, account.tag]);
   const [infractionsNotice, setInfractionsNotice] = useState("");
   const [infractionsEpoch, setInfractionsEpoch] = useState(0);
   const onInfractionsDraft = useCallback(
@@ -151,7 +155,10 @@ export default function ParticipationRecord({
   const canSaveInfractions =
     showInfractions &&
     !infractionsLocked &&
-    infractionsDraft.dirty &&
+    (infractionsDraft.dirty ||
+      !!recoveredStrikeWarning ||
+      (!!infractions?.data?.strike_warning &&
+        infractions.data.strike_warning_tag === account.tag)) &&
     !(infractionsDraft.reason && !infractionsDraft.reason.trim());
   const infractionsData = infractions?.data;
   const infractionsLoad = infractions?.state;
@@ -266,14 +273,16 @@ export default function ParticipationRecord({
     let infractionsSaved = false;
     if (canSaveInfractions && infractions) {
       try {
-        await infractions.save(
+        const strikeWarning = await infractions.save(
           account.tag,
           infractionsDraft.flags,
           infractionsDraft.reason.trim(),
         );
         infractionsSaved = true;
         setInfractionsNotice(
-          `Infractions saved · ${account.assigned_clan_name || account.assigned_clan_tag} eligibility updated.`,
+          strikeWarning
+            ? ""
+            : `Infractions saved · ${account.assigned_clan_name || account.assigned_clan_tag} eligibility updated.`,
         );
       } catch (cause) {
         failed = true;
@@ -542,6 +551,9 @@ export default function ParticipationRecord({
         </label>
         {showInfractions && infractions && (
           <InfractionsSection
+            open={open}
+            recoveredWarning={recoveredStrikeWarning}
+            onStrikeWarning={setRecoveredStrikeWarning}
             tag={account.tag}
             clanTag={account.assigned_clan_tag!}
             infractions={infractions}

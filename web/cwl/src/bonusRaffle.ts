@@ -11,6 +11,12 @@ export type BonusReview = {
 };
 
 export type RaffleAccount = BonusAccount & {
+  fwa_member?: boolean;
+  fwa_membership_known?: boolean;
+  return_status?: {
+    state: "home" | "away" | "unknown";
+    away_days: number | null;
+  };
   season_rounds?: number | null;
   exclusion?: string;
   attacks_override?: boolean;
@@ -111,6 +117,8 @@ export type RepAccount = {
   revision: number;
 };
 export type RaffleData = Omit<BonusData, "accounts"> & {
+  strike_warning?: string;
+  strike_warning_tag?: string;
   season_status: string;
   main_rules_version?: number;
   main_settings?: {

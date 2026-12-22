@@ -45,7 +45,12 @@ class Records:
     def _match(self, row, query):
         if row['guild_id'] != query['guild_id']:
             return False
-        if 'war_key' in query and row.get('war_key') != query['war_key']:
+        war_key = query.get('war_key')
+        if isinstance(war_key, str) and row.get('war_key') != war_key:
+            return False
+        if 'replaces_import_history_id' in query and 'replaces_import_history_id' not in row:
+            return False
+        if row['_id'] in query.get('_id', {}).get('$nin', ()):
             return False
         kind = query.get('kind')
         if isinstance(kind, str) and row['kind'] != kind:
@@ -54,7 +59,7 @@ class Records:
             return False
         return True
 
-    def find(self, query):
+    def find(self, query, projection=None):
         self.queries.append(query)
         return Cursor([row for row in self.rows if self._match(row, query)])
 
@@ -94,6 +99,10 @@ def test_war_summary_pipeline_keeps_old_one_missed_rows():
         def __init__(self):
             self.pipeline = None
 
+        def find(self, query, projection=None):
+            assert query['replaces_import_history_id'] == {'$exists': True}
+            return Cursor([{'replaces_import_history_id': 'imported-cwl-history'}])
+
         async def aggregate(self, pipeline):
             self.pipeline = pipeline
             return Cursor([])
@@ -104,6 +113,7 @@ def test_war_summary_pipeline_keeps_old_one_missed_rows():
     match = records.pipeline[0]['$match']
     assert match['kind']['$in'] == ['strike', 'missed', 'exempt', 'cwl', 'no_attack', 'mismatch', 'plan_neutral']
     assert 'occurred_at' not in match  # prior imports remain discoverable
+    assert match['_id'] == {'$nin': ['imported-cwl-history']}
     assert records.pipeline[1] == {'$sort': {'occurred_at': -1, '_id': 1}}
 
 
