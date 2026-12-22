@@ -2,6 +2,28 @@
 
 - December 16, 2026 — strike import war filter (352), PR [#512](https://github.com/SirRuggie/WU_Python/pull/512), merged revision `d358b391808df48cf3dcb666e33f5ae9a44ec6a3`. Shaka reported release tag `import-war-filter-352-1`, public entry `assets/index-6l1yf-b5.js` matching the reviewed build (SHA-256 `476173069df4a38f0a14b0b2dbd51330db4c1e13ccf08b55bec66731aa5ebd16`), protected counts matching exactly before and after, and no import run.
 
+## Signup gate month, Lazy bonus status, faster Start (547, 548) — December 22, 2026
+
+Shaka built and released both on Ruggie's word in the thread ("you build it, you do it, you get it
+released, you push it", 13:18 UTC; "The bot posts it.", 13:38 UTC).
+
+- **547** (frontend only), merge `701dd320d91f5c065af747595bf941f8d63f0ab6`, tag
+  `start-bonus-warning-547`: unrecorded bonuses warn and no longer block Start. Refuter ACCEPT
+  `5781dd4`. Entry `index-DZEqEg8a.js` SHA256 `a8e1b0fc…0db4` matched. Counts matched.
+  Backup `.local/release-547`. Rollback frontend `ae48bfc9973f832364d27cd5e4673fb8b9520348`.
+- **548** (bot, backend, frontend), merge `39809d42440537ba0bcb774242f76d7878c49f1a`, tag
+  `signup-gate-lazy-speed-548`. Refuter ACCEPT `e898432`. Backup `.local/release-548`
+  (SQLite integrity ok; Mongo 4 dbs, 101 collections). Bot pulled to `39809d42` and restarted
+  (PID 2279062); backend `release.conf` → `backend/39809d42`, restart (PID 2279130), config 200;
+  frontend switched. Entry `index-DWifSu3V.js` SHA256 `f81bbbfc…1e70` and `SeasonsPage-BKP4ADjl.js`
+  matched. 0 tracebacks in bot and web journals. The held 2026-12 signup posts sent once:
+  Main 14:13:16, Lazy 14:13:39 UTC. Counts matched except season 6 Lazy signups 0→5 (one member's
+  save at 14:13:54, after the post). Full backend suite SKIPPED (blocked in session); 78 related
+  files, 1560 passed; vitest 3795 passed.
+  Rollback: bot to `701dd320` (= `85f74c70` bot code), backend `release.conf` to
+  `backend/85f74c70b9b6eccc9f0325093e33498f29bd94f8`, frontend `switch-release.py
+  701dd320d91f5c065af747595bf941f8d63f0ab6`. Never restore data.
+
 ## CWL announcement images follow Publish (309) — December 1, 2026
 
 Released PR [#462](https://github.com/SirRuggie/WU_Python/pull/462), merged

@@ -2271,6 +2271,12 @@ and post BLOCKED — a new endpoint needs Ruggie's approval.** Partial-failure r
 (`lazy_bonus_announcement`) writes no per-draw delivery, so Lazy draws stay "approved", and Main awards made
 in game leave no draw. Both blocked "Start January 2027" although December bonuses were done.
 
+**D4 amendment (2026-12-22, Ruggie, PR 548).** The signup-open message in campaign month X is for the
+member season of month X+1. The gate compared X with the member month, so the Dec 22 January post waited
+until Ruggie approved "The bot posts it" and the fix released it (Main 14:13:16, Lazy 14:13:39 UTC). Also:
+the shared Lazy bonus post marks each named clan `sent`; Start readiness reads
+`/publication?images=0` (skips a ~6 s Mongo read); after Start, staff pages move to the new month.
+
 **D7 — Closed card style.** The Sign up page "Signups closed" card uses the shared `.card` (same as other
 dashboard cards) with a gold title. Remove the grey raised surface, muted border and the olive left edge (trace
 which rule draws it, including tour/`data-tour-target` styles). The D5 "Signups are closed" line on Home uses the
