@@ -80,7 +80,7 @@ const clan = {
 };
 function reads(status = clan, changed = false) {
   api.mockImplementation(async (path: string) =>
-    path.endsWith("/publication")
+    path.endsWith("/publication?images=0")
       ? {
           preview: { accounts: [{ pool: "main" }] },
           published: { version: 1 },
@@ -125,7 +125,7 @@ it("no published version keeps Start secondary even with complete bonus results"
   const original = api.getMockImplementation()!;
   api.mockImplementation(async (path: string) => {
     const result = await original(path);
-    return path.endsWith("/publication")
+    return path.endsWith("/publication?images=0")
       ? { ...result, published: null }
       : result;
   });

@@ -101,6 +101,7 @@ export default function SeasonsPage({
     };
   }, [startReview?.seen.season_id, startReview?.cycle]);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState("");
   const [error, setError] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [notice, setNotice] = useState("");
@@ -223,13 +224,19 @@ export default function SeasonsPage({
       return;
     }
     pending.current = true;
+    setStarting(seasonMonthLabel({ label: operation.cycle }));
     setRecovery(operation);
     setBusy(true);
     setError("");
     setRefreshFailed(false);
     setStartReview(null);
+    let started: number | null = null;
     try {
-      await finishMonth(operation.cycle, operation.openSignups, operation.seen);
+      started = await finishMonth(
+        operation.cycle,
+        operation.openSignups,
+        operation.seen,
+      );
       clearStartOperation(actorId);
       setRecovery(null);
       setNotice(
@@ -245,6 +252,8 @@ export default function SeasonsPage({
     } finally {
       try {
         await onRefresh();
+        // Staff pages follow the month that members now see.
+        if (started !== null) onSeasonChange(String(started));
       } catch {
         setError((value) =>
           `${value} The season list could not refresh.`.trim(),
@@ -252,6 +261,7 @@ export default function SeasonsPage({
         setRefreshFailed(true);
       }
       pending.current = false;
+      setStarting("");
       setBusy(false);
     }
   }
@@ -310,6 +320,9 @@ export default function SeasonsPage({
           refreshFailed || readError ? () => void retryRefresh() : undefined
         }
       />
+      {starting && (
+        <p className="notice" role="status">{`Starting ${starting}…`}</p>
+      )}
       {notice && (
         <p className="notice success" role="status">
           {notice}
@@ -482,7 +495,7 @@ export default function SeasonsPage({
           disabled={working || !allowed}
         />
       )}
-      {recovery && (
+      {recovery && !starting && (
         <section className="card" aria-label="Unfinished Start">
           <h2>{`Unfinished Start ${seasonMonthLabel({ label: recovery.cycle })}`}</h2>
           <p>{recovery.error || "Check the saved steps before retrying."}</p>

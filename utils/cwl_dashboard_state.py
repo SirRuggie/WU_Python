@@ -664,14 +664,29 @@ def member_signup_state(db):
     Results settings take precedence over a campaign binding, then the existing
     month label. No configuration, lease or SQL row is changed.
     """
-    import re
-
     pointer = db.execute("SELECT season_id,revision FROM member_season WHERE id=1").fetchone()
     if not pointer or type(pointer[1]) is not int or pointer[1] < 0 or type(pointer[0]) is not int:
         raise DashboardDurabilityError("Member season unavailable.")
     row = db.execute("SELECT id,label,signup_open,status,history_only FROM seasons WHERE id=?", (pointer[0],)).fetchone()
     if not row or type(row[2]) is not int or row[2] not in (0, 1) or row[3] not in ("draft", "archived") or row[4] != 0:
         raise DashboardDurabilityError("Member season unavailable.")
+    cycle = _season_signup_cycle(db, row)
+    # Seasons of the same month: a signup hold bound to one of them must not move to another.
+    same_month = []
+    for other in db.execute("SELECT id,label FROM seasons WHERE history_only=0 AND id<>?", (row[0],)).fetchall():
+        try:
+            if _season_signup_cycle(db, other) == cycle:
+                same_month.append(other[0])
+        except DashboardDurabilityError:
+            same_month.append(other[0])  # Unknown month fails closed.
+    return {"season_id": row[0], "revision": pointer[1], "cycle": cycle,
+            "signup_open": bool(row[2]), "status": row[3], "same_month_season_ids": same_month}
+
+
+def _season_signup_cycle(db, row):
+    """One season's CWL month: Results setting, then campaign binding, then label."""
+    import re
+
     settings = db.execute("SELECT cycle FROM participation_sync_settings WHERE season_id=?", (row[0],)).fetchone()
     binding = db.execute("SELECT cycle FROM manage_campaign_bindings WHERE season_id=?", (row[0],)).fetchone()
     cycle = settings[0] if settings else binding[0] if binding else None
@@ -689,8 +704,7 @@ def member_signup_state(db):
             cycle = datetime.strptime(cycle, "%B %Y").strftime("%Y-%m")
         except ValueError:
             raise DashboardDurabilityError("Member season month unavailable.") from None
-    return {"season_id": row[0], "revision": pointer[1], "cycle": cycle,
-            "signup_open": bool(row[2]), "status": row[3]}
+    return cycle
 
 
 async def read_member_signup_state(mongo):

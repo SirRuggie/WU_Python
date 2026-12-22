@@ -160,7 +160,7 @@ async def _response(request, mongo, loaded, *, preview=False, protected=()):
     upcoming = [item for item in schedule if item["message_id"] == "signup" and item.get("run_at") and (
         item["status"] == "held" or (item["status"] == "scheduled" and datetime.fromisoformat(item["run_at_utc"]) > datetime.now(timezone.utc)))]
     gate = {"status": "unavailable"} if member is None or loaded.get("signup_state_unavailable") else {"status": "ready", "season_id": member["season_id"]}
-    if member and member["cycle"] == loaded["cycle"] and (not member["signup_open"] or member["status"] != "draft") and upcoming:
+    if member and member["cycle"] == cwl_campaign.signup_season_cycle(loaded["cycle"]) and (not member["signup_open"] or member["status"] != "draft") and upcoming:
         first = min(upcoming, key=lambda item: item["run_at"])
         gate = {"status": "held" if any(item["status"] == "held" for item in upcoming) else "waiting", "season_id": member["season_id"], "run_at": first["run_at"], "staff_alert": "dashboard only"}
     if member and any(item["status"] == "waiting_member" for item in schedule):

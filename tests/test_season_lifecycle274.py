@@ -42,8 +42,9 @@ def runtime(monkeypatch, tmp_path):
     monkeypatch.setattr(pendulum, "now", lambda tz=None: fixed.in_timezone(tz or "UTC"))
     store = Store(tmp_path / "fixture.sqlite")
     with store.tx() as db:
-        db.execute("INSERT INTO seasons(id,label,signup_open) VALUES(1,'2026-12',0)")
-        db.execute("INSERT INTO seasons(id,label,signup_open) VALUES(2,'2026-11',1)")
+        # The December campaign opens January signups (season 1); season 2 is the month before.
+        db.execute("INSERT INTO seasons(id,label,signup_open) VALUES(1,'2027-01',0)")
+        db.execute("INSERT INTO seasons(id,label,signup_open) VALUES(2,'2026-12',1)")
         db.execute("UPDATE member_season SET season_id=1,revision=4 WHERE id=1")
         head = {**encode(db), "revision": 1, "owner": "fixture-writer", "lease_until": utcnow() + timedelta(minutes=5)}
     mongo = MemoryMongo()
@@ -168,7 +169,7 @@ def test_unknown_state_failclosed_distinct_from_closed(runtime, broken):
     if broken == "missing": runtime.mongo.cwl_dashboard_state.document = None
     if broken == "checksum": runtime.mongo.cwl_dashboard_state.document["sha256"] = "0" * 64
     if broken == "expired": runtime.mongo.cwl_dashboard_state.document["lease_until"] = utcnow() - timedelta(seconds=1)
-    if broken == "wrong_cycle": update_state(runtime, "UPDATE seasons SET label='2027-01' WHERE id=1")
+    if broken == "wrong_cycle": update_state(runtime, "UPDATE seasons SET label='2027-02' WHERE id=1")
     if broken == "bad_bool": update_state(runtime, "UPDATE seasons SET signup_open=2 WHERE id=1")
     if broken == "no_member": update_state(runtime, "UPDATE member_season SET season_id=NULL")
     asyncio.run(deliver(runtime))
@@ -182,7 +183,7 @@ def test_unknown_state_failclosed_distinct_from_closed(runtime, broken):
 
 def test_majority_snapshot_reader_never_acquires_or_writes(runtime):
     state = asyncio.run(read_member_signup_state(runtime.mongo))
-    assert state["season_id"] == 1 and state["cycle"] == CYCLE and state["signup_open"] is False
+    assert state["season_id"] == 1 and state["cycle"] == "2027-01" and state["signup_open"] is False
     assert runtime.mongo.cwl_dashboard_state.options["read_concern"].document == {"level": "majority"}
     assert runtime.mongo.cwl_dashboard_state.options["read_preference"].name == "Primary"
 
@@ -456,10 +457,30 @@ def test_held_manual_cancel_or_replaced_request_never_gains_authority(runtime,ca
     asyncio.run(run())
 
 
+def test_hold_from_previous_month_season_releases_once_for_the_next_month(runtime):
+    # Production 2026-12-22: the hold was recorded for the old member month (December,
+    # season 2) before staff started January. Starting January must release it once.
+    update_state(runtime,"UPDATE member_season SET season_id=2,revision=5")
+    update_state(runtime,"UPDATE seasons SET signup_open=0 WHERE id=2")
+    async def run():
+        await deliver(runtime)
+        identity=campaign.cycle_id(GUILD,CYCLE)
+        for hold in runtime.mongo.bot_config.documents[identity]["signup_holds"].values():
+            hold["season_id"]=2
+        update_state(runtime,"UPDATE member_season SET season_id=1,revision=6")
+        update_state(runtime,"UPDATE seasons SET signup_open=1 WHERE id=1")
+        update_state(runtime,"UPDATE seasons SET status='archived' WHERE id=2")
+        await worker._resume_held_signups()
+        await worker._resume_held_signups()
+        await worker._resume_held_signups()
+        assert len(runtime.rest.sent)==1
+    asyncio.run(run())
+
+
 def test_hold_bound_to_member_id_does_not_release_into_same_cycle_alias(runtime):
     async def run():
         await deliver(runtime)
-        update_state(runtime,"INSERT INTO seasons(id,label,signup_open) VALUES(3,'December 2026',1)")
+        update_state(runtime,"INSERT INTO seasons(id,label,signup_open) VALUES(3,'January 2027',1)")
         update_state(runtime,"UPDATE member_season SET season_id=3,revision=9")
         await worker._resume_held_signups()
         assert not runtime.rest.sent

@@ -936,7 +936,11 @@ async def _signup_delivery_ready(guild_id, cycle, occurrence, generation, loaded
                                        item.get("run_at") if item else None, unavailable=True, staff_job=staff_job)
         return False
     await cwl_campaign.signup_state_unavailable(mongo_client, guild_id, cycle, False)
-    if season["cycle"] != cycle or (hold and hold.get("season_id") is not None and hold["season_id"] != season["season_id"]):
+    # A hold bound to another season of this month never moves to it. A hold bound to a
+    # season of another month (the old same-month rule) is void and is retired below.
+    bound_elsewhere = (hold and hold.get("season_id") is not None and hold["season_id"] != season["season_id"]
+                       and hold["season_id"] in season.get("same_month_season_ids", ()))
+    if season["cycle"] != cwl_campaign.signup_season_cycle(cycle) or bound_elsewhere:
         await cwl_campaign.hold_signup(mongo_client, guild_id, cycle, occurrence, generation, season,
                                        item.get("run_at") if item else None, mismatched=True, staff_job=staff_job)
         return False

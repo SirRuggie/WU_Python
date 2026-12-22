@@ -104,6 +104,28 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(nonce), 24)
         self.assertEqual(self.audit()[-1]['status'], 'sent')
 
+    async def lazy_draw_state(self):
+        response = await self.call('GET', f'/seasons/{self.sid}/bonus-status', self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        (clan,) = (await response.json())['pools']['lazy']
+        return clan['draw_state']
+
+    async def test_shared_post_marks_named_clans_sent_only_when_sent(self):
+        await self.approved_lazy()
+        self.assertEqual(await self.lazy_draw_state(), 'approved')
+        preview = await self.preview()
+        self.transport.failure = AnnouncementUncertain('timeout')
+        self.assertEqual((await self.send_now(preview, request_id='b' * 24))['status'], 'uncertain')
+        self.assertEqual(await self.lazy_draw_state(), 'approved')
+        self.transport.failure = None
+        self.assertEqual((await self.send_now(preview, request_id='c' * 24))['status'], 'sent')
+        self.assertEqual(await self.lazy_draw_state(), 'sent')
+        # A post from another month never finishes this month's draw.
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE bonus_audit SET after_json=json_set(after_json,'$.cycle','1999-01') "
+                       "WHERE action='lazy_bonus_announcement'")
+        self.assertEqual(await self.lazy_draw_state(), 'approved')
+
     async def test_history_shows_three_seasons_before_this_one(self):
         await self.approved_lazy()
         cycle = (await self.preview())['cycle']
