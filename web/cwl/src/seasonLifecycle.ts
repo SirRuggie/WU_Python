@@ -17,7 +17,13 @@ export function lifecycleSeason(seasons: Season[], id: number | null) {
       (a, b) => seasonMonth(b).localeCompare(seasonMonth(a)) || b.id - a.id,
     )[0];
 }
-export type LifecycleReadiness = { published: boolean; blockers: string[] };
+/** Results block Start. Unrecorded bonuses only warn: a shared Lazy post or an
+ * in-game Main award leaves no per-clan delivery (2026-12-22 decision). */
+export type LifecycleReadiness = {
+  published: boolean;
+  blockers: string[];
+  warnings: string[];
+};
 /** Existing publication and bonus readers only; missing/error is never completion. */
 export async function loadLifecycleReadiness(
   id: number,
@@ -39,6 +45,7 @@ export async function loadLifecycleReadiness(
     typeof publication.published?.version === "number" &&
     publication.published.version > 0;
   const blockers: string[] = [];
+  const warnings: string[] = [];
   for (const pool of pools) {
     const clans = bonus.pools[pool];
     if (!Array.isArray(clans) || !clans.length) {
@@ -52,10 +59,10 @@ export async function loadLifecycleReadiness(
       if (steps.find((step) => step.id === "results")?.state !== "done")
         blockers.push(`${clan.name}: results`);
       if (steps.find((step) => step.id === "announce")?.state !== "done")
-        blockers.push(`${clan.name}: bonuses`);
+        warnings.push(`${clan.name}: bonuses`);
     }
   }
-  return { published, blockers };
+  return { published, blockers, warnings };
 }
 
 /** Current flags cannot reconstruct old signup transitions. Never invent history. */

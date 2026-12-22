@@ -99,16 +99,23 @@ it("reuses captured/sent bonus workflow; gold uses existing published version re
   expect(await loadLifecycleReadiness(2)).toEqual({
     published: true,
     blockers: [],
+    warnings: [],
   });
   reads(clan, true);
   expect((await loadLifecycleReadiness(2)).published).toBe(true);
 });
-it("blocks missing/unfinished results and bonuses instead of treating absence as done", async () => {
+it("blocks missing results and only warns on unrecorded bonuses", async () => {
   reads({ ...clan, results_state: "not_checked", draw_state: "none" });
-  expect((await loadLifecycleReadiness(2)).blockers).toEqual([
-    "Fixture clan: results",
-    "Fixture clan: bonuses",
-  ]);
+  expect(await loadLifecycleReadiness(2)).toMatchObject({
+    blockers: ["Fixture clan: results"],
+    warnings: ["Fixture clan: bonuses"],
+  });
+  // An approved Lazy draw sent in the shared post has no per-clan delivery.
+  reads({ ...clan, draw_state: "approved" });
+  expect(await loadLifecycleReadiness(2)).toMatchObject({
+    blockers: [],
+    warnings: ["Fixture clan: bonuses"],
+  });
   api.mockResolvedValue({});
   await expect(loadLifecycleReadiness(2)).rejects.toThrow();
 });

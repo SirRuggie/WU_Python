@@ -14,7 +14,7 @@ beforeEach(() => {
   state = { seasons: [nov], member_season: seen };
   api.mockReset();
   readiness.mockReset();
-  readiness.mockResolvedValue({ published: true, blockers: [] });
+  readiness.mockResolvedValue({ published: true, blockers: [], warnings: [] });
   api.mockImplementation(
     async (path: string, method?: string, body?: Record<string, unknown>) => {
       if (!method) return structuredClone(state);
