@@ -42,7 +42,7 @@ from .bonuses import routes as bonus_routes
 from .bonus_raffle import routes as bonus_raffle_routes
 from .bonus_announcement import routes as bonus_announcement_routes
 from .lazy_infractions import routes as lazy_infractions_routes
-from .participation_sync import routes as participation_sync_routes, lifecycle as participation_sync_lifecycle
+from .participation_sync import routes as participation_sync_routes, lifecycle as participation_sync_lifecycle, carry_forward_capture
 from .todo import routes as todo_routes, lifecycle as todo_lifecycle
 from .push import routes as push_routes, lifecycle as push_lifecycle
 
@@ -592,7 +592,7 @@ async def set_member_season(request):
 
 
 async def create_season(request):
-    _require(request, "editor")
+    session = _require(request, "editor")
     body = await _json(request)
     label = str(body.get("label", "")).strip()
     if not 3 <= len(label) <= 80:
@@ -606,6 +606,7 @@ async def create_season(request):
         def _create_season_transaction_1(db):
             nonlocal copied, row
             source = db.execute("SELECT MAX(l.season_id) FROM lineup l JOIN seasons s ON s.id=l.season_id WHERE s.history_only=0").fetchone()[0]
+            capture_source = db.execute("SELECT MAX(id) FROM seasons WHERE history_only=0").fetchone()[0]
             try:
                 cursor = db.execute("INSERT INTO seasons(label,signup_open) VALUES (?,?)", (label, int(opened)))
             except sqlite3.IntegrityError:
@@ -624,6 +625,7 @@ async def create_season(request):
                     "JOIN lineup l ON l.tag=r.tag AND l.season_id=? WHERE r.season_id=?",
                     (row['id'], row['id'], source),
                 )
+            carry_forward_capture(db, row['id'], capture_source, label, session['user_id'])
             if db.execute('SELECT COUNT(*) FROM seasons').fetchone()[0] == 1:
                 db.execute('UPDATE member_season SET season_id=?,revision=revision+1 WHERE id=1 AND season_id IS NULL', (row['id'],))
         await _store(request).run_tx(_create_season_transaction_1)

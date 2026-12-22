@@ -2561,3 +2561,11 @@ subject to owner authorization for the new declaration table.
 #### Later
 
 - Ledger-only retry for a flag strike that failed before the draw was saved.
+
+## CWL capture carries forward (2026-12-22)
+
+- A new season copies CWL capture On/Off from the newest non-history season.
+  The copy uses the new season's own CWL month (from its label) and status "never".
+- Off carries forward as Off. History months never copy.
+- No backfill: seasons created before this change keep their saved setting.
+- Settings shows "New months keep this setting." under the capture switch.

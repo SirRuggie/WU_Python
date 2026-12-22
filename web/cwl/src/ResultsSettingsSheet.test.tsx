@@ -196,6 +196,25 @@ describe("Settings sheet", () => {
     expect(month().value).toBe("2026-11");
     expect(writes()).toHaveLength(0);
   });
+  it("explains that new months keep the capture setting under its switch", async () => {
+    await open();
+    const section = document.querySelector<HTMLDetailsElement>(
+      'details[aria-label="CWL capture"]',
+    )!;
+    section.open = true;
+    const toggle = section
+      .querySelector<HTMLInputElement>('input[name="capture-enabled"]')!
+      .closest("label")!;
+    expect(toggle.textContent).toContain(
+      "Check automatically every 15 minutes",
+    );
+    const hint = toggle.nextElementSibling;
+    expect(hint?.classList.contains("results-settings-meta")).toBe(true);
+    expect(hint?.querySelector("small")?.textContent).toBe(
+      "New months keep this setting.",
+    );
+    expect(writes()).toHaveLength(0);
+  });
   it("shows only the section a user can use", async () => {
     await open({ canOdds: false });
     expect(
