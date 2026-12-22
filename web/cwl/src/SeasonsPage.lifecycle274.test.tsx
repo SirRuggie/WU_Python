@@ -194,6 +194,7 @@ it.each([false, true])(
       member_season: { season_id: 1, revision: 4 },
     };
     let failLock = true;
+    const selected = vi.fn();
     api
       .mockReset()
       .mockImplementation(
@@ -228,7 +229,7 @@ it.each([false, true])(
             seasonId="1"
             seasons={value.seasons}
             memberSeason={value.member_season}
-            onSeasonChange={() => {}}
+            onSeasonChange={selected}
             onRefresh={async () => setValue(structuredClone(snapshot))}
             onBusy={() => {}}
           />
@@ -263,6 +264,7 @@ it.each([false, true])(
       expect(host.textContent).toContain("Not done: lock the previous month.");
       expect(button("Start January 2027", host).disabled).toBe(true);
       expect(button("Retry Start December 2026", host)).toBeTruthy();
+      expect(selected).not.toHaveBeenCalled();
       const before = writes();
       await act(async () => root.unmount());
       root = createRoot(host);
@@ -288,6 +290,8 @@ it.each([false, true])(
       ]);
       expect(host.querySelector('[aria-label="Unfinished Start"]')).toBeNull();
       expect(button("Start January 2027", host).disabled).toBe(false);
+      // After Start, staff pages follow the new member month.
+      expect(selected).toHaveBeenLastCalledWith("2");
     } finally {
       await act(async () => root.unmount());
       host.remove();

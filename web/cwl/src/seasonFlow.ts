@@ -87,7 +87,7 @@ export async function finishMonth(
   cycle: string,
   openSignups: boolean,
   seen: { season_id: number | null; revision: number },
-) {
+): Promise<number> {
   const name = seasonMonthLabel({ label: cycle });
   const create = `create ${name}`;
   const show = `show ${name} to members`;
@@ -147,6 +147,7 @@ export async function finishMonth(
       await api(`/seasons/${old.id}`, "PATCH", { status: "archived" });
     }
     done.push(lock);
+    return next.id;
   } catch (cause) {
     if (cause === stale && done.length === 0) throw cause;
     const reason = cause instanceof Error ? cause.message : "Request failed.";

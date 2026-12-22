@@ -77,9 +77,35 @@ def _draw_state(draws, cycle, pool, clan_tag):
     return 'approved' if live['approved_at'] else 'saved'
 
 
+def _lazy_state(draws, cycle, clan_tag, announced):
+    state = _draw_state(draws, cycle, 'lazy', clan_tag)
+    if state != 'approved' or clan_tag not in announced:
+        return state
+    live = next(d for d in draws if d['cycle'] == cycle and d['pool'] == 'lazy'
+                and d['clan_tag'] == clan_tag and not d['cancelled_at'])
+    # A draw approved after the last shared post is still waiting for its own post.
+    return 'sent' if announced[clan_tag] >= str(live['approved_at']) else state
+
+
+def _lazy_announced(db, sid, cycle):
+    """Clan tag -> latest time a shared Lazy bonus post for this cycle was sent."""
+    sent = {}
+    for raw, at in db.execute("SELECT after_json,created_at FROM bonus_audit WHERE season_id=? AND action='lazy_bonus_announcement' "
+                             "AND json_extract(after_json,'$.status')='sent'", (sid,)).fetchall():
+        record = json.loads(raw)
+        if record.get('cycle') != cycle:
+            continue
+        for tag in record.get('clans') or []:
+            sent[tag] = max(sent.get(tag, ''), str(at or ''))
+    return sent
+
+
 def _bonus_status(db, sid):
     # Read-only summary from stored results; Lazy counts omit FWA Rep weighting.
     view = _state(db, sid)
+    # The shared Lazy post writes no per-draw delivery; it still finishes each clan it named.
+    announced = (_lazy_announced(db, sid, view['cycle'])
+                 if any(d['pool'] == 'lazy' and d.get('approved_at') for d in view['draws']) else {})
     minimum = view['policies']['main']
     pools = {'main': [], 'lazy': []}
     for pool in pools:
@@ -109,7 +135,8 @@ def _bonus_status(db, sid):
                 'candidates': len(accounts), 'meets_rule': meets,
                 'results_state': 'captured' if complete == len(accounts) else 'partial' if complete else 'not_checked',
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
-                'draw_state': _draw_state(view['draws'], view['cycle'], pool, tag),
+                'draw_state': _lazy_state(view['draws'], view['cycle'], tag, announced)
+                if pool == 'lazy' else _draw_state(view['draws'], view['cycle'], pool, tag),
             })
         pools[pool].sort(key=lambda c: (c['name'].lower(), c['tag']))
     return {'season_id': sid, 'cycle': view['cycle'], 'archived': view['season_status'] == 'archived',

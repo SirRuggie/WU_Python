@@ -494,6 +494,15 @@ def occurrence_id(cycle: str, message_id: str, variant: str) -> str:
     return f"{cycle}|{message_id}|{variant}"
 
 
+def signup_season_cycle(cycle: str) -> str:
+    """The CWL month a campaign's signup message opens: the month after the campaign.
+
+    The December campaign posts December's roster, then opens January signups.
+    """
+    year, month = (int(part) for part in cycle.split("-"))
+    return f"{year + month // 12:04d}-{month % 12 + 1:02d}"
+
+
 def resolve_schedule(campaign: dict, cycle: str, now=None) -> list[dict]:
     """Resolve all schedule modes to concrete local and UTC timestamps."""
     validate_campaign(campaign)
@@ -2417,7 +2426,8 @@ def eligible_signup_hold(loaded, hold, season, generation):
     oid = hold.get("occurrence_id")
     item = next((item for item in loaded.get("schedule", []) if item["id"] == oid), None)
     return bool(hold.get("status") in {"held", "waiting_state", "waiting_member"} and hold.get("generation") == generation
-                and hold.get("cycle") == loaded["cycle"] == season["cycle"]
+                and hold.get("cycle") == loaded["cycle"]
+                and season["cycle"] == signup_season_cycle(loaded["cycle"])
                 and (hold.get("season_id") == season["season_id"] or (hold.get("status") in {"waiting_state", "waiting_member"} and hold.get("season_id") is None))
                 and item and item.get("run_at") == hold.get("run_at")
                 and oid not in loaded.get("skipped", [])

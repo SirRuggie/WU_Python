@@ -2257,7 +2257,11 @@ async def publication_preview(request):
     from utils.cwl_roster_image_store import announced_image_pools
     _require(request, "editor")
     sid = _sid(request)
-    native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
+    # Start readiness only needs pools and the published version; it skips the slow Mongo receipt read.
+    if request.query.get("images") == "0":
+        native_announcements, confirmation_pending = {}, []
+    else:
+        native_announcements, confirmation_pending = await _publication_image_announcements(request, sid, for_publish=True)
     result: object
     def _publication_preview_transaction_1(db):
         nonlocal result

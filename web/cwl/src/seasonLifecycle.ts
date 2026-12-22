@@ -29,7 +29,7 @@ export async function loadLifecycleReadiness(
   id: number,
 ): Promise<LifecycleReadiness> {
   const [publication, bonus] = await Promise.all([
-    api<PublicationDraft>(`/seasons/${id}/publication`),
+    api<PublicationDraft>(`/seasons/${id}/publication?images=0`),
     loadBonusStatus(String(id)),
   ]);
   if (

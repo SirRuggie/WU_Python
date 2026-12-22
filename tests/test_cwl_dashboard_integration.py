@@ -668,7 +668,7 @@ def test_manual_legacy_announcement_does_not_activate_dashboard_scheduler(monkey
         # snapshots in test_season_lifecycle274, not a global always-open stub.
         from utils import cwl_dashboard_state
         monkeypatch.setattr(cwl_dashboard_state, "read_member_signup_state", AsyncMock(return_value={
-            "season_id": 1, "revision": 1, "cycle": cycle,
+            "season_id": 1, "revision": 1, "cycle": cwl_campaign.signup_season_cycle(cycle),
             "signup_open": True, "status": "draft",
         }))
         loaded = await cwl_campaign.load_campaign(mongo, guild_id, cycle)
