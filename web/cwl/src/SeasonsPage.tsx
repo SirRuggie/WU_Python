@@ -523,6 +523,14 @@ export default function SeasonsPage({
               </p>
             </div>
           )}
+          {startReadiness &&
+            !startReadError &&
+            startReadiness.warnings.length > 0 && (
+              <div className="notice warning" role="status">
+                <strong>Bonuses not recorded</strong>
+                <p>{startReadiness.warnings.join(", ")}</p>
+              </div>
+            )}
           <label>
             <input
               type="checkbox"

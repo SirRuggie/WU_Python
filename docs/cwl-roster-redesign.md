@@ -2266,6 +2266,11 @@ already receives (e.g. the bonus workspace "waiting" state). **If no existing en
 and post BLOCKED — a new endpoint needs Ruggie's approval.** Partial-failure reporting keeps the current
 "Done: … Not done: …" pattern, now including the lock step.
 
+**D6 amendment (2026-12-22, Ruggie).** Only unfinished results block Start. Unrecorded bonuses show as a
+"Bonuses not recorded" warning in the Start dialog and do not disable it. Reason: the shared Lazy bonus post
+(`lazy_bonus_announcement`) writes no per-draw delivery, so Lazy draws stay "approved", and Main awards made
+in game leave no draw. Both blocked "Start January 2027" although December bonuses were done.
+
 **D7 — Closed card style.** The Sign up page "Signups closed" card uses the shared `.card` (same as other
 dashboard cards) with a gold title. Remove the grey raised surface, muted border and the olive left edge (trace
 which rule draws it, including tour/`data-tour-target` styles). The D5 "Signups are closed" line on Home uses the

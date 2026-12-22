@@ -32,10 +32,11 @@ async function mount({
   open = false,
   published = false,
   blockers = [] as string[],
+  warnings = [] as string[],
   allowed = true,
 } = {}) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  readiness.mockResolvedValue({ published, blockers });
+  readiness.mockResolvedValue({ published, blockers, warnings });
   const seasons = [nov, { ...dec, signup_open: open }];
   api.mockImplementation(async (path: string) =>
     path === "/seasons"
@@ -138,10 +139,26 @@ it.each([false, true])(
     }
   },
 );
-it("Start dialog blocks unfinished bonuses with Finish these first", async () => {
+it("Start dialog warns on unrecorded bonuses but keeps Start enabled", async () => {
   const { host, cleanup } = await mount({
     published: true,
-    blockers: ["Fixture clan: bonuses"],
+    warnings: ["Fixture clan: bonuses"],
+  });
+  try {
+    await act(async () => button("Start January 2027", host).click());
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain("Bonuses not recorded");
+    expect(dialog.textContent).toContain("Fixture clan: bonuses");
+    expect(dialog.textContent).not.toContain("Finish these first");
+    expect(button("Start January 2027", dialog).disabled).toBe(false);
+  } finally {
+    await cleanup();
+  }
+});
+it("Start dialog blocks missing results with Finish these first", async () => {
+  const { host, cleanup } = await mount({
+    published: true,
+    blockers: ["Fixture clan: results"],
   });
   try {
     await act(async () => button("Start January 2027", host).click());
@@ -167,7 +184,11 @@ it.each([false, true])(
   async (openNow) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     sessionStorage.clear();
-    readiness.mockResolvedValue({ published: true, blockers: [] });
+    readiness.mockResolvedValue({
+      published: true,
+      blockers: [],
+      warnings: [],
+    });
     let snapshot = {
       seasons: [nov, dec],
       member_season: { season_id: 1, revision: 4 },
