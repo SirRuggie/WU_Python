@@ -25,6 +25,13 @@ class RaffleTests(unittest.IsolatedAsyncioTestCase):
         return f'/seasons/{self.sid}/bonus-raffle'
 
     async def ready(self):
+        async def fixture_fwa_accounts(request, cycle, *, locations=False):
+            return {tag: {'state': 'unknown', 'away_days': None}
+                    for tag in ('#P2Y', '#Q2Y', '#G2Y')}
+        if not hasattr(self, '_cwl_return_fixture'):
+            self._cwl_return_fixture = patch('cwl_web.cwl_strike_records.fwa_accounts', fixture_fwa_accounts)
+            self._cwl_return_fixture.start()
+            self.addCleanup(self._cwl_return_fixture.stop)
         await self.setup_published()
         self.transport = Transport()
         self.app['announcement_transport'] = self.transport

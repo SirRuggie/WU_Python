@@ -321,6 +321,9 @@ class Store:
             from utils.declaration_absence_marks import SCHEMA as ABSENCE_SCHEMA
 
             db.executescript(ABSENCE_SCHEMA)
+            from utils.cwl_declaration_misses import SCHEMA as DECLARATION_MISS_SCHEMA
+
+            db.executescript(DECLARATION_MISS_SCHEMA)
             from utils.home_roster_snapshots import SCHEMA as HOME_ROSTER_SCHEMA
 
             db.executescript(HOME_ROSTER_SCHEMA)

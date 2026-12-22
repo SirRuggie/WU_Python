@@ -41,13 +41,20 @@ class Records:
         self.queries = []
         self.pipeline = None
 
-    def find(self, query):
+    def find(self, query, projection=None):
         self.queries.append(query)
-        return Cursor(self.rows)
+        return Cursor(self.matching(query))
+
+    def matching(self, query):
+        if 'replaces_import_history_id' in query:
+            return [row for row in self.rows if 'replaces_import_history_id' in row
+                    and row.get('war_key') == query.get('war_key', row.get('war_key'))]
+        excluded = query.get('_id', {}).get('$nin', ())
+        return [row for row in self.rows if row['_id'] not in excluded]
 
     async def count_documents(self, query):
         self.queries.append(query)
-        return len(self.rows)
+        return len(self.matching(query))
 
     async def aggregate(self, pipeline):
         self.pipeline = pipeline

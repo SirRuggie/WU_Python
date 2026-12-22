@@ -1,12 +1,15 @@
+import CwlReturnStatus from "./CwlReturnStatus";
 import { formatDateTime } from "./format";
 import PriorWinner from "./PriorWinner";
 import ActionPanel from "./ActionPanel";
 import DiscordIdentity from "./DiscordIdentity";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { RaffleAccount } from "./bonusRaffle";
 import InfractionFields, { useInfractionDraft } from "./InfractionFields";
 
 type Props = {
+  seasonId?: string;
+  revision?: number;
   account: RaffleAccount;
   /** The card control that opened the panel; focus returns to it. */
   trigger: HTMLElement | null;
@@ -18,9 +21,12 @@ type Props = {
   onRemove?: () => Promise<void>;
   /** After the clan's draw is saved the flags can be read but not changed. */
   readOnly?: boolean;
+  strikeWarning?: string;
 };
 
 export default function BonusCandidateReview({
+  seasonId,
+  revision,
   account,
   trigger,
   busy,
@@ -30,9 +36,13 @@ export default function BonusCandidateReview({
   onSave,
   onRemove,
   readOnly = false,
+  strikeWarning,
 }: Props) {
+  const [recoveredWarning, setRecoveredWarning] = useState("");
+  const effectiveWarning = strikeWarning || recoveredWarning;
   const { flags, setFlags, reason, setReason, dirty } = useInfractionDraft(
     account.bonus_review,
+    account.fwa_member === true,
   );
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
@@ -69,16 +79,31 @@ export default function BonusCandidateReview({
             <button
               type="button"
               className="primary"
-              disabled={busy || !dirty || (!!reason && !reason.trim())}
+              disabled={
+                busy ||
+                (!dirty && !effectiveWarning) ||
+                (!!reason && !reason.trim())
+              }
               onClick={() => void onSave(flags, reason.trim())}
             >
-              Save infractions
+              {effectiveWarning ? "Retry strike" : "Save infractions"}
             </button>
           )}
         </div>
       }
     >
       <p className="bonus-review-tag">{account.tag}</p>
+      <CwlReturnStatus
+        account={account}
+        seasonId={seasonId}
+        revision={revision}
+        onStrikeWarning={setRecoveredWarning}
+      />
+      {effectiveWarning && (
+        <p className="notice error" role="alert">
+          {effectiveWarning}
+        </p>
+      )}
       <div className="bonus-review-context">
         {account.exclusion && (
           <p>
@@ -117,6 +142,7 @@ export default function BonusCandidateReview({
         <p className="bonus-review-readonly">Draw saved · read only</p>
       )}
       <InfractionFields
+        fwaMember={account.fwa_member === true}
         flags={flags}
         reason={reason}
         disabled={busy || readOnly}

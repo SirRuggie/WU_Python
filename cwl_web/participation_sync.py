@@ -719,6 +719,54 @@ def _aggregate_for_account(
     return attacks, stars, status, complete, checked, warning
 
 
+def _declaration_group_eligible(clan, group, wars, fresh_groups, war_fetches, prior_groups):
+    """Prove that the completed group ended after activation, without backfill."""
+    from utils.cwl_strike_rollout import cwl_strikes_enabled_for
+    if clan not in fresh_groups or not saved_final_group_wars(group, wars, clan):
+        return False
+    try:
+        group_members = json.loads(group['members_json'])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+    if (not isinstance(group_members, list) or not 15 <= len(group_members) <= 50
+            or any(not isinstance(tag, str) or not re.fullmatch(r'#[0289PYLQGRJCUV]{3,15}', tag) for tag in group_members)
+            or len(set(group_members)) != len(group_members)):
+        return False
+    declared = set(group_members)
+    if any(not set(saved_war_members(war) or {}) <= declared
+           for (war_tag, side), war in wars.items() if side == clan
+           and war_tag in saved_final_group_wars(group, wars, clan)):
+        return False
+    rounds = json.loads(group['war_tags_json'])
+    group_tags = {tag for tags in rounds for tag in tags}
+    if any(error or war is None for war_tag, war, error in war_fetches if war_tag in group_tags):
+        return False
+    prior = prior_groups.get(clan)
+    if prior is not None and str(prior['state']).upper() in {'WAR', 'INWAR', 'PREPARATION'}:
+        try:
+            observed = datetime.fromisoformat(prior['observed_at'])
+            if cwl_strikes_enabled_for(observed):
+                return True
+        except (TypeError, ValueError):
+            pass
+    last_tags = set(rounds[-1])
+    for war_tag, war, error in war_fetches:
+        if error or not isinstance(war, dict) or war_tag not in last_tags:
+            continue
+        if _war_state(war.get('state')) != 'ENDED':
+            continue
+        if clan not in {value.get('tag') for side in ('clan', 'opponent')
+                        if isinstance((value := war.get(side)), dict)}:
+            continue
+        try:
+            ended = datetime.strptime(war['end_time'], '%Y%m%dT%H%M%S.%fZ').replace(tzinfo=timezone.utc)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if cwl_strikes_enabled_for(ended):
+            return True
+    return False
+
+
 async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
     """Fetch outside SQLite transactions; commit only to the same draft snapshot."""
     from .app import _fail
@@ -1175,6 +1223,13 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                         _waiting_message(cycle),
                     )
                 attacks, stars, status, complete, checked_at, warning = values
+                clan = identity['assigned_clan_tag']
+                if (status == 'no_data' and clan not in inferred_clans
+                        and _declaration_group_eligible(clan, group_rows.get(clan), war_rows,
+                                                       fresh_groups, war_fetches, known_groups)):
+                    from utils.cwl_declaration_misses import DeclarationMissStore
+                    DeclarationMissStore(db).record(season_id, cycle, identity, stamp)
+
                 statuses.add(status)
                 if attacks is not None or stars is not None:
                     existing_identity = db.execute(

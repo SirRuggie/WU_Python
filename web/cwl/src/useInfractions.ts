@@ -5,12 +5,17 @@ import type { BonusStatus } from "./bonusStatus";
 
 export type InfractionsLock = "draw" | "locked" | null;
 export type Infractions = {
+  seasonId?: string;
   data: RaffleData | null;
   state: "idle" | "loading" | "failed";
   /** Reads the season's bonus data once; the overview never loads it on its own. */
   load: () => void;
   /** Same PATCH and revision check as the bonus steps; throws the server message. */
-  save: (tag: string, flags: string[], reason: string) => Promise<void>;
+  save: (
+    tag: string,
+    flags: string[],
+    reason: string,
+  ) => Promise<string | void>;
   /** Why a Lazy clan's infractions cannot change, if they cannot. */
   lock: (clanTag: string | null | undefined) => InfractionsLock;
 };
@@ -78,6 +83,7 @@ export default function useInfractions(
         setData(result);
         setState("idle");
         saved.current?.();
+        return result.strike_warning;
       } catch (cause) {
         // A conflict means the data moved on; read the latest revision.
         if (cause instanceof ApiError && cause.status === 409) void load();
@@ -107,5 +113,5 @@ export default function useInfractions(
       : null;
   };
 
-  return { data, state, load: () => void load(), save, lock };
+  return { seasonId, data, state, load: () => void load(), save, lock };
 }

@@ -859,8 +859,11 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
     if war['type'] in ('regular', 'cwl') and utc(war['end_time']) < datetime.now(timezone.utc) - timedelta(days=RECORD_DAYS):
         await tracking.quarantine_old(guild_id, war)
         return 0, 0, 0, 1
-    if war['type'] == 'regular' and war['attacks_per_member'] == 2:
-        result = await store.process_war(guild_id, war, official_capture=True)
+    regular = war['type'] == 'regular' and war['attacks_per_member'] == 2
+    cwl = war['type'] == 'cwl' and war['attacks_per_member'] == 1
+    if regular or cwl:
+        result = (await store.process_war(guild_id, war, official_capture=True) if regular
+                  else await store.process_cwl_war(guild_id, war))
         if result.get('capture_deferred'):
             return 0, 0, 0, 1
         deferred = result.get('deferred_count', 0)
@@ -878,7 +881,8 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice preparation unavailable')
-        if dms is not None:
+        # The CWL rollout extends clan notices. The separate DM cohort stays regular-war only.
+        if regular and dms is not None:
             try:
                 async with asyncio.timeout(5):
                     await dms.prepare_official(tracking, store, guild_id, war)
@@ -894,11 +898,7 @@ async def _finish_official_war(tracking, store, guild_id, war, *, notices=None, 
                 raise
             except Exception:
                 logging.getLogger(__name__).warning('Strike notice delivery unavailable')
-        return (0, 0, 0, 0) if won_finalization is False else (1, 0, 0, 0)
-    if war['type'] == 'cwl' and war['attacks_per_member'] == 1:
-        await store.process_cwl_war(guild_id, war)
-        won_finalization = await tracking.finalized(guild_id, war)
-        return (0, 0, 0, 0) if won_finalization is False else (0, 1, 0, 0)
+        return (0, 0, 0, 0) if won_finalization is False else (int(regular), int(cwl), 0, 0)
     # Friendly and other non-two-attack wars are retained as observations only.
     await tracking.finalized(guild_id, war)
     return 0, 0, 0, 0
@@ -915,6 +915,8 @@ async def _league_observations(client, clan_tag, cache, ended_cache=None):
     tags = list(dict.fromkeys(value for round_tags in rounds
                               for value in round_tags if value and value != '#0'))[:64]
     observations = []
+    days = {value: day for day, values in enumerate(rounds, 1)
+            for value in values if value and value != '#0'}
     for war_tag in tags:
         if war_tag not in cache:
             if ended_cache is not None and war_tag in ended_cache:
@@ -944,6 +946,12 @@ async def _league_observations(client, clan_tag, cache, ended_cache=None):
             continue  # A different pair in the same league round.
         item = normalize_official_war(war, clan_tag)
         if item and item['type'] == 'cwl':
+            season = getattr(group, 'season', None)
+            if isinstance(season, str) and re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', season):
+                item['cwl_cycle'] = season
+            day = days.get(war_tag)
+            if isinstance(day, int) and 1 <= day <= 7:
+                item['cwl_day'] = day
             observations.append(item)
     return observations
 

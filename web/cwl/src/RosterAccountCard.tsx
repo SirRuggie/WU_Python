@@ -1,3 +1,5 @@
+import DeclarationMisses from "./DeclarationMisses";
+import type { DeclarationMisses as DeclarationSummary } from "./declarationMisses";
 import { useId } from "react";
 import { LockKeyhole } from "lucide-react";
 import PlayerCardMeta from "./PlayerCardMeta";
@@ -12,6 +14,7 @@ import "./RosterAccountCard.css";
 import AccountCard from "./AccountCard";
 
 type Props = {
+  declarationMisses?: DeclarationSummary;
   now: number;
   account: RosterAccount;
   assignedClanName: string;
@@ -29,6 +32,7 @@ type Props = {
 };
 
 export default function RosterAccountCard({
+  declarationMisses,
   now,
   account,
   assignedClanName,
@@ -153,9 +157,13 @@ export default function RosterAccountCard({
               )}
             </span>
           </span>
-          {account.outside_family_and_hosts && (
+          {(account.outside_family_and_hosts ||
+            (declarationMisses?.count || 0) > 0) && (
             <span className="roster-player-warning">
-              <Chip tone="danger">Outside family / hosting clans</Chip>
+              <DeclarationMisses data={declarationMisses} chip />
+              {account.outside_family_and_hosts && (
+                <Chip tone="danger">Outside family / hosting clans</Chip>
+              )}
             </span>
           )}
           {!account.assigned_clan_tag &&

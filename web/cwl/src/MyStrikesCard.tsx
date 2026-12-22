@@ -1,3 +1,11 @@
+import { cwlStrikeLabel } from "./cwlStrikeLabel";
+import DeclarationMisses, {
+  RemovedDeclarationMisses,
+} from "./DeclarationMisses";
+import {
+  isDeclarationMisses,
+  type DeclarationMisses as DeclarationSummary,
+} from "./declarationMisses";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { formatDateTime } from "./format";
@@ -6,6 +14,9 @@ import { strikeMemberReminders } from "./strikeHelp";
 import "./MyStrikesCard.css";
 
 type ActiveStrike = {
+  source?: string | null;
+  cwl_cycle?: string | null;
+  cwl_day?: number | null;
   occurred_at: string | null;
   clan_tag: string | null;
   clan_name: string | null;
@@ -13,6 +24,7 @@ type ActiveStrike = {
   expires_at: string | null;
 };
 type AccountSummary = {
+  declaration_misses?: DeclarationSummary;
   tag: string;
   name: string;
   town_hall?: number | null;
@@ -45,9 +57,16 @@ function isOptionalText(value: unknown) {
 function isActiveStrike(value: unknown): value is ActiveStrike {
   return (
     isRecord(value) &&
-    ["occurred_at", "clan_tag", "clan_name", "reason", "expires_at"].every(
-      (field) => isOptionalText(value[field]),
-    )
+    [
+      "occurred_at",
+      "clan_tag",
+      "clan_name",
+      "reason",
+      "expires_at",
+      "source",
+      "cwl_cycle",
+    ].every((field) => isOptionalText(value[field])) &&
+    (value.cwl_day == null || Number.isInteger(value.cwl_day))
   );
 }
 
@@ -56,6 +75,8 @@ function isAccountSummary(value: unknown): value is AccountSummary {
     isRecord(value) &&
     typeof value.tag === "string" &&
     typeof value.name === "string" &&
+    (value.declaration_misses === undefined ||
+      isDeclarationMisses(value.declaration_misses)) &&
     (value.link_status === "linked" || value.link_status === "partial") &&
     (value.town_hall == null || Number.isInteger(value.town_hall)) &&
     isOptionalText(value.current_clan_tag) &&
@@ -146,13 +167,18 @@ export default function MyStrikesCard({
   }, [userKey, retry]);
 
   const struckAccounts = (result?.accounts || [])
-    .filter((account) => account.active_strikes > 0)
+    .filter(
+      (account) =>
+        account.active_strikes > 0 ||
+        (account.declaration_misses?.count || 0) > 0,
+    )
     .sort(
       (a, b) =>
         b.active_strikes - a.active_strikes || a.name.localeCompare(b.name),
     );
   const clearAccounts = (result?.accounts || []).filter(
-    (account) => account.active_strikes === 0,
+    (account) =>
+      account.active_strikes === 0 && !account.declaration_misses?.count,
   );
   const accountCard = (account: AccountSummary) => (
     <article className="my-strikes-account" key={account.tag}>
@@ -193,13 +219,15 @@ export default function MyStrikesCard({
         </div>
       </div>
 
+      <DeclarationMisses data={account.declaration_misses} />
+      <RemovedDeclarationMisses data={account.declaration_misses} />
       {account.active.length > 0 && (
         <ul className="my-strikes-ledger">
           {account.active.map((strike, index) => (
             <li key={`${strike.occurred_at || "unknown"}:${index}`}>
               <span>
                 {strike.clan_name || strike.clan_tag || "Clan unavailable"}
-                {strike.reason ? ` · ${strike.reason}` : ""}
+                {strike.reason ? ` · ${cwlStrikeLabel(strike)}` : ""}
               </span>
               <span>
                 {safeDate(strike.occurred_at)} · expires{" "}

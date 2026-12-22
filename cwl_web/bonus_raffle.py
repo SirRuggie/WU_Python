@@ -39,13 +39,26 @@ def _state(db, sid):
             'allowances': {c['tag']: AllowanceStore(db, sid, result['cycle']).view(c['tag']) for c in result['clans']}}
 
 
-async def _response(request, sid):
+async def _response(request, sid, *, strike_warning=None, strike_warning_tag=None):
     from .app import _store
     result: object
     def __response_transaction_1(db):
         nonlocal result
         result = _state(db, sid)
     await _store(request).run_tx(__response_transaction_1)
+    from .cwl_strike_records import fwa_accounts
+    try:
+        fwa = await fwa_accounts(request, result['cycle'], locations=False) if result.get('cycle') else {}
+        fwa_known = True
+    except Exception:
+        fwa, fwa_known = {}, False
+    for account in result['accounts']:
+        account['fwa_member'] = account['tag'] in fwa
+        account['fwa_membership_known'] = fwa_known
+        account['return_status'] = fwa.get(account['tag'], {'state': 'unknown', 'away_days': None})
+    if strike_warning:
+        result['strike_warning'] = strike_warning
+        result['strike_warning_tag'] = strike_warning_tag
     return participation_json_response(request, result)
 
 
@@ -587,8 +600,58 @@ def _review_body(body, keys):
     return value, revision
 
 
+def cwl_cycle_after_activation(cycle):
+    from datetime import datetime, timezone
+    from utils.cwl_strike_rollout import cwl_strikes_enabled_for
+    try:
+        cycle_start = datetime.strptime(cycle, '%Y-%m').replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return cwl_strikes_enabled_for(cycle_start)
+
+
+def cwl_flag_final_round_tags(db, sid, cycle, clan):
+    row = db.execute('SELECT war_tags_json FROM participation_group_observations '
+                     'WHERE season_id=? AND cycle=? AND clan_tag=? AND state=?',
+                     (sid, cycle, clan, 'ENDED')).fetchone()
+    try:
+        rounds = json.loads(row['war_tags_json']) if row else []
+        last_round = rounds[-1]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+    if (not isinstance(last_round, list) or not last_round
+            or any(not isinstance(tag, str) or not re.fullmatch(r'#[0289PYLQGRJCUV]{3,15}', tag) for tag in last_round)):
+        return []
+    return sorted(set(last_round))
+
+
+def cwl_flag_intents(db, sid, cycle, account, *, allow_same_month=False):
+    """Read ended-group intent; same-month callers must verify final-war time."""
+    from utils.cwl_participation_status import ended_group_clans
+    eligible = (account['assigned_clan_tag'] in ended_group_clans(db, sid, cycle)
+                and (allow_same_month or cwl_cycle_after_activation(cycle)))
+    return RaffleStore(db, sid).cwl_flag_intents(account['tag']) if eligible else {}
+
+
+async def proven_cwl_flag_intents(ledger, guild, cycle, clan, final_tags, intents):
+    if cwl_cycle_after_activation(cycle):
+        return intents
+    if not final_tags:
+        return {}
+    try:
+        async with asyncio.timeout(5):
+            proven = await ledger.cwl_final_round_after_activation(guild, cycle, clan, final_tags)
+    except Exception:
+        return {}
+    return intents if proven else {}
+
+
 async def account_review(request):
     from .app import _require, _sid, _store, _json, _fail
+    from .cwl_strike_records import fwa_accounts
+    from .strikes import service, GUILD_ID
+    from .server_management import mongo
+    from datetime import datetime
     actor = _require(request, 'editor')['user_id']
     body = await _json(request)
     tag, revision = _review_body(body, {'tag', 'flags', 'override_reason', 'revision'})
@@ -598,22 +661,76 @@ async def account_review(request):
             or not isinstance(body['override_reason'], str) or len(body['override_reason']) > 500):
         _fail(400, "Select valid flags and an override reason of at most 500 characters")
     sid = _sid(request)
-    try:
-        account: object
-        current: object
-        def _account_review_transaction_1(db):
-            _require_draft(db, sid, _fail)
-            _cas(db, sid, revision, _fail)
+    locks = request.app.setdefault('cwl_flag_review_locks', {})
+    # The lock spans the durable save and its one reconciliation attempt. The
+    # newest save cannot be overtaken by an older set/clear response.
+    async with locks.setdefault(tag, asyncio.Lock()):
+        cycle = None
+        prior_flags = []
+        def read(db):
+            nonlocal cycle, prior_flags
             current = _state(db, sid)
-            account = next((a for a in current['accounts'] if a['tag'] == tag), None)
-            if not account or account['pool'] != 'lazy':
-                _fail(400, "Select a Lazy CWL account from this season")
-            RaffleStore(db, sid).save_account_review(tag, body['flags'], body['override_reason'], actor)
-            _bump(db, sid, actor)
-        await _store(request).run_tx(_account_review_transaction_1)
-    except RaffleConflict as exc:
-        _fail(409, str(exc))
-    return await _response(request, sid)
+            cycle = current['cycle']
+            prior_flags = RaffleStore(db, sid).account_reviews().get(tag, {}).get('flags', [])
+        await _store(request).run_tx(read)
+        save_flags = list(body['flags'])
+        current_fwa_member = False
+        cwl_flags = {'missed_sync', 'lingering'}
+        if cwl_flags & (set(save_flags) | set(prior_flags)):
+            try:
+                fwa = await fwa_accounts(request, cycle)
+            except Exception:
+                if cwl_flags & set(save_flags):
+                    _fail(503, 'FWA return membership could not be checked. Try again.')
+                fwa = {}
+            current_fwa_member = tag in fwa
+            if not current_fwa_member:
+                if cwl_flags & set(save_flags):
+                    _fail(400, 'Missed sync and Lingering apply to FWA return-list accounts only')
+                # Hidden historical flags remain unchanged on visible-only edits.
+                save_flags = sorted(set(save_flags) | (set(prior_flags) & cwl_flags))
+        intents = {}
+        final_tags = []
+        account = None
+        try:
+            def save(db):
+                nonlocal intents, account, final_tags
+                _require_draft(db, sid, _fail)
+                _cas(db, sid, revision, _fail)
+                current = _state(db, sid)
+                account = next((a for a in current['accounts'] if a['tag'] == tag), None)
+                if not account or account['pool'] != 'lazy':
+                    _fail(400, "Select a Lazy CWL account from this season")
+                if _draw_state(current['draws'], cycle, 'lazy', account['assigned_clan_tag']) not in ('none', 'cancelled'):
+                    _fail(409, 'The clan’s draw is saved. Infractions are read only.')
+                owner = RaffleStore(db, sid)
+                owner.save_account_review(tag, save_flags, body['override_reason'], actor)
+                intents = {flag: intent for flag, intent in cwl_flag_intents(db, sid, cycle, account, allow_same_month=True).items()
+                           if not intent['enabled'] or current_fwa_member}
+                if intents and not cwl_cycle_after_activation(cycle):
+                    final_tags = cwl_flag_final_round_tags(db, sid, cycle, account['assigned_clan_tag'])
+                _bump(db, sid, actor)
+            await _store(request).run_tx(save)
+        except RaffleConflict as exc:
+            _fail(409, str(exc))
+        if intents and not cwl_cycle_after_activation(cycle) and not final_tags:
+            intents = {}
+        warning = None
+        try:
+            if intents:
+                async with mongo(request) as db:
+                    ledger = await service(request, db)
+                    intents = await proven_cwl_flag_intents(ledger, GUILD_ID, cycle, account['assigned_clan_tag'], final_tags, intents)
+                    for flag, intent in intents.items():
+                        if not intent['occurred_at']:
+                            continue
+                        await ledger.set_cwl_flag(GUILD_ID, cycle, tag, flag, intent['enabled'], int(intent['actor_id'] if intent['enabled'] else actor),
+                            occurred_at=datetime.fromisoformat(intent['occurred_at']),
+                            player_name=account.get('player_name'), clan_tag=account.get('assigned_clan_tag'),
+                            **({'known_set_intent': True} if not intent['enabled'] else {}))
+        except Exception:
+            warning = 'Strike not saved'
+        return await _response(request, sid, strike_warning=warning, strike_warning_tag=tag if warning else None)
 
 
 async def rep_accounts(request):

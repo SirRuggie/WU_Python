@@ -1,3 +1,4 @@
+import CwlReturnStatus from "./CwlReturnStatus";
 import { useEffect, useId } from "react";
 import InfractionFields, { useInfractionDraft } from "./InfractionFields";
 import type { BonusReview } from "./bonusRaffle";
@@ -16,6 +17,9 @@ export const noInfractionsDraft: InfractionsDraft = {
 };
 
 type Props = {
+  open?: boolean;
+  recoveredWarning?: string;
+  onStrikeWarning?: (message: string) => void;
   tag: string;
   clanTag: string;
   infractions: Infractions;
@@ -28,21 +32,31 @@ type Props = {
 };
 
 type EditorProps = {
+  fwaMember: boolean;
   review: BonusReview | null | undefined;
   readOnly: boolean;
   busy: boolean;
   onDraft: (draft: InfractionsDraft) => void;
 };
 
-function InfractionsEditor({ review, readOnly, busy, onDraft }: EditorProps) {
-  const { flags, setFlags, reason, setReason, dirty } =
-    useInfractionDraft(review);
+function InfractionsEditor({
+  fwaMember,
+  review,
+  readOnly,
+  busy,
+  onDraft,
+}: EditorProps) {
+  const { flags, setFlags, reason, setReason, dirty } = useInfractionDraft(
+    review,
+    fwaMember,
+  );
   useEffect(() => {
     onDraft({ dirty, flags, reason });
     return () => onDraft(noInfractionsDraft);
   }, [dirty, flags, reason, onDraft]);
   return (
     <InfractionFields
+      fwaMember={fwaMember}
       flags={flags}
       reason={reason}
       disabled={busy || readOnly}
@@ -54,6 +68,9 @@ function InfractionsEditor({ review, readOnly, busy, onDraft }: EditorProps) {
 
 /** Lazy infractions inside the player Details sheet; its footer Save writes them. */
 export default function InfractionsSection({
+  open = true,
+  recoveredWarning,
+  onStrikeWarning,
   tag,
   clanTag,
   infractions,
@@ -82,9 +99,25 @@ export default function InfractionsSection({
       )}
       {account && (
         <>
+          <CwlReturnStatus
+            account={account}
+            seasonId={infractions.seasonId}
+            open={open}
+            revision={data?.revision}
+            onStrikeWarning={onStrikeWarning}
+          />
+          {((data?.strike_warning && data.strike_warning_tag === tag) ||
+            recoveredWarning) && (
+            <p className="notice error" role="alert">
+              {data?.strike_warning_tag === tag
+                ? data.strike_warning
+                : recoveredWarning}
+            </p>
+          )}
           {locked === "draw" && <p>Draw saved · read only</p>}
           {locked === "locked" && <p>Read only</p>}
           <InfractionsEditor
+            fwaMember={account.fwa_member === true}
             key={`${resetKey}:${account.bonus_review?.revision ?? 0}:${account.bonus_review?.updated_at ?? ""}`}
             review={account.bonus_review}
             readOnly={!!locked}

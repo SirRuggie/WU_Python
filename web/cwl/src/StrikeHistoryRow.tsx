@@ -1,3 +1,4 @@
+import { cwlStrikeLabel } from "./cwlStrikeLabel";
 import { countLabel } from "./countLabel";
 import { formatDateTime, formatDate } from "./format";
 import DiscordIdentity, { type DiscordProfile } from "./DiscordIdentity";
@@ -60,9 +61,11 @@ export default function StrikeHistoryRow({
       })
     : "Date unavailable";
   const opponent =
-    item.source === "manual"
-      ? "Manual"
-      : `vs ${item.opponent_name || "Unknown opponent"}`;
+    item.source === "cwl_flag"
+      ? "CWL"
+      : item.source === "manual"
+        ? "Manual"
+        : `vs ${item.opponent_name || "Unknown opponent"}`;
 
   const expires = item.expires_at ? new Date(item.expires_at) : null;
   const validExpiry =
@@ -92,7 +95,17 @@ export default function StrikeHistoryRow({
           <time dateTime={item.war_end || undefined}>{date}</time>
           {" · "}
           {opponent}
-          {item.reason && <> · {item.reason}</>}
+          {item.reason && (
+            <>
+              {" "}
+              ·{" "}
+              {item.source === "cwl" && item.kind === "strike"
+                ? cwlStrikeLabel(item)
+                : item.source === "cwl_flag"
+                  ? item.reason.replace(/^CWL · /, "")
+                  : item.reason}
+            </>
+          )}
           {" · "}
           <span className="strike-inline-status">
             <Icon size={13} aria-hidden="true" />

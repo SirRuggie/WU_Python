@@ -33,7 +33,7 @@ const raffle = (review: object | null = null) =>
     cycle: "2026-11",
     season_status: "draft",
     draws: [],
-    accounts: [{ ...account, bonus_review: review }],
+    accounts: [{ ...account, fwa_member: true, bonus_review: review }],
   }) as unknown as NonNullable<Infractions["data"]>;
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement;
 const load = vi.fn();

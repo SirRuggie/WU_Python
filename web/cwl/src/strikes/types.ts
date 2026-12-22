@@ -36,7 +36,9 @@ export type Entry = {
     | "no_attack"
     | "mismatch"
     | "plan_neutral";
-  source: "war" | "manual" | "cwl";
+  source: "war" | "manual" | "cwl" | "cwl_flag";
+  cwl_cycle?: string | null;
+  cwl_day?: number | null;
   source_label?: string | null;
   war_type?: "regular" | "cwl";
   attacks_used?: number | null;

@@ -1,3 +1,5 @@
+import { seasonMonth } from "./seasonLabels";
+import useDeclarationMisses from "./useDeclarationMisses";
 import { countLabel } from "./countLabel";
 import useWorkspacePreference from "./useWorkspacePreference";
 import EmptyState from "./EmptyState";
@@ -130,6 +132,10 @@ export default function RosterWorkspace({
   const [editingTag, setEditingTag] = useState<string | null>(null);
   const [detailsBackLabel, setDetailsBackLabel] = useState("‹ Build roster");
   const [roster, setRoster] = useState<RosterSnapshot | null>(null);
+  const declarations = useDeclarationMisses(
+    roster?.accounts.map((account) => account.tag) || [],
+    season ? seasonMonth(season) : undefined,
+  );
   const [now] = useLocationNow();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1351,6 +1357,19 @@ export default function RosterWorkspace({
           line="Select a season to build its CWL roster."
         />
       )}
+      {declarations.cycleMissing && (
+        <p className="notice error" role="alert">
+          Missed declarations unavailable · Season month unavailable.
+        </p>
+      )}
+      {declarations.failed && (
+        <p className="notice error" role="alert">
+          Missed declarations unavailable ·{" "}
+          <button type="button" onClick={declarations.retry}>
+            Retry
+          </button>
+        </p>
+      )}
       {feedback && (
         <div
           className={`notice ${feedback.kind}`}
@@ -1481,6 +1500,7 @@ export default function RosterWorkspace({
             {editingTag &&
               roster.accounts.some((a) => a.tag === editingTag) && (
                 <RosterPlayerDialog
+                  declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
                   onFillerChanged={async (saved) => {
                     if (saved) await afterWrite("Filler mark saved.");
@@ -1820,6 +1840,7 @@ export default function RosterWorkspace({
                             </header>
                           )}
                         <RosterAccountCard
+                          declarationMisses={declarations.accounts[account.tag]}
                           now={now}
                           account={account}
                           assignedClanName={clanName(account.assigned_clan_tag)}

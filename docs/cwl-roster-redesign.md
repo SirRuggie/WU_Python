@@ -2540,3 +2540,24 @@ Status. Approved for implementation. Release follows Shaka's exact-head review.
 
 - Show the next signup date in the quiet-period line if the campaign schedule
   has it (not decided).
+
+
+### CWL strikes and missed declarations (2026-12-22)
+
+D1. Record missed League Declarations permanently. Main Missed attack and Lazy Missed sync and Lingering use the regular strike ledger with a CWL label.
+D2. CWL strikes expire after 60 days and follow the regular four-strike limit, removal, streak clearing and retention rules.
+D3. Show the active missed declaration count and months on future rosters.
+D4. The roster warns only. Signup and Auto plan behavior stay the same.
+D5. Save eligible missed attacks and declarations automatically. Use the existing staff Save for Lazy flags. Removal requires a reason and preserves history.
+D6. Show Missed sync and Lingering for FWA members on the cycle's Return reminders list, with the recorded return status.
+D7. Records belong to the player tag.
+D8. Record one strike for each qualifying Main CWL war with zero attacks by a player in its lineup. Lazy CWL attacks stay history.
+D9. Show the results in Strikes account Details, Build roster and roster Details, and My strikes.
+
+Status: Batch 380 implementation. The release applies prospectively. There is
+no import, backfill, or rewrite of prior records. Production activation is
+subject to owner authorization for the new declaration table.
+
+#### Later
+
+- Ledger-only retry for a flag strike that failed before the draw was saved.
