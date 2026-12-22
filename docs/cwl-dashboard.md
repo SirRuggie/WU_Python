@@ -27,8 +27,12 @@ This gate is limited to the existing WU dashboard guild. The worker reads the
 majority-committed recovery head into memory without opening the dashboard SQL
 file, acquiring its writer lease, or changing signup state. Closed/not-draft
 occurrences stay durably held; an unavailable state is a separate durable wait.
-Opening the same member month releases eligible held copy through its existing
-claim and receipt path. Changed dates, disabled or replaced copy, skipped events
+A campaign month posts that month's roster and then opens signups for the next
+month: the December campaign's signup message is for the January member season
+(`signup_season_cycle`, 2026-12-22). Opening that next member month releases eligible
+held copy through its existing claim and receipt path. A hold bound to a season of
+another month is void and is retired; a hold bound to another season of the same
+month never moves. Changed dates, disabled or replaced copy, skipped events
 and changed member months do not replay obsolete holds. A permanent pre-POST
 reservation prevents automatic retries after cancellation or uncertain delivery.
 A fresh state read immediately precedes that reservation; SQL/Mongo/Discord are
