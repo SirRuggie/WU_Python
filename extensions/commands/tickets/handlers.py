@@ -663,8 +663,8 @@ async def handle_my_ticket(
                 await thread_service.ensure_candidate_thread_access(bot.rest, ticket, user_id=user_id)
             except Exception:
                 _log.exception("My ticket access check failed ticket=%s", ticket["_id"])
-        # Closed and open tickets use the exact same presentation. Do not
-        # unarchive a closed thread merely because its member opened My Tickets.
+        # Every visible status uses the same presentation. Only open tickets
+        # restore access; the other statuses offer their existing link only.
         ticket_guild_id = store.as_int(ticket.get("guild_id")) or int(ctx.guild_id)
         kind = {"main": "Main", "fwa": "FWA", "account": "Add account", "staff": "Contact staff"}.get(ticket.get("ticket_type"), "Ticket")
         items.extend([
@@ -676,7 +676,13 @@ async def handle_my_ticket(
             ),
         ])
     if len(items) == 1:
-        await ctx.interaction.edit_initial_response(content="You have no ticket available. Select a ticket type to start one.")
+        desk_channel_id = store.as_int(config.get("desk_channel_id"))
+        content = (
+            f"You have no ticket available. For help, go to <#{desk_channel_id}> and select **Contact staff**."
+            if desk_channel_id else
+            "You have no ticket available. Select a ticket type to start one."
+        )
+        await ctx.interaction.edit_initial_response(content=content)
         return
     await ctx.interaction.edit_initial_response(
         components=[hikari.impl.ContainerComponentBuilder(accent_color=WU_GOLD, components=items)],

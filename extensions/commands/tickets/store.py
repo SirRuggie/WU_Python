@@ -45,6 +45,7 @@ CANONICAL_ACTIVATION_VERSION = 3
 # collection that may never carry a TTL; every $push into either one must
 # slice to this bound at the push site (rule 8).
 MAX_AUDIT_ENTRIES = 200
+MEMBER_DECIDED_TICKET_DAYS = 7
 # Coexistence has two explicit authorities: this v2 repository always owns
 # ``tickets`` and the namespaced legacy repository always owns ``button_store``.
 DEFAULT_STORE = STORE_TICKETS
@@ -1618,7 +1619,7 @@ async def claim_member_reopen_notice(mongo, ticket):
 
 
 async def member_visible_tickets(mongo, *, user_id, guild_id, at, limit=10):
-    """Only this member's open or still-reopenable Close tickets, bounded."""
+    """This member's open, recent decided, or still-reopenable Close tickets."""
     from datetime import timedelta
     ids = _mixed_id(user_id)
     if not ids:
@@ -1627,6 +1628,12 @@ async def member_visible_tickets(mongo, *, user_id, guild_id, at, limit=10):
     query = {**RUNTIME_FILTER, "guild_id": int(guild_id), "user_id": {"$in": ids}, "$or": [
         {"status": "open"},
         {"status": "closed", "closed_at": {"$gte": at - timedelta(days=60), "$lte": at}},
+        {"status": "approved", "approved_at": {
+            "$gte": at - timedelta(days=MEMBER_DECIDED_TICKET_DAYS), "$lte": at,
+        }},
+        {"status": "denied", "denied_at": {
+            "$gte": at - timedelta(days=MEMBER_DECIDED_TICKET_DAYS), "$lte": at,
+        }},
     ]}
     raw = await (await _reader(mongo)).find(query).sort([
         ("created_at", -1), ("_id", -1),

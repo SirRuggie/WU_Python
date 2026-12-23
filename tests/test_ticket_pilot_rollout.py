@@ -1864,15 +1864,29 @@ def test_my_ticket_button_excludes_another_guild_for_same_member(monkeypatch):
 @pytest.mark.parametrize('status', ['denied', 'approved', 'closed'])
 def test_my_ticket_button_has_no_terminal_history_disclosure(monkeypatch, status):
     from unittest.mock import AsyncMock
-    edits=[]
-    # Storage owns terminal/window exclusion. No fallback history query may run.
-    history=AsyncMock(side_effect=AssertionError('retired history query'))
-    monkeypatch.setattr(handlers.store,'history_for',history)
-    asyncio.run(handlers.handle_my_ticket(_pilot_context(edits),'',
-        bot=SimpleNamespace(rest=SimpleNamespace()), mongo=_my_ticket_fixture(monkeypatch,[])))
-    assert 'no ticket available' in edits[-1]['content']
-    assert status.title() not in repr(edits)
+    edits = []
+    history = AsyncMock(side_effect=AssertionError('retired history query'))
+    access = AsyncMock(side_effect=AssertionError('decided access change'))
+    edit_channel = AsyncMock(side_effect=AssertionError('decided thread edit'))
+    monkeypatch.setattr(handlers.store, 'history_for', history)
+    monkeypatch.setattr(handlers.thread_service, 'ensure_candidate_thread_access', access)
+    ticket = dict(_id='ticket_9', status=status, guild_id=11, user_id=50,
+                  ticket_type='main', ticket_number=9,
+                  location={'id': 777, 'staff_space_id': 778},
+                  denial_type='private type', denial_reason='private reason',
+                  staff_notes='private notes')
+    asyncio.run(handlers.handle_my_ticket(_pilot_context(edits), '',
+        bot=SimpleNamespace(rest=SimpleNamespace(edit_channel=edit_channel)),
+        mongo=_my_ticket_fixture(monkeypatch, [ticket])))
+    payload = edits[-1]['components'][0].build()[0]
+    assert '**Main #9**' in repr(payload)
+    assert 'https://discord.com/channels/11/777' in repr(payload)
+    assert 'Open My Ticket' in repr(payload)
+    for private in ('Approved', 'Denied', 'Closed', 'private type', 'private reason', 'private notes', '/11/778'):
+        assert private not in repr(payload)
     history.assert_not_awaited()
+    access.assert_not_awaited()
+    edit_channel.assert_not_awaited()
 
 
 def test_my_ticket_button_hints_when_nothing_found(monkeypatch):
