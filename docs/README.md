@@ -65,6 +65,8 @@ before changing durable documentation.
 
 - [legacy-clan-commands.md](legacy-clan-commands.md) — disabled legacy clan info
   and list commands, including their old message controls.
+- [clan-members-command.md](clan-members-command.md) — staff roster lookup with
+  live clan roles, war weights, and Discord profile links.
 
 - [manage-dashboard.md](manage-dashboard.md) — `/manage`, the private
   management home for Recruit Gauntlet, Recruitment Questions, FWA data,

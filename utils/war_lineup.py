@@ -99,24 +99,34 @@ async def owners_for(tags, *, lookup=None, fallback=None):
     return owners, False
 
 
-def _safe(value, length):
+def safe_text(value, length):
     return (str(value or '').replace('@', '＠').replace('<', '‹').replace('>', '›')
             .replace('`', 'ˋ').replace('*', '∗').replace('_', '＿')[:length])
 
 
-def _owners(owners, player_tag, names):
+_safe = safe_text
+
+
+def owner_links(owners, player_tag, names, *, missing_name=None):
     ids = owners.get(player_tag) or ()
     if not ids:
         return 'Not linked'
     # A masked profile link reads the same for every viewer and opens the profile
     # (same as the join/leave log); a bare mention shows @unknown-user to many.
-    return ' · '.join(_profile(uid, names.get(uid)) for uid in sorted(ids))
+    return ' · '.join(profile_link(uid, names.get(uid), missing_name=missing_name)
+                      for uid in sorted(ids))
 
 
-def _profile(uid, name):
+def profile_link(uid, name, *, missing_name=None):
     from utils.discord_links import profile_label
     label = profile_label(name, 40, fallback='') if name else ''
+    if not label and missing_name is not None:
+        label = profile_label(missing_name, 40, fallback='')
     return f'[{label}](https://discord.com/users/{uid})' if label else f'<@{uid}>'
+
+
+_owners = owner_links
+_profile = profile_link
 
 
 def _row(prefix, member, owners, names):

@@ -782,9 +782,15 @@ def _manual_weights():
         return {}
 
 
-async def _provider_weights(tags):
+async def feed_weights(tags):
+    """Read requested FWA feed weights; failures propagate to the caller."""
     feed = await _weight_provider.weights(tags)
     return {player: item['weight'] for player, item in feed.items()}
+
+
+# Existing cache tests/callers patch this hook; retain its compatibility while
+# exposing the read-only provider operation to other bot commands publicly.
+_provider_weights = feed_weights
 
 
 async def live_weights(tags):
