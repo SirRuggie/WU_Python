@@ -839,3 +839,101 @@ def test_encoded_mongo_snapshot_to_rendered_members_without_sqlite_path(monkeypa
     assert members._saved_weights[(id(mongo), GUILD)].rows == {
         '#PY0': {'saved_weight': 145000}, '#PY2': {'saved_weight': None},
     }
+
+
+def test_role_components_have_real_dividers_between_groups_only():
+    rows = [
+        {'tag': '#PY0', 'name': 'Leader', 'town_hall': 17, 'weight': 145000, 'role': 'leader'},
+        {'tag': '#PY2', 'name': 'Elder', 'town_hall': 16, 'weight': 130000, 'role': 'admin'},
+        {'tag': '#PY8', 'name': 'Member', 'town_hall': 15, 'weight': None, 'role': 'member'},
+    ]
+    part = members.clan_members.render_parts('Clan', rows, 'role', {}, {})[0]
+    panel = members.Panel(GUILD, 20, '#PY0', [100])
+    card = members.components(part, panel=panel, sort='role')[0]
+    children = card.components
+    assert children[0].content.startswith('## Clan')
+    assert [button.label for button in children[1].components] == ['Town Hall', 'Weight', 'Role']
+    assert children[2].content.startswith('### Leader · 1\n')
+    assert children[3].type == hikari.ComponentType.SEPARATOR and children[3].divider
+    assert children[4].content.startswith('### Elders · 1\n')
+    assert children[5].type == hikari.ComponentType.SEPARATOR and children[5].divider
+    assert children[6].content.startswith('### Members · 1\n')
+    assert all(component.type != hikari.ComponentType.SEPARATOR for component in (children[0], children[-1]))
+    assert sum(members.clan_members._units(component.content) for component in children
+               if component.type == hikari.ComponentType.TEXT_DISPLAY) <= 3800
+
+
+def test_role_continuation_components_start_and_end_with_text():
+    rows = [{'tag': f'#P{i}', 'name': f'Player {i:02d}' + 'x' * 30,
+             'town_hall': 17, 'weight': 145000, 'role': 'member'} for i in range(50)]
+    owners = {row['tag']: {str(100000000000000000 + i)} for i, row in enumerate(rows)}
+    parts = members.clan_members.render_parts('Clan', rows, 'role', owners, {})
+    assert len(parts) > 1
+    for part in parts[1:]:
+        card = members.components(part)[0]
+        assert card.components[0].content.startswith('### Members · 50 (continued)\n')
+        assert card.components[-1].type == hikari.ComponentType.TEXT_DISPLAY
+
+
+def test_role_to_town_hall_and_back_updates_every_owned_part(monkeypatch):
+    async def scenario():
+        rows = [{'tag': f'#P{i}', 'name': f'Player {i:02d}' + 'x' * 30,
+                 'town_hall': 17, 'weight': 145000,
+                 'role': ('leader', 'coLeader', 'admin', 'member')[i % 4]} for i in range(50)]
+        owners = {row['tag']: {str(100000000000000000 + i)} for i, row in enumerate(rows)}
+        render = lambda sort: members.clan_members.render_parts('Clan', rows, sort, owners, {})
+        role = render('role')
+        rest, bot, _, panel, first, loader = await publish(monkeypatch, role, 'role')
+        for target in ('th', 'role'):
+            old_ids = list(panel.message_ids)
+            loader.return_value = render(target)
+            rest.events.clear()
+            await members.sort_members(Context(rest, rest.messages[first.id]),
+                                       panel.controls[target].split(':', 1)[1],
+                                       object(), bot, object())
+            assert [mid for action, mid in rest.events if action == 'fetch'] == old_ids
+            assert all(('edit', mid) in rest.events for mid in old_ids[:len(loader.return_value)])
+            assert len(panel.message_ids) == len(loader.return_value)
+            for index, part in enumerate(loader.return_value):
+                expected = members.components(part, panel=panel if index == 0 else None, sort=target)
+                actual = rest.messages[panel.message_ids[index]].components
+                assert [component.type for component in actual[0].components] == [
+                    component.type for component in expected[0].components]
+        assert not panel.attachment_manifest
+    run(scenario())
+
+
+def test_empty_role_roster_has_header_and_controls_without_dividers():
+    part = members.clan_members.render_parts('Empty', [], 'role', {}, {})[0]
+    panel = members.Panel(GUILD, 20, '#PY0', [100])
+    children = members.components(part, panel=panel, sort='role')[0].components
+    assert len(children) == 2
+    assert children[0].content.startswith('## Empty\n0 of 50 members')
+    assert children[1].type == hikari.ComponentType.ACTION_ROW
+    assert not part.groups
+
+
+def test_all_role_parts_fit_text_and_recursive_component_limits():
+    rows = [{'tag': f'#P{i}', 'name': f'{i:02d}' + '😀' * 38,
+             'town_hall': 17, 'weight': 145000,
+             'role': ('leader', 'coLeader', 'admin', 'member')[i % 4]} for i in range(50)]
+    owners = {row['tag']: {str(100000000000000000 + i * 4 + j) for j in range(4)}
+              for i, row in enumerate(rows)}
+    names = {uid: '𝑨' * 40 for ids in owners.values() for uid in ids}
+    parts = members.clan_members.render_parts('😀' * 40, rows, 'role', owners, names)
+    panel = members.Panel(GUILD, 20, '#PY0', list(range(100, 100 + len(parts))))
+
+    def flatten(component):
+        yield component
+        for child in getattr(component, 'components', ()):
+            yield from flatten(child)
+
+    for index, part in enumerate(parts):
+        card = members.components(part, panel=panel if index == 0 else None, sort='role')[0]
+        all_components = list(flatten(card))
+        assert len(all_components) <= 40
+        assert sum(members.clan_members._units(component.content) for component in all_components
+                   if component.type == hikari.ComponentType.TEXT_DISPLAY) <= 3800
+        group_components = card.components[2:] if index == 0 else card.components
+        assert group_components[0].type == group_components[-1].type == hikari.ComponentType.TEXT_DISPLAY
+        assert sum(component.type == hikari.ComponentType.SEPARATOR for component in group_components) == len(part.groups) - 1

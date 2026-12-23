@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 import re
 
 from utils.replacement_filters import compact_weight
@@ -77,23 +78,82 @@ def _profiles(player, owners, names):
     return links
 
 
-def _row_lines(player, owners, names):
+def _row_lines(player, owners, names, *, include_role=True, limit=_LIMIT):
     fields = [f"{_hall_text(_hall(player))} **{_single_line(player.get('name'), 40)}**"]
     role_label = _ROLE_LABELS.get(_role(player.get('role')))
-    if role_label:
+    if include_role and role_label:
         fields.append(role_label)
     weight = _weight(player)
     fields.append(compact_weight(weight) if weight is not None else 'No weight')
     line = ' · '.join(fields)
     lines = []
     for profile in _profiles(player, owners, names):
-        if _units(line) + _units(profile) + 3 > _LIMIT:
+        if _units(line) + _units(profile) + 3 > limit:
             lines.append(line)
             line = profile
         else:
             line += ' · ' + profile
     lines.append(line)
     return lines
+
+
+@dataclass(frozen=True)
+class RolePart:
+    """One role response part with explicit group boundaries for Discord."""
+    header: str
+    groups: tuple[str, ...]
+
+    def __str__(self):
+        return '\n'.join(piece for piece in (self.header, *self.groups) if piece)
+
+
+def _role_parts(players, owners, names, header):
+    totals = Counter(_role(player.get('role')) for player in players)
+    headings = {
+        role: f'### {_GROUPS[role]} · {total}'
+        for role, total in totals.items()
+    }
+    longest_heading = max((_units(value + ' (continued)') for value in headings.values()), default=0)
+    # Leave enough space for the first message's header and a complete group
+    # heading plus row segment, including long rows with many profile links.
+    row_limit = _LIMIT - _units(header) - longest_heading - 2
+    parts = []
+    part_header = header
+    sections = []
+
+    def size_with(section):
+        return _units('\n'.join(piece for piece in (part_header, *sections, section) if piece))
+
+    def finish():
+        nonlocal part_header, sections
+        parts.append(RolePart(part_header, tuple(sections)))
+        part_header, sections = '', []
+
+    for role in _ROLES:
+        group = [player for player in players if _role(player.get('role')) == role]
+        if not group:
+            continue
+        rows = [
+            line
+            for player in group
+            for line in _row_lines(player, owners, names, include_role=False, limit=row_limit)
+        ]
+        heading = headings[role]
+        section = heading + '\n' + rows[0]
+        if size_with(section) > _LIMIT:
+            finish()
+        for line in rows[1:]:
+            candidate = section + '\n' + line
+            if size_with(candidate) > _LIMIT:
+                sections.append(section)
+                finish()
+                section = heading + ' (continued)\n' + line
+            else:
+                section = candidate
+        sections.append(section)
+    if part_header or sections:
+        finish()
+    return parts
 
 
 def render_parts(clan_name, players, sort, owners, names, *, warnings=()):
@@ -107,12 +167,9 @@ def render_parts(clan_name, players, sort, owners, names, *, warnings=()):
              ' · '.join(f'{_hall_text(hall)} ×{halls[hall]}' for hall in sorted(halls, reverse=True))]
     # Warnings are fixed application text, but cap and neutralize unexpected callers.
     lines.extend(_single_line(warning, 500) for warning in warnings if warning)
-    previous_role = None
+    if sort == 'role':
+        return _role_parts(players, owners or {}, names or {}, '\n'.join(lines))
     for player in players:
-        role = _role(player.get('role'))
-        if sort == 'role' and role != previous_role:
-            lines.append(f'**{_GROUPS[role]}**')
-            previous_role = role
         lines.extend(_row_lines(player, owners or {}, names or {}))
     # Discord budgets UTF-16 units. Pre-pack whole lines using that conservative
     # budget, then reuse the lineup chunker without splitting profile links.
