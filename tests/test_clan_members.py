@@ -11,7 +11,7 @@ def player(name, hall=17, weight=145000, role='member', tag=None):
 
 
 def render(players, sort='th', owners=None, names=None, **kwargs):
-    return '\n'.join(clan_members.render_parts('Clan', players, sort, owners or {}, names or {}, **kwargs))
+    return '\n'.join(map(str, clan_members.render_parts('Clan', players, sort, owners or {}, names or {}, **kwargs)))
 
 
 def ordered(text, *names):
@@ -50,9 +50,9 @@ def test_role_normalizes_official_and_enum_spelling_and_orders_groups():
             player('co', role=Role.co_leader), player('boss', role='leader')]
     text = render(rows, 'role')
     ordered(text, 'boss', 'co', 'elder', 'ordinary')
-    assert '**Leader**' in text and '**Co-leaders**' in text
-    assert '**Elders**' in text and '**Members**' in text
-    assert ' · Co-leader · ' in text and ' · Elder · ' in text
+    assert '### Leader · 1' in text and '### Co-leaders · 1' in text
+    assert '### Elders · 1' in text and '### Members · 1' in text
+    assert ' · Co-leader · ' not in text and ' · Elder · ' not in text
     assert '**ordinary** · 145k' in text
 
 
@@ -61,8 +61,8 @@ def test_role_sort_orders_halls_then_weight_and_omits_empty_groups():
             player('high', 17, 100000, 'elder')]
     text = render(rows, 'role')
     ordered(text, 'high', 'missing', 'low')
-    assert '**Elders**' in text
-    assert '**Leader**' not in text and '**Members**' not in text
+    assert '### Elders · 3' in text
+    assert '### Leader' not in text and '### Members' not in text
 
 
 @pytest.mark.parametrize('sort,label', list(clan_members.SORT_LABELS.items()))
@@ -177,3 +177,69 @@ def test_invalid_sort_rejected_and_empty_membership_valid():
     with pytest.raises(ValueError):
         render([], 'unknown')
     assert '0 of 50 members' in render([])
+
+
+def test_role_labels_are_only_in_other_sorts():
+    rows = [player('boss', role='leader'), player('co', role='coLeader'),
+            player('elder', role='admin')]
+    for sort in ('th', 'weight'):
+        text = render(rows, sort)
+        assert ' · Leader · ' in text and ' · Co-leader · ' in text and ' · Elder · ' in text
+        assert '### ' not in text
+    text = render(rows, 'role')
+    assert ' · Leader · ' not in text and ' · Co-leader · ' not in text and ' · Elder · ' not in text
+
+
+def test_role_group_continuation_has_full_total_without_repeated_players():
+    rows = [player(f'Player {i:02d} ' + 'x' * 25) for i in range(50)]
+    owners = {row['tag']: {str(100000000000000000 + i)} for i, row in enumerate(rows)}
+    names = {str(100000000000000000 + i): 'Long Discord name ' + 'y' * 22 for i in range(50)}
+    parts = clan_members.render_parts('Clan', rows, 'role', owners, names)
+    assert len(parts) > 1
+    assert parts[0].groups[0].startswith('### Members · 50\n')
+    assert all(part.groups[0].startswith('### Members · 50 (continued)\n') for part in parts[1:])
+    text = '\n'.join(map(str, parts))
+    assert all(clan_members._units(str(part)) <= 3800 for part in parts)
+    for i, row in enumerate(rows):
+        assert text.count('**' + row['name'][:40] + '**') == 1
+        assert text.count(f'https://discord.com/users/{100000000000000000 + i}') == 1
+    assert all(len(group.splitlines()) >= 2 for part in parts for group in part.groups)
+
+
+def test_new_group_heading_moves_with_first_row_and_is_not_continued(monkeypatch):
+    # Lower the budget to put a new role exactly beyond the current part.
+    monkeypatch.setattr(clan_members, '_LIMIT', 155)
+    rows = [player('Leader ' + 'x' * 25, role='leader'), player('Elder ' + 'y' * 25, role='admin')]
+    parts = clan_members.render_parts('Clan', rows, 'role', {}, {})
+    assert len(parts) == 2
+    assert parts[0].groups[-1].startswith('### Leader · 1\n')
+    assert parts[1].groups[0].startswith('### Elders · 1\n')
+    assert '(continued)' not in str(parts[1])
+    assert all(not str(part).splitlines()[-1].startswith('### ') for part in parts)
+
+
+def test_role_fifty_long_names_multiple_links_and_astral_text_fit():
+    rows = [player(f'{i:02d}' + '😀' * 38, role=('leader', 'coLeader', 'admin', 'member')[i % 4])
+            for i in range(50)]
+    owners = {row['tag']: {str(100000000000000000 + i * 4 + j) for j in range(4)}
+              for i, row in enumerate(rows)}
+    names = {uid: '𝑨' * 40 for ids in owners.values() for uid in ids}
+    parts = clan_members.render_parts('😀' * 40, rows, 'role', owners, names)
+    text = '\n'.join(map(str, parts))
+    assert all(clan_members._units(str(part)) <= 3800 for part in parts)
+    for uid in names:
+        assert text.count(f'https://discord.com/users/{uid}') == 1
+    assert sum(str(part).count('**') // 2 for part in parts) == 50
+
+
+def test_role_one_player_many_profiles_preserves_all_links_and_heading_budget():
+    ids = {str(100000000000000000 + i) for i in range(150)}
+    parts = clan_members.render_parts('Clan', [player('a')], 'role', {'#a': ids}, {})
+    assert len(parts) > 2
+    assert str(parts[0]).count('**a**') == 1
+    for part in parts:
+        assert clan_members._units(str(part)) <= 3800
+        assert part.groups[0].startswith('### Members · 1')
+        assert not str(part).endswith('(continued)')
+    for uid in ids:
+        assert sum(f'https://discord.com/users/{uid}' in str(part) for part in parts) == 1

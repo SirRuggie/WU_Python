@@ -15,6 +15,7 @@ import lightbulb
 from hikari.impl import ContainerComponentBuilder as Container
 from hikari.impl import MessageActionRowBuilder as ActionRow
 from hikari.impl import TextDisplayComponentBuilder as Text
+from hikari.impl import SeparatorComponentBuilder as Separator
 
 from extensions.autocomplete import clans as clan_choices
 from extensions.commands.lineup import discord_names
@@ -154,7 +155,19 @@ def _controls(panel: Panel) -> ActionRow:
     return row
 
 
-def components(text: str, *, panel: Panel | None = None, sort='th'):
+def components(text: str | clan_members.RolePart, *, panel: Panel | None = None, sort='th'):
+    if isinstance(text, clan_members.RolePart):
+        children = [Text(content=text.header)] if text.header else []
+        if panel is not None:
+            buttons = _controls(panel)
+            for key, button in zip(clan_members.SORT_LABELS, buttons.components):
+                button.set_is_disabled(key == sort)
+            children.append(buttons)
+        for index, group in enumerate(text.groups):
+            if index:
+                children.append(Separator(divider=True))
+            children.append(Text(content=group))
+        return [Container(accent_color=WU_GOLD, components=children)]
     head, body = text, ''
     if panel is not None and text.startswith('## '):
         lines = text.split('\n')

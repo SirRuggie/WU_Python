@@ -17,7 +17,9 @@ fetches the current clan roster from Clash again. The active sort is disabled.
 - **Weight** sorts highest weight first. Players without weights appear after
   weighted players, with higher Town Halls first.
 - **Role** groups Leader, Co-leaders, Elders and Members. Each group uses the
-  Town Hall sort.
+  Town Hall sort. Larger group headings show the full player count, and
+  Discord dividers separate groups displayed in the same message. Role
+  labels are omitted from the player rows in this sort.
 
 Remaining ties use case-insensitive player name, then player tag. Player
 tags are omitted from the display.
@@ -54,7 +56,10 @@ A 50-player roster can span several gold containers. Sort updates reuse the
 first message and its follow-up parts. Only the first message has controls.
 Non-staff button presses receive `Staff access required.` privately.
 
-Each text part is capped at 3,800 UTF-16 code units. The first message carries
+Each message is capped at 3,800 UTF-16 code units across its text components.
+In Role sort, a group continuing in a later message repeats the heading and
+full count with `(continued)`. A new group always starts with its first row.
+The first message carries
 the part IDs in the sort controls when they fit. Larger rosters store the
 full part list as a first-message attachment without a display component.
 That path requires the app to be able to upload an attachment in the channel.
