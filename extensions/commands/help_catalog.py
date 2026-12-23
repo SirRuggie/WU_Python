@@ -42,6 +42,7 @@ HELP_CATEGORIES = {
         "name": "Management", "emoji": "🛡️", "description": "Private dashboards for server staff",
         "commands": [
             ("/manage", "Open the management home, or select a section: Server, Roles, Recruit Gauntlet, FWA, Recruitment Questions, Ticket Settings, Ticket Testing, CWL, or CWL Return Pings."),
+            ("/members", "List a clan's current players with Town Hall, clan role, war weight, and linked Discord profiles. Staff only."),
         ],
     },
     "clan_fwa": {

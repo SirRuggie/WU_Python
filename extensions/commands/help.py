@@ -17,7 +17,7 @@ from hikari.impl import (
 
 from extensions.commands.help_catalog import HELP_CATEGORIES
 from extensions.components import register_action
-from utils.constants import WU_GOLD
+from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD
 from utils.startup import tickets_guild_id
 
 
@@ -25,20 +25,19 @@ loader = lightbulb.Loader()
 
 
 def _visible_categories(guild_id: int | None) -> dict:
-    """``HELP_CATEGORIES`` filtered to what this guild can actually run.
-
-    ``tickets_v2`` documents the `/tickets` thread-ticket pilot, a group
-    lightbulb only registers in the configured pilot guild (see
-    ``utils.startup.tickets_guild_id``). ``/help`` is global, so every other
-    guild must not list commands Discord never offers them.
-    """
-    if guild_id == tickets_guild_id():
-        return HELP_CATEGORIES
-    return {
-        category_id: category
-        for category_id, category in HELP_CATEGORIES.items()
-        if category_id != "tickets_v2"
-    }
+    """Filter the global command guide to commands registered in this guild."""
+    categories = HELP_CATEGORIES.copy()
+    if guild_id != tickets_guild_id():
+        categories.pop("tickets_v2")
+    if guild_id != WARRIORS_UNITED_GUILD_ID:
+        management = categories["manage"]
+        categories["manage"] = {
+            **management,
+            "commands": [
+                entry for entry in management["commands"] if entry[0] != "/members"
+            ],
+        }
+    return categories
 
 
 def _category_select(

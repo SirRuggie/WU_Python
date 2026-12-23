@@ -1,6 +1,7 @@
 import asyncio
 
 from extensions.commands import help as help_command
+from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.startup import tickets_guild_id
 
 
@@ -38,3 +39,15 @@ def test_help_routes_family_self_service_to_current_channel():
     start = HELP_CATEGORIES["start"]
     assert "/family-links" not in [name for name, _ in start["commands"]]
     assert any("Roles and clan links channel" in note for note in start["notes"])
+
+
+def test_management_help_lists_members_only_in_warriors_united():
+    for guild_id in (123, None, WARRIORS_UNITED_GUILD_ID):
+        guide = asyncio.run(help_command.create_category_view("manage", guild_id))
+        descriptions = " ".join(
+            component.content
+            for component in guide[0].components
+            if hasattr(component, "content")
+        )
+        assert "**/manage**" in descriptions
+        assert ("**/members**" in descriptions) == (guild_id == WARRIORS_UNITED_GUILD_ID)

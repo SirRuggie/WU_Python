@@ -794,6 +794,34 @@ async def read_lazy_hosting_clans(mongo):
     return await _read_hosting_snapshot(mongo, lazy_hosting_clans)
 
 
+async def read_saved_weights(mongo, guild_id):
+    """Read all saved weights from the published image, retaining no image/cache.
+
+    The existing dashboard image belongs only to Warriors United; reject another
+    guild before reading it rather than treating this global image as tenant data.
+    This uses the same committed majority/primary read and in-memory decode as
+    hosting checks. The caller owns its timeout and decoded-weight cache.
+    """
+    from utils.clan_weights import replacement_saved_weights
+    from utils.constants import WARRIORS_UNITED_GUILD_ID
+
+    if not strict_int(guild_id) or guild_id != WARRIORS_UNITED_GUILD_ID:
+        raise DashboardDurabilityError('Saved weights state unavailable.')
+
+    def read(db):
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'player_weights', 'clan_player_weights'}.intersection(tables):
+            raise DashboardDurabilityError('Saved weights state unavailable.')
+        db.execute('PRAGMA query_only=ON')
+        return replacement_saved_weights(db)
+
+    try:
+        return await _read_hosting_snapshot(mongo, read)
+    except DashboardDurabilityError as exc:
+        raise DashboardDurabilityError('Saved weights state unavailable.') from exc
+
+
 def cwl_hosting_pools(db, cycle):
     """Use only the published member season when it matches the war month."""
     season = member_signup_state(db)
