@@ -376,10 +376,12 @@ FWA Chocolate links for every currently linked account.
 
 ## Candidate follow-up boundary
 
-Candidate return is **not implemented**. Approved and denied thread pairs are
-locked and archived. A candidate currently has no supported `My Tickets`,
-`Continue Ticket`, reopen, or follow-up action and cannot post into that old
-thread one month later.
+Approved and denied v2 thread pairs are not locked. After a quiet period they are
+archived (unlocked). `My ticket` lists an approved or denied ticket for 7 days after
+the decision, as a link only: it does not restore access, unarchive, or reopen.
+A member message in a decided thread does not reopen it and does not alert staff.
+Closed tickets stay listed for 60 days. When nothing is listed, `My ticket` points
+to the Warrior help desk (`desk_channel_id`) and **Contact staff**.
 
 After approval or denial releases the shared open-ticket slot, that applicant
 may create a later **new** Main or FWA ticket and receive a new thread pair.
