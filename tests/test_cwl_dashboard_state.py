@@ -2,6 +2,8 @@ from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
 import sqlite3
+import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from pymongo.errors import DuplicateKeyError
@@ -9,9 +11,198 @@ from pymongo.errors import DuplicateKeyError
 from cwl_web.store import Store
 from dashboard_local_fixture import transfer_local_fixture
 from utils.clan_weight_store import ClanWeightStore
+from utils.constants import WARRIORS_UNITED_GUILD_ID
 from utils.cwl_dashboard_state import (
     MongoDashboardState, DashboardDurabilityError, encode, decode, utcnow, database_lock,
 )
+
+
+def saved_weights_snapshot():
+    """A genuine encoded dashboard image with both saved-weight owners."""
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('''
+            CREATE TABLE seasons(id INTEGER);
+            CREATE TABLE signups(tag TEXT);
+            CREATE TABLE roster_entries(tag TEXT);
+            CREATE TABLE player_weights(tag TEXT, weight INTEGER, player_name TEXT, updated_at TEXT);
+            CREATE TABLE clan_player_weights(tag TEXT, weight INTEGER, player_name TEXT, updated_at TEXT);
+            INSERT INTO player_weights VALUES('#SAVED',140000,'Manual','2026-12-23T10:00:00+00:00');
+            INSERT INTO player_weights VALUES('#BLANK',150000,'Old','2026-12-23T10:00:00+00:00');
+            INSERT INTO player_weights VALUES('#MANUAL',130000,'Manual only',NULL);
+            INSERT INTO clan_player_weights VALUES('#SAVED',145000,'Official','2026-12-22T10:00:00+00:00');
+            INSERT INTO clan_player_weights VALUES('#BLANK',NULL,'Cleared','2026-12-22T10:00:00+00:00');
+        ''')
+        return {**encode(db), 'revision': 9, 'owner': 'fixture',
+                'lease_until': utcnow() + timedelta(seconds=60)}
+
+
+def snapshot_mongo(document):
+    seen = []
+    read = AsyncMock(return_value=document)
+
+    def with_options(**options):
+        seen.append(options)
+        return SimpleNamespace(find_one=read)
+
+    return SimpleNamespace(cwl_dashboard_state=SimpleNamespace(with_options=with_options)), read, seen
+
+
+def test_saved_weight_snapshot_preserves_blank_precedence_and_read_only(monkeypatch):
+    from utils import cwl_dashboard_state as state
+    from utils.clan_weights import replacement_weights
+    monkeypatch.delenv('CWL_WEB_DB_PATH', raising=False)
+    document = saved_weights_snapshot()
+    original = deepcopy(document)
+    mongo, read, options = snapshot_mongo(document)
+    saved = asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+    assert saved == {
+        '#SAVED': {'tag': '#SAVED', 'name': 'Official', 'saved_weight': 145000,
+                   'saved_at': '2026-12-22T10:00:00+00:00'},
+        '#BLANK': {'tag': '#BLANK', 'name': 'Cleared', 'saved_weight': None,
+                   'saved_at': '2026-12-22T10:00:00+00:00'},
+        '#MANUAL': {'tag': '#MANUAL', 'name': 'Manual only', 'saved_weight': 130000,
+                    'saved_at': None},
+    }
+    assert replacement_weights([{'player_tag': tag} for tag in saved], saved,
+                               {'#SAVED': 100000, '#BLANK': 160000}) == {
+        '#SAVED': 145000, '#BLANK': None, '#MANUAL': 130000}
+    assert document == original
+    assert options[0]['read_concern'].level == 'majority'
+    assert options[0]['read_preference'] == state.ReadPreference.PRIMARY
+    read.assert_awaited_once_with({'_id': 'warriors-united-dashboard'})
+
+
+@pytest.mark.parametrize('failure', ['missing', 'checksum', 'expired', 'missing-tables', 'missing-column'])
+def test_saved_weights_missing_or_corrupt_snapshot_fails(failure):
+    from utils import cwl_dashboard_state as state
+    document = saved_weights_snapshot()
+    if failure == 'missing':
+        document = None
+    elif failure == 'checksum':
+        document['sha256'] = 'incorrect'
+    elif failure == 'expired':
+        document['lease_until'] = utcnow() - timedelta(seconds=1)
+    else:
+        db = decode(document)
+        try:
+            if failure == 'missing-tables':
+                db.execute('DROP TABLE clan_player_weights')
+                db.execute('DROP TABLE player_weights')
+            else:
+                db.execute('ALTER TABLE clan_player_weights RENAME COLUMN weight TO invalid')
+            document.update(encode(db))
+        finally:
+            db.close()
+    mongo, _, _ = snapshot_mongo(document)
+    with pytest.raises(DashboardDurabilityError, match='Saved weights state unavailable'):
+        asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+
+
+def test_saved_weights_reader_has_no_cache_and_closes_decoded_connections(monkeypatch):
+    from utils import cwl_dashboard_state as state
+    original_decode = state.decode
+    opened = []
+
+    class Tracked(sqlite3.Connection):
+        closed = False
+
+        def close(self):
+            super().close()
+            self.closed = True
+
+    def tracked_decode(document):
+        original = original_decode(document)
+        db = sqlite3.connect(':memory:', factory=Tracked)
+        original.backup(db)
+        original.close()
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(state, 'decode', tracked_decode)
+    mongo, read, _ = snapshot_mongo(saved_weights_snapshot())
+    asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+    asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+    assert read.await_count == 2 and len(opened) == 2
+    for db in opened:
+        assert db.closed
+
+
+def test_saved_weights_all_rows_supports_low_sqlite_variable_limit():
+    from utils.clan_weights import replacement_saved_weights
+    db = decode(saved_weights_snapshot())
+    try:
+        db.executemany('INSERT INTO player_weights VALUES(?,?,?,NULL)',
+                       [(f'#M{i}', 140000, 'Many') for i in range(1200)])
+        db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 10)
+        before = list(db.iterdump())
+        assert len(replacement_saved_weights(db)) == 1203
+        assert replacement_saved_weights(db, []) == {}
+        assert replacement_saved_weights(db, ['#BLANK'])['#BLANK']['saved_weight'] is None
+        assert list(db.iterdump()) == before
+        assert db.row_factory is None
+        assert db.execute('SELECT 1').fetchone() == (1,)
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize('retained', ['player_weights', 'clan_player_weights'])
+def test_saved_weights_one_available_table_is_compatible(retained):
+    from utils import cwl_dashboard_state as state
+    document = saved_weights_snapshot()
+    db = decode(document)
+    try:
+        removed = 'player_weights' if retained == 'clan_player_weights' else 'clan_player_weights'
+        db.execute('DROP TABLE ' + removed)
+        document.update(encode(db))
+    finally:
+        db.close()
+    mongo, _, _ = snapshot_mongo(document)
+    saved = asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+    assert saved['#SAVED']['saved_weight'] == (145000 if retained == 'clan_player_weights' else 140000)
+    assert saved['#BLANK']['saved_weight'] == (None if retained == 'clan_player_weights' else 150000)
+
+
+@pytest.mark.parametrize('guild', [7, None, True, str(WARRIORS_UNITED_GUILD_ID)])
+def test_saved_weights_other_guild_never_reads_global_snapshot(guild):
+    from utils import cwl_dashboard_state as state
+    mongo, read, options = snapshot_mongo(saved_weights_snapshot())
+    with pytest.raises(DashboardDurabilityError):
+        asyncio.run(state.read_saved_weights(mongo, guild))
+    assert not options
+    read.assert_not_awaited()
+
+
+def test_saved_weights_connection_close_on_query_failure(monkeypatch):
+    from utils import cwl_dashboard_state as state
+    from utils import clan_weights
+    original_decode = state.decode
+    opened = []
+
+    class Tracked(sqlite3.Connection):
+        closed = False
+
+        def close(self):
+            super().close()
+            self.closed = True
+
+    def tracked_decode(document):
+        original = original_decode(document)
+        db = sqlite3.connect(':memory:', factory=Tracked)
+        original.backup(db)
+        original.close()
+        opened.append(db)
+        return db
+
+    def fail(db, tags=None):
+        assert db.execute('PRAGMA query_only').fetchone()[0] == 1
+        raise sqlite3.OperationalError('fixture error')
+
+    monkeypatch.setattr(state, 'decode', tracked_decode)
+    monkeypatch.setattr(clan_weights, 'replacement_saved_weights', fail)
+    mongo, _, _ = snapshot_mongo(saved_weights_snapshot())
+    with pytest.raises(DashboardDurabilityError):
+        asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
+    assert opened[0].closed
 
 
 class Collection:

@@ -9,20 +9,24 @@ from datetime import datetime, timezone
 import sqlite3
 
 
-def replacement_saved_weights(source, tags):
+def replacement_saved_weights(source, tags=None):
     """Targeted, read-only replacement inputs, never a weight-ledger write.
 
     The caller runs this on a worker thread. A source may be a dashboard Store
-    or the bot's configured SQLite path; no dashboard dependency is required.
+    or a decoded SQLite connection; no dashboard dependency is required.
     An existing blank is an explicit clear; an absent row allows fallback.
+    ``tags=None`` reads all saved rows without a SQLite variable-count limit.
     """
-    tags = tuple(dict.fromkeys(tags))
-    if not tags:
+    tags = tuple(dict.fromkeys(tags)) if tags is not None else None
+    if tags == ():
         return {}
 
     @contextmanager
     def connection():
-        if hasattr(source, 'read'):
+        if isinstance(source, sqlite3.Connection):
+            # The caller owns this already-decoded connection and its lifetime.
+            yield source
+        elif hasattr(source, 'read'):
             with source.read() as db:
                 yield db
         elif source:
@@ -42,14 +46,19 @@ def replacement_saved_weights(source, tags):
         tables = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         result = {}
-        placeholders = ','.join('?' for _ in tags)
+        placeholders = ','.join('?' for _ in tags) if tags is not None else None
         # Lower-precedence manual rows first; official saved rows win even if
         # their timestamp is older. This is this view's accepted D5 order.
         for table in ('player_weights', 'clan_player_weights'):
             if table not in tables:
                 continue
-            for raw in db.execute(f'SELECT * FROM {table} WHERE tag IN ({placeholders})', tags):
-                row = dict(raw)
+            query = f'SELECT * FROM {table}'
+            if tags is not None:
+                query += f' WHERE tag IN ({placeholders})'
+            cursor = db.execute(query, tags or ())
+            columns = [field[0] for field in cursor.description]
+            for raw in cursor:
+                row = dict(zip(columns, raw))
                 result[row['tag']] = {
                     'tag': row['tag'], 'name': row.get('player_name') or row['tag'],
                     'saved_weight': row['weight'], 'saved_at': row.get('updated_at'),

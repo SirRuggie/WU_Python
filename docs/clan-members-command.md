@@ -26,10 +26,15 @@ tags are omitted from the display.
 
 The official Clash API supplies current membership, roles and Town Hall
 levels. Town Halls use the shared emoji mapping with a plain-text fallback.
-Weights prefer saved values, including an intentionally blank saved value,
-then use the shared FWA feed for players without a saved value. The read
-waits up to eight seconds and uses the provider's existing cache. The command
-reads weights without persisting them.
+Weights prefer saved values, including an intentionally blank saved value.
+The command reads them from the published dashboard snapshot in MongoDB while
+it looks up Discord links. The snapshot read waits up to 20 seconds. Concurrent
+requests share one read, and successful results can be reused for five minutes.
+A newly published weight can take up to five minutes to appear here.
+Players without a saved value use the shared FWA feed, which waits up to
+eight seconds and uses the provider's existing cache. If the snapshot read
+fails, the command uses available feed weights, shows the weight warning,
+and tries the snapshot again on the next request.
 Discord account ownership uses the same sources as `/lineup`. Resolved
 accounts show their server names or a name marked `(not in server)`.
 Linked accounts without a resolved name still have a masked profile link.

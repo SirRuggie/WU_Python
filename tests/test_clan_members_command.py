@@ -1,7 +1,6 @@
 """Synthetic-only /members transport, ownership and failure regressions."""
 
 import asyncio
-import sqlite3
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -11,6 +10,8 @@ import pytest
 
 from extensions.commands import members
 from utils.constants import WARRIORS_UNITED_GUILD_ID as GUILD
+
+ACTUAL_SNAPSHOT_READER = getattr(members.cwl_dashboard_state, 'read_saved_weights', None)
 
 
 class Rest:
@@ -89,10 +90,15 @@ class Context:
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
     members._panels.clear()
-    monkeypatch.setenv('CWL_WEB_DB_PATH', '/synthetic/weights.sqlite3')
+    monkeypatch.delenv('CWL_WEB_DB_PATH', raising=False)
+    members._saved_weights.clear()
+    members._saved_reads.clear()
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', AsyncMock(return_value={}), raising=False)
     monkeypatch.setattr(members, 'authorized', AsyncMock(return_value=True))
     yield
     members._panels.clear()
+    members._saved_weights.clear()
+    members._saved_reads.clear()
 
 
 def run(coro):
@@ -217,7 +223,7 @@ def test_official_timeout_is_bounded(monkeypatch):
         async def forever(_):
             await asyncio.Event().wait()
         with pytest.raises(TimeoutError):
-            await members.load_parts(NS(get_clan=forever), NS(), '#PY0', 'th')
+            await members.load_parts(NS(get_clan=forever), NS(), '#PY0', 'th', mongo=object())
     run(scenario())
 
 
@@ -304,22 +310,8 @@ def test_manifest_handles_twelve_snowflakes_without_visible_ids():
     assert len(payload['components'][0].components) == 2
 
 
-@pytest.mark.parametrize('saved_error', [sqlite3.OperationalError('locked'), sqlite3.DatabaseError('corrupt')])
-def test_weight_store_failure_keeps_feed_and_warns(monkeypatch, saved_error):
-    def failed(*_):
-        raise saved_error
-    monkeypatch.setattr(members, 'replacement_saved_weights', failed)
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
-    weights, unavailable = run(members._weights(['#PY0']))
-    assert weights == {'#PY0': 145000} and unavailable
 
 
-def test_saved_weights_win_and_successful_missing_feed_values_are_not_outage(monkeypatch):
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {'#PY0': {'saved_weight': 140000}})
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
-    assert run(members._weights(['#PY0'])) == ({'#PY0': 140000}, False)
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={}))
-    assert run(members._weights(['#PY0', '#PY2'])) == ({'#PY0': 140000, '#PY2': None}, False)
 
 
 def test_actual_load_links_warning_roles_weights_and_fifty_members(monkeypatch):
@@ -332,7 +324,7 @@ def test_actual_load_links_warning_roles_weights_and_fifty_members(monkeypatch):
         monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({tags[0]: {'111'}}, False)))
         monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={'111': 'Left (not in server)'}))
         monkeypatch.setattr(members, '_weights', AsyncMock(return_value=({t: 145000 for t in tags}, False)))
-        parts = await members.load_parts(client, NS(), '#PY0', 'th')
+        parts = await members.load_parts(client, NS(), '#PY0', 'th', mongo=object())
         body = '\n'.join(parts)
         assert members.LINK_WARNING in parts[0]
         assert '50 of 50 members' in body
@@ -359,7 +351,7 @@ def test_concurrent_presses_serialize_fresh_reads(monkeypatch):
         rest, bot, _, panel, first, loader = await publish(monkeypatch)
         entered, release = asyncio.Event(), asyncio.Event()
         active = peak = calls = 0
-        async def fresh(*_):
+        async def fresh(*_, **_kwargs):
             nonlocal active, peak, calls
             active += 1
             peak = max(peak, active)
@@ -419,26 +411,8 @@ def test_dispatcher_acknowledges_before_staff_or_roster_reads(monkeypatch):
     run(scenario())
 
 
-def test_saved_readonly_database_bytes_and_rows_unchanged(tmp_path, monkeypatch):
-    path = tmp_path / 'weights.sqlite3'
-    with sqlite3.connect(path) as db:
-        db.execute('CREATE TABLE player_weights (tag TEXT, weight INTEGER)')
-        db.execute('INSERT INTO player_weights VALUES (?, ?)', ('#PY0', 140000))
-    before = path.read_bytes()
-    monkeypatch.setenv('CWL_WEB_DB_PATH', str(path))
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000, '#PY2': 150000}))
-    assert run(members._weights(['#PY0', '#PY2'])) == ({'#PY0': 140000, '#PY2': 150000}, False)
-    assert path.read_bytes() == before
-    with sqlite3.connect(path) as db:
-        assert db.execute('SELECT * FROM player_weights').fetchall() == [('#PY0', 140000)]
 
 
-def test_missing_saved_database_warns_without_creating_file(tmp_path, monkeypatch):
-    path = tmp_path / 'missing.sqlite3'
-    monkeypatch.setenv('CWL_WEB_DB_PATH', str(path))
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={}))
-    assert run(members._weights(['#PY0'])) == ({'#PY0': None}, True)
-    assert not path.exists()
 
 
 def test_initial_partial_send_failure_retains_invalid_receipt_without_controls(monkeypatch):
@@ -455,64 +429,16 @@ def test_initial_partial_send_failure_retains_invalid_receipt_without_controls(m
     run(scenario())
 
 
-def test_partial_feed_does_not_claim_other_missing_weights_are_an_outage(monkeypatch):
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {})
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
-    assert run(members._weights(['#PY0', '#PY2'])) == ({'#PY0': 145000, '#PY2': None}, False)
 
 
-def test_unrelated_strikes_cache_cannot_hide_requested_feed_weights(monkeypatch):
-    from extensions.commands import strikes
-    provider = AsyncMock(return_value={'#PY0': {'weight': 147000}})
-    monkeypatch.setattr(strikes, '_weight_provider', NS(weights=provider))
-    monkeypatch.setattr(strikes, '_weight_cache', {'#QQQ': 111000})
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {})
-    assert run(members._weights(['#PY0'])) == ({'#PY0': 147000}, False)
-    provider.assert_awaited_once_with(['#PY0'])
-    assert strikes._weight_cache == {'#QQQ': 111000}
 
 
-def test_saved_blank_is_preserved_and_only_unsaved_players_query_feed(monkeypatch):
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {
-        '#PY0': {'saved_weight': None}, '#PY2': {'saved_weight': 140000},
-    })
-    feed = AsyncMock(return_value={'#PY8': 145000})
-    monkeypatch.setattr(members, 'feed_weights', feed)
-    assert run(members._weights(['#PY0', '#PY2', '#PY8'])) == (
-        {'#PY0': None, '#PY2': 140000, '#PY8': 145000}, False,
-    )
-    feed.assert_awaited_once_with(['#PY8'])
-    feed.reset_mock()
-    assert run(members._weights(['#PY0'])) == ({'#PY0': None}, False)
-    feed.assert_not_awaited()
 
 
-def test_provider_failure_keeps_saved_values_and_reports_unavailable(monkeypatch):
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {'#PY0': {'saved_weight': 140000}})
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(side_effect=RuntimeError('feed unavailable')))
-    assert run(members._weights(['#PY0', '#PY2'])) == ({'#PY0': 140000, '#PY2': None}, True)
 
 
-def test_provider_timeout_is_bounded_and_disclosed(monkeypatch):
-    monkeypatch.setattr(members, 'READ_TIMEOUT', .005)
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {})
-    async def never(_):
-        await asyncio.Event().wait()
-    monkeypatch.setattr(members, 'feed_weights', never)
-    assert run(members._weights(['#PY0'])) == ({'#PY0': None}, True)
 
 
-def test_provider_outage_posts_roster_and_weight_warning(monkeypatch):
-    player = NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)
-    clan = NS(name='Fixture', members=[player])
-    client = NS(get_clan=AsyncMock(return_value=clan))
-    monkeypatch.setattr(members, 'replacement_saved_weights', lambda *_: {})
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(side_effect=RuntimeError('feed unavailable')))
-    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
-    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
-    parts = run(members.load_parts(client, NS(), '#PY0', 'weight'))
-    assert 'Player' in parts[0] and 'No weight' in parts[0]
-    assert members.WEIGHT_WARNING in parts[0] and members.UNAVAILABLE not in parts[0]
 
 
 @pytest.mark.parametrize('failure,failed_event,new_parts', [
@@ -591,19 +517,9 @@ def test_load_parts_has_no_twelve_part_limit(monkeypatch):
     monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
     expected = [f'part {index}' for index in range(20)]
     monkeypatch.setattr(members.clan_members, 'render_parts', lambda *_args, **_kw: expected)
-    assert run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY0', 'th')) == expected
+    assert run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY0', 'th', mongo=object())) == expected
 
 
-@pytest.mark.parametrize('source', [None, '', '  '])
-def test_unconfigured_saved_source_warns_even_with_successful_feed(monkeypatch, source):
-    if source is None:
-        monkeypatch.delenv('CWL_WEB_DB_PATH', raising=False)
-    else:
-        monkeypatch.setenv('CWL_WEB_DB_PATH', source)
-    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
-    saved = lambda *_: pytest.fail('Unconfigured saved source must not open a database')
-    monkeypatch.setattr(members, 'replacement_saved_weights', saved)
-    assert run(members._weights(['#PY0'])) == ({'#PY0': 145000}, True)
 
 
 def test_cancellation_after_partial_update_propagates_and_disables_stale_controls(monkeypatch):
@@ -621,3 +537,305 @@ def test_cancellation_after_partial_update_propagates_and_disables_stale_control
         assert rest.events == previous
         assert ctx.responses[-1][0] == members.RERUN
     run(scenario())
+
+
+def test_default_no_path_snapshot_saved_weight_beats_feed(monkeypatch):
+    assert 'CWL_WEB_DB_PATH' not in __import__('os').environ
+    source = object()
+    snapshot = AsyncMock(return_value={'#PY0': {'saved_weight': 140000}})
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    feed = AsyncMock(return_value={'#PY0': 145000, '#PY2': 150000})
+    monkeypatch.setattr(members, 'feed_weights', feed)
+    assert run(members._weights(['#PY0', '#PY2'], source)) == ({'#PY0': 140000, '#PY2': 150000}, False)
+    snapshot.assert_awaited_once_with(source, GUILD)
+    feed.assert_awaited_once_with(['#PY2'])
+
+
+def test_snapshot_saved_blank_remains_no_weight_without_file_path(monkeypatch):
+    source = object()
+    snapshot = AsyncMock(return_value={'#PY0': {'saved_weight': None}})
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    feed = AsyncMock(return_value={'#PY0': 145000})
+    monkeypatch.setattr(members, 'feed_weights', feed)
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': None}, False)
+    feed.assert_not_awaited()
+
+
+@pytest.mark.parametrize('failure', [RuntimeError('missing snapshot'), ValueError('corrupt snapshot')])
+def test_snapshot_failure_keeps_feed_and_does_not_cache_failure(monkeypatch, failure):
+    source = object()
+    snapshot = AsyncMock(side_effect=[failure, {'#PY0': {'saved_weight': 140000}}])
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 145000}, True)
+    assert not members._saved_weights and not members._saved_reads
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 140000}, False)
+    assert snapshot.await_count == 2
+
+
+@pytest.mark.parametrize('rows', [{}, {'#PY0': {'saved_weight': 140000}, '#PY2': {'saved_weight': None}}])
+def test_successful_snapshot_including_empty_is_cached_for_sort_presses(monkeypatch, rows):
+    source = object()
+    snapshot = AsyncMock(return_value=rows)
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={}))
+    for tags in (['#PY0'], ['#PY2'], ['#PY0', '#PY2']):
+        weights, unavailable = run(members._weights(tags, source))
+        assert not unavailable
+        assert weights == {tag: rows.get(tag, {}).get('saved_weight') for tag in tags}
+    snapshot.assert_awaited_once_with(source, GUILD)
+    entry = members._saved_weights[(id(source), GUILD)]
+    assert 299 < entry.expires_at - members.time.monotonic() <= 300
+    assert all(set(row) == {'saved_weight'} for row in entry.rows.values())
+
+
+def test_expired_snapshot_refreshes_before_returning_saved_values(monkeypatch):
+    source = object()
+    snapshot = AsyncMock(side_effect=[{'#PY0': {'saved_weight': 140000}}, {'#PY0': {'saved_weight': 150000}}])
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={}))
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 140000}, False)
+    members._saved_weights[(id(source), GUILD)].expires_at = members.time.monotonic() - 1
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 150000}, False)
+    assert snapshot.await_count == 2
+
+
+def test_concurrent_commands_share_one_inflight_snapshot(monkeypatch):
+    async def scenario():
+        source = object()
+        started, release = asyncio.Event(), asyncio.Event()
+        async def read(_mongo, _guild):
+            started.set()
+            await release.wait()
+            return {'#PY0': {'saved_weight': 140000}, '#PY2': {'saved_weight': 150000}}
+        snapshot = AsyncMock(side_effect=read)
+        monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+        first = asyncio.create_task(members._weights(['#PY0'], source))
+        await started.wait()
+        second = asyncio.create_task(members._weights(['#PY2'], source))
+        await asyncio.sleep(0)
+        assert snapshot.await_count == 1 and len(members._saved_reads) == 1
+        release.set()
+        assert await first == ({'#PY0': 140000}, False)
+        assert await second == ({'#PY2': 150000}, False)
+        assert not members._saved_reads
+    run(scenario())
+
+
+def test_canceled_caller_does_not_cancel_shared_snapshot_or_other_caller(monkeypatch):
+    async def scenario():
+        source = object()
+        started, release, canceled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        async def read(_mongo, _guild):
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                canceled.set()
+                raise
+            return {'#PY0': {'saved_weight': 140000}}
+        snapshot = AsyncMock(side_effect=read)
+        monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+        first = asyncio.create_task(members._weights(['#PY0'], source))
+        await started.wait()
+        second = asyncio.create_task(members._weights(['#PY0'], source))
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert not canceled.is_set() and not second.done()
+        release.set()
+        assert await second == ({'#PY0': 140000}, False)
+        assert await members._weights(['#PY0'], source) == ({'#PY0': 140000}, False)
+        snapshot.assert_awaited_once()
+    run(scenario())
+
+
+def test_failure_after_all_waiters_cancel_is_removed_and_not_cached(monkeypatch):
+    async def scenario():
+        source = object()
+        started, release = asyncio.Event(), asyncio.Event()
+        async def read(_mongo, _guild):
+            started.set()
+            await release.wait()
+            raise RuntimeError('snapshot unavailable')
+        snapshot = AsyncMock(side_effect=read)
+        monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+        caller = asyncio.create_task(members.saved_weights(source, GUILD))
+        await started.wait()
+        read_task = members._saved_reads[(id(source), GUILD)][1]
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        release.set()
+        with pytest.raises(RuntimeError):
+            await read_task
+        assert not members._saved_reads and not members._saved_weights
+    run(scenario())
+
+
+def test_snapshot_timeout_has_twenty_second_default_and_failure_is_retryable(monkeypatch):
+    assert members.SNAPSHOT_TIMEOUT == 20
+    monkeypatch.setattr(members, 'SNAPSHOT_TIMEOUT', .005)
+    source = object()
+    async def forever(_mongo, _guild):
+        await asyncio.Event().wait()
+    snapshot = AsyncMock(side_effect=forever)
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 145000}, True)
+    assert not members._saved_weights and not members._saved_reads
+    snapshot.side_effect = None
+    snapshot.return_value = {'#PY0': {'saved_weight': 140000}}
+    assert run(members._weights(['#PY0'], source)) == ({'#PY0': 140000}, False)
+    assert snapshot.await_count == 2
+
+
+def test_snapshot_cache_isolated_by_source_identity_and_guild(monkeypatch):
+    one, two = object(), object()
+    snapshot = AsyncMock(side_effect=[{'#PY0': {'saved_weight': 140000}},
+                                     {'#PY0': {'saved_weight': 150000}},
+                                     {'#PY0': {'saved_weight': 160000}}])
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={}))
+    assert run(members._weights(['#PY0'], one, GUILD)) == ({'#PY0': 140000}, False)
+    assert run(members._weights(['#PY0'], two, GUILD)) == ({'#PY0': 150000}, False)
+    assert run(members._weights(['#PY0'], one, GUILD + 1)) == ({'#PY0': 160000}, False)
+    assert run(members._weights(['#PY0'], one, GUILD)) == ({'#PY0': 140000}, False)
+    assert snapshot.await_count == 3
+
+
+def test_snapshot_cache_keeps_only_decoded_weight_values_and_is_bounded(monkeypatch):
+    monkeypatch.setattr(members, 'MAX_WEIGHT_SOURCES', 2)
+    sources = [object() for _ in range(3)]
+    snapshot = AsyncMock(return_value={'#PY0': {'tag': '#PY0', 'name': 'Player',
+                                               'saved_weight': None, 'saved_at': 'old'}})
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+    for source in sources:
+        assert run(members.saved_weights(source, GUILD)) == {'#PY0': {'saved_weight': None}}
+    assert len(members._saved_weights) == 2
+    assert (id(sources[0]), GUILD) not in members._saved_weights
+    assert all(entry.rows == {'#PY0': {'saved_weight': None}} for entry in members._saved_weights.values())
+
+
+def test_inflight_source_limit_does_not_duplicate_or_cancel_existing_read(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(members, 'MAX_WEIGHT_SOURCES', 1)
+        source = object()
+        started, release = asyncio.Event(), asyncio.Event()
+        async def read(_mongo, _guild):
+            started.set()
+            await release.wait()
+            return {}
+        snapshot = AsyncMock(side_effect=read)
+        monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', snapshot)
+        first = asyncio.create_task(members.saved_weights(source, GUILD))
+        await started.wait()
+        with pytest.raises(RuntimeError, match='busy'):
+            await members.saved_weights(object(), GUILD)
+        assert len(members._saved_reads) == 1 and snapshot.await_count == 1
+        release.set()
+        assert await first == {}
+    run(scenario())
+
+
+def test_snapshot_and_links_start_in_parallel_and_saved_blank_renders(monkeypatch):
+    async def scenario():
+        source = object()
+        snapshot_started, links_started = asyncio.Event(), asyncio.Event()
+        async def read(mongo, guild):
+            assert mongo is source and guild == GUILD
+            snapshot_started.set()
+            await links_started.wait()
+            return {'#PY0': {'saved_weight': None}}
+        async def links(_):
+            links_started.set()
+            await snapshot_started.wait()
+            return {}, True
+        monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', AsyncMock(side_effect=read))
+        monkeypatch.setattr(members.war_lineup, 'owners_for', links)
+        monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+        feed = AsyncMock()
+        monkeypatch.setattr(members, 'feed_weights', feed)
+        clan = NS(name='Fixture', members=[NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)])
+        parts = await asyncio.wait_for(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)),
+                                                        NS(), '#PY0', 'th', mongo=source), .5)
+        assert 'Player' in parts[0] and 'No weight' in parts[0]
+        assert members.WEIGHT_WARNING not in parts[0] and members.LINK_WARNING not in parts[0]
+        feed.assert_not_awaited()
+    run(scenario())
+
+
+def test_snapshot_outage_renders_feed_weights_and_warning(monkeypatch):
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', AsyncMock(side_effect=RuntimeError('down')))
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(return_value={'#PY0': 145000}))
+    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
+    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+    clan = NS(name='Fixture', members=[NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)])
+    parts = run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY0', 'weight', mongo=object()))
+    assert 'Player' in parts[0] and '145k' in parts[0] and members.WEIGHT_WARNING in parts[0]
+
+
+def test_feed_failure_remains_disclosed_with_good_snapshot(monkeypatch):
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', AsyncMock(return_value={'#PY0': {'saved_weight': 140000}}))
+    monkeypatch.setattr(members, 'feed_weights', AsyncMock(side_effect=RuntimeError('feed down')))
+    assert run(members._weights(['#PY0', '#PY2'], object())) == ({'#PY0': 140000, '#PY2': None}, True)
+
+
+def test_encoded_mongo_snapshot_to_rendered_members_without_sqlite_path(monkeypatch):
+    """Exercise the actual reader/decoder/precedence/command wiring together."""
+    import sqlite3
+    from copy import deepcopy
+    from datetime import timedelta
+    from pymongo import ReadPreference
+    from utils.cwl_dashboard_state import encode, utcnow
+    assert ACTUAL_SNAPSHOT_READER is not None
+    assert 'CWL_WEB_DB_PATH' not in __import__('os').environ
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('''
+            CREATE TABLE seasons(id INTEGER);
+            CREATE TABLE signups(tag TEXT);
+            CREATE TABLE roster_entries(tag TEXT);
+            CREATE TABLE player_weights(tag TEXT,weight INTEGER,player_name TEXT,updated_at TEXT);
+            CREATE TABLE clan_player_weights(tag TEXT,weight INTEGER,player_name TEXT,updated_at TEXT);
+            INSERT INTO player_weights VALUES('#PY0',140000,'Manual',NULL);
+            INSERT INTO clan_player_weights VALUES('#PY0',145000,'Saved',NULL);
+            INSERT INTO player_weights VALUES('#PY2',142000,'Old',NULL);
+            INSERT INTO clan_player_weights VALUES('#PY2',NULL,'Blank',NULL);
+        ''')
+        document = {**encode(db), 'revision': 1, 'owner': 'fixture',
+                    'lease_until': utcnow() + timedelta(minutes=5)}
+    before = deepcopy(document)
+    find_one = AsyncMock(return_value=document)
+    options = []
+    def with_options(**kwargs):
+        options.append(kwargs)
+        return NS(find_one=find_one)
+    mongo = NS(cwl_dashboard_state=NS(with_options=with_options))
+    monkeypatch.setattr(members.cwl_dashboard_state, 'read_saved_weights', ACTUAL_SNAPSHOT_READER)
+    feed = AsyncMock(return_value={'#PY0': 149000, '#PY2': 148000, '#PY8': 150000})
+    monkeypatch.setattr(members, 'feed_weights', feed)
+    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
+    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+    clan = NS(name='Fixture', members=[
+        NS(tag=tag, name=name, town_hall=17, role=coc.Role.member)
+        for tag, name in (('#PY0', 'Saved'), ('#PY2', 'Blank'), ('#PY8', 'Feed'))
+    ])
+    client = NS(get_clan=AsyncMock(return_value=clan))
+    async def scenario():
+        for sort in ('th', 'weight'):
+            parts = await members.load_parts(client, NS(), '#PY0', sort, mongo=mongo)
+            body = '\n'.join(parts)
+            assert '**Saved** · 145k' in body
+            assert '**Blank** · No weight' in body
+            assert '**Feed** · 150k' in body
+            assert members.WEIGHT_WARNING not in body
+    run(scenario())
+    find_one.assert_awaited_once_with({'_id': 'warriors-united-dashboard'})
+    assert all(call.args == (['#PY8'],) for call in feed.await_args_list)
+    assert options[0]['read_concern'].level == 'majority'
+    assert options[0]['read_preference'] == ReadPreference.PRIMARY
+    assert document == before
+    assert members._saved_weights[(id(mongo), GUILD)].rows == {
+        '#PY0': {'saved_weight': 145000}, '#PY2': {'saved_weight': None},
+    }

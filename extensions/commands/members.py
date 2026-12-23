@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import json
 import secrets
-import sqlite3
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -22,8 +20,8 @@ from extensions.autocomplete import clans as clan_choices
 from extensions.commands.lineup import discord_names
 from extensions.commands.strikes import authorized, feed_weights
 from extensions.components import register_action
-from utils import clan_members, war_lineup
-from utils.clan_weights import replacement_saved_weights, replacement_weights
+from utils import clan_members, cwl_dashboard_state, war_lineup
+from utils.clan_weights import replacement_weights
 from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD
 from utils.mongo import MongoClient
 from utils.strike_store import tag
@@ -38,6 +36,73 @@ WEIGHT_WARNING = 'Weights are unavailable. Weight sort may be incomplete.'
 READ_TIMEOUT = 8
 MAX_PANELS = 256
 PANEL_SECONDS = 60 * 60
+SNAPSHOT_TIMEOUT = 20
+SAVED_WEIGHT_SECONDS = 5 * 60
+MAX_WEIGHT_SOURCES = 32
+
+
+@dataclass
+class SavedWeights:
+    source: object
+    rows: dict
+    expires_at: float
+
+
+_saved_weights: OrderedDict[tuple[int, int], SavedWeights] = OrderedDict()
+_saved_reads: dict[tuple[int, int], tuple[object, asyncio.Task]] = {}
+
+
+async def saved_weights(mongo, guild_id):
+    """Coalesce one bounded snapshot read per source/guild; retain rows only."""
+    key = (id(mongo), int(guild_id))
+    now = time.monotonic()
+    for cached_key, entry in list(_saved_weights.items()):
+        if entry.expires_at <= now:
+            _saved_weights.pop(cached_key, None)
+    cached = _saved_weights.get(key)
+    if cached is not None and cached.source is mongo:
+        _saved_weights.move_to_end(key)
+        return cached.rows
+    pending = _saved_reads.get(key)
+    if pending is None:
+        if len(_saved_reads) >= MAX_WEIGHT_SOURCES:
+            raise RuntimeError('Saved weight reads are busy')
+
+        async def read():
+            try:
+                rows = await asyncio.wait_for(
+                    cwl_dashboard_state.read_saved_weights(mongo, guild_id), SNAPSHOT_TIMEOUT,
+                )
+                # Retain only decoded weight values, never the checkpoint image
+                # or in-memory SQLite connection. Saved blanks remain present.
+                weights = {player: {'saved_weight': row['saved_weight']}
+                           for player, row in rows.items()}
+                _saved_weights[key] = SavedWeights(
+                    mongo, weights, time.monotonic() + SAVED_WEIGHT_SECONDS,
+                )
+                _saved_weights.move_to_end(key)
+                while len(_saved_weights) > MAX_WEIGHT_SOURCES:
+                    _saved_weights.popitem(last=False)
+                return weights
+            finally:
+                current = _saved_reads.get(key)
+                if current is not None and current[1] is asyncio.current_task():
+                    _saved_reads.pop(key, None)
+
+        task = asyncio.create_task(read(), name='members-saved-weights')
+        _saved_reads[key] = (mongo, task)
+
+        def consume_failure(done):
+            # A canceled command can leave the shared read with no waiters.
+            # Consume its terminal failure without changing cache semantics.
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(consume_failure)
+    else:
+        task = pending[1]
+    # One canceled caller must not cancel another command's snapshot read.
+    return await asyncio.shield(task)
 
 
 @dataclass
@@ -132,19 +197,13 @@ def _remember(panel: Panel):
         _panels.pop(candidate, None)
 
 
-async def _weights(tags):
+async def _weights(tags, mongo, guild_id=WARRIORS_UNITED_GUILD_ID):
     saved, feed = {}, {}
     unavailable = False
-    source = os.environ.get('CWL_WEB_DB_PATH', '').strip()
-    if not source:
+    try:
+        saved = await saved_weights(mongo, guild_id)
+    except Exception:
         unavailable = True
-    else:
-        try:
-            saved = await asyncio.wait_for(asyncio.to_thread(
-                replacement_saved_weights, source, tags,
-            ), READ_TIMEOUT)
-        except (OSError, ValueError, sqlite3.Error, TimeoutError):
-            unavailable = True
     # Saved blanks are deliberate too: ask the existing public feed only for
     # unsaved tags. A successful empty response means no known feed weight,
     # whereas timeout/provider failure is explicitly disclosed as unavailable.
@@ -158,7 +217,7 @@ async def _weights(tags):
     return replacement_weights(profiles, saved, feed), unavailable
 
 
-async def load_parts(coc_client, bot, clan_tag, sort):
+async def load_parts(coc_client, bot, clan_tag, sort, *, mongo):
     # Official roster must succeed before any output or secondary lookup.
     clan = await asyncio.wait_for(coc_client.get_clan(clan_tag), READ_TIMEOUT)
     players = [{
@@ -175,7 +234,7 @@ async def load_parts(coc_client, bot, clan_tag, sort):
         except Exception:
             return {}, False
 
-    (owners, complete), (weights, weights_unavailable) = await asyncio.gather(links(), _weights(tags))
+    (owners, complete), (weights, weights_unavailable) = await asyncio.gather(links(), _weights(tags, mongo))
     try:
         names = await asyncio.wait_for(discord_names(
             bot, WARRIORS_UNITED_GUILD_ID, war_lineup.discord_ids(owners),
@@ -204,7 +263,7 @@ async def show_members(ctx, mongo, bot, coc_client, clan, sort='th'):
         clan_tag = tag(str(clan).rsplit('|', 1)[-1].strip())
         if sort not in clan_members.SORT_LABELS:
             raise ValueError('Invalid sort')
-        parts = await load_parts(coc_client, bot, clan_tag, sort)
+        parts = await load_parts(coc_client, bot, clan_tag, sort, mongo=mongo)
     except Exception:
         await ctx.respond(UNAVAILABLE, **NO_MENTIONS)
         return
@@ -258,7 +317,7 @@ async def sort_members(ctx, action_id, mongo, bot, coc_client):
             await ctx.respond(RERUN, ephemeral=True, **NO_MENTIONS)
             return
         try:
-            parts = await load_parts(coc_client, bot, panel.clan_tag, sort)
+            parts = await load_parts(coc_client, bot, panel.clan_tag, sort, mongo=mongo)
         except Exception:
             await ctx.respond(UNAVAILABLE, ephemeral=True, **NO_MENTIONS)
             return
