@@ -2662,3 +2662,9 @@ Shaka 1930: API status 0 and request timeouts retain the uncertain add until a r
 ### Hosting clan interaction review (385, Shaka 1934, 2026-12-28)
 
 Selecting a clan collapses the choice list to its identity and a guarded Change action. Hosting feedback appears once immediately above the hosting list; closing an unfinished setup says to set its size and weights. Returning clans with unchanged saved rules have an enabled Done action that closes without PATCH; edits use Save settings. In-flight operations say Saving…. Lookup and restored settings focus the selected clan, and failed saves focus a single styled error with the matching recovery action. Ambiguous settings outcomes remain unconfirmed through failed reads. Assigned-player archive guidance is linked to the blocked control. Shared weight-layout and footer clearance follow the accompanying F13 change.
+
+### Hosting clan follow-ups (387 first commit, Shaka 1939, 2026-12-28)
+
+Closing or discarding a failed or uncertain add performs one read-only roster refresh before the panel closes. The result reports the clan as added with setup still needed, not added, or still unconfirmed; it never repeats the add or settings write. Failed reads retain the pending attempt for later confirmation. The panel uses its local discard guard for this read so a workspace discard remount cannot lose the outcome.
+
+While a newly added row is highlighted, its single list-adjacent message stays visible below the shared top bar, including long lists. Change restores keyboard focus to the current family search or clan-tag field, and a successful Check add focuses the selected clan. Scope: frontend hosting follow-ups only; reminder setup is a separate subsequent commit. Required usability checks cover these isolated states at narrow and wide widths; no live provider or Discord requests are part of development verification.

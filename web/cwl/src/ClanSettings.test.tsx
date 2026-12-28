@@ -521,3 +521,13 @@ it("hides the weight-unit description using always-imported roster CSS, without 
     'from "./rosterUi/primitives"',
   );
 });
+
+it("keeps highlighted hosting feedback below the shared top bar", () => {
+  const css = readFileSync("src/ClanSettings.css", "utf8");
+  const rule = css.match(
+    /\.clan-settings-notice\.is-highlighted\s*\{([^}]+)\}/,
+  )?.[1];
+  expect(rule).toContain("position: sticky");
+  expect(rule).toContain("var(--wu-topbar-h, 0px)");
+  expect(rule).toContain("background: var(--wu-surface)");
+});

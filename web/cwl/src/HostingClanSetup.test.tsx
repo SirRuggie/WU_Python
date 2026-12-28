@@ -780,10 +780,11 @@ it("Change permits mode switching only after the dirty draft is discarded", asyn
   expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
 });
 
-it("an ambiguous POST survives close and reopen without another POST", async () => {
+it("an unresolved add remains recoverable after Discard when its close read fails", async () => {
   post = async () => {
     throw new ApiError("Network lost", 0);
   };
+  changed.mockRejectedValueOnce(new Error("Offline"));
   await renderControls();
   await choose();
   await capacity();
@@ -793,14 +794,17 @@ it("an ambiguous POST survives close and reopen without another POST", async () 
       .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
       .click(),
   );
+  await click("Discard");
+  expect(notice).toHaveBeenLastCalledWith(
+    "The add of New host is not confirmed. Refresh the roster.",
+  );
   await click("Add hosting clan");
   await click("New host · #P2Y");
-  expect(button("Check add")).toBeDefined();
   await click("Check add");
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
-it("a confirmed POST with failed refresh survives close and reopen until saved rules are revealed", async () => {
+it("a confirmed POST with failed refresh is confirmed by the single close read", async () => {
   changed
     .mockRejectedValueOnce(new Error("Offline"))
     .mockImplementation(async () => snapshot);
@@ -817,11 +821,12 @@ it("a confirmed POST with failed refresh survives close and reopen until saved r
       .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
       .click(),
   );
-  await click("Add hosting clan");
-  await click("New host · #P2Y");
-  await click("Try again");
-  expect(host.textContent).toContain("Main CWL");
-  expect(button("Done").disabled).toBe(false);
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(notice).toHaveBeenLastCalledWith(
+    "New host added. Set its size and weights.",
+  );
+  expect(added).toHaveBeenCalledWith(snapshot.clans[0]);
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
@@ -977,7 +982,7 @@ it("staff can add clan B while A is unresolved, then select active A through eit
       if (body.tag === choice.tag) {
         snapshot = { ...snapshot, clans: [hostClan] };
         directory = [{ ...choice, archived: false }];
-        throw new TypeError("Response lost after save");
+        throw new ApiError("Response lost after save", 0);
       }
       snapshot = {
         ...snapshot,
@@ -1004,11 +1009,13 @@ it("staff can add clan B while A is unresolved, then select active A through eit
   await choose();
   await capacity();
   await click("Add clan");
+  changed.mockRejectedValueOnce(new Error("Close check unavailable"));
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
       .click(),
   );
+  await click("Discard");
   await click("Add hosting clan");
   expect(button("Other host · #PYY")).toBeDefined();
   expect(button("New host · #P2Y")).toBeDefined();
@@ -1027,6 +1034,7 @@ it("staff can add clan B while A is unresolved, then select active A through eit
   await click("Add hosting clan");
   await click("New host · #P2Y");
   expect(button("Check add")).toBeDefined();
+  changed.mockRejectedValueOnce(new Error("Close check unavailable"));
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
@@ -1352,4 +1360,215 @@ it("hosting feedback appears once directly above the clan list", async () => {
       (item) => item.textContent === "New host archived.",
     ),
   ).toHaveLength(1);
+});
+
+for (const exit of ["Close", "Discard"] as const) {
+  for (const outcome of ["saved", "absent", "unavailable"] as const) {
+    it(`${exit} reads an uncertain add once and reports the exact ${outcome} outcome without writing`, async () => {
+      if (exit === "Close") directory = [{ ...choice, archived: true }];
+      post = async () => {
+        throw new ApiError("Network lost", 0);
+      };
+      snapshot = { ...snapshot, clans: outcome === "saved" ? [hostClan] : [] };
+      if (outcome === "unavailable")
+        changed.mockRejectedValue(new Error("Offline"));
+      await renderControls();
+      await choose();
+      if (exit === "Discard") await capacity();
+      await click("Add clan");
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+          .click(),
+      );
+      if (exit === "Discard") {
+        expect(changed).not.toHaveBeenCalled();
+        await click("Discard");
+      }
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(notice).toHaveBeenLastCalledWith(
+        outcome === "saved"
+          ? "New host added. Set its size and weights."
+          : outcome === "absent"
+            ? "New host was not added."
+            : "The add of New host is not confirmed. Refresh the roster.",
+      );
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(
+        1,
+      );
+      expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(
+        0,
+      );
+      if (outcome === "saved") expect(added).toHaveBeenCalledWith(hostClan);
+      else expect(added).not.toHaveBeenCalled();
+    });
+  }
+}
+it("Keep editing after an uncertain Close performs no read, and Discard waits for one read before closing", async () => {
+  const leave = vi.fn(() => {
+    throw new Error(
+      "External discard remount must not be used for this pending read",
+    );
+  });
+  let finishRead!: (value: RosterSnapshot) => void;
+  post = async () => {
+    throw new ApiError("Network lost", 0);
+  };
+  changed.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <HostingClanControls
+          clans={[]}
+          seasonId="1"
+          pool="lazy"
+          onChanged={changed}
+          onBusy={() => {}}
+          onNotice={notice}
+          onLeave={leave}
+          disabled={false}
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  await choose();
+  await capacity();
+  await click("Add clan");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  await click("Keep editing");
+  expect(changed).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("30v30");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  await click("Discard");
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(button("Saving…").disabled).toBe(true);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(notice).not.toHaveBeenCalledWith(
+    "New host added. Set its size and weights.",
+  );
+  await act(async () => finishRead(snapshot));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(leave).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenLastCalledWith(
+    "New host added. Set its size and weights.",
+  );
+});
+for (const mode of ["family", "tag"] as const) {
+  it(`Change restores keyboard focus to the ${mode} input after discard`, async () => {
+    await renderControls();
+    await click("Add hosting clan");
+    if (mode === "family") await click("New host · #P2Y");
+    else {
+      await click("By clan tag");
+      await changeInput("Clan tag", choice.tag);
+      await click("Look up clan");
+    }
+    await capacity();
+    await click("Change");
+    await click("Discard");
+    const field =
+      mode === "family"
+        ? [...host.querySelectorAll<HTMLInputElement>("input")].find(
+            (item) =>
+              host.querySelector(`label[for="${item.id}"]`)?.textContent ===
+              "Search family clans",
+          )
+        : host.querySelector('input[placeholder="#CLANTAG"]');
+    expect(document.activeElement).toBe(field);
+    expect(field).not.toBeNull();
+    expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
+  });
+}
+it("a successful Check add for a new clan restores focus to the selected clan", async () => {
+  post = async () => {
+    throw new ApiError("Network lost", 0);
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  expect(document.activeElement).toBe(host.querySelector('[role="alert"]'));
+  await click("Check add");
+  expect(document.activeElement).toBe(
+    host.querySelector(".hosting-clan-selected"),
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+it("a long hosting list keeps its single notice sticky while the new row is highlighted", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    frames.push(cb);
+    return frames.length;
+  });
+  const earlier = Array.from({ length: 12 }, (_, i) => ({
+    ...hostClan,
+    tag: `#EARLIER${i}`,
+    name: `Earlier ${i}`,
+    pool: "lazy" as const,
+    capacity: 30,
+  }));
+  const fresh = { ...hostClan, pool: "lazy" as const, capacity: 30 };
+  function Harness() {
+    const [clans, setClans] = useState<RosterClan[]>(earlier);
+    return (
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <ClanSettings
+          seasonId="1"
+          clans={clans}
+          pool="lazy"
+          busy={false}
+          archived={false}
+          onPoolChange={() => {}}
+          onDirty={() => {}}
+          onLeave={(action) => {
+            action();
+            return true;
+          }}
+          onSave={async () => true}
+          onHostingBusy={() => {}}
+          onHostingChanged={async () => {
+            const rows = [...earlier, fresh];
+            setClans(rows);
+            return { ...snapshot, clans: rows };
+          }}
+        />
+      </DashboardPermissions.Provider>
+    );
+  }
+  await act(async () => root.render(<Harness />));
+  await choose();
+  await capacity();
+  await click("Add clan");
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  const row = host.querySelector(".clan-settings-row.is-selected");
+  expect(row?.textContent).toContain("New host");
+  expect(host.querySelectorAll(".clan-settings-row")).toHaveLength(13);
+  const messages = host.querySelectorAll(
+    ".clan-settings-notice.is-highlighted",
+  );
+  expect(messages).toHaveLength(1);
+  expect(messages[0].textContent).toContain("New host added");
 });

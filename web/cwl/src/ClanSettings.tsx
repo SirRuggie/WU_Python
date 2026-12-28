@@ -176,7 +176,10 @@ export default function ClanSettings(props: Props) {
         </div>
       )}
       {visibleNotice && (
-        <p className="notice success" role="status">
+        <p
+          className={`notice success clan-settings-notice${highlight ? " is-highlighted" : ""}`}
+          role="status"
+        >
           {visibleNotice}
         </p>
       )}

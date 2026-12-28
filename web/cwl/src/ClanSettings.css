@@ -167,3 +167,10 @@
   line-height: 1.2;
   text-wrap: balance;
 }
+
+.clan-settings-notice.is-highlighted {
+  position: sticky;
+  top: calc(var(--wu-topbar-h, 0px) + var(--wu-space-2));
+  z-index: 2;
+  background: var(--wu-surface);
+}
