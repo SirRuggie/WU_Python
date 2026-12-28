@@ -311,6 +311,7 @@ computed free-space numbers.
   - Sticky footer above the safe-area inset. One close control (no Close + Cancel duplicates).
   - Focus trap, focus returned to the trigger, reduced motion. Back closes the panel without clearing the selection.
 - **Selection bar:**
+  - After a successful Assign or Unassign, the accounts in the request leave the selection, hidden and not-loaded ones included. A failed or unconfirmed write keeps the selection. One bar shows the result with Undo. Conflict refresh still removes selections for signups that no longer exist in the roster.
   - Sticky at the bottom when ≥1 account is selected: `N selected` chip, info chips (`X hidden by filters`, `Y not shown yet`, `Max 50 per action`), ✕, then Assign / Balance / Signup.
   - Two rows below 400px; floating bottom-center on desktop. The page gets a measured bottom spacer so the bar never covers content.
 - **Stat chips:** one horizontally scrolling row (`125 signed · 111 unplaced · Auto-place · 3 no weight`). Tapping one sets a filter.
