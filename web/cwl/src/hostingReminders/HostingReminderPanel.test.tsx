@@ -8,6 +8,7 @@ import HostingReminderPanel, {
 import { DashboardPermissions } from "../DashboardPermissions";
 import { ApiError } from "../api";
 import { pickOption } from "../searchPickerTestUtils";
+import { managementTarget } from "../managementLinks";
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (original) => ({ ...(await original<object>()), api }));
 vi.mock("../ActionPanel", () => ({
@@ -444,4 +445,160 @@ it("a failed inventory does not attach the deleted-channel switch rule", async (
   expect(host.textContent).not.toContain("No reminder channel");
   expect(host.textContent).toContain("Reminder channels unavailable");
   expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+});
+
+it("links a removed clan to the canonical Family clans page", async () => {
+  api.mockResolvedValueOnce({ state: "removed" });
+  await render({ ...target, mode: "setup", missingFamily: true });
+  const type = host.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    type.value = "CWL";
+    type.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await pickOption(host.querySelector<HTMLElement>(".search-picker")!, "#war");
+  await act(async () => button("Add clan and turn on reminders").click());
+  const link = host.querySelector<HTMLAnchorElement>("a")!;
+  expect(link.textContent).toBe("Open Family clans");
+  expect(link.getAttribute("href")).toBe("/clans");
+  expect(managementTarget("", new URL(link.href).pathname)).toBe(
+    "clan-management",
+  );
+});
+
+it("only describes an add made here when a Family type save fails", async () => {
+  const familyWithoutType = {
+    tag: "#P2Y",
+    name: "Existing",
+    type: "",
+    revision: "a",
+  };
+  api.mockImplementation(async (_path, method) => {
+    if (method === "PATCH") throw new Error("Type write failed");
+    return { state: "existing", clan: familyWithoutType };
+  });
+  await render({ kind: "clan", mode: "setup", clan: familyWithoutType });
+  const type = host.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    type.value = "CWL";
+    type.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await pickOption(host.querySelector<HTMLElement>(".search-picker")!, "#war");
+  await act(async () => button("Turn on reminders").click());
+  expect(host.textContent).toContain("The type did not save. Try again.");
+  expect(host.textContent).not.toContain("Clan added");
+  expect(host.textContent).not.toContain("Family clans · Added");
+});
+
+it.each([
+  { status: 409, sharedSchedule: false },
+  { status: 0, sharedSchedule: false },
+  { status: 409, sharedSchedule: true },
+  { status: 0, sharedSchedule: true },
+])(
+  "reconciles only enabled after an unconfirmed switch reply ($status, shared=$sharedSchedule)",
+  async ({ status, sharedSchedule }) => {
+    await render(
+      sharedSchedule
+        ? { kind: "shared", clanCount: 3, ownClanNames: [] }
+        : target,
+    );
+    await act(async () =>
+      host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
+    );
+    api
+      .mockRejectedValueOnce(new ApiError("Lost reply", status))
+      .mockResolvedValueOnce({
+        settings: { ...settings, enabled: false, war_started: true },
+        revision: "fresh",
+        history: [],
+      });
+    await act(async () =>
+      host.querySelector<HTMLElement>("[role=switch]")!.click(),
+    );
+    expect(host.querySelector<HTMLInputElement>("[role=switch]")!.checked).toBe(
+      false,
+    );
+    expect(
+      host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+    ).toBe(false);
+    api.mockResolvedValueOnce({
+      settings: { ...settings, enabled: false, war_started: false },
+      revision: "saved",
+      history: [],
+    });
+    await act(async () => button("Try again").click());
+    expect(
+      api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
+    ).toEqual({
+      revision: "fresh",
+      settings: sharedSchedule
+        ? {
+            enabled: false,
+            channel_id: settings.channel_id,
+            war_started: false,
+            minutes: settings.minutes,
+          }
+        : { ...settings, enabled: false, war_started: false },
+    });
+  },
+);
+
+it.each([
+  ["Alpha", "Alpha keeps its own schedule."],
+  ["Alpha, Beta", "Alpha, Beta keep their own schedule."],
+])("pluralizes own schedule names (%s)", async (names, text) => {
+  await render({
+    kind: "shared",
+    clanCount: 3,
+    ownClanNames: names.split(", "),
+  });
+  expect(host.textContent).toContain(text);
+});
+
+it("keeps an existing different Family type for a fresh staff decision", async () => {
+  const existing = {
+    tag: "#P2Y",
+    name: "Already linked",
+    type: "FWA",
+    revision: "a",
+  };
+  api.mockImplementation(async (_path, method, body) => {
+    if (method === "PUT")
+      return { settings: body.settings, revision: "saved", history: [] };
+    if (_path.endsWith("/lookup")) return { state: "existing", clan: existing };
+    return {
+      settings: { ...settings, enabled: false },
+      revision: "r1",
+      history: [],
+    };
+  });
+  await render({
+    kind: "clan",
+    mode: "setup",
+    missingFamily: true,
+    clan: { tag: "#P2Y", name: "Already linked" },
+  });
+  const type = host.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    type.value = "CWL";
+    type.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await pickOption(host.querySelector<HTMLElement>(".search-picker")!, "#war");
+  await act(async () => button("Add clan and turn on reminders").click());
+  expect(host.textContent).toContain(
+    "Already linked is already in Family clans as FWA. Its type stays FWA.",
+  );
+  expect(type.value).toBe("FWA");
+  expect(
+    api.mock.calls.filter(
+      (call) => call[1] === "POST" || call[1] === "PATCH" || call[1] === "PUT",
+    ),
+  ).toHaveLength(0);
+  expect(button("Turn on reminders")).toBeDefined();
+  expect(
+    host.querySelector<HTMLElement>(".search-picker")!.textContent,
+  ).toContain("#war");
+  await act(async () => button("Turn on reminders").click());
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });

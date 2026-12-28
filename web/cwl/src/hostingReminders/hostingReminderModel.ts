@@ -66,6 +66,16 @@ export function mainHostingReminderLine(
           tone: "setup",
           action: action("setup"),
         };
+  if (
+    row.health.category === "attention" &&
+    overview.unavailable?.includes(clan.tag)
+  )
+    return {
+      label: "Reminders need attention",
+      detail: row.health.label,
+      tone: "error",
+      action: action("review"),
+    };
   if (row.settings.enabled && !row.settings.channel_id)
     return {
       label: "No reminder channel",
@@ -118,6 +128,7 @@ export function lazyHostingReminderLine(
   month: string | null,
   overview: OverviewData | null,
   writable: boolean,
+  family?: Clan[] | null,
 ): HostingReminderLine | null {
   if (
     !clan.pool ||
@@ -142,13 +153,39 @@ export function lazyHostingReminderLine(
   }
   const row = data.clans.find((item) => item.tag === clan.tag);
   if (!row) return null;
-  if (row.own_reminders) {
-    const own = overview?.clans.find((item) => item.clan.tag === clan.tag);
+  const own = overview?.clans.find((item) => item.clan.tag === clan.tag);
+  const familyClan = family?.find((item) => item.tag === clan.tag);
+  if (
+    overview &&
+    familyClan &&
+    !own &&
+    !overview.unavailable?.includes(clan.tag) &&
+    !overview.unavailable?.includes("clan_identity")
+  )
     return {
-      label: "Reminders on",
-      detail: `Own schedule${own ? ` · ${scheduleSummary(own.settings)}` : ""}`,
-      tone: "on",
-      action: writable && overview ? "edit" : null,
+      label: "Reminders off",
+      detail: "Not active in Family clans",
+      tone: "muted",
+      action: null,
+    };
+  if (row.own_reminders) {
+    if (!own)
+      return {
+        label: "Reminders on",
+        detail: "Own schedule",
+        tone: "on",
+        action: writable && overview ? "edit" : null,
+      };
+    const ownLine = mainHostingReminderLine(
+      clan,
+      overview!,
+      family || [{ ...own.clan, type: own.clan.type || "CWL" }],
+      writable,
+    );
+    if (!ownLine) return null;
+    return {
+      ...ownLine,
+      detail: `Own schedule${ownLine.detail ? ` · ${ownLine.detail}` : ""}`,
     };
   }
   if (row.health === "attention")
@@ -184,7 +221,10 @@ export function mainHostingReminderSummary(lines: HostingReminderLine[]) {
     [counts.on, "on"],
     [counts.off, "off"],
     [counts.setup, "to set up"],
-    [counts.attention, "needs attention"],
+    [
+      counts.attention,
+      counts.attention === 1 ? "needs attention" : "need attention",
+    ],
   ]
     .filter(([count]) => count)
     .map(([count, label]) => `${count} ${label}`)

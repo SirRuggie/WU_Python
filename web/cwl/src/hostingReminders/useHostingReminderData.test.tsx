@@ -98,3 +98,26 @@ it("ignores responses from the previous season and suppresses rows on failure", 
   expect(result.error).toBe("Reminder status unavailable");
   expect(result.lazy).toBeNull();
 });
+
+it.each(["/manage/war-reminders/overview", "/manage/clans"])(
+  "keeps Lazy rows available when the optional %s read fails",
+  async (failingPath) => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === failingPath) throw new Error("Unavailable");
+      if (path === "/manage/lazy-cwl-reminders")
+        return {
+          settings: { enabled: true },
+          clans: [],
+          season: { cycle: "2027-01" },
+        };
+      return { clans: [] };
+    });
+    const render = await setup(["cwl_reminders", "clans"]);
+    await render();
+    expect(result.lazy?.settings.enabled).toBe(true);
+    expect(result.error).toBe("");
+    expect(
+      failingPath.endsWith("overview") ? result.overview : result.familyClans,
+    ).toBeNull();
+  },
+);

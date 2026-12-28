@@ -3,6 +3,7 @@ import ActionPanel from "../ActionPanel";
 import LoadError from "../LoadError";
 import ConfirmDialog from "../ConfirmDialog";
 import { api, ApiError } from "../api";
+import { managementPaths } from "../managementLinks";
 import { useDashboardPermission } from "../DashboardPermissions";
 import type { AnnouncementChannel } from "../announcements";
 import ScheduleEditor from "../warReminders/ScheduleEditor";
@@ -15,6 +16,7 @@ import {
 } from "../warReminders/lazyReminderSettings";
 import {
   HostingSetupFailure,
+  HostingClanTypeConflict,
   RemovedHostingClan,
   reminderPath,
   saveHostingSetup,
@@ -88,6 +90,7 @@ export default function HostingReminderPanel({
   const [loading, setLoading] = useState(!setup && !review);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [typeConflict, setTypeConflict] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [accessLost, setAccessLost] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -225,6 +228,7 @@ export default function HostingReminderPanel({
       return;
     operation.current = true;
     setBusy(true);
+    setTypeConflict(false);
     setError("");
     try {
       if (setup && target.kind === "clan") {
@@ -290,11 +294,16 @@ export default function HostingReminderPanel({
         (failure.status === 401 || failure.status === 403);
       if (denied) setAccessLost(true);
       setRemoved(cause instanceof RemovedHostingClan);
+      if (cause instanceof HostingClanTypeConflict) {
+        setType(cause.clan.type);
+        setTypeConflict(true);
+      }
       setError(
         denied
           ? "Your reminder access changed. Refresh after access is restored."
           : cause instanceof HostingSetupFailure ||
-              cause instanceof RemovedHostingClan
+              cause instanceof RemovedHostingClan ||
+              cause instanceof HostingClanTypeConflict
             ? cause.message
             : "Reminders did not save. Try again.",
       );
@@ -304,13 +313,17 @@ export default function HostingReminderPanel({
           const fresh = shared
             ? await readLazyReminderSettings()
             : await api<ReminderData>(reminderPath(target.clan.tag));
-          if (mounted.current)
-            setSaved({
-              ...fresh,
-              settings: shared
-                ? lazyEditorSettings(fresh.settings)
-                : fresh.settings,
-            } as ReminderData);
+          if (mounted.current && loadedAllowed.current) {
+            const settings = shared
+              ? lazyEditorSettings(fresh.settings)
+              : fresh.settings;
+            setSaved({ ...fresh, settings } as ReminderData);
+            setDraft((current) => ({ ...current, enabled: settings.enabled }));
+            initial.current = JSON.stringify({
+              ...JSON.parse(initial.current),
+              enabled: settings.enabled,
+            });
+          }
         } catch {
           /* Keep the draft and retry explicitly. */
         }
@@ -347,7 +360,7 @@ export default function HostingReminderPanel({
           >
             {busy
               ? "Saving…"
-              : error
+              : error && !typeConflict
                 ? "Try again"
                 : setup
                   ? target.kind === "clan" &&
@@ -385,7 +398,9 @@ export default function HostingReminderPanel({
               {error}
               {removed && (
                 <p>
-                  <a href="/cwl/clans">Open Family clans</a>
+                  <a href={managementPaths["clan-management"]}>
+                    Open Family clans
+                  </a>
                 </p>
               )}
               {!saved && !setup && !removed && (
@@ -440,7 +455,7 @@ export default function HostingReminderPanel({
                 <p>
                   Applies to {target.clanCount} Lazy clans.
                   {target.ownClanNames.length > 0
-                    ? ` ${target.ownClanNames.join(", ")} keeps its own schedule.`
+                    ? ` ${target.ownClanNames.join(", ")} ${target.ownClanNames.length === 1 ? "keeps its own schedule" : "keep their own schedule"}.`
                     : ""}
                 </p>
               )}
@@ -449,12 +464,15 @@ export default function HostingReminderPanel({
                   No reminder channel. Select one.
                 </p>
               )}
-              {progress.current.clan && error && setup && (
-                <p>
-                  Family clans · Added ·{" "}
-                  {progress.current.clan.type || "Type not set"}
-                </p>
-              )}
+              {progress.current.addedHere &&
+                progress.current.clan &&
+                error &&
+                setup && (
+                  <p>
+                    Family clans · Added ·{" "}
+                    {progress.current.clan.type || "Type not set"}
+                  </p>
+                )}
               {(setup || saved) && (
                 <div className={setup ? "hosting-reminder-setup-schedule" : ""}>
                   <ScheduleEditor

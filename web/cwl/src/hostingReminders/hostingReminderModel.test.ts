@@ -239,3 +239,201 @@ it("does not count waiting or maintenance checks as confirmed on schedules", () 
     ]),
   ).toBe("");
 });
+
+it("shows unavailable settings as attention before the default disabled setting", () => {
+  const failed: OverviewData = {
+    ...overview,
+    unavailable: [clan.tag],
+    clans: [
+      {
+        ...overview.clans[0],
+        settings: { ...settings, enabled: false, channel_id: "" },
+        health: {
+          category: "attention",
+          label: "Summary unavailable",
+          detail: "",
+        },
+      },
+    ],
+  };
+  expect(mainHostingReminderLine(clan, failed, family, true)).toMatchObject({
+    label: "Reminders need attention",
+    detail: "Summary unavailable",
+    action: "review",
+  });
+  expect(
+    mainHostingReminderLine(clan, failed, family, false)?.action,
+  ).toBeNull();
+});
+
+it("uses singular and plural attention wording", () => {
+  const attention = {
+    label: "Reminders need attention",
+    detail: "",
+    tone: "error" as const,
+    action: null,
+  };
+  expect(mainHostingReminderSummary([attention])).toBe("1 needs attention");
+  expect(mainHostingReminderSummary([attention, attention])).toBe(
+    "2 need attention",
+  );
+});
+
+const lazyOwnData: LazyReminderData = {
+  settings,
+  revision: "r",
+  updated_at: null,
+  updated_by_name: null,
+  season: { id: 1, label: "January", cycle: "2027-01" },
+  season_error: null,
+  history: [],
+  clans: [
+    {
+      tag: clan.tag,
+      name: clan.name,
+      own_reminders: true,
+      health: "ok",
+      detail: "",
+      checked_at: null,
+      war_end: null,
+      latest: null,
+    },
+  ],
+};
+it("uses the individual overview health for Lazy own schedules", () => {
+  const own = { ...clan, pool: "lazy" } as RosterClan;
+  const cases = [
+    {
+      row: { ...overview.clans[0], settings: { ...settings, channel_id: "" } },
+      label: "No reminder channel",
+      action: "channel",
+    },
+    {
+      row: { ...overview.clans[0], settings: { ...settings, enabled: false } },
+      label: "Reminders off",
+      action: "edit",
+    },
+    {
+      row: {
+        ...overview.clans[0],
+        health: {
+          category: "attention" as const,
+          label: "Check delivery",
+          detail: "",
+        },
+      },
+      label: "Reminders need attention",
+      action: "review",
+    },
+    {
+      row: {
+        ...overview.clans[0],
+        health: {
+          category: "pending" as const,
+          label: "Waiting for a check",
+          detail: "",
+        },
+      },
+      label: "Waiting for a check",
+      action: "edit",
+    },
+    {
+      row: {
+        ...overview.clans[0],
+        health: {
+          category: "maintenance" as const,
+          label: "Clash maintenance",
+          detail: "",
+        },
+      },
+      label: "Clash maintenance",
+      action: "edit",
+    },
+  ];
+  for (const { row, label, action } of cases) {
+    const current = { ...overview, clans: [row] };
+    const line = lazyHostingReminderLine(
+      own,
+      lazyOwnData,
+      "same",
+      "2027-01",
+      current,
+      true,
+      family,
+    );
+    expect(line).toMatchObject({ label, action });
+    expect(line?.detail).toMatch(/^Own schedule/);
+    expect(
+      lazyHostingReminderLine(
+        own,
+        lazyOwnData,
+        "same",
+        "2027-01",
+        current,
+        false,
+        family,
+      )?.action,
+    ).toBeNull();
+  }
+  expect(
+    lazyHostingReminderLine(own, lazyOwnData, "same", "2027-01", null, false),
+  ).toMatchObject({
+    label: "Reminders on",
+    detail: "Own schedule",
+    action: null,
+  });
+});
+
+it("only marks inactive Lazy Family rows after both authorized reads succeeded", () => {
+  const own = { ...clan, pool: "lazy" } as RosterClan;
+  const absent = { ...overview, clans: [] };
+  for (const ownReminders of [true, false]) {
+    const data = {
+      ...lazyOwnData,
+      clans: [{ ...lazyOwnData.clans[0], own_reminders: ownReminders }],
+    };
+    expect(
+      lazyHostingReminderLine(
+        own,
+        data,
+        "same",
+        "2027-01",
+        absent,
+        true,
+        family,
+      ),
+    ).toMatchObject({
+      label: "Reminders off",
+      detail: "Not active in Family clans",
+      action: null,
+    });
+  }
+  for (const unavailable of [[clan.tag], ["clan_identity"]]) {
+    expect(
+      lazyHostingReminderLine(
+        own,
+        lazyOwnData,
+        "same",
+        "2027-01",
+        { ...absent, unavailable },
+        true,
+        family,
+      )?.label,
+    ).toBe("Reminders on");
+  }
+  expect(
+    lazyHostingReminderLine(own, lazyOwnData, "same", "2027-01", absent, false)
+      ?.label,
+  ).toBe("Reminders on");
+  expect(
+    lazyHostingReminderLine(
+      own,
+      lazyOwnData,
+      "same",
+      "2027-01",
+      null,
+      true,
+      family,
+    )?.label,
+  ).toBe("Reminders on");
+});

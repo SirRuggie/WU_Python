@@ -50,11 +50,16 @@ export function useHostingReminderData({
     const turn = ++generation.current;
     setState({ key, data: empty, loading: true, error: "" });
     try {
-      const [overview, family, lazy] = await Promise.all([
+      const readClanData = <T>(path: string) =>
         canReadClans
-          ? api<OverviewData>("/manage/war-reminders/overview")
-          : null,
-        canReadClans ? api<{ clans: Clan[] }>("/manage/clans") : null,
+          ? api<T>(path).catch((error: unknown) => {
+              if (pool === "main") throw error;
+              return null;
+            })
+          : null;
+      const [overview, family, lazy] = await Promise.all([
+        readClanData<OverviewData>("/manage/war-reminders/overview"),
+        readClanData<{ clans: Clan[] }>("/manage/clans"),
         pool === "lazy" ? readLazyReminderSettings() : null,
       ]);
       if (generation.current !== turn || currentKey.current !== key) return;

@@ -10,20 +10,30 @@ export type SetupClan = {
 export type SetupProgress = {
   clan: SetupClan | null;
   addAttempted: boolean;
+  addedHere?: boolean;
   typeSaved: boolean;
 };
 export class RemovedHostingClan extends Error {}
+export class HostingClanTypeConflict extends Error {
+  constructor(public clan: SetupClan) {
+    super(
+      `${clan.name} is already in Family clans as ${clan.type}. Its type stays ${clan.type}.`,
+    );
+  }
+}
 export class HostingSetupFailure extends Error {
   constructor(
     public step: "clan" | "type" | "reminders",
     public cause: unknown,
+    message?: string,
   ) {
     super(
-      step === "type"
-        ? "Clan added. The type did not save. Try again."
-        : step === "reminders"
-          ? "Reminders did not save. Try again."
-          : "The clan add could not be confirmed. Try again to check it.",
+      message ??
+        (step === "type"
+          ? "The type did not save. Try again."
+          : step === "reminders"
+            ? "Reminders did not save. Try again."
+            : "The clan add could not be confirmed. Try again to check it."),
     );
   }
 }
@@ -47,11 +57,18 @@ export async function saveHostingSetup(
   current: () => boolean = () => true,
 ): Promise<ReminderData | null> {
   if (!current()) return null;
+  const acceptExistingClan = (clan: SetupClan) => {
+    const typeSetHere = progress.typeSaved && progress.clan?.type === clan.type;
+    progress.clan = clan;
+    if (clan.type && clan.type !== type && !typeSetHere)
+      throw new HostingClanTypeConflict(clan);
+  };
   if (!progress.clan) {
     try {
       const lookup = await api<{
         state: "found" | "existing" | "removed";
         clan?: SetupClan;
+        name?: string;
       }>(`${clanPath(tag)}/lookup`);
       if (!current()) return null;
       if (lookup.state === "removed")
@@ -59,17 +76,21 @@ export async function saveHostingSetup(
           "This clan was removed from Family clans before. Restore it there.",
         );
       if (lookup.state === "existing" && lookup.clan)
-        progress.clan = lookup.clan;
+        acceptExistingClan(lookup.clan);
       else {
         if (lookup.state !== "found")
           throw new Error(
             "The Family clan lookup returned an incomplete result.",
           );
-        // An unresolved POST is reconciled by lookup, never replayed automatically.
-        if (progress.addAttempted)
-          throw new Error(
-            "The earlier add is still unconfirmed. Refresh Family clans before continuing.",
+        // A confirmed absence permits a later explicit attempt, not an automatic replay.
+        if (progress.addAttempted) {
+          progress.addAttempted = false;
+          throw new HostingSetupFailure(
+            "clan",
+            null,
+            `${lookup.name || tag} was not added. Try again.`,
           );
+        }
         progress.addAttempted = true;
         try {
           const added = await api<{ clan: SetupClan }>(
@@ -78,6 +99,7 @@ export async function saveHostingSetup(
             { tag },
           );
           progress.clan = added.clan;
+          progress.addedHere = true;
         } catch (error) {
           if (
             error instanceof ApiError &&
@@ -86,16 +108,37 @@ export async function saveHostingSetup(
             error.status !== 408
           )
             progress.addAttempted = false;
-          throw error;
+          if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          const existing = await api<{
+            state: "found" | "existing" | "removed";
+            clan?: SetupClan;
+          }>(`${clanPath(tag)}/lookup`);
+          if (!current()) return null;
+          if (existing.state === "removed")
+            throw new RemovedHostingClan(
+              "This clan was removed from Family clans before. Restore it there.",
+            );
+          if (existing.state !== "existing" || !existing.clan) throw error;
+          acceptExistingClan(existing.clan);
         }
       }
       onProgress();
     } catch (error) {
-      if (error instanceof RemovedHostingClan) throw error;
+      if (
+        error instanceof RemovedHostingClan ||
+        error instanceof HostingClanTypeConflict ||
+        error instanceof HostingSetupFailure
+      )
+        throw error;
       throw new HostingSetupFailure("clan", error);
     }
   }
   if (!current()) return null;
+  if (!progress.clan)
+    throw new HostingSetupFailure(
+      "clan",
+      new Error("The Family clan save returned an incomplete result."),
+    );
   if (progress.clan.type !== type) {
     try {
       const lookup = await api<{ state: string; clan?: SetupClan }>(
@@ -106,7 +149,7 @@ export async function saveHostingSetup(
         throw new RemovedHostingClan(
           "This clan was removed from Family clans before. Restore it there.",
         );
-      progress.clan = lookup.clan;
+      acceptExistingClan(lookup.clan);
       if (progress.clan.type !== type)
         progress.clan = await api<SetupClan>(clanPath(tag), "PATCH", {
           revision: progress.clan.revision,
@@ -115,8 +158,18 @@ export async function saveHostingSetup(
       progress.typeSaved = true;
       onProgress();
     } catch (error) {
-      if (error instanceof RemovedHostingClan) throw error;
-      throw new HostingSetupFailure("type", error);
+      if (
+        error instanceof RemovedHostingClan ||
+        error instanceof HostingClanTypeConflict
+      )
+        throw error;
+      throw new HostingSetupFailure(
+        "type",
+        error,
+        progress.addedHere
+          ? "Clan added. The type did not save. Try again."
+          : "The type did not save. Try again.",
+      );
     }
   }
   if (!current()) return null;

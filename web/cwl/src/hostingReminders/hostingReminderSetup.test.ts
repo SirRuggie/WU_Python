@@ -4,6 +4,7 @@ import {
   saveHostingSetup,
   RemovedHostingClan,
   HostingSetupFailure,
+  HostingClanTypeConflict,
   type SetupProgress,
 } from "./hostingReminderSetup";
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -72,14 +73,17 @@ it("reconciles a lost add response without repeating POST", async () => {
     .mockResolvedValueOnce({ ...reminder, settings });
   await saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn());
   expect(api.mock.calls.filter((c) => c[1] === "POST")).toHaveLength(1);
+  expect(progress.addedHere).not.toBe(true);
 });
-it("an unresolved absent add stays fail closed", async () => {
+it("a confirmed absent add permits a later explicit retry without posting immediately", async () => {
   progress.addAttempted = true;
-  api.mockResolvedValue({ state: "found" });
+  api.mockResolvedValue({ state: "found", name: clan.name });
   await expect(
     saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
-  ).rejects.toThrow("could not be confirmed");
+  ).rejects.toThrow("A clan was not added. Try again.");
+  expect(progress.addAttempted).toBe(false);
   expect(api).toHaveBeenCalledTimes(1);
+  expect(progress.clan).toBeNull();
 });
 it("type failure retry reads latest type and sends only missing reminder step", async () => {
   progress.clan = clan;
@@ -158,4 +162,199 @@ it("a reminder conflict retries only settings with the fresh revision", async ()
     "PUT",
   ]);
   expect(api.mock.calls[3][2]).toEqual({ settings, revision: "fresh" });
+});
+
+it("503 then two explicit retries sends exactly two POSTs and retains settings", async () => {
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Clash unavailable", 503));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("could not be confirmed");
+  expect(progress.addAttempted).toBe(true);
+  api.mockResolvedValueOnce({ state: "found", name: clan.name });
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("A clan was not added. Try again.");
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(progress.addAttempted).toBe(false);
+  const typed = { ...settings, minutes: [500, 70] };
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockResolvedValueOnce({ clan: { ...clan, type: "CWL" } })
+    .mockResolvedValueOnce(reminder)
+    .mockResolvedValueOnce({ ...reminder, settings: typed });
+  await saveHostingSetup(clan.tag, "CWL", typed, progress, vi.fn());
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(2);
+  expect(progress.addedHere).toBe(true);
+  expect(
+    api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
+  ).toEqual({
+    settings: typed,
+    revision: "reminder1",
+  });
+});
+
+it("a failed reconciliation lookup stays unconfirmed without another POST", async () => {
+  progress.addAttempted = true;
+  api.mockRejectedValueOnce(new ApiError("Lookup unavailable", 503));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("could not be confirmed");
+  expect(progress.addAttempted).toBe(true);
+  expect(progress.clan).toBeNull();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("409 on the second explicit POST continues with the current Family clan", async () => {
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Lost response", 0));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toBeInstanceOf(HostingSetupFailure);
+  api.mockResolvedValueOnce({ state: "found", name: clan.name });
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("was not added");
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Already in Family clans", 409))
+    .mockResolvedValueOnce({
+      state: "existing",
+      clan: { ...clan, type: "CWL" },
+    })
+    .mockResolvedValueOnce(reminder)
+    .mockResolvedValueOnce({ ...reminder, settings });
+  await saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn());
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(2);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(progress.clan?.type).toBe("CWL");
+  expect(progress.addedHere).not.toBe(true);
+});
+
+it.each([false, true])(
+  "type failure attributes an add only when confirmed here (%s)",
+  async (addedHere) => {
+    progress.clan = clan;
+    progress.addedHere = addedHere;
+    api
+      .mockResolvedValueOnce({ state: "existing", clan })
+      .mockRejectedValueOnce(new ApiError("Type did not save", 503));
+    await expect(
+      saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+    ).rejects.toThrow(
+      addedHere
+        ? "Clan added. The type did not save. Try again."
+        : /^The type did not save. Try again\.$/,
+    );
+    expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(0);
+  },
+);
+
+it("a 409 add reconciliation that cannot read the clan does not repeat its POST", async () => {
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Already exists", 409))
+    .mockRejectedValueOnce(new ApiError("Lookup unavailable", 503));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("could not be confirmed");
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+});
+
+it("keeps a different type returned by the initial existing lookup without a PATCH", async () => {
+  const existing = { ...clan, type: "Tactical", revision: "staff-2" };
+  api.mockResolvedValueOnce({ state: "existing", clan: existing });
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toMatchObject({
+    message:
+      "A clan is already in Family clans as Tactical. Its type stays Tactical.",
+    clan: existing,
+  });
+  expect(progress.clan).toEqual(existing);
+  expect(progress.addedHere).not.toBe(true);
+  expect(api).toHaveBeenCalledTimes(1);
+  api
+    .mockResolvedValueOnce(reminder)
+    .mockResolvedValueOnce({ ...reminder, settings });
+  await saveHostingSetup(clan.tag, existing.type, settings, progress, vi.fn());
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+});
+
+it("does not replace a type another staff member set while this panel was open", async () => {
+  progress.clan = clan;
+  const current = { ...clan, type: "FWA", revision: "staff-3" };
+  api.mockResolvedValueOnce({ state: "existing", clan: current });
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toBeInstanceOf(HostingClanTypeConflict);
+  expect(progress.clan).toEqual(current);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+
+it("a type changed by another staff member after this panel saved is also kept", async () => {
+  progress.clan = { ...clan, type: "CWL" };
+  progress.typeSaved = true;
+  api.mockResolvedValueOnce({
+    state: "existing",
+    clan: { ...clan, type: "FWA" },
+  });
+  await expect(
+    saveHostingSetup(clan.tag, "Tactical", settings, progress, vi.fn()),
+  ).rejects.toBeInstanceOf(HostingClanTypeConflict);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+
+it("can apply a new explicit type selection when the current type was saved by this panel", async () => {
+  progress.clan = { ...clan, type: "CWL" };
+  progress.typeSaved = true;
+  api
+    .mockResolvedValueOnce({ state: "existing", clan: progress.clan })
+    .mockResolvedValueOnce({ ...clan, type: "FWA", revision: "saved-fwa" })
+    .mockResolvedValueOnce(reminder)
+    .mockResolvedValueOnce({ ...reminder, settings });
+  await saveHostingSetup(clan.tag, "FWA", settings, progress, vi.fn());
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+  expect(api.mock.calls.find((call) => call[1] === "PATCH")?.[2]).toEqual({
+    revision: "family1",
+    values: { type: "FWA" },
+  });
+});
+
+it("an existing clan with the selected type proceeds without a type write", async () => {
+  api
+    .mockResolvedValueOnce({
+      state: "existing",
+      clan: { ...clan, type: "CWL" },
+    })
+    .mockResolvedValueOnce(reminder)
+    .mockResolvedValueOnce({ ...reminder, settings });
+  await saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn());
+  expect(
+    api.mock.calls.filter((call) => call[1] === "PATCH" || call[1] === "POST"),
+  ).toHaveLength(0);
+});
+
+it("does not attribute an ambiguous add when an existing untyped clan then fails its type save", async () => {
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Lost add response", 0));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("could not be confirmed");
+  api
+    .mockResolvedValueOnce({ state: "existing", clan })
+    .mockResolvedValueOnce({ state: "existing", clan })
+    .mockRejectedValueOnce(new ApiError("Type failed", 503));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow(/^The type did not save. Try again\.$/);
+  expect(progress.clan).toEqual(clan);
+  expect(progress.addedHere).not.toBe(true);
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
 });

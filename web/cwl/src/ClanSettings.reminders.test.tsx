@@ -112,7 +112,7 @@ function state() {
       clans: [
         {
           clan: family,
-          settings,
+          settings: { ...settings },
           revision: "r1",
           health: { category: "tracking", label: "Monitoring", detail: "" },
         },
@@ -121,7 +121,7 @@ function state() {
     },
     familyClans: [family],
     lazy: {
-      settings,
+      settings: { ...settings },
       season: { cycle: "2027-01" },
       clans: [
         { tag: main.tag, name: main.name, own_reminders: false, health: "ok" },
@@ -237,8 +237,9 @@ it("Lazy attention opens a Review under the Lazy scope without a Family grant", 
   data.canReadClans = false;
   data.lazy.clans[0].health = "attention";
   await render({ pool: "lazy", clans: [{ ...main, pool: "lazy" }] });
-  expect(mocks.api).not.toHaveBeenCalled();
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
   await act(async () => button("Review").click());
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
   expect(mocks.target).toMatchObject({
     kind: "clan",
     mode: "review",
@@ -362,9 +363,17 @@ it("cancels pending reminder focus when the season scope changes", async () => {
   outside.remove();
 });
 
-it("the editable Lazy list does not request an inventory before opening its shared panel", async () => {
-  await render({ pool: "lazy", clans: [{ ...main, pool: "lazy" }] });
-  expect(mocks.api).not.toHaveBeenCalled();
+it("loads one editor inventory for the Lazy summary and shares it with the panel", async () => {
+  const options = {
+    pool: "lazy" as const,
+    clans: [{ ...main, pool: "lazy" as const }],
+  };
+  await render(options);
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
+  expect(
+    host.querySelector(".hosting-reminder-summary")?.textContent,
+  ).toContain("#war-reminders");
+  await render(options);
   await act(async () => button("Edit shared").click());
   expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
   expect(mocks.panelChannels).toMatchObject({
@@ -373,6 +382,30 @@ it("the editable Lazy list does not request an inventory before opening its shar
     error: "",
   });
 });
+
+it.each([403, 503])(
+  "keeps Lazy status visible when its channel inventory returns %s",
+  async (status) => {
+    mocks.api.mockRejectedValueOnce({ status });
+    const options = {
+      pool: "lazy" as const,
+      clans: [{ ...main, pool: "lazy" as const }],
+    };
+    await render(options);
+    await render(options);
+    expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
+    expect(
+      host.querySelector(".hosting-reminder-summary")?.textContent,
+    ).toContain("Shared Lazy schedule on");
+    expect(
+      host.querySelector(".hosting-reminder-summary")?.textContent,
+    ).not.toContain("#war-reminders");
+    expect(host.querySelector("[data-reminder-clan]")?.textContent).toContain(
+      "Reminders on",
+    );
+    expect(host.textContent).not.toContain("Reminder status unavailable");
+  },
+);
 
 it.each(["rejected", "incomplete"])(
   "a %s panel inventory stays incomplete and exposes the load error",

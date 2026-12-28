@@ -8,27 +8,35 @@ month. Historical seasons show no reminder lines. Later months show when the sha
 schedule starts.
 
 Settings reads start when Hosting clans opens and refresh after saves, without polling.
-Permission guards run before requests. The setup flow retains completed steps, reconciles
-uncertain adds without repeating the POST, and keeps typed values across conflicts.
+Permission guards run before requests. The setup flow retains completed steps and typed
+values. After an uncertain add, a successful lookup confirming the clan is absent permits
+one new explicit add. An existing clan continues without an add. If that clan already has
+a different type, the panel shows and preserves the saved type for the next explicit
+schedule save.
 Switches immediately save only the saved schedule. Channel and type setup remain an
 explicit footer action. No test reminder is sent from this workflow.
 
-The Lazy endpoint currently folds pending and maintenance into health=waiting, shown
-as “Waiting for a check”; health=ok is shown as “Reminders on” without inspecting raw
-detail text (Shaka 1938). Family list and overview responses have no typed removal or
-archive marker. Family removal deletes the live row, while the explicit setup lookup
-can return its removed history. The list makes no extra per-clan lookup or inference.
+The Lazy endpoint folds pending and maintenance into health=waiting, shown as “Waiting
+for a check” on shared schedules. For an own-schedule clan, an available overview supplies
+its state and action. Without the overview, that row falls back to “Reminders on” and
+“Own schedule.” When both authorized reads succeed, a Family clan absent from an
+available overview shows “Reminders off” and “Not active in Family clans,” or the
+typed archive reason. Staff without the clans permission cannot infer that state.
+Family removal deletes the live row, while explicit setup lookup can return its history
+(Shaka 1938 and 1969).
 
 Status: frontend prepared for review. The review covers status, permission, month,
 retry and stale-response behavior using isolated fixtures at narrow and wide widths.
 The first commit includes the three 385 follow-ups requested in Shaka 1939.
 
-A “No reminder channel” list state means the saved channel is empty. List reads
-do not fetch the channel inventory. A deleted saved channel is exposed by existing
-overview health only after the first failed delivery. Editors validate the saved
-destination after a complete successful channel inventory read, show “No reminder
-channel. Select one.” for a missing destination, and require a current selection
-before saving. Failed or pending inventory reads use loading or error feedback.
+A “No reminder channel” list state means the saved channel is empty. The Main list
+uses overview health for a deleted saved channel after the first failed delivery.
+The Lazy list loads channel names once for staff with access to that inventory. If
+the name lookup fails, the summary keeps its schedule state and times. Editors
+validate the saved destination after a complete successful channel inventory read,
+show “No reminder channel. Select one.” for a missing destination, and require a
+current selection before saving. Failed or pending inventory reads use loading or
+error feedback.
 
 Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Family clans).
 

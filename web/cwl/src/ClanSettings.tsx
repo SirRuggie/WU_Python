@@ -11,7 +11,13 @@ import {
   clanRulesDraft,
   validateClanRules,
 } from "./clanSettingsModel";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { Bell, Check } from "lucide-react";
 import { api, type Pool, type Season } from "./api";
@@ -100,6 +106,7 @@ export default function ClanSettings(props: Props) {
   });
   const channelRead = useRef<Promise<void> | null>(null);
   const channelsKnown = useRef(false);
+  const lazySummaryRequested = useRef(false);
   const mounted = useRef(true);
   const added = useRef<{ name: string; pool: Pool | null } | null>(null);
   const [hostingNotice, setHostingNotice] = useState<string | null>(null);
@@ -118,7 +125,7 @@ export default function ClanSettings(props: Props) {
   };
   const visibleNotice =
     props.notice === undefined ? hostingNotice : props.notice;
-  const loadChannels = () => {
+  const loadChannels = useCallback(() => {
     if (channelsKnown.current) return Promise.resolve();
     if (channelRead.current) return channelRead.current;
     setChannelLoading(true);
@@ -141,7 +148,7 @@ export default function ClanSettings(props: Props) {
         if (mounted.current) setChannelLoading(false);
       });
     return channelRead.current;
-  };
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -151,6 +158,18 @@ export default function ClanSettings(props: Props) {
   const writable = !!props.remindersWritable && !props.archived;
   const visibleReminders =
     reminders.visibility !== "hidden" && reminders.visibility !== "unknown";
+  const showLazyChannelName =
+    props.pool === "lazy" &&
+    reminders.canReadLazy &&
+    writable &&
+    visibleReminders &&
+    !!reminders.lazy &&
+    !reminders.error;
+  useEffect(() => {
+    if (!showLazyChannelName || lazySummaryRequested.current) return;
+    lazySummaryRequested.current = true;
+    void loadChannels();
+  }, [loadChannels, showLazyChannelName]);
   reminderFocusContext.current = {
     scope: reminderScope,
     panelOpen: !!panel,
@@ -179,8 +198,9 @@ export default function ClanSettings(props: Props) {
                 reminders.lazy,
                 reminders.visibility,
                 props.season?.cwl_month || null,
-                reminders.overview,
+                reminders.canReadClans ? reminders.overview : null,
                 writable,
+                reminders.canReadClans ? reminders.familyClans : null,
               )
             : null;
       if (line && clan.pool === props.pool) lines.set(clan.tag, line);
@@ -190,8 +210,11 @@ export default function ClanSettings(props: Props) {
     reminders.lazy &&
     sharedLazyReminderSummary(
       reminders.lazy,
-      channels.find((item) => item.id === reminders.lazy?.settings.channel_id)
-        ?.name,
+      showLazyChannelName && !channelError
+        ? channels.find(
+            (item) => item.id === reminders.lazy?.settings.channel_id,
+          )?.name
+        : undefined,
     );
   const hasReminders =
     visibleReminders &&
@@ -395,14 +418,11 @@ export default function ClanSettings(props: Props) {
           data-shared-reminders={props.pool === "lazy" || undefined}
           tabIndex={-1}
         >
-          {reminders.error || (props.pool === "lazy" && channelError) ? (
+          {reminders.error ? (
             <LoadError
               message="Reminder status unavailable"
-              busy={reminders.loading || channelLoading}
-              onRetry={() => {
-                void reminders.retry();
-                if (props.pool === "lazy") void loadChannels();
-              }}
+              busy={reminders.loading}
+              onRetry={() => void reminders.retry()}
             />
           ) : reminders.loading ? (
             <span role="status">Loading reminder status…</span>
@@ -557,47 +577,46 @@ export default function ClanSettings(props: Props) {
                       )}
                     </span>
                   </Button>
-                  {lines.has(item.tag) &&
-                    !(props.pool === "lazy" && channelError) && (
-                      <div
-                        className={`hosting-reminder-line is-${lines.get(item.tag)!.tone}`}
-                        data-reminder-clan={item.tag}
-                        tabIndex={-1}
-                        role="group"
-                        aria-label={`${item.name} reminders`}
-                      >
-                        <Bell size={16} aria-hidden="true" />
-                        <span className="hosting-reminder-copy">
-                          <strong>{lines.get(item.tag)!.label}</strong>
-                          {lines.get(item.tag)!.detail && (
-                            <span>{lines.get(item.tag)!.detail}</span>
-                          )}
-                        </span>
-                        {lines.get(item.tag)!.action && (
-                          <button
-                            type="button"
-                            className="hosting-reminder-action"
-                            disabled={props.busy}
-                            onClick={(event) =>
-                              openReminder(
-                                item,
-                                lines.get(item.tag)!.action!,
-                                event.currentTarget,
-                              )
-                            }
-                          >
-                            {
-                              {
-                                setup: "Set up",
-                                edit: "Edit",
-                                channel: "Select channel",
-                                review: "Review",
-                              }[lines.get(item.tag)!.action!]
-                            }
-                          </button>
+                  {lines.has(item.tag) && (
+                    <div
+                      className={`hosting-reminder-line is-${lines.get(item.tag)!.tone}`}
+                      data-reminder-clan={item.tag}
+                      tabIndex={-1}
+                      role="group"
+                      aria-label={`${item.name} reminders`}
+                    >
+                      <Bell size={16} aria-hidden="true" />
+                      <span className="hosting-reminder-copy">
+                        <strong>{lines.get(item.tag)!.label}</strong>
+                        {lines.get(item.tag)!.detail && (
+                          <span>{lines.get(item.tag)!.detail}</span>
                         )}
-                      </div>
-                    )}
+                      </span>
+                      {lines.get(item.tag)!.action && (
+                        <button
+                          type="button"
+                          className="hosting-reminder-action"
+                          disabled={props.busy}
+                          onClick={(event) =>
+                            openReminder(
+                              item,
+                              lines.get(item.tag)!.action!,
+                              event.currentTarget,
+                            )
+                          }
+                        >
+                          {
+                            {
+                              setup: "Set up",
+                              edit: "Edit",
+                              channel: "Select channel",
+                              review: "Review",
+                            }[lines.get(item.tag)!.action!]
+                          }
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
