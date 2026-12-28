@@ -174,8 +174,8 @@ export default function RosterBalance({
   );
   const displayMoves = [...(preview?.placements || [])];
   if (automatic) {
-    const weights = new Map(
-      roster.accounts.map((account) => [account.tag, account.effective_weight]),
+    const accounts = new Map(
+      roster.accounts.map((account) => [account.tag, account]),
     );
     displayMoves.sort(
       (left, right) =>
@@ -183,8 +183,13 @@ export default function RosterBalance({
           Number.MAX_SAFE_INTEGER) -
           (destinationOrder.get(right.assigned_clan_tag) ??
             Number.MAX_SAFE_INTEGER) ||
-        (weights.get(right.tag) ?? -Infinity) -
-          (weights.get(left.tag) ?? -Infinity) ||
+        Number(accounts.get(left.tag)?.effective_weight == null) -
+          Number(accounts.get(right.tag)?.effective_weight == null) ||
+        (accounts.get(left.tag)?.effective_weight == null
+          ? (accounts.get(right.tag)?.town_hall ?? 0) -
+            (accounts.get(left.tag)?.town_hall ?? 0)
+          : (accounts.get(right.tag)?.effective_weight ?? 0) -
+            (accounts.get(left.tag)?.effective_weight ?? 0)) ||
         left.tag.localeCompare(right.tag),
     );
   }
@@ -501,8 +506,13 @@ export default function RosterBalance({
               </label>
             )}
             <small>
-              Missing or unavailable weights are skipped. Signups stay
-              unchanged.
+              {automatic
+                ? chosenPool === "main"
+                  ? "Accounts with no weight go in last. Signups stay unchanged."
+                  : chosenPool === "lazy"
+                    ? "Missing or unavailable weights are skipped. Signups stay unchanged."
+                    : "Signups stay unchanged."
+                : "Missing or unavailable weights are skipped. Signups stay unchanged."}
             </small>
           </>
         ) : (

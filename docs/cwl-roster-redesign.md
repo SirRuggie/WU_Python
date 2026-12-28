@@ -50,6 +50,8 @@ League data comes from the existing official Clash clan metadata cache. Auto-pla
 
 Preview adds `unranked: [{tag, open}]` in fill order, with free seats after the plan. Balance supplies an empty list. Auto-place shows those cards first with a neutral Unranked pill, open places and range, and move weights. Moves are displayed by destination then descending weight while their submitted placement array keeps the received order. A 503 clears the old preview and leaves Try again available in the open panel.
 
+Main Auto-place places accounts with no weight last, highest Town Hall first, only in clans with no weight range (approved 2026-12-28). Lazy keeps skipping them. After the existing weighted steps, Main’s deferred pass first places source-unavailable accounts with retained numeric weights in descending weight and tag order, then accounts with no effective weight in descending Town Hall and tag order (unknown Town Hall last). Member grouping stays inside each part. Both parts use only Main clans with no weight range. Retained weights still contribute to totals, weighed counts and Moves display (Shaka confirmed 2026-12-28).
+
 Later: Auto-place does not replace accounts that already have a place, so a late high-weight signup does not move a lower one.
 
 ## Automatic Lazy hosting reminders (386, approved December 28, 2026)
@@ -420,7 +422,7 @@ Released frontend-only via PR #25 at `e6353fb9ef77244a6b366550f030d7fd8e75daf7`,
   - Balance and Auto-place fill to capacity first; leftovers appear in the preview with an opt-in "Allow overfill".
   - Finalize may publish over-capacity clans with a warning only, never a block.
 - **Locks** protect only against automatic moves (Auto-place; Balance unless "Include locked"). Manual Assign sets a lock; Unassign clears it. Pool switch and signup removal ignore locks, but their confirmations list any locked accounts affected.
-- **Missing weights:** excluded from Balance and Auto-place with a stated reason; manual assignment allowed. Never treated as 0. Totals and averages use known weights only, with an "N of M weighed" note.
+- **Missing weights:** excluded from Balance and Lazy Auto-place with a stated reason. Main Auto-place places them last, highest Town Hall first, only in clans with no weight range (approved 2026-12-28). Manual assignment is allowed. Never treated as 0. Totals and averages use known weights only, with an "N of M weighed" note.
 - **Confirm vs. Undo:**
   - Assign/Unassign: instant + Undo toast. Undo is server revision-checked, so it can be invalidated by another staff edit → show "Undo no longer available".
   - Balance/Auto-place: preview → Apply.
