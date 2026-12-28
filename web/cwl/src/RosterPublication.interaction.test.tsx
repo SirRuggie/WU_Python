@@ -130,11 +130,10 @@ it("retains banner on refetch, scopes it to roster tabs and labels only placemen
   expect(banner()?.textContent).toContain(
     "Members see v1 Oct 27 · Draft changes unpublished",
   );
-  expect(host.querySelector(".notice.success")?.textContent).toContain(
-    "Draft only, not published",
-  );
+  expect(host.querySelector(".notice.success")).toBeNull();
+  expect(host.querySelectorAll(".roster-undo-toast")).toHaveLength(1);
   expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
-    "Draft only, not published",
+    "1 unplaced · Draft only, not published",
   );
   pending = false;
   await act(async () => resolve(published));

@@ -72,11 +72,16 @@ vi.mock("./RosterPlayerDialog", () => ({
     onSave: (body: Record<string, unknown>) => Promise<boolean>;
     undo: ReactNode;
   }) => (
-    <div>
+    <div role="dialog" aria-label="Account details">
       <button
         onClick={() => void onSave({ assigned_clan_tag: "#CLAN", kept: true })}
       >
         Details assign
+      </button>
+      <button
+        onClick={() => void onSave({ assigned_clan_tag: null, kept: false })}
+      >
+        Details unassign
       </button>
       {undo}
     </div>
@@ -400,4 +405,101 @@ it("a conflicting Undo preserves a later edit and keeps accounts unselected", as
   expect(snapshot.accounts[0].kept).toBe(true);
   expect(host.querySelector(".roster-selection-dock")).toBeNull();
   expect(host.textContent).toContain("Undo no longer available");
+});
+
+it.each(["assign", "unassign"])(
+  "closes Details after its last selected account is %s",
+  async (action) => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    await mount();
+    await select("#P00");
+    await click("Details #P00");
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await click(`Details ${action}`);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector(".roster-selection-dock")).toBeNull();
+    await act(async () => {
+      while (frames.length) frames.shift()!(0);
+    });
+    expect(document.activeElement).toBe(
+      host.querySelector(".roster-list-heading"),
+    );
+  },
+);
+it("closes Details and retains the visible error when confirmed assignment reload fails", async () => {
+  await mount();
+  await select("#P00");
+  await click("Details #P00");
+  reloadFailure = new Error("Offline");
+  await click("Details assign");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(
+    [...host.querySelectorAll(".notice.error")].some((notice) =>
+      notice.textContent?.includes(
+        "The latest roster could not be loaded: Offline",
+      ),
+    ),
+  ).toBe(true);
+});
+it("keeps Details open when no selection bar was open", async () => {
+  await mount();
+  await click("Details #P00");
+  await click("Details assign");
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+});
+it("does not focus the heading after a new selection appears during the frame delay", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  await mount();
+  await select("#P00");
+  await click("Details #P00");
+  await click("Details assign");
+  await select("#P01");
+  await act(async () => button("Select #P01").focus());
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  expect(document.activeElement).toBe(button("Select #P01"));
+});
+it("conflict refresh removes deleted signups and keeps remaining valid selections", async () => {
+  await mount();
+  await select("#P00", "#P01");
+  snapshot.accounts = snapshot.accounts.filter(
+    (account) => account.tag !== "#P00",
+  );
+  const original = state.api.getMockImplementation()!;
+  state.api.mockImplementation((path, method, body) =>
+    method === "PATCH"
+      ? Promise.reject(new ApiError("Roster changed", 409))
+      : original(path, method, body),
+  );
+  await assign();
+  expect(host.textContent).toContain("1 selected");
+  expect(selected("#P01")).toBe(true);
+  expect(host.textContent).not.toContain("Select #P00");
+});
+
+it("does not restore assignment focus after the view changes", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  await mount();
+  await select("#P00");
+  await click("Details #P00");
+  await click("Details assign");
+  await click("Hosting clans");
+  await act(async () => button("Hosting clans").focus());
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  expect(document.activeElement).toBe(button("Hosting clans"));
 });

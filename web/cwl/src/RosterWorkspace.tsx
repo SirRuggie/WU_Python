@@ -448,11 +448,13 @@ export default function RosterWorkspace({
     );
   };
   const listHeading = useRef<HTMLDivElement>(null);
-  const focusListHeading = () =>
+  const assignmentView = useRef({ seasonId, mode, editingTag });
+  assignmentView.current = { seasonId, mode, editingTag };
+  const focusListHeading = (canFocus = () => true) =>
     requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
-        listHeading.current?.focus({ preventScroll: true }),
-      ),
+      requestAnimationFrame(() => {
+        if (canFocus()) listHeading.current?.focus({ preventScroll: true });
+      }),
     );
   const requestId = useRef(0);
   const [metadataRequest, setMetadataRequest] = useState(0);
@@ -712,7 +714,22 @@ export default function RosterWorkspace({
             ? `1 ${body.assigned_clan_tag ? "assigned" : "unplaced"}`
             : undefined,
         );
-        if (selectionClosed) focusListHeading();
+        if (
+          selectionClosed &&
+          assignmentView.current.seasonId === sid &&
+          assignmentView.current.mode === mode &&
+          assignmentView.current.editingTag === tag &&
+          selectionRef.current.length === 0
+        ) {
+          setEditingTag(null);
+          focusListHeading(
+            () =>
+              assignmentView.current.seasonId === sid &&
+              assignmentView.current.mode === mode &&
+              !assignmentView.current.editingTag &&
+              selectionRef.current.length === 0,
+          );
+        }
       }
       return true;
     } catch (error) {
@@ -916,7 +933,14 @@ export default function RosterWorkspace({
           true,
           `${requestedTags.length} ${destination ? "assigned" : "unplaced"}`,
         );
-        if (selectionClosed) focusListHeading();
+        if (selectionClosed)
+          focusListHeading(
+            () =>
+              assignmentView.current.seasonId === sid &&
+              assignmentView.current.mode === mode &&
+              !assignmentView.current.editingTag &&
+              selectionRef.current.length === 0,
+          );
       }
       return true;
     } catch (cause) {
