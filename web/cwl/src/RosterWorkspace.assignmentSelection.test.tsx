@@ -78,9 +78,11 @@ vi.mock("./RosterPlayerDialog", () => ({
   default: ({
     onSave,
     undo,
+    onClose,
   }: {
     onSave: (body: Record<string, unknown>) => Promise<boolean>;
     undo: ReactNode;
+    onClose: () => void;
   }) => (
     <div role="dialog" aria-label="Account details">
       <button
@@ -93,6 +95,7 @@ vi.mock("./RosterPlayerDialog", () => ({
       >
         Details unassign
       </button>
+      <button onClick={onClose}>Close Details</button>
       {undo}
     </div>
   ),
@@ -418,7 +421,7 @@ it("a conflicting Undo preserves a later edit and keeps accounts unselected", as
 });
 
 it.each(["assign", "unassign"])(
-  "closes Details after its last selected account is %s",
+  "keeps Details open after its last selected account is %s",
   async (action) => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -429,9 +432,14 @@ it.each(["assign", "unassign"])(
     await select("#P00");
     await click("Details #P00");
     expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => button(`Details ${action}`).focus());
     await click(`Details ${action}`);
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(
+      host.querySelector('[role="dialog"]')?.contains(document.activeElement),
+    ).toBe(true);
     expect(host.querySelector(".roster-selection-dock")).toBeNull();
+    await click("Close Details");
     await act(async () => {
       while (frames.length) frames.shift()!(0);
     });
@@ -440,13 +448,13 @@ it.each(["assign", "unassign"])(
     );
   },
 );
-it("closes Details and retains the visible error when confirmed assignment reload fails", async () => {
+it("keeps Details and the visible error when confirmed assignment reload fails", async () => {
   await mount();
   await select("#P00");
   await click("Details #P00");
   reloadFailure = new Error("Offline");
   await click("Details assign");
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
   expect(
     [...host.querySelectorAll(".notice.error")].some((notice) =>
       notice.textContent?.includes(
@@ -471,6 +479,7 @@ it("does not focus the heading after a new selection appears during the frame de
   await select("#P00");
   await click("Details #P00");
   await click("Details assign");
+  await click("Close Details");
   await select("#P01");
   await act(async () => button("Select #P01").focus());
   await act(async () => {
@@ -506,10 +515,35 @@ it("does not restore assignment focus after the view changes", async () => {
   await select("#P00");
   await click("Details #P00");
   await click("Details assign");
+  await click("Close Details");
   await click("Hosting clans");
   await act(async () => button("Hosting clans").focus());
   await act(async () => {
     while (frames.length) frames.shift()!(0);
   });
   expect(document.activeElement).toBe(button("Hosting clans"));
+});
+
+it("returns focus without scroll after Undo from the global result", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  await mount();
+  await select("#P00");
+  await assign();
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  await act(async () => button("Undo").focus());
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  await click("Undo");
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  expect(document.activeElement).toBe(
+    host.querySelector(".roster-list-heading"),
+  );
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 });

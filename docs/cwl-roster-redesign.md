@@ -7,7 +7,9 @@ selection. Row-menu and Details actions keep other selected accounts. A failed
 or unconfirmed write keeps the selection, while a confirmed write clears its
 tags even when reloading fails. One result bar shows the assigned or unplaced
 count with Undo when available and retains the publication reminder. Undo does
-not select those accounts again. Closing the selection bar focuses the list
+not select those accounts again. A bulk or row Assign that closes the selection bar focuses the list heading
+without scrolling. Details stays open after its assignment; normal Close then
+returns focus to the list. Undo from the global result bar also focuses the list
 heading without scrolling.
 
 Status: frontend implementation prepared for review. Regression coverage includes

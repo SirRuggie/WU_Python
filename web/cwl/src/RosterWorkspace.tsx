@@ -456,31 +456,39 @@ export default function RosterWorkspace({
         if (canFocus()) listHeading.current?.focus({ preventScroll: true });
       }),
     );
-  const [assignmentFocus, setAssignmentFocus] = useState<{
+  const [listFocusRequest, setListFocusRequest] = useState<{
     seasonId: string;
     mode: typeof mode;
+    allowSelection?: boolean;
   } | null>(null);
   useEffect(() => {
-    if (!assignmentFocus) return;
+    if (!listFocusRequest) return;
     if (
-      assignmentFocus.seasonId !== seasonId ||
-      assignmentFocus.mode !== mode ||
-      selectedTags.length > 0
+      listFocusRequest.seasonId !== seasonId ||
+      listFocusRequest.mode !== mode ||
+      (selectedTags.length > 0 && !listFocusRequest.allowSelection)
     ) {
-      setAssignmentFocus(null);
+      setListFocusRequest(null);
       return;
     }
     if (panel || editingTag) return;
-    setAssignmentFocus(null);
+    setListFocusRequest(null);
     focusListHeading(
       () =>
-        assignmentView.current.seasonId === assignmentFocus.seasonId &&
-        assignmentView.current.mode === assignmentFocus.mode &&
+        assignmentView.current.seasonId === listFocusRequest.seasonId &&
+        assignmentView.current.mode === listFocusRequest.mode &&
         !assignmentView.current.panel &&
         !assignmentView.current.editingTag &&
-        selectionRef.current.length === 0,
+        (listFocusRequest.allowSelection || selectionRef.current.length === 0),
     );
-  }, [assignmentFocus, seasonId, mode, selectedTags.length, panel, editingTag]);
+  }, [
+    listFocusRequest,
+    seasonId,
+    mode,
+    selectedTags.length,
+    panel,
+    editingTag,
+  ]);
   const requestId = useRef(0);
   const [metadataRequest, setMetadataRequest] = useState(0);
   const [metadataNotice, setMetadataNotice] = useState("");
@@ -739,16 +747,7 @@ export default function RosterWorkspace({
             ? `1 ${body.assigned_clan_tag ? "assigned" : "unplaced"}`
             : undefined,
         );
-        if (
-          selectionClosed &&
-          assignmentView.current.seasonId === sid &&
-          assignmentView.current.mode === mode &&
-          assignmentView.current.editingTag === tag &&
-          selectionRef.current.length === 0
-        ) {
-          setEditingTag(null);
-          setAssignmentFocus({ seasonId: sid, mode });
-        }
+        if (selectionClosed) setListFocusRequest({ seasonId: sid, mode });
       }
       return true;
     } catch (error) {
@@ -952,7 +951,7 @@ export default function RosterWorkspace({
           true,
           `${requestedTags.length} ${destination ? "assigned" : "unplaced"}`,
         );
-        if (selectionClosed) setAssignmentFocus({ seasonId: sid, mode });
+        if (selectionClosed) setListFocusRequest({ seasonId: sid, mode });
       }
       return true;
     } catch (cause) {
@@ -1046,6 +1045,8 @@ export default function RosterWorkspace({
         undoReceipt.current = null;
         setUndoToast(null);
         await afterWrite("Last placement change undone.", true);
+        if (!editingTag)
+          setListFocusRequest({ seasonId: sid, mode, allowSelection: true });
       }
     } catch (error) {
       if (activeSeason.current === sid) {
