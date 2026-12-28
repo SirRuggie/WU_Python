@@ -1460,6 +1460,7 @@ export default function RosterWorkspace({
                 key={`weights:${seasonId}`}
                 accounts={roster.accounts}
                 clans={roster.clans}
+                metadataUpdating={roster.metadata_updating}
                 busy={busy}
                 onRefresh={() => void refreshWeights()}
                 archived={!!archived}

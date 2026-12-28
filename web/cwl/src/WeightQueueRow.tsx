@@ -1,3 +1,4 @@
+import PlayerClanStatus, { playerClanStatus } from "./PlayerClanStatus";
 import { usesClanWeights } from "./clanWeightPolicy";
 import type { Ref } from "react";
 import TownHallIcon from "./TownHallIcon";
@@ -8,6 +9,8 @@ import type { RosterAccount, RosterClan } from "./roster";
 export default function WeightQueueRow({
   account,
   clans,
+  now,
+  metadataUpdating,
   value,
   onChange,
   disabled,
@@ -19,6 +22,8 @@ export default function WeightQueueRow({
 }: {
   account: RosterAccount;
   clans: RosterClan[];
+  now: number;
+  metadataUpdating: boolean;
   value: ManualWeightDraft;
   onChange: (value: ManualWeightDraft) => void;
   disabled: boolean;
@@ -66,6 +71,13 @@ export default function WeightQueueRow({
             ? " · FWA source unavailable"
             : ""}
         </div>
+        <PlayerClanStatus
+          className="weight-queue-location"
+          status={playerClanStatus(null, "", account, now, metadataUpdating)}
+          showAssigned={false}
+          currentOnly
+          neutral
+        />
         {usesClanWeights(account) && (
           <div className="weight-queue-managed">
             {clanName

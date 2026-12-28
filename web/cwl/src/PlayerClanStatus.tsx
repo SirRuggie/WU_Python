@@ -73,18 +73,30 @@ export default function PlayerClanStatus({
   id,
   showAssigned = true,
   currentOnly = false,
+  neutral = false,
 }: {
   status: ReturnType<typeof playerClanStatus>;
   className?: string;
   id?: string;
   showAssigned?: boolean;
   currentOnly?: boolean;
+  neutral?: boolean;
 }) {
+  const currentName =
+    neutral && ["No clan", "in no clan"].includes(status.current)
+      ? "no clan"
+      : status.current;
+  const unknown = status.checking ? "Checking…" : "location not checked yet";
+  const description = neutral
+    ? status.currentClanKnown
+      ? `Current clan: ${currentName}. Location checked ${status.age}.`
+      : unknown
+    : status.description;
   return (
     <span id={id} className={`player-clan-status ${className}`}>
       <span
         className={`roster-player-placement${status.inClan ? " is-in-clan" : status.assigned && status.currentClanKnown ? " is-elsewhere" : ""}${!status.assigned ? " is-unassigned" : ""}${status.checking && !status.currentClanKnown ? " is-checking" : ""}`}
-        title={`${status.name} ${status.suffix}`}
+        title={neutral ? description : `${status.name} ${status.suffix}`}
         aria-hidden="true"
       >
         {showAssigned && (
@@ -97,7 +109,11 @@ export default function PlayerClanStatus({
         )}
         <span className="roster-player-current" title={status.suffix}>
           {!status.currentClanKnown ? (
-            status.suffix
+            neutral ? (
+              unknown
+            ) : (
+              status.suffix
+            )
           ) : status.inClan && !currentOnly ? (
             `· ${status.age}`
           ) : (
@@ -119,14 +135,14 @@ export default function PlayerClanStatus({
                     : "player-current-clan"
                 }
               >
-                {status.current}
+                {currentName}
               </span>{" "}
-              · {status.age}
+              <span className="player-location-age">· {status.age}</span>
             </>
           )}
         </span>
       </span>
-      <span className="sr-only" role="note" aria-label={status.description} />
+      <span className="sr-only" role="note" aria-label={description} />
     </span>
   );
 }
