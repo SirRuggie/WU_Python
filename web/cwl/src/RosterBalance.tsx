@@ -14,6 +14,8 @@ import {
 } from "./rosterPlanPresentation";
 import "./RosterBalance.css";
 import { formattedRosterWeight, totalRosterWeight } from "./rosterTotalWeight";
+import { compactRosterWeight } from "./rosterCompactWeight";
+import { comparisonWeightRange } from "./comparePresentation";
 
 type Props = {
   roster: RosterSnapshot;
@@ -159,13 +161,42 @@ export default function RosterBalance({
     preview?.unassigned.filter(
       (item) => item.reason === "locked" || item.reason === "kept",
     ) || [];
+  const unrankedOrder = new Map(
+    automatic ? preview?.unranked?.map((clan, index) => [clan.tag, index]) : [],
+  );
+  const previewClans = [...(summary?.clans || [])].sort(
+    (left, right) =>
+      (unrankedOrder.get(left.clan.tag) ?? Number.MAX_SAFE_INTEGER) -
+      (unrankedOrder.get(right.clan.tag) ?? Number.MAX_SAFE_INTEGER),
+  );
+  const destinationOrder = new Map(
+    previewClans.map(({ clan }, index) => [clan.tag, index]),
+  );
+  const displayMoves = [...(preview?.placements || [])];
+  if (automatic) {
+    const weights = new Map(
+      roster.accounts.map((account) => [account.tag, account.effective_weight]),
+    );
+    displayMoves.sort(
+      (left, right) =>
+        (destinationOrder.get(left.assigned_clan_tag) ??
+          Number.MAX_SAFE_INTEGER) -
+          (destinationOrder.get(right.assigned_clan_tag) ??
+            Number.MAX_SAFE_INTEGER) ||
+        (weights.get(right.tag) ?? -Infinity) -
+          (weights.get(left.tag) ?? -Infinity) ||
+        left.tag.localeCompare(right.tag),
+    );
+  }
   const [planNotice, setPlanNotice] = useState("");
+  const [retryPreview, setRetryPreview] = useState(false);
   async function run(apply: boolean, lockedOverride?: boolean) {
     if (pending.current || !allowed) return;
     pending.current = true;
     setBusy(true);
     onBusy(true);
     setError("");
+    setRetryPreview(false);
     const body = automatic
       ? { revision: preview?.revision ?? roster.revision, pool: chosenPool }
       : {
@@ -180,7 +211,13 @@ export default function RosterBalance({
         await api(
           `/seasons/${encodeURIComponent(seasonId)}/roster/auto-apply`,
           "POST",
-          { ...body, placements: preview.placements },
+          {
+            ...body,
+            placements: preview.placements,
+            ...(automatic && preview.league_revision
+              ? { league_revision: preview.league_revision }
+              : {}),
+          },
         );
         if (alive.current) {
           await onSaved();
@@ -213,7 +250,9 @@ export default function RosterBalance({
             : "Could not prepare placements. Try again.",
         );
         if (cause instanceof ApiError) {
-          if (cause.status === 409) setPreview(null);
+          if (cause.status === 409 || (automatic && cause.status === 503))
+            setPreview(null);
+          if (automatic && cause.status === 503) setRetryPreview(true);
           if ([401, 403].includes(cause.status)) onPermissionError?.(cause);
         }
       }
@@ -272,7 +311,11 @@ export default function RosterBalance({
               disabled={busy || !allowed}
               onClick={() => void run(false)}
             >
-              {busy ? "Preparing…" : "Preview placements"}
+              {busy
+                ? "Preparing…"
+                : retryPreview
+                  ? "Try again"
+                  : "Preview placements"}
             </Button>
           </>
         )
@@ -484,38 +527,57 @@ export default function RosterBalance({
               </ul>
             )}
             <div className="roster-plan-totals">
-              {summary?.clans.map(({ clan, before, after }) => (
-                <div key={clan.tag}>
-                  <strong>{clan.name}</strong>
-                  <span>
-                    {before.count} → {after.count}/{clan.effective_capacity}{" "}
-                    accounts
-                  </span>
-                  <span>
-                    {totalText(before.total)} →{" "}
-                    {after.total === null
-                      ? "Total: no weights yet"
-                      : formattedRosterWeight(after.total)}
-                  </span>
-                  {after.weighed < after.count && (
-                    <small>
-                      {after.weighed} of {after.count} weighed
-                    </small>
-                  )}
-                </div>
-              ))}
+              {previewClans.map(({ clan, before, after }) => {
+                const unranked = automatic
+                  ? preview.unranked?.find((item) => item.tag === clan.tag)
+                  : undefined;
+                const range = comparisonWeightRange(clan);
+                return (
+                  <div key={clan.tag}>
+                    <strong>{clan.name}</strong>
+                    {unrankedOrder.has(clan.tag) && (
+                      <StatusPill tone="neutral">Unranked</StatusPill>
+                    )}
+                    <span>
+                      {before.count} → {after.count}/{clan.effective_capacity}{" "}
+                      accounts
+                    </span>
+                    <span>
+                      {totalText(before.total)} →{" "}
+                      {after.total === null
+                        ? "Total: no weights yet"
+                        : formattedRosterWeight(after.total)}
+                    </span>
+                    {unranked && unranked.open > 0 && (
+                      <small>
+                        {unranked.open} open
+                        {range && ` · no more accounts in ${range}`}
+                      </small>
+                    )}
+                    {after.weighed < after.count && (
+                      <small>
+                        {after.weighed} of {after.count} weighed
+                      </small>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             <details open>
               <summary>Moves · {preview.placements.length}</summary>
               <ul>
-                {preview.placements.map((p) => {
+                {displayMoves.map((p) => {
                   const a = roster.accounts.find((a) => a.tag === p.tag);
                   const split =
                     automatic &&
                     preview.split?.find((item) => item.tag === p.tag);
                   return (
                     <li key={p.tag}>
-                      <strong>{a?.player_name || p.tag}</strong>
+                      <strong>
+                        {a?.player_name || p.tag}
+                        {automatic &&
+                          ` · ${a?.effective_weight == null ? "no weight" : compactRosterWeight(a.effective_weight)}`}
+                      </strong>
                       <span>
                         {clanName(a?.assigned_clan_tag ?? null)} →{" "}
                         {clanName(p.assigned_clan_tag)}

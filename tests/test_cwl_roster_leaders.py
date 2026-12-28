@@ -163,7 +163,7 @@ class LeaderEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preview['placements'], [{'tag': '#P2Y', 'assigned_clan_tag': '#C2Y', 'leader': True}])
         self.assertEqual(preview['leader_unavailable'], [])
         response = await self.call('POST', f'/seasons/{self.sid}/roster/auto-apply', self.owner,
-                                   json={**body, 'placements': preview['placements']})
+                                   json={**body, 'placements': preview['placements'], 'league_revision': preview['league_revision']})
         self.assertEqual(response.status, 200)
         self.providers.clan_roster.assert_awaited_once()
         # A separately generated preview must be rejected if the cached role changes.
@@ -175,7 +175,7 @@ class LeaderEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.app['roster_leader_cache']['#C2Y'] = (0, set())
         self.providers.clan_roster.return_value = {'members': []}
         response = await self.call('POST', f'/seasons/{self.sid}/roster/auto-apply', self.owner,
-                                   json={**body, 'placements': old['placements']})
+                                   json={**body, 'placements': old['placements'], 'league_revision': old['league_revision']})
         self.assertEqual(response.status, 409)
         self.assertIsNone(self.app['store'].one("SELECT * FROM roster_entries WHERE tag='#P2Y'"))
 

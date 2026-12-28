@@ -32,6 +32,11 @@ it("keeps Auto-place help closed until selected, then returns focus to the ?", a
     expect(dialog.textContent).toContain(
       "An account that is Leader or Co-leader of a hosting clan goes to that clan.",
     );
+    expect(dialog.textContent).toContain("Unranked clans come first.");
+    expect(dialog.textContent).toContain(
+      "Unranked clans fill first, one at a time.",
+    );
+    expect(dialog.textContent).toContain("Weight ranges are hard limits.");
     expect(
       [...dialog.querySelectorAll("h3")].map((h) => h.textContent),
     ).toEqual(["Auto-place", "One member, many accounts", "Order", "Balance"]);

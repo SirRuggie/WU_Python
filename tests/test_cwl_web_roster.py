@@ -35,7 +35,7 @@ class Providers:
         return self.players[value].copy()
 
     async def clan(self, value):
-        return {"tag": value, "name": "Host " + value}
+        return {"tag": value, "name": "Host " + value, "cwl_league": "Master League II"}
 
     async def family_clans(self):
         return {"source": "fixture", "status": "ok", "checked_at": "2026-10-14T00:00:00Z",
@@ -279,10 +279,10 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({p["assigned_clan_tag"] for p in preview["placements"]}), 1)
         self.assertEqual(await self.revision(), revision)
         response = await self.call("POST", path + "/auto-apply", self.owner,
-                                   json={**body, "placements": preview["placements"]})
+                                   json={**body, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 200)
         response = await self.call("POST", path + "/auto-apply", self.owner,
-                                   json={**body, "placements": preview["placements"]})
+                                   json={**body, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 409)
         snapshot = await (await self.call("GET", path, self.owner)).json()
         response = await self.call("POST", path + "/undo", self.owner,
@@ -302,9 +302,9 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-preview", self.owner, json={"revision":revision,"pool":"main"})
         preview=await response.json()
         self.assertEqual([p["tag"] for p in preview["placements"]],["#P2Y"])
-        response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner, json={"revision":revision,"pool":"lazy","placements":preview["placements"]})
+        response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner, json={"revision":revision,"pool":"lazy","placements":preview["placements"],"league_revision":preview["league_revision"]})
         self.assertEqual(response.status,409)
-        response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner, json={"revision":revision,"pool":"main","placements":preview["placements"]})
+        response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner, json={"revision":revision,"pool":"main","placements":preview["placements"],"league_revision":preview["league_revision"]})
         self.assertEqual(response.status,200)
         with self.app["store"].tx() as db:
             row=db.execute("SELECT assigned_clan_tag FROM roster_entries WHERE season_id=? AND tag='#Q2Y'",(self.sid,)).fetchone()
@@ -409,11 +409,11 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({item["tag"] for item in preview["placements"]}, {"#P2Y", "#Q2Y", "#G2Y"})
         self.assertEqual(preview["unassigned"], [])
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": revision, "placements": preview["placements"]})
+                                   json={"revision": revision, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 200)
         self.assertEqual((await response.json())["applied"], 3)
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": revision, "placements": preview["placements"]})
+                                   json={"revision": revision, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 409)
 
     async def test_preview_invalidated_by_new_signup_and_full_clan(self):
@@ -429,7 +429,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(preview["placements"]), 1)
         await self.signup("lazy", "#Q2Y", True)
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": revision, "placements": preview["placements"]})
+                                   json={"revision": revision, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 409)
 
     async def test_linked_weight_is_available_without_external_source(self):
@@ -691,7 +691,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 201)
         self.assertGreater(await self.revision(), old_revision)
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": old_revision, "placements": preview["placements"]})
+                                   json={"revision": old_revision, "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 409)
 
     async def test_draft_publication_history_includes_withdrawn_and_next_version(self):
@@ -1054,7 +1054,7 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         preview = await response.json()
         self.assertEqual(preview["placements"], [{"tag": "#P2Y", "assigned_clan_tag": "#C2Y"}])
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": preview["revision"], "placements": preview["placements"]})
+                                   json={"revision": preview["revision"], "placements": preview["placements"], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 200)
         roster = await (await self.call("GET", f"/seasons/{self.sid}/roster", self.owner)).json()
         self.assertIsNotNone(roster["undo"])
@@ -1099,8 +1099,10 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         roster = await (await self.call("GET", f"/seasons/{self.sid}/roster", self.owner)).json()
         undo = roster["undo"]
+        preview = await (await self.call("POST", f"/seasons/{self.sid}/roster/auto-preview", self.owner,
+                                        json={"revision": roster["revision"]})).json()
         response = await self.call("POST", f"/seasons/{self.sid}/roster/auto-apply", self.owner,
-                                   json={"revision": roster["revision"], "placements": []})
+                                   json={"revision": roster["revision"], "placements": [], "league_revision": preview["league_revision"]})
         self.assertEqual(response.status, 200)
         self.assertEqual((await response.json())["revision"], roster["revision"])
         self.assertEqual((await (await self.call("GET", f"/seasons/{self.sid}/roster", self.owner)).json())["undo"], undo)

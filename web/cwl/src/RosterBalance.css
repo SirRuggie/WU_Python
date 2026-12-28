@@ -102,3 +102,8 @@
 .roster-balance-panel .roster-leader-notice {
   color: var(--wu-text-muted);
 }
+
+.roster-plan-totals .roster-ui-status {
+  width: fit-content;
+  max-width: 100%;
+}

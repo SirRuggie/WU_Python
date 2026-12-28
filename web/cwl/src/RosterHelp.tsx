@@ -22,7 +22,7 @@ export default function RosterHelp() {
       </p>
       <p>
         If the member already has accounts in a clan, new accounts go there.
-        Locked accounts decide the clan first.
+        Unranked clans come first. Locked accounts decide the clan first.
       </p>
       <p>Clan size and weight rules come first.</p>
       <p>
@@ -31,8 +31,16 @@ export default function RosterHelp() {
       </p>
       <h3>Order</h3>
       <p>
-        Heaviest accounts go first, to the clan with the fewest accounts, then
-        the lowest total weight.
+        Unranked clans fill first, one at a time. The highest weights go in
+        first.
+      </p>
+      <p>
+        Then clans with a weight range fill. Clans with Any weight fill last.
+      </p>
+      <p>A member's accounts go together when their weights fit the clan.</p>
+      <p>
+        Weight ranges are hard limits. Lower the minimum if an unranked clan has
+        open places.
       </p>
       <p>Other accounts with no weight stay unplaced.</p>
       <h3>Balance</h3>

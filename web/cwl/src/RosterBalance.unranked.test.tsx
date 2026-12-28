@@ -1,0 +1,262 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import RosterBalance from "./RosterBalance";
+import { ApiError } from "./api";
+import type { AutoPreview, RosterSnapshot } from "./roster";
+
+const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+vi.mock("./api", async (load) => ({
+  ...(await load<typeof import("./api")>()),
+  api: apiMock,
+}));
+vi.mock("./ActionPanel", () => ({
+  default: ({
+    children,
+    footer,
+  }: {
+    children: ReactNode;
+    footer: ReactNode;
+  }) => (
+    <section>
+      {children}
+      {footer}
+    </section>
+  ),
+}));
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const hosts: HTMLDivElement[] = [];
+afterEach(() => {
+  apiMock.mockReset();
+  hosts.splice(0).forEach((host) => host.remove());
+});
+
+function roster(): RosterSnapshot {
+  return {
+    revision: 7,
+    accounts: [
+      { tag: "#A", player_name: "Heavy", effective_weight: 188000 },
+      { tag: "#B", player_name: "Lighter", effective_weight: 181000 },
+      { tag: "#C", player_name: "No weight leader", effective_weight: null },
+      { tag: "#D", player_name: "Ranked", effective_weight: 150000 },
+    ].map((account) => ({
+      ...account,
+      assigned_clan_tag: null,
+      pool: "main",
+      kept: false,
+    })),
+    clans: [
+      {
+        tag: "#R",
+        name: "Ranked first in roster",
+        min_weight: null,
+        max_weight: null,
+      },
+      {
+        tag: "#U2",
+        name: "Second unranked",
+        min_weight: null,
+        max_weight: null,
+      },
+      {
+        tag: "#U1",
+        name: "First unranked",
+        min_weight: 180000,
+        max_weight: 190000,
+      },
+    ].map((clan) => ({
+      ...clan,
+      pool: "main",
+      capacity: 15,
+      effective_capacity: 15,
+      archived: false,
+    })),
+    undo: null,
+  } as RosterSnapshot;
+}
+function preview(): AutoPreview {
+  return {
+    revision: 7,
+    league_revision: "observed-leagues",
+    unranked: [
+      { tag: "#U1", open: 7 },
+      { tag: "#U2", open: 15 },
+    ],
+    placements: [
+      { tag: "#D", assigned_clan_tag: "#R" },
+      { tag: "#B", assigned_clan_tag: "#U1" },
+      { tag: "#C", assigned_clan_tag: "#U1", leader: true },
+      { tag: "#A", assigned_clan_tag: "#U1" },
+    ],
+    unassigned: [],
+  };
+}
+async function render(automatic = true) {
+  const host = document.createElement("div");
+  hosts.push(host);
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <RosterBalance
+        roster={roster()}
+        seasonId="1"
+        tags={["#A", "#B", "#C", "#D"]}
+        trigger={null}
+        automatic={automatic}
+        pool="main"
+        onClose={() => {}}
+        onSaved={async () => {}}
+        onBusy={() => {}}
+      />,
+    ),
+  );
+  const button = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (node) => node.textContent?.trim() === label,
+    )!;
+  return { host, root, button };
+}
+
+it("orders unranked cards and weighted moves for display while applying the original placements and league snapshot", async () => {
+  const plan = preview();
+  const original = structuredClone(plan.placements);
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication")
+      ? { published: null }
+      : path.endsWith("auto-preview")
+        ? plan
+        : { applied: 4 },
+  );
+  const { host, root, button } = await render();
+  try {
+    await act(async () => button("Preview placements").click());
+    const cards = [...host.querySelectorAll(".roster-plan-totals > div")];
+    expect(
+      cards.map((card) => card.querySelector("strong")?.textContent),
+    ).toEqual(["First unranked", "Second unranked", "Ranked first in roster"]);
+    expect(cards[0].textContent).toContain(
+      "7 open · no more accounts in 180k–190k",
+    );
+    expect(cards[1].textContent).toContain("15 open");
+    expect(cards[1].textContent).not.toContain("no more accounts in");
+    expect(
+      host.querySelectorAll(".roster-plan-totals .roster-ui-status.is-neutral"),
+    ).toHaveLength(2);
+    const moves = [...host.querySelectorAll("details")].find((node) =>
+      node.querySelector("summary")?.textContent?.startsWith("Moves"),
+    )!;
+    expect(
+      [...moves.querySelectorAll("li > strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([
+      "Heavy · 188k",
+      "Lighter · 181k",
+      "No weight leader · no weight",
+      "Ranked · 150k",
+    ]);
+    expect(plan.placements).toEqual(original);
+    await act(async () => button("Apply 4 moves").click());
+    expect(apiMock).toHaveBeenLastCalledWith(
+      "/seasons/1/roster/auto-apply",
+      "POST",
+      {
+        revision: 7,
+        pool: "main",
+        placements: original,
+        league_revision: "observed-leagues",
+      },
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("clears a stale preview after a league 503 and keeps an explicit retry available", async () => {
+  let fail = false;
+  apiMock.mockImplementation(async (path: string) => {
+    if (path.endsWith("/publication")) return { published: null };
+    if (fail)
+      throw new ApiError(
+        "CWL league check unavailable for First unranked. Refresh, then run Auto-place again.",
+        503,
+      );
+    return preview();
+  });
+  const { host, root, button } = await render();
+  try {
+    await act(async () => button("Preview placements").click());
+    fail = true;
+    await act(async () => button("Apply 4 moves").click());
+    expect(host.querySelector(".roster-plan-totals")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "CWL league check unavailable",
+    );
+    expect(button("Try again").disabled).toBe(false);
+    fail = false;
+    await act(async () => button("Try again").click());
+    expect(host.querySelector(".roster-plan-totals")).not.toBeNull();
+    expect(apiMock.mock.calls.at(-1)?.[0]).toBe(
+      "/seasons/1/roster/auto-preview",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps Balance presentation order and omits the Auto-place league token", async () => {
+  const plan = preview();
+  plan.unranked = [];
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication")
+      ? { published: null }
+      : path.endsWith("auto-preview")
+        ? plan
+        : { applied: 4 },
+  );
+  const { host, root, button } = await render(false);
+  try {
+    const boxes = host.querySelectorAll<HTMLInputElement>(
+      ".roster-plan-clan input",
+    );
+    await act(async () => {
+      boxes[0].click();
+      boxes[1].click();
+    });
+    await act(async () => button("Preview placements").click());
+    expect(
+      host.querySelector(".roster-plan-totals")?.textContent,
+    ).not.toContain("Unranked");
+    expect(
+      [...host.querySelectorAll("details li > strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Ranked", "Lighter", "No weight leader", "Heavy"]);
+    await act(async () => button("Apply 4 moves").click());
+    expect(apiMock.mock.calls.at(-1)?.[2]).not.toHaveProperty(
+      "league_revision",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows a full unranked clan without an open-place warning", async () => {
+  const plan = preview();
+  plan.unranked = [{ tag: "#U1", open: 0 }];
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : plan,
+  );
+  const { host, root, button } = await render();
+  try {
+    await act(async () => button("Preview placements").click());
+    const first = host.querySelector(".roster-plan-totals > div")!;
+    expect(first.textContent).toContain("First unranked");
+    expect(first.textContent).toContain("Unranked");
+    expect(first.textContent).not.toContain("open");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

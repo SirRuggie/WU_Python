@@ -63,6 +63,30 @@ async def enrich(request, clans):
     return clans
 
 
+def cached_leagues(request, clans):
+    """Return only currently fresh league values without waiting or starting reads."""
+    cache = request.app.get('clan_league_cache', {})
+    now = time.monotonic()
+    result = {}
+    for clan in clans:
+        saved = cache.get(clan['tag'])
+        if not saved or saved['expires'] <= now:
+            continue
+        data = saved['data']
+        league = data.get('cwl_league')
+        if not data.get('cwl_league_stale') and isinstance(league, str) and league.strip():
+            result[clan['tag']] = league.strip()
+    return result
+
+
+async def resolve_leagues(request, clans, timeout=4):
+    """Wait within the caller's shared planning budget for required league data."""
+    tasks = _prepare(request, clans)
+    if tasks:
+        await asyncio.wait(tasks, timeout=timeout)
+    return cached_leagues(request, clans)
+
+
 async def lifecycle(app):
     app['clan_league_jobs'] = {}
     yield
