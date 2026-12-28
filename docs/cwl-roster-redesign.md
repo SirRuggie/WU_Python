@@ -1,3 +1,26 @@
+## Missing weights current clan, sort and search (389, approved December 28, 2026)
+
+Ruggie asked to see each missing-weight account's current clan so staff can find
+the player in the game. He approved “Clan line, sort and search” on December 28.
+Each row uses the shared current-clan status and one queue-level age clock. A known
+location shows its clan and age; a known clanless account shows “no clan”. An
+unknown location shows “Checking…” during metadata reads, then “location not
+checked yet”. Assignment and signup clans are never used as current locations.
+
+Current clan A–Z sorts within the existing FWA and Non-FWA groups by clan name,
+Town Hall descending, then player name; clanless and unknown rows follow known
+clans. Search includes current clan names and tags. Metadata may update the clan
+line while staff type, but the current-clan list order stays fixed while a weight
+input is focused or any draft has text. An explicit sort, scope, search or Refresh
+applies the newest order. Once drafts are clear and no weight input is focused,
+metadata order updates automatically. Details follows the displayed list order.
+
+Status: frontend implementation prepared for review. Existing explicit weight
+saves, permissions, revision checks, FWA destination and stored roster data are
+preserved. Scoped tests cover location states, live metadata updates with focused
+drafts, sorting/search, Details ordering and save payloads. Isolated narrow/wide
+visual review remains part of the batch report. Later: none.
+
 ## Auto-place fills unranked clans first (2026-12-28)
 
 Auto-place uses four steps in each pool. Leaders and Co-leaders keep their existing own-clan priority. Unranked clans then fill one at a time in name and tag order, taking the heaviest fitting account and its fitting siblings while there is room. Ranked clans with a range fill next using member groups. All remaining clans, including Any weight clans, receive the remaining accounts last. Only the last step records a `full` reason.

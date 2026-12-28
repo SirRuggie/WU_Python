@@ -12,6 +12,7 @@ import { compactWeightState } from "./CompactWeightField";
 import type { ManualWeightDraft } from "./manualWeight";
 import type { RosterAccount, RosterClan } from "./roster";
 import WeightQueueRow from "./WeightQueueRow";
+import useLocationNow from "./useLocationNow";
 import "./WeightQueue.css";
 
 type Props = {
@@ -24,6 +25,7 @@ type Props = {
   clans?: RosterClan[];
   busy: boolean;
   archived?: boolean;
+  metadataUpdating?: boolean;
   onEdit: (tag: string) => void;
   onSave: (tag: string, weight: number) => Promise<boolean>;
   onRefresh: () => void;
@@ -37,6 +39,7 @@ export default function WeightQueue({
   clans = [],
   busy,
   archived = false,
+  metadataUpdating = false,
   onEdit,
   onSave,
   onRefresh,
@@ -52,10 +55,23 @@ export default function WeightQueue({
       ? "lazy"
       : "all",
   );
-  const [sort, setSort] = useState<"th" | "name" | "pool">("th");
+  const [sort, setSort] = useState<"th" | "name" | "pool" | "clan">("th");
   const [sortOpen, setSortOpen] = useState(false);
   const sortTrigger = useRef<HTMLButtonElement>(null);
-  const sortLabels = { th: "Highest TH first", name: "Name A–Z", pool: "Pool" };
+  const sortLabels = {
+    th: "Highest TH first",
+    name: "Name A–Z",
+    pool: "Pool",
+    clan: "Current clan A–Z",
+  };
+  const [now] = useLocationNow();
+  const [focusedWeight, setFocusedWeight] = useState(false);
+  const [refreshOrder, setRefreshOrder] = useState(0);
+  const [clanOrder, setClanOrder] = useState<{
+    key: string;
+    tags: string[];
+    fwaTags: string[];
+  }>({ key: "", tags: [], fwaTags: [] });
   const [permissionNotice, setPermissionNotice] = useState(false);
   const [limit, setLimit] = useState(50);
   const [drafts, setDrafts] = useState<Record<string, ManualWeightDraft>>({});
@@ -75,9 +91,18 @@ export default function WeightQueue({
   const scoped = missing.filter(
     (account) => scope === "all" || account.pool === scope,
   );
-  const matching = scoped
+  const dirtyCount = missing.filter(
+    (account) => !!drafts[account.tag]?.text.trim(),
+  ).length;
+  const dirty = dirtyCount > 0;
+  const currentClan = (account: RosterAccount) =>
+    Number.isFinite(Date.parse(account.current_clan_checked_at || "")) &&
+    account.current_clan_tag
+      ? account.current_clan_name || account.current_clan_tag
+      : "";
+  const latestMatching = scoped
     .filter((account) =>
-      `${account.player_name} ${account.tag}`
+      `${account.player_name} ${account.tag} ${account.current_clan_name || ""} ${account.current_clan_tag || ""}`
         .toLocaleLowerCase()
         .includes(query),
     )
@@ -88,10 +113,44 @@ export default function WeightQueue({
           ? (b.town_hall ?? 0) - (a.town_hall ?? 0)
           : sort === "pool"
             ? a.pool.localeCompare(b.pool)
-            : 0) ||
+            : sort === "clan"
+              ? Number(!currentClan(a)) - Number(!currentClan(b)) ||
+                currentClan(a).localeCompare(currentClan(b)) ||
+                (b.town_hall ?? 0) - (a.town_hall ?? 0)
+              : 0) ||
         a.player_name.localeCompare(b.player_name) ||
         a.tag.localeCompare(b.tag),
     );
+  const listKey = JSON.stringify([sort, scope, search, refreshOrder]);
+  const holdClanOrder = sort === "clan" && (dirty || focusedWeight);
+  const retainedOrder = holdClanOrder && clanOrder.key === listKey;
+  const byTag = new Map(scoped.map((account) => [account.tag, account]));
+  const matching = retainedOrder
+    ? clanOrder.tags.flatMap((tag) => {
+        const account = byTag.get(tag);
+        return account ? [account] : [];
+      })
+    : latestMatching;
+  const fwaTags = retainedOrder
+    ? new Set(clanOrder.fwaTags)
+    : new Set(matching.filter(usesClanWeights).map((account) => account.tag));
+  const latestOrderKey = latestMatching.map((account) => account.tag).join("|");
+  const latestFwaKey = latestMatching
+    .filter(usesClanWeights)
+    .map((account) => account.tag)
+    .join("|");
+  useEffect(() => {
+    if (holdClanOrder && clanOrder.key === listKey) return;
+    setClanOrder((current) => {
+      const tags = latestOrderKey ? latestOrderKey.split("|") : [];
+      const fwaTags = latestFwaKey ? latestFwaKey.split("|") : [];
+      return current.key === listKey &&
+        current.tags.join("|") === latestOrderKey &&
+        current.fwaTags.join("|") === latestFwaKey
+        ? current
+        : { key: listKey, tags, fwaTags };
+    });
+  }, [holdClanOrder, clanOrder.key, listKey, latestOrderKey, latestFwaKey]);
   const shown = matching.slice(0, limit);
   const orderKey = matching.map((account) => account.tag).join("|");
   useEffect(() => {
@@ -99,10 +158,6 @@ export default function WeightQueue({
   }, [orderKey, onOrderChange]);
   const canWeight = useDashboardPermission("clan_weights");
   const disabled = busy || saving || archived;
-  const dirtyCount = missing.filter(
-    (account) => !!drafts[account.tag]?.text.trim(),
-  ).length;
-  const dirty = dirtyCount > 0;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -179,13 +234,33 @@ export default function WeightQueue({
     <section
       className="card roster-ui weight-queue"
       aria-labelledby="weight-queue-title"
+      onFocusCapture={(event) => {
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.closest(".compact-weight-field")
+        )
+          setFocusedWeight(true);
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.closest(".compact-weight-field")
+        )
+          setFocusedWeight(
+            event.relatedTarget instanceof HTMLInputElement &&
+              !!event.relatedTarget.closest(".compact-weight-field"),
+          );
+      }}
     >
       <div className="weight-queue-heading">
         <h2 id="weight-queue-title">Needs weight · {scoped.length}</h2>
         <RefreshButton
           busy={busy || saving}
           disabled={archived}
-          onRefresh={onRefresh}
+          onRefresh={() => {
+            setRefreshOrder((current) => current + 1);
+            onRefresh();
+          }}
           label="Refresh weights"
         />
       </div>
@@ -209,7 +284,7 @@ export default function WeightQueue({
               setSearch(event.target.value);
               setLimit(50);
             }}
-            placeholder="Name or player tag"
+            placeholder="Name, tag or clan"
           />
         }
         scope={
@@ -260,6 +335,7 @@ export default function WeightQueue({
                 aria-pressed={sort === key}
                 onClick={() => {
                   setSort(key);
+                  setRefreshOrder((current) => current + 1);
                   setLimit(50);
                   setSortOpen(false);
                 }}
@@ -314,16 +390,18 @@ export default function WeightQueue({
           )}
           {([true, false] as const).map((fwa) => (
             <div key={String(fwa)}>
-              {shown.some((account) => usesClanWeights(account) === fwa) && (
+              {shown.some((account) => fwaTags.has(account.tag) === fwa) && (
                 <h3>{fwa ? "FWA players" : "Non-FWA accounts"}</h3>
               )}
               {shown
-                .filter((account) => usesClanWeights(account) === fwa)
+                .filter((account) => fwaTags.has(account.tag) === fwa)
                 .map((account) => (
                   <WeightQueueRow
                     key={account.tag}
                     account={account}
                     clans={clans}
+                    now={now}
+                    metadataUpdating={metadataUpdating}
                     value={{ ...(drafts[account.tag] || emptyDraft), unit }}
                     onChange={(value) => {
                       setDrafts((current) => ({

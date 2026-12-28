@@ -195,3 +195,28 @@
 .weight-queue-toolbar {
   margin-block: var(--wu-space-2);
 }
+
+.weight-queue .weight-queue-location {
+  display: block;
+  color: var(--roster-text);
+  -webkit-text-fill-color: currentColor;
+  font-size: var(--wu-text-sm);
+  line-height: 20px;
+}
+.weight-queue-location .roster-player-current {
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-1);
+  white-space: nowrap;
+}
+.weight-queue-location .player-location-pin,
+.weight-queue-location .player-location-age {
+  flex-shrink: 0;
+  color: var(--roster-text-muted);
+}
+.weight-queue-location .player-current-clan {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--roster-text);
+  -webkit-text-fill-color: currentColor;
+}
