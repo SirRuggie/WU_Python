@@ -92,7 +92,11 @@ function preview(): AutoPreview {
     unassigned: [],
   };
 }
-async function render(automatic = true, pool: "main" | "all" = "main") {
+async function render(
+  automatic = true,
+  pool: "main" | "lazy" | "all" = "main",
+  snapshot = roster(),
+) {
   const host = document.createElement("div");
   hosts.push(host);
   document.body.append(host);
@@ -100,7 +104,7 @@ async function render(automatic = true, pool: "main" | "all" = "main") {
   await act(async () =>
     root.render(
       <RosterBalance
-        roster={roster()}
+        roster={snapshot}
         seasonId="1"
         tags={["#A", "#B", "#C", "#D"]}
         trigger={null}
@@ -361,5 +365,114 @@ it("focuses Try again, reveals the failure, and clears it when the pool changes"
   } finally {
     await act(async () => root.unmount());
     scroll.mockRestore();
+  }
+});
+
+it.each([
+  [true, "main", "Accounts with no weight go in last. Signups stay unchanged."],
+  [
+    true,
+    "lazy",
+    "Missing or unavailable weights are skipped. Signups stay unchanged.",
+  ],
+  [true, "all", "Signups stay unchanged."],
+  [
+    false,
+    "main",
+    "Missing or unavailable weights are skipped. Signups stay unchanged.",
+  ],
+] as const)(
+  "shows weight guidance for automatic=%s pool=%s",
+  async (automatic, pool, text) => {
+    apiMock.mockResolvedValue({ published: null });
+    const { host, root } = await render(automatic, pool);
+    try {
+      expect(host.textContent).toContain(text);
+      if (automatic && pool === "all") {
+        expect(host.textContent).not.toContain(
+          "Missing or unavailable weights are skipped.",
+        );
+        expect(host.textContent).not.toContain(
+          "Accounts with no weight go in last.",
+        );
+      }
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it("shows retained unavailable weights in weight order before no-weight moves and counts known weights", async () => {
+  const snapshot = roster();
+  snapshot.accounts = [
+    {
+      ...snapshot.accounts[0],
+      tag: "#W",
+      player_name: "Retained",
+      source_status: "unavailable",
+      manual_weight: null,
+      effective_weight: 100000,
+      town_hall: 2,
+    },
+    {
+      ...snapshot.accounts[0],
+      tag: "#A",
+      player_name: "Unknown TH",
+      effective_weight: null,
+      town_hall: null,
+    },
+    {
+      ...snapshot.accounts[0],
+      tag: "#B",
+      player_name: "TH 17",
+      effective_weight: null,
+      town_hall: 17,
+    },
+    {
+      ...snapshot.accounts[0],
+      tag: "#C",
+      player_name: "TH 18",
+      effective_weight: null,
+      town_hall: 18,
+    },
+  ];
+  const plan = {
+    ...preview(),
+    unranked: [],
+    placements: ["#A", "#B", "#C", "#W"].map((tag) => ({
+      tag,
+      assigned_clan_tag: "#R",
+    })),
+  };
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : plan,
+  );
+  const { host, root, button } = await render(true, "main", snapshot);
+  try {
+    await act(async () => button("Preview placements").click());
+    const moves = [...host.querySelectorAll("details")].find((node) =>
+      node.querySelector("summary")?.textContent?.startsWith("Moves"),
+    )!;
+    expect(
+      [...moves.querySelectorAll("li > strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([
+      "Retained · 100k",
+      "TH 18 · no weight",
+      "TH 17 · no weight",
+      "Unknown TH · no weight",
+    ]);
+    const totals = host.querySelector(".roster-plan-totals")!;
+    expect(totals.textContent).toContain("1 of 4 weighed");
+    expect(totals.textContent).toContain("→ 100k");
+    expect(plan.placements.map((item) => item.tag)).toEqual([
+      "#A",
+      "#B",
+      "#C",
+      "#W",
+    ]);
+  } finally {
+    await act(async () => root.unmount());
   }
 });

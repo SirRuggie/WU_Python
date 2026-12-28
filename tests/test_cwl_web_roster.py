@@ -291,6 +291,47 @@ class RosterTests(unittest.IsolatedAsyncioTestCase):
         restored = await (await self.call("GET", path, self.owner)).json()
         self.assertTrue(all(a["assigned_clan_tag"] is None and not a["kept"] for a in restored["accounts"]))
 
+    async def test_main_no_weight_preview_apply_stale_revision_and_undo(self):
+        await self.signup("main", "#P2Y")
+        await self.signup("main", "#Q2Y")
+        await self.host("#C2Y", "main")
+        with self.app["store"].tx() as db:
+            db.execute("UPDATE lineup_rules SET min_weight=NULL,max_weight=NULL WHERE season_id=?",
+                       (self.sid,))
+            for tag in ("#P2Y", "#Q2Y"):
+                db.execute(
+                    "INSERT OR REPLACE INTO roster_entries"
+                    "(season_id,tag,source_status) VALUES (?,?,'unavailable')",
+                    (self.sid, tag),
+                )
+        revision = await self.revision()
+        path = f"/seasons/{self.sid}/roster"
+        body = {"revision": revision, "pool": "main"}
+        response = await self.call("POST", path + "/auto-preview", self.owner, json=body)
+        self.assertEqual(response.status, 200)
+        preview = await response.json()
+        self.assertEqual(preview["unassigned"], [])
+        self.assertEqual([row["tag"] for row in preview["placements"]], ["#P2Y", "#Q2Y"])
+        self.assertEqual(await self.revision(), revision)
+        apply = {**body, "placements": preview["placements"],
+                 "league_revision": preview["league_revision"]}
+        response = await self.call("POST", path + "/auto-apply", self.owner, json=apply)
+        self.assertEqual(response.status, 200)
+        snapshot = await (await self.call("GET", path, self.owner)).json()
+        self.assertTrue(all(row["assigned_clan_tag"] == "#C2Y" for row in snapshot["accounts"]))
+        self.assertTrue(all(row["effective_weight"] is None for row in snapshot["accounts"]))
+        response = await self.call("POST", path + "/auto-apply", self.owner, json=apply)
+        self.assertEqual(response.status, 409)
+        response = await self.call(
+            "POST", path + "/undo", self.owner,
+            json={"revision": snapshot["revision"], "undo_id": snapshot["undo"]["id"]},
+        )
+        self.assertEqual(response.status, 200)
+        restored = await (await self.call("GET", path, self.owner)).json()
+        self.assertTrue(all(row["assigned_clan_tag"] is None and not row["kept"]
+                            for row in restored["accounts"]))
+        self.assertEqual(len(restored["accounts"]), 2)
+
     async def test_auto_place_selected_pool_leaves_other_pool_unchanged(self):
         await self.signup("main", "#P2Y")
         await self.signup("lazy", "#Q2Y")

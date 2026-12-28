@@ -16,3 +16,8 @@ class PlacementStatusTests(unittest.TestCase):
         self.assertIn('signup pool',explain(account,[],'no_eligible_rule'))
         self.assertIn('place manually',explain(account,[clan],'missing_weight'))
         self.assertIn('Preview and apply',explain(account,[clan],'ready'))
+
+    def test_main_missing_weight_explains_the_remaining_range_limit(self):
+        self.assertEqual(explain({'pool': 'main'}, [], 'missing_weight'),
+                         'No weight available. Main clans with a weight range need one.')
+        self.assertIn('place manually', explain({'pool': 'lazy'}, [], 'missing_weight'))

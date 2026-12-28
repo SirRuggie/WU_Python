@@ -124,5 +124,5 @@ def test_singletons_preserve_legacy_interleaved_skip_order(roster):
             {"tag": "#full-heavy", "reason": "full"},
             {"tag": "#held", "reason": "kept"},
             {"tag": "#full-light", "reason": "full"},
-            {"tag": "#missing", "reason": "missing_weight"},
+            {"tag": "#missing", "reason": "full"},
         ], [])

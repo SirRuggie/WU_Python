@@ -44,7 +44,10 @@ export default function RosterHelp() {
         Weight ranges are hard limits. Lower the minimum if an unranked clan has
         open places.
       </p>
-      <p>Other accounts with no weight stay unplaced.</p>
+      <p>
+        Main: accounts with no weight go in last, highest Town Hall first. Lazy:
+        accounts with no weight stay unplaced.
+      </p>
       <h3>Balance</h3>
       <p>
         Balance moves only the accounts you select. It does not keep a member's

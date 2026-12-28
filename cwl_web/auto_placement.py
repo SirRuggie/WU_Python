@@ -20,14 +20,15 @@ def auto_plan(accounts, clans, pool=None, leaders=None, excluded_clan_tags=(), l
         weight = account["effective_weight"]
         return (not clan["archived"] and clan["tag"] not in excluded_clan_tags and clan["pool"] == account["pool"]
                 and clan["capacity"] in (15, 30)
-                and (clan["min_weight"] is None or weight >= clan["min_weight"])
-                and (clan["max_weight"] is None or weight <= clan["max_weight"]))
+                and (clan["min_weight"] is None or (weight is not None and weight >= clan["min_weight"]))
+                and (clan["max_weight"] is None or (weight is not None and weight <= clan["max_weight"])))
 
     candidates = sorted((a for a in accounts if not a.get("roster_filler")
                          and a["assigned_clan_tag"] is None
                          and (pool is None or a["pool"] == pool)),
                         key=lambda a: (-(a["effective_weight"] or 0), a["tag"]))
     placements, unassigned, groups = [], [], {}
+    no_weight = []
     by_clan = {clan["tag"]: clan for clan in clans}
     leader_notes = []
     for account in accounts:
@@ -65,7 +66,9 @@ def auto_plan(accounts, clans, pool=None, leaders=None, excluded_clan_tags=(), l
             reason = "missing_weight"
         elif not any(eligible(account, clan) for clan in clans):
             reason = "no_eligible_rule"
-        if reason:
+        if account["pool"] == "main" and reason in ("missing_weight", "source_unavailable"):
+            no_weight.append((account, reason))
+        elif reason:
             unassigned.append({"tag": account["tag"], "reason": reason})
         else:
             groups.setdefault((account["user_id"], account["pool"]), []).append(account)
@@ -73,7 +76,8 @@ def auto_plan(accounts, clans, pool=None, leaders=None, excluded_clan_tags=(), l
     def place(account, clan):
         destination = clan["tag"]
         counts[destination] += 1
-        totals[destination] += account["effective_weight"]
+        if account["effective_weight"] is not None:
+            totals[destination] += account["effective_weight"]
         member = presence.setdefault((account["user_id"], account["pool"]), {})
         locked, assigned = member.get(destination, (0, 0))
         member[destination] = (locked, assigned + 1)
@@ -176,9 +180,44 @@ def auto_plan(accounts, clans, pool=None, leaders=None, excluded_clan_tags=(), l
     grouped_pass(ranked_ranges, False)
     grouped_pass(clans, True)
 
+    unranked_order = {clan["tag"]: index for index, clan in enumerate(unranked)}
+    retained_weights = sorted(
+        (item for item in no_weight if item[0]["effective_weight"] is not None),
+        key=lambda item: (-item[0]["effective_weight"], item[0]["tag"]))
+    missing_weights = sorted(
+        (item for item in no_weight if item[0]["effective_weight"] is None),
+        key=lambda item: (-(item[0].get("town_hall") or 0), item[0]["tag"]))
+    for pending_no_weight in (retained_weights, missing_weights):
+        while pending_no_weight:
+            account, missing_reason = pending_no_weight.pop(0)
+            key = (account["user_id"], account["pool"])
+            siblings = [item for item in pending_no_weight
+                        if (item[0]["user_id"], item[0]["pool"]) == key]
+            allowed = [clan for clan in clans if eligible(account, clan)
+                       and clan["min_weight"] is None and clan["max_weight"] is None]
+            available = [clan for clan in allowed if counts[clan["tag"]] < clan["capacity"]]
+            if not available:
+                unassigned.append({"tag": account["tag"],
+                                   "reason": "full" if allowed else missing_reason})
+                continue
+            member = presence.setdefault(key, {})
+
+            def no_weight_rank(clan):
+                destination = clan["tag"]
+                locked, assigned = member.get(destination, (0, 0))
+                room = clan["capacity"] - counts[destination]
+                return (-locked, -assigned, room < len(siblings) + 1,
+                        unranked_order.get(destination, len(unranked_order)),
+                        counts[destination], totals[destination], destination)
+
+            chosen = min(available, key=no_weight_rank)
+            place(account, chosen)
+            pending_no_weight = siblings + [item for item in pending_no_weight if item not in siblings]
+
     by_tag = {a["tag"]: a for a in accounts}
     by_clan = {clan["tag"]: clan for clan in clans}
     split = []
+    deferred_main_tags = {account["tag"] for account, _reason in no_weight}
     for placement in placements:
         account = by_tag[placement["tag"]]
         key = (account["user_id"], account["pool"])
@@ -191,8 +230,12 @@ def auto_plan(accounts, clans, pool=None, leaders=None, excluded_clan_tags=(), l
         if len(original_clans.get(key, ())) > 1:
             reason = "locked_split"
         elif any(
-            (by_clan[c]["min_weight"] is not None and weight < by_clan[c]["min_weight"])
-            or (by_clan[c]["max_weight"] is not None and weight > by_clan[c]["max_weight"])
+            (by_clan[c]["min_weight"] is not None
+             and (weight is None or account["tag"] in deferred_main_tags
+                  or weight < by_clan[c]["min_weight"]))
+            or (by_clan[c]["max_weight"] is not None
+                and (weight is None or account["tag"] in deferred_main_tags
+                     or weight > by_clan[c]["max_weight"]))
             for c in others if c in by_clan
         ):
             reason = "weight_rule"

@@ -40,6 +40,12 @@ it("keeps Auto-place help closed until selected, then returns focus to the ?", a
       "Unranked clans, one at a time, highest weights first.",
     );
     expect(dialog.textContent).toContain("Weight ranges are hard limits.");
+    expect(dialog.textContent).toContain(
+      "Main: accounts with no weight go in last, highest Town Hall first.",
+    );
+    expect(dialog.textContent).toContain(
+      "Lazy: accounts with no weight stay unplaced.",
+    );
     expect(
       [...dialog.querySelectorAll("h3")].map((h) => h.textContent),
     ).toEqual(["Auto-place", "One member, many accounts", "Order", "Balance"]);

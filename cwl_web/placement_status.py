@@ -8,6 +8,8 @@ def explain(account, clans, reason):
         'leader_clan_full': "Leader's clan is full",
         'full': "All matching clans are full. Select another clan manually.",
     }
+    if reason == 'missing_weight' and account['pool'] == 'main':
+        return 'No weight available. Main clans with a weight range need one.'
     if reason in fixed:
         return fixed[reason]
     pools = [c for c in clans if not c['archived'] and c['pool'] == account['pool']]
