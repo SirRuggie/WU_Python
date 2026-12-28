@@ -473,6 +473,8 @@ it("only describes an add made here when a Family type save fails", async () => 
     revision: "a",
   };
   api.mockImplementation(async (_path, method) => {
+    if (_path.endsWith("/war-reminders"))
+      return { settings, revision: "r1", history: [] };
     if (method === "PATCH") throw new Error("Type write failed");
     return { state: "existing", clan: familyWithoutType };
   });
@@ -526,7 +528,21 @@ it.each([
       revision: "saved",
       history: [],
     });
-    await act(async () => button("Try again").click());
+    expect(button("Try again")).toBeUndefined();
+    if (status === 409) {
+      expect(button("Save schedule").disabled).toBe(true);
+      await act(async () =>
+        button("Discard edits and use latest settings").click(),
+      );
+      await act(async () =>
+        host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
+      );
+    } else {
+      expect(host.textContent).toContain(
+        "The switch did not save. Select it again.",
+      );
+    }
+    await act(async () => button("Save schedule").click());
     expect(
       api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
     ).toEqual({
@@ -599,6 +615,191 @@ it("keeps an existing different Family type for a fresh staff decision", async (
     host.querySelector<HTMLElement>(".search-picker")!.textContent,
   ).toContain("#war");
   await act(async () => button("Turn on reminders").click());
+  expect(host.textContent).toContain(
+    "Reminders changed elsewhere. Your edits are preserved.",
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+  await act(async () =>
+    button("Discard edits and use latest settings").click(),
+  );
+  await act(async () =>
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
+  );
+  await act(async () => button("Turn on reminders").click());
   expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
+
+it.each([true, false])(
+  "keeps saved times and disabled state when the Family type is missing (%s)",
+  async (enabled) => {
+    const actual = {
+      ...settings,
+      enabled,
+      channel_id: "",
+      minutes: [300, 30],
+      war_started: false,
+    };
+    api.mockResolvedValueOnce({
+      settings: actual,
+      revision: "persisted",
+      history: [],
+      health: {
+        category: enabled ? "attention" : "off",
+        label: "Saved",
+        detail: "",
+      },
+    });
+    await render({
+      ...target,
+      mode: "setup",
+      clan: { tag: "#P2Y", name: "Untyped", type: "", revision: "family" },
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLInputElement>("[role=switch]")!.checked).toBe(
+      enabled,
+    );
+    expect(host.querySelector<HTMLSelectElement>("select")!.value).toBe("");
+    expect(host.textContent).toContain("5h");
+    expect(host.textContent).toContain("30m");
+    expect(
+      host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+    ).toBe(false);
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+    expect(host.textContent).toContain("Select a type and channel");
+  },
+);
+
+it("shows the known Review reason and named channel without any request", async () => {
+  await render({
+    ...target,
+    mode: "review",
+    reason: "War log is private",
+    channelName: "war",
+  });
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+    "War log is private",
+  );
+  expect(host.textContent).toContain("#war can receive posts.");
+  expect(api).not.toHaveBeenCalled();
+});
+
+it("a 409 preserves drafts until explicit discard, and discard performs no save", async () => {
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
+  );
+  const latest = {
+    ...settings,
+    enabled: false,
+    minutes: [240],
+    war_started: true,
+  };
+  api
+    .mockRejectedValueOnce(new ApiError("Changed", 409))
+    .mockResolvedValueOnce({
+      settings: latest,
+      revision: "staff",
+      history: [],
+    });
+  await act(async () => button("Save schedule").click());
+  expect(host.textContent).toContain(
+    "Reminders changed elsewhere. Your edits are preserved.",
+  );
+  expect(
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+  ).toBe(false);
+  expect(button("Save schedule").disabled).toBe(true);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  await act(async () =>
+    button("Discard edits and use latest settings").click(),
+  );
+  expect(
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+  ).toBe(true);
+  expect(host.textContent).toContain("4h");
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  api.mockResolvedValueOnce({
+    settings: latest,
+    revision: "saved",
+    history: [],
+  });
+  await act(async () => button("Save schedule").click());
+  expect(
+    api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
+  ).toEqual({ settings: latest, revision: "staff" });
+});
+
+it("a failed conflict reconciliation blocks stale writes until explicit read and discard", async () => {
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
+  );
+  api
+    .mockRejectedValueOnce(new ApiError("Changed", 409))
+    .mockRejectedValueOnce(new ApiError("Unavailable", 503));
+  await act(async () => button("Save schedule").click());
+  expect(button("Save schedule").disabled).toBe(true);
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.disabled).toBe(
+    true,
+  );
+  expect(
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+  ).toBe(false);
+  expect(button("Load latest settings")).toBeDefined();
+  expect(button("Discard edits and use latest settings")).toBeUndefined();
+  await act(async () => button("Save schedule").click());
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  const latest = { ...settings, minutes: [240] };
+  api.mockResolvedValueOnce({ settings: latest, revision: "new", history: [] });
+  await act(async () => button("Load latest settings").click());
+  expect(api.mock.calls.at(-1)?.[1]).toBeUndefined();
+  expect(
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+  ).toBe(false);
+  expect(button("Save schedule").disabled).toBe(true);
+  await act(async () =>
+    button("Discard edits and use latest settings").click(),
+  );
+  expect(
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
+  ).toBe(true);
+  expect(button("Save schedule").disabled).toBe(false);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+});
+
+it.each([false, true])(
+  "a failed switch has no automatic toggle retry (shared=%s)",
+  async (sharedSchedule) => {
+    await render(
+      sharedSchedule
+        ? { kind: "shared", clanCount: 3, ownClanNames: [] }
+        : target,
+    );
+    api
+      .mockRejectedValueOnce(new ApiError("Unavailable", 503))
+      .mockResolvedValueOnce({ settings, revision: "fresh", history: [] });
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
+    );
+    expect(host.textContent).toContain(
+      "The switch did not save. Select it again.",
+    );
+    expect(button("Try again")).toBeUndefined();
+    expect(button("Save schedule")).toBeDefined();
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+    expect(close).not.toHaveBeenCalled();
+    api.mockResolvedValueOnce({
+      settings: { ...settings, enabled: false },
+      revision: "saved",
+      history: [],
+    });
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
+    );
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(2);
+    expect(
+      api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
+    ).toMatchObject({ revision: "fresh", settings: { enabled: false } });
+  },
+);

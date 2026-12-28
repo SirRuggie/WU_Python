@@ -1,14 +1,17 @@
 import type { Season } from "../api";
 import type { Clan } from "../clanManagement/types";
+import { AWAITING_CLAN_TYPE } from "../clanManagement/ClanCategories";
 import {
   scheduleSummary,
   type OverviewData,
+  type OverviewRow,
 } from "../clanManagement/reminderOverview";
 import type { LazyReminderData } from "../lazyWarReminders";
 import type { RosterClan } from "../roster";
 
 export type HostingReminderAction = "setup" | "edit" | "channel" | "review";
 export type HostingReminderLine = {
+  icon?: "bell" | "off" | "warning" | "clock";
   label: string;
   detail: string;
   tone: "on" | "muted" | "setup" | "error";
@@ -31,70 +34,47 @@ export function hostingReminderSeason(
       ? "future"
       : "same";
 }
-export function mainHostingReminderLine(
-  clan: RosterClan,
-  overview: OverviewData,
-  family: Clan[],
+function unavailableLine(detail = ""): HostingReminderLine {
+  return {
+    label: "Reminder status unavailable",
+    detail,
+    tone: "error",
+    icon: "warning",
+    action: null,
+  };
+}
+function savedReminderLine(
+  row: OverviewRow | undefined,
   writable: boolean,
-): HostingReminderLine | null {
-  if (!clan.pool || clan.archived || clan.awaiting) return null;
-  const row = overview.clans.find((item) => item.clan.tag === clan.tag);
+): HostingReminderLine {
   const action = (value: HostingReminderAction) => (writable ? value : null);
-  const familyClan = family.find((item) => item.tag === clan.tag);
-  if (!familyClan) {
-    if (overview.unavailable?.includes("clan_identity")) return null;
-    return {
-      label: "Not in Family clans",
-      detail: "No reminders or war tracking",
-      tone: "setup",
-      action: action("setup"),
-    };
-  }
-  if (!familyClan.type)
+  if (
+    !row ||
+    (row.health.category === "not_configured" &&
+      !row.settings.enabled &&
+      !row.settings.channel_id)
+  )
     return {
       label: "Reminders not set up",
       detail: "",
       tone: "setup",
+      icon: "off",
       action: action("setup"),
-    };
-  if (!row)
-    return overview.unavailable?.includes(clan.tag)
-      ? null
-      : {
-          label: "Reminders not set up",
-          detail: "",
-          tone: "setup",
-          action: action("setup"),
-        };
-  if (
-    row.health.category === "attention" &&
-    overview.unavailable?.includes(clan.tag)
-  )
-    return {
-      label: "Reminders need attention",
-      detail: row.health.label,
-      tone: "error",
-      action: action("review"),
     };
   if (row.settings.enabled && !row.settings.channel_id)
     return {
       label: "No reminder channel",
       detail: "",
       tone: "error",
+      icon: "warning",
       action: action("channel"),
-    };
-  if (row.health.category === "not_configured")
-    return {
-      label: "Reminders not set up",
-      detail: "",
-      tone: "setup",
-      action: action("setup"),
     };
   if (!row.settings.enabled)
     return {
       label: "Reminders off",
       detail: "",
       tone: "muted",
+      icon: "off",
       action: action("edit"),
     };
   if (
@@ -105,6 +85,7 @@ export function mainHostingReminderLine(
       label: row.health.label,
       detail: "",
       tone: "muted",
+      icon: "clock",
       action: action("edit"),
     };
   if (row.health.category === "attention")
@@ -112,14 +93,91 @@ export function mainHostingReminderLine(
       label: "Reminders need attention",
       detail: row.health.label,
       tone: "error",
+      icon: "warning",
       action: action("review"),
     };
   return {
     label: "Reminders on",
     detail: scheduleSummary(row.settings),
     tone: "on",
+    icon: "bell",
     action: action("edit"),
   };
+}
+function unavailableOwnLine(
+  clan: RosterClan,
+  overview: OverviewData,
+  writable: boolean,
+): HostingReminderLine | null {
+  if (
+    !overview.unavailable?.includes(clan.tag) &&
+    !overview.unavailable?.includes("clan_identity")
+  )
+    return null;
+  const row = overview.clans.find((item) => item.clan.tag === clan.tag);
+  if (
+    overview.unavailable.includes(clan.tag) &&
+    row?.health.category === "attention"
+  )
+    return {
+      label: "Reminders need attention",
+      detail: row.health.label,
+      tone: "error",
+      icon: "warning",
+      action: writable ? "review" : null,
+    };
+  return unavailableLine();
+}
+function familyGate(
+  clan: RosterClan,
+  overview: OverviewData,
+  family: Clan[],
+  writable: boolean,
+  own: boolean,
+): HostingReminderLine | null {
+  const member = family.find((item) => item.tag === clan.tag);
+  if (!member)
+    return {
+      label: "Not in Family clans",
+      detail: own ? "No reminders are sent" : "No reminders or war tracking",
+      tone: "setup",
+      icon: "off",
+      action: writable ? "setup" : null,
+    };
+  if (member.type === AWAITING_CLAN_TYPE)
+    return {
+      label: "Reminders off",
+      detail: "Awaiting in Family clans",
+      tone: "muted",
+      icon: "off",
+      action: null,
+    };
+  if (own && !overview.clans.some((item) => item.clan.tag === clan.tag))
+    return {
+      label: "Reminders off",
+      detail: "Not active in Family clans",
+      tone: "muted",
+      icon: "off",
+      action: null,
+    };
+  return null;
+}
+export function mainHostingReminderLine(
+  clan: RosterClan,
+  overview: OverviewData | null,
+  family: Clan[] | null,
+  writable: boolean,
+): HostingReminderLine | null {
+  if (!clan.pool || clan.archived || clan.awaiting) return null;
+  if (!overview || !family) return unavailableLine();
+  return (
+    unavailableOwnLine(clan, overview, writable) ||
+    familyGate(clan, overview, family, writable, false) ||
+    savedReminderLine(
+      overview.clans.find((item) => item.clan.tag === clan.tag),
+      writable,
+    )
+  );
 }
 export function lazyHostingReminderLine(
   clan: RosterClan,
@@ -138,6 +196,47 @@ export function lazyHostingReminderLine(
     visibility === "unknown"
   )
     return null;
+  const row = data.clans.find((item) => item.tag === clan.tag);
+  if (!row && visibility !== "future") return null;
+  const own = overview?.clans.find((item) => item.clan.tag === clan.tag);
+  const unavailable = overview
+    ? unavailableOwnLine(clan, overview, writable)
+    : null;
+  // Negative Family claims require both authoritative reads to have succeeded.
+  const gate =
+    overview && family && !unavailable
+      ? familyGate(clan, overview, family, writable, true)
+      : null;
+  if (gate) return gate;
+  // The Lazy endpoint lists current-month hosts only. A future-only host can
+  // still have an enabled own schedule in the authorized Family overview.
+  if (row?.own_reminders || (!row && own?.settings.enabled)) {
+    const line =
+      unavailable ||
+      (overview
+        ? own
+          ? savedReminderLine(own, writable)
+          : unavailableLine()
+        : {
+            label: "Reminders on",
+            detail: "",
+            tone: "on" as const,
+            icon: "bell" as const,
+            action: null,
+          });
+    return {
+      ...line,
+      detail: `Own schedule${line.detail ? ` · ${line.detail}` : ""}`,
+    };
+  }
+  if (!data.settings.enabled)
+    return {
+      label: "Reminders off",
+      detail: "Shared schedule",
+      tone: "muted",
+      icon: "off",
+      action: null,
+    };
   if (visibility === "future") {
     if (!month) return null;
     const name = new Intl.DateTimeFormat("en", {
@@ -148,86 +247,48 @@ export function lazyHostingReminderLine(
       label: `Starts with ${name} CWL`,
       detail: "Shared schedule",
       tone: "muted",
+      icon: "clock",
       action: null,
     };
   }
-  const row = data.clans.find((item) => item.tag === clan.tag);
-  if (!row) return null;
-  const own = overview?.clans.find((item) => item.clan.tag === clan.tag);
-  const familyClan = family?.find((item) => item.tag === clan.tag);
-  if (
-    overview &&
-    familyClan &&
-    !own &&
-    !overview.unavailable?.includes(clan.tag) &&
-    !overview.unavailable?.includes("clan_identity")
-  )
-    return {
-      label: "Reminders off",
-      detail: "Not active in Family clans",
-      tone: "muted",
-      action: null,
-    };
-  if (row.own_reminders) {
-    if (!own)
-      return overview
-        ? {
-            label: "Reminder status unavailable",
-            detail: "Own schedule",
-            tone: "error",
-            action: null,
-          }
-        : {
-            label: "Reminders on",
-            detail: "Own schedule",
-            tone: "on",
-            action: null,
-          };
-    const ownLine = mainHostingReminderLine(
-      clan,
-      overview!,
-      family || [{ ...own.clan, type: own.clan.type || "CWL" }],
-      writable,
-    );
-    if (!ownLine) return null;
-    return {
-      ...ownLine,
-      detail: `Own schedule${ownLine.detail ? ` · ${ownLine.detail}` : ""}`,
-    };
-  }
-  if (row.health === "attention")
+  if (row?.health === "attention")
     return {
       label: "Reminders need attention",
       detail: "",
       tone: "error",
+      icon: "warning",
       action: writable ? "review" : null,
     };
-  if (row.health === "waiting" || row.health === "maintenance")
+  if (row?.health === "waiting" || row?.health === "maintenance")
     return {
       label: "Waiting for a check",
       detail: "Shared schedule",
       tone: "muted",
+      icon: "clock",
       action: null,
     };
   return {
-    label: row.health === "ok" ? "Reminders on" : "Reminders off",
+    label: row?.health === "ok" ? "Reminders on" : "Reminders off",
     detail: "Shared schedule",
-    tone: row.health === "ok" ? "on" : "muted",
+    tone: row?.health === "ok" ? "on" : "muted",
+    icon: row?.health === "ok" ? "bell" : "off",
     action: null,
   };
 }
 export function mainHostingReminderSummary(lines: HostingReminderLine[]) {
-  const counts = { on: 0, off: 0, setup: 0, attention: 0 };
+  const counts = { on: 0, off: 0, setup: 0, attention: 0, waiting: 0 };
   for (const line of lines) {
     if (line.tone === "setup") counts.setup++;
     else if (line.tone === "error") counts.attention++;
     else if (line.label === "Reminders off") counts.off++;
     else if (line.label === "Reminders on") counts.on++;
+    else if (line.tone === "muted") counts.waiting++;
   }
   return [
     [counts.on, "on"],
     [counts.off, "off"],
     [counts.setup, "to set up"],
+    [counts.waiting, "waiting"],
     [
       counts.attention,
       counts.attention === 1 ? "needs attention" : "need attention",

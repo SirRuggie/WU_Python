@@ -48,7 +48,11 @@ export function useHostingReminderData({
   const refresh = useCallback(async () => {
     if (!allowed) return;
     const turn = ++generation.current;
-    setState({ key, data: empty, loading: true, error: "" });
+    setState((previous) =>
+      previous.key === key && previous.data !== empty
+        ? previous
+        : { key, data: empty, loading: true, error: "" },
+    );
     try {
       const readClanData = <T>(path: string) =>
         canReadClans

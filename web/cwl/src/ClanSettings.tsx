@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
-import { Bell, Check } from "lucide-react";
+import { Bell, BellOff, Check, Clock, TriangleAlert } from "lucide-react";
 import { api, type Pool, type Season } from "./api";
 import type { AnnouncementChannel } from "./announcements";
 import LoadError from "./LoadError";
@@ -47,6 +47,19 @@ import ClanRulesFields from "./ClanRulesFields";
 import { Button, ProgressBar } from "./rosterUi/primitives";
 import "./RosterClanChips.css";
 import "./ClanSettings.css";
+
+const reminderActions = {
+  setup: "Set up",
+  edit: "Edit",
+  channel: "Select channel",
+  review: "Review",
+};
+const reminderIcons = {
+  bell: Bell,
+  off: BellOff,
+  warning: TriangleAlert,
+  clock: Clock,
+};
 
 type Props = {
   season?: Season | null;
@@ -224,13 +237,25 @@ export default function ClanSettings(props: Props) {
     action: HostingReminderAction,
     trigger: HTMLElement,
   ) => {
-    const lazyReview = props.pool === "lazy" && action === "review";
+    const overviewRow = reminders.overview?.clans.find(
+      (row) => row.clan.tag === clan.tag,
+    );
+    const lazyOwnSchedule =
+      reminders.lazy?.clans.find((row) => row.tag === clan.tag)
+        ?.own_reminders ??
+      (reminders.visibility === "future" && overviewRow?.settings.enabled);
+    const lazyReview =
+      props.pool === "lazy" && action === "review" && !lazyOwnSchedule;
     if (
       !writable ||
       (lazyReview ? !reminders.canReadLazy : !reminders.canReadClans)
     )
       return;
     const family = reminders.familyClans?.find((item) => item.tag === clan.tag);
+    const reason =
+      action === "review" && !lazyReview
+        ? overviewRow?.health.label
+        : undefined;
     setReminderPanel({
       scope: reminderScope,
       target: {
@@ -244,6 +269,7 @@ export default function ClanSettings(props: Props) {
           revision: family?.revision,
         },
         missingFamily: !family,
+        reason,
       },
       trigger,
     });
@@ -505,120 +531,113 @@ export default function ClanSettings(props: Props) {
           return rows.length ? (
             <div key={group || "unset"} className="clan-settings-group">
               {!group && <h3>Needs a pool</h3>}
-              {rows.map((item) => (
-                <div className="hosting-clan-card" key={item.tag}>
-                  <Button
-                    data-clan={item.tag}
-                    className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
-                    disabled={props.busy}
-                    onClick={(event) => {
-                      notify(null);
-                      setTrigger(event.currentTarget);
-                      setTag(item.tag);
-                      setHighlight(null);
-                      setMoved(null);
-                    }}
-                  >
-                    <span className="roster-clan-chip-content">
-                      <span className="roster-clan-chip-top">
-                        <strong>{item.name}</strong>
-                        <span className="roster-clan-chip-count">
-                          {item.assigned_count} / {item.capacity ?? "—"}
-                          {rosterCapacity(
-                            item.assigned_count,
-                            item.assigned_filler_count || 0,
-                            item.capacity,
-                          ).fillerLabel && (
-                            <small>
-                              {" "}
-                              ·{" "}
-                              {
-                                rosterCapacity(
-                                  item.assigned_count,
-                                  item.assigned_filler_count || 0,
-                                  item.capacity,
-                                ).fillerLabel
-                              }
-                            </small>
-                          )}
-                          {item.capacity &&
-                            rosterCapacity(
+              {rows.map((item) => {
+                const reminder = lines.get(item.tag);
+                const action = reminder?.action;
+                const ReminderIcon = reminderIcons[reminder?.icon ?? "bell"];
+                return (
+                  <div className="hosting-clan-card" key={item.tag}>
+                    <Button
+                      data-clan={item.tag}
+                      className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
+                      disabled={props.busy}
+                      onClick={(event) => {
+                        notify(null);
+                        setTrigger(event.currentTarget);
+                        setTag(item.tag);
+                        setHighlight(null);
+                        setMoved(null);
+                      }}
+                    >
+                      <span className="roster-clan-chip-content">
+                        <span className="roster-clan-chip-top">
+                          <strong>{item.name}</strong>
+                          <span className="roster-clan-chip-count">
+                            {item.assigned_count} / {item.capacity ?? "—"}
+                            {rosterCapacity(
                               item.assigned_count,
                               item.assigned_filler_count || 0,
                               item.capacity,
-                            ).over && (
-                              <span className="clan-settings-over">
+                            ).fillerLabel && (
+                              <small>
                                 {" "}
-                                · +
+                                ·{" "}
                                 {
                                   rosterCapacity(
                                     item.assigned_count,
                                     item.assigned_filler_count || 0,
                                     item.capacity,
-                                  ).regularOverflow
-                                }{" "}
-                                over
-                              </span>
+                                  ).fillerLabel
+                                }
+                              </small>
                             )}
+                            {item.capacity &&
+                              rosterCapacity(
+                                item.assigned_count,
+                                item.assigned_filler_count || 0,
+                                item.capacity,
+                              ).over && (
+                                <span className="clan-settings-over">
+                                  {" "}
+                                  · +
+                                  {
+                                    rosterCapacity(
+                                      item.assigned_count,
+                                      item.assigned_filler_count || 0,
+                                      item.capacity,
+                                    ).regularOverflow
+                                  }{" "}
+                                  over
+                                </span>
+                              )}
+                          </span>
                         </span>
-                      </span>
-                      <span className="clan-settings-description">
-                        {item.pool && item.capacity
-                          ? `${item.capacity}v${item.capacity} · ${comparisonWeightRange(item) || "Any weight"} · ${item.cwl_league || "League unavailable"}`
-                          : "Not set up"}
-                      </span>
-                      {item.capacity && (
-                        <ProgressBar
-                          decorative
-                          value={item.assigned_count}
-                          max={item.capacity}
-                          label={`${item.name} assigned accounts`}
-                        />
-                      )}
-                    </span>
-                  </Button>
-                  {lines.has(item.tag) && (
-                    <div
-                      className={`hosting-reminder-line is-${lines.get(item.tag)!.tone}`}
-                      data-reminder-clan={item.tag}
-                      tabIndex={-1}
-                      role="group"
-                      aria-label={`${item.name} reminders`}
-                    >
-                      <Bell size={16} aria-hidden="true" />
-                      <span className="hosting-reminder-copy">
-                        <strong>{lines.get(item.tag)!.label}</strong>
-                        {lines.get(item.tag)!.detail && (
-                          <span>{lines.get(item.tag)!.detail}</span>
+                        <span className="clan-settings-description">
+                          {item.pool && item.capacity
+                            ? `${item.capacity}v${item.capacity} · ${comparisonWeightRange(item) || "Any weight"} · ${item.cwl_league || "League unavailable"}`
+                            : "Not set up"}
+                        </span>
+                        {item.capacity && (
+                          <ProgressBar
+                            decorative
+                            value={item.assigned_count}
+                            max={item.capacity}
+                            label={`${item.name} assigned accounts`}
+                          />
                         )}
                       </span>
-                      {lines.get(item.tag)!.action && (
-                        <button
-                          type="button"
-                          className="hosting-reminder-action"
-                          disabled={props.busy}
-                          onClick={(event) =>
-                            openReminder(
-                              item,
-                              lines.get(item.tag)!.action!,
-                              event.currentTarget,
-                            )
-                          }
-                        >
-                          {
-                            {
-                              setup: "Set up",
-                              edit: "Edit",
-                              channel: "Select channel",
-                              review: "Review",
-                            }[lines.get(item.tag)!.action!]
-                          }
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+                    </Button>
+                    {reminder && (
+                      <div
+                        className={`hosting-reminder-line is-${reminder.tone}`}
+                        data-reminder-clan={item.tag}
+                        tabIndex={-1}
+                        role="group"
+                        aria-label={`${item.name} reminders`}
+                      >
+                        <ReminderIcon size={16} aria-hidden="true" />
+                        <span className="hosting-reminder-copy">
+                          <strong>{reminder.label}</strong>
+                          {reminder.detail && <span>{reminder.detail}</span>}
+                        </span>
+                        {action && (
+                          <button
+                            type="button"
+                            className="hosting-reminder-action"
+                            disabled={props.busy}
+                            aria-label={`${reminderActions[action]} ${item.name}`}
+                            onClick={(event) =>
+                              openReminder(item, action, event.currentTarget)
+                            }
+                          >
+                            {reminderActions[action]}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : null;
         })}

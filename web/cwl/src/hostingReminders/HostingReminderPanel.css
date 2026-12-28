@@ -1,11 +1,12 @@
 .hosting-reminder-panel .action-panel-content {
   display: grid;
   gap: 16px;
+  align-content: start;
 }
 .hosting-reminder-panel .action-panel-content > p {
   margin: 0;
 }
-.hosting-reminder-panel label {
+.hosting-reminder-panel label:not(.war-toggle):not(.wu-switch) {
   display: grid;
   gap: 8px;
 }
@@ -33,4 +34,19 @@
   margin: 0;
   padding: 0;
   min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.hosting-reminder-panel .war-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hosting-reminder-panel .hosting-reminder-help {
+  color: var(--roster-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.hosting-reminder-panel .hosting-reminder-help + .hosting-reminder-help {
+  margin-top: -12px;
 }

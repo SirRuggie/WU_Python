@@ -4,8 +4,9 @@ Ruggie approved showing and setting up reminders beside Hosting clans. Each conf
 pool row has a separate reminder status and action below its clan button. Main clans
 are set up once through the existing Family clan lookup, add, type and reminder
 settings endpoints. Shared Lazy settings are edited once for the current member CWL
-month. Historical seasons show no reminder lines. Later months show when the shared
-schedule starts.
+month. Historical seasons show no reminder lines. Later months show the start month
+for an enabled shared schedule. A disabled shared schedule stays off and a clan
+with its own schedule keeps its individual status.
 
 Settings reads start when Hosting clans opens and refresh after saves, without polling.
 Permission guards run before requests. The setup flow retains completed steps and typed
@@ -13,17 +14,27 @@ values. After an uncertain add, a successful lookup confirming the clan is absen
 one new explicit add. An existing clan continues without an add. If that clan already has
 a different type, the panel shows and preserves the saved type for the next explicit
 schedule save.
-Switches immediately save only the saved schedule. Channel and type setup remain an
-explicit footer action. No test reminder is sent from this workflow.
+Switches immediately save only the saved schedule. A switch failure keeps the
+schedule editor open and asks staff to select the switch again. After a lost
+reply, the refreshed enabled value is shown while typed schedule fields are
+preserved. A concurrent change keeps those edits visible and lets staff discard
+them and use the latest settings. Any later save requires a new explicit action.
+Channel and type setup remain explicit actions. The absence of a Family clan type
+does not hide its saved reminder status, and the editor loads the existing
+schedule before asking for a type. No test reminder is sent from this workflow.
 
-The Lazy endpoint folds pending and maintenance into health=waiting, shown as “Waiting
-for a check” on shared schedules. For an own-schedule clan, an available overview supplies
-its state and action. Without the overview, that row falls back to “Reminders on” and
-“Own schedule.” When both authorized reads succeed, a Family clan absent from an
-available overview shows “Reminders off” and “Not active in Family clans,” or the
-typed archive reason. Staff without the clans permission cannot infer that state.
-Family removal deletes the live row, while explicit setup lookup can return its history
-(Shaka 1938 and 1969).
+Main and Lazy own rows share the saved reminder status rules. For an own schedule,
+a successful overview shows its state and action, or reports an unavailable
+individual row. Without the overview, an own-schedule row falls back to
+“Reminders on” and “Own schedule.” A negative Family-clan conclusion requires
+successful Family and overview reads. A removed own-schedule clan shows “Not in
+Family clans” and “No reminders are sent.” An Awaiting Family clan shows
+“Reminders off” and “Awaiting in Family clans.” A known Family clan omitted from
+an available overview can show the inactive reason with no action. A failed
+Family read leaves the Lazy summaries and other Lazy rows available. The Lazy
+endpoint groups pending and maintenance as waiting on shared schedules. Refreshes
+retain the currently visible statuses while same-season reads are in flight.
+These rules follow Shaka 1938, 1969 and 1970.
 
 Status: frontend prepared for review. The review covers status, permission, month,
 retry and stale-response behavior using isolated fixtures at narrow and wide widths.
@@ -39,6 +50,9 @@ current selection before saving. Failed or pending inventory reads use loading o
 error feedback.
 
 Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Family clans).
+
+Later: Shared schedule-editor heading levels, unifying the Hosting clan status
+surface and fitting the shared edit action at 320 px (Shaka D17–D19).
 
 Later: Overview health for a deleted reminder channel before the first send (backend).
 

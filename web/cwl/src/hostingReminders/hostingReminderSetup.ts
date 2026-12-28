@@ -14,6 +14,13 @@ export type SetupProgress = {
   typeSaved: boolean;
 };
 export class RemovedHostingClan extends Error {}
+export class HostingReminderSettingsConflict extends Error {
+  constructor(public data: ReminderData) {
+    super("Reminders changed elsewhere. Your edits are preserved.");
+  }
+}
+export const hasSavedReminderSettings = (data: ReminderData) =>
+  data.health?.category !== "not_configured";
 export class HostingClanTypeConflict extends Error {
   constructor(public clan: SetupClan) {
     super(
@@ -55,6 +62,7 @@ export async function saveHostingSetup(
   progress: SetupProgress,
   onProgress: () => void,
   current: () => boolean = () => true,
+  expectedRevision?: string | null,
 ): Promise<ReminderData | null> {
   if (!current()) return null;
   const acceptExistingClan = (clan: SetupClan) => {
@@ -64,6 +72,7 @@ export async function saveHostingSetup(
       throw new HostingClanTypeConflict(clan);
   };
   if (!progress.clan) {
+    let attemptedAdd = progress.addAttempted;
     try {
       const lookup = await api<{
         state: "found" | "existing" | "removed";
@@ -92,6 +101,7 @@ export async function saveHostingSetup(
           );
         }
         progress.addAttempted = true;
+        attemptedAdd = true;
         try {
           const added = await api<{ clan: SetupClan }>(
             "/manage/clans",
@@ -130,7 +140,13 @@ export async function saveHostingSetup(
         error instanceof HostingSetupFailure
       )
         throw error;
-      throw new HostingSetupFailure("clan", error);
+      throw new HostingSetupFailure(
+        "clan",
+        error,
+        !attemptedAdd
+          ? "Family clans could not be checked. Try again."
+          : undefined,
+      );
     }
   }
   if (!current()) return null;
@@ -176,9 +192,18 @@ export async function saveHostingSetup(
   try {
     const existing = await api<ReminderData>(reminderPath(tag));
     if (!current()) return null;
+    if (
+      expectedRevision !== undefined &&
+      ((expectedRevision === null && hasSavedReminderSettings(existing)) ||
+        (expectedRevision !== null && existing.revision !== expectedRevision))
+    )
+      throw new HostingReminderSettingsConflict(existing);
     const desired = {
       ...settings,
-      enabled: true,
+      enabled:
+        expectedRevision && hasSavedReminderSettings(existing)
+          ? settings.enabled
+          : true,
       audience: "remaining" as const,
     };
     if (equalSettings(existing.settings, desired)) return existing;
@@ -187,6 +212,7 @@ export async function saveHostingSetup(
       revision: existing.revision,
     });
   } catch (error) {
+    if (error instanceof HostingReminderSettingsConflict) throw error;
     throw new HostingSetupFailure("reminders", error);
   }
 }

@@ -16,6 +16,8 @@ import {
 } from "../warReminders/lazyReminderSettings";
 import {
   HostingSetupFailure,
+  HostingReminderSettingsConflict,
+  hasSavedReminderSettings,
   HostingClanTypeConflict,
   RemovedHostingClan,
   reminderPath,
@@ -32,6 +34,8 @@ export type HostingReminderTarget =
       mode: "setup" | "edit" | "channel" | "review";
       clan: { tag: string; name: string; type?: string; revision?: string };
       missingFamily?: boolean;
+      reason?: string;
+      channelName?: string;
       scope?: "lazy";
     }
   | { kind: "shared"; clanCount: number; ownClanNames: string[] };
@@ -87,10 +91,17 @@ export default function HostingReminderPanel({
   const channelAlertId = useId();
   const [draft, setDraft] = useState<ReminderSettings>(defaults);
   const [saved, setSaved] = useState<ReminderData | null>(null);
-  const [loading, setLoading] = useState(!setup && !review);
+  const [loading, setLoading] = useState(
+    !review && (!setup || !target.missingFamily),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [typeConflict, setTypeConflict] = useState(false);
+  const [latestSettings, setLatestSettings] = useState<ReminderData | null>(
+    null,
+  );
+  const [switchFailed, setSwitchFailed] = useState(false);
+  const [conflictPending, setConflictPending] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [accessLost, setAccessLost] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -122,9 +133,13 @@ export default function HostingReminderPanel({
     : `${target.clan.name} reminders`;
   const canWrite = allowed && writable && !accessLost;
   const needsType =
-    setup &&
     target.kind === "clan" &&
+    !review &&
     (!target.clan.type || target.missingFamily);
+  const showType =
+    needsType &&
+    ((!progress.current.typeSaved && !progress.current.clan?.type) ||
+      typeConflict);
   const inventoryReady = channelsComplete && !channelsLoading && !channelsError;
   const isAvailableChannel = (id: string) =>
     channels.some(
@@ -165,7 +180,13 @@ export default function HostingReminderPanel({
     return () => onBusy?.(false);
   }, [busy, onBusy]);
   async function load() {
-    if (!allowed || accessLost || setup || review) return;
+    if (
+      !allowed ||
+      accessLost ||
+      review ||
+      (setup && target.kind === "clan" && target.missingFamily)
+    )
+      return;
     setLoading(true);
     setError("");
     try {
@@ -176,9 +197,12 @@ export default function HostingReminderPanel({
       const settings = shared
         ? lazyEditorSettings(result.settings)
         : (result.settings as ReminderSettings);
-      setSaved({ ...result, settings } as ReminderData);
-      setDraft(settings);
-      initial.current = JSON.stringify(settings);
+      const loaded = { ...result, settings } as ReminderData;
+      setSaved(loaded);
+      const form =
+        setup && !hasSavedReminderSettings(loaded) ? defaults : settings;
+      setDraft(form);
+      initial.current = JSON.stringify(form);
     } catch (cause) {
       if (mounted.current) {
         const denied =
@@ -212,6 +236,7 @@ export default function HostingReminderPanel({
       !canWrite ||
       operation.current ||
       removed ||
+      conflictPending ||
       loading ||
       channelsLoading ||
       !channelsComplete ||
@@ -229,9 +254,14 @@ export default function HostingReminderPanel({
     operation.current = true;
     setBusy(true);
     setTypeConflict(false);
+    setSwitchFailed(false);
     setError("");
     try {
-      if (setup && target.kind === "clan") {
+      if (
+        (setup || needsType) &&
+        target.kind === "clan" &&
+        toggle === undefined
+      ) {
         const result = await saveHostingSetup(
           target.clan.tag,
           type || target.clan.type || "",
@@ -244,8 +274,10 @@ export default function HostingReminderPanel({
             }
           },
           () => mounted.current && access.current,
+          saved?.revision ?? null,
         );
         if (!result || !mounted.current || !access.current) return;
+        setSaved(result);
       } else {
         if (!saved) return;
         // A switch applies only to the saved schedule; retain the user's other edits.
@@ -289,44 +321,106 @@ export default function HostingReminderPanel({
       if (!mounted.current) return;
       const failure =
         cause instanceof HostingSetupFailure ? cause.cause : cause;
+      const conflict =
+        cause instanceof HostingReminderSettingsConflict ||
+        (failure instanceof ApiError && failure.status === 409);
       const denied =
         failure instanceof ApiError &&
         (failure.status === 401 || failure.status === 403);
       if (denied) setAccessLost(true);
+      if (conflict) setConflictPending(true);
       setRemoved(cause instanceof RemovedHostingClan);
       if (cause instanceof HostingClanTypeConflict) {
         setType(cause.clan.type);
         setTypeConflict(true);
       }
+      setSwitchFailed(toggle !== undefined);
       setError(
         denied
           ? "Your reminder access changed. Refresh after access is restored."
-          : cause instanceof HostingSetupFailure ||
-              cause instanceof RemovedHostingClan ||
-              cause instanceof HostingClanTypeConflict
-            ? cause.message
-            : "Reminders did not save. Try again.",
+          : conflict
+            ? "Reminders changed elsewhere. Your edits are preserved."
+            : toggle !== undefined
+              ? "The switch did not save. Select it again."
+              : cause instanceof HostingSetupFailure ||
+                  cause instanceof RemovedHostingClan ||
+                  cause instanceof HostingClanTypeConflict
+                ? cause.message
+                : "Reminders did not save. Try again.",
       );
       // A fresh revision is needed after conflicts or a lost PUT response. Keep typed fields.
-      if (!setup && !denied) {
+      if ((!setup || conflict) && !denied) {
         try {
-          const fresh = shared
-            ? await readLazyReminderSettings()
-            : await api<ReminderData>(reminderPath(target.clan.tag));
+          const fresh =
+            cause instanceof HostingReminderSettingsConflict
+              ? cause.data
+              : shared
+                ? await readLazyReminderSettings()
+                : await api<ReminderData>(reminderPath(target.clan.tag));
           if (mounted.current && loadedAllowed.current) {
             const settings = shared
               ? lazyEditorSettings(fresh.settings)
               : fresh.settings;
-            setSaved({ ...fresh, settings } as ReminderData);
+            const latest = { ...fresh, settings } as ReminderData;
+            setSaved(latest);
+            if (conflict) setLatestSettings(latest);
             setDraft((current) => ({ ...current, enabled: settings.enabled }));
             initial.current = JSON.stringify({
               ...JSON.parse(initial.current),
               enabled: settings.enabled,
             });
           }
-        } catch {
-          /* Keep the draft and retry explicitly. */
+        } catch (readError) {
+          if (
+            mounted.current &&
+            readError instanceof ApiError &&
+            (readError.status === 401 || readError.status === 403)
+          ) {
+            setAccessLost(true);
+            setError(
+              "Your reminder access changed. Refresh after access is restored.",
+            );
+          }
+          /* Keep the draft and retry the read explicitly after a conflict. */
         }
+      }
+    } finally {
+      operation.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  async function retryConflictRead() {
+    if (!canWrite || operation.current || !conflictPending) return;
+    operation.current = true;
+    setBusy(true);
+    try {
+      const fresh = shared
+        ? await readLazyReminderSettings()
+        : target.kind === "clan"
+          ? await api<ReminderData>(reminderPath(target.clan.tag))
+          : null;
+      if (!fresh || !mounted.current || !access.current) return;
+      const settings = shared
+        ? lazyEditorSettings(fresh.settings)
+        : fresh.settings;
+      const latest = { ...fresh, settings } as ReminderData;
+      setSaved(latest);
+      setLatestSettings(latest);
+      setDraft((current) => ({ ...current, enabled: settings.enabled }));
+      initial.current = JSON.stringify({
+        ...JSON.parse(initial.current),
+        enabled: settings.enabled,
+      });
+    } catch (cause) {
+      if (
+        mounted.current &&
+        cause instanceof ApiError &&
+        (cause.status === 401 || cause.status === 403)
+      ) {
+        setAccessLost(true);
+        setError(
+          "Your reminder access changed. Refresh after access is restored.",
+        );
       }
     } finally {
       operation.current = false;
@@ -353,6 +447,7 @@ export default function HostingReminderPanel({
               !channelsComplete ||
               !!channelsError ||
               removed ||
+              conflictPending ||
               ((setup || !!saved) && !draftChannelValid) ||
               (needsType && !type)
             }
@@ -360,7 +455,7 @@ export default function HostingReminderPanel({
           >
             {busy
               ? "Saving…"
-              : error && !typeConflict
+              : error && !typeConflict && !switchFailed && !conflictPending
                 ? "Try again"
                 : setup
                   ? target.kind === "clan" &&
@@ -373,16 +468,29 @@ export default function HostingReminderPanel({
         ) : undefined
       }
     >
+      {!review && ((needsType && !type) || !draftChannelValid) && !loading && (
+        <p className="hosting-reminder-help">
+          {needsType && !type
+            ? "Select a type and channel"
+            : "Select a channel"}
+        </p>
+      )}
       {review ? (
         <>
           <div className="notice error" role="alert">
-            Reminders need attention
+            {target.kind === "clan" && target.reason
+              ? target.reason
+              : "Reminders need attention"}
           </div>
           <p>Check these items:</p>
           <ul>
             <li>The war log is public in Clash.</li>
             <li>Players have linked accounts.</li>
-            <li>The channel can receive posts.</li>
+            <li>
+              {target.kind === "clan" && target.channelName
+                ? `#${target.channelName.replace(/^#/, "")} can receive posts.`
+                : "The channel can receive posts."}
+            </li>
           </ul>
           <p>Checks run each minute. This clears when a check passes.</p>
         </>
@@ -396,6 +504,31 @@ export default function HostingReminderPanel({
               tabIndex={-1}
             >
               {error}
+              {conflictPending && !latestSettings && (
+                <button
+                  type="button"
+                  disabled={busy || !canWrite}
+                  onClick={() => void retryConflictRead()}
+                >
+                  Load latest settings
+                </button>
+              )}
+              {latestSettings && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setDraft(latestSettings.settings);
+                    initial.current = JSON.stringify(latestSettings.settings);
+                    setLatestSettings(null);
+                    setConflictPending(false);
+                    setSwitchFailed(false);
+                    setError("");
+                  }}
+                >
+                  Discard edits and use latest settings
+                </button>
+              )}
               {removed && (
                 <p>
                   <a href={managementPaths["clan-management"]}>
@@ -423,7 +556,7 @@ export default function HostingReminderPanel({
             <p role="status">Loading reminders…</p>
           ) : (
             <>
-              {needsType && (
+              {showType && (
                 <label>
                   Clan type
                   <select
@@ -444,8 +577,8 @@ export default function HostingReminderPanel({
                   </select>
                 </label>
               )}
-              {setup && needsType && (
-                <p>
+              {showType && (
+                <p className="hosting-reminder-help">
                   {target.kind === "clan" && target.missingFamily
                     ? "Adds the clan to Family clans and starts war tracking. The type sets the strike rules."
                     : "The type sets the strike rules."}
@@ -491,7 +624,7 @@ export default function HostingReminderPanel({
                       isAvailableChannel(saved.settings.channel_id)
                     }
                     hideAudience
-                    switchDisabled={missingSavedChannel}
+                    switchDisabled={missingSavedChannel || conflictPending}
                     switchDescribedBy={
                       missingSavedChannel ? channelAlertId : undefined
                     }
@@ -502,11 +635,11 @@ export default function HostingReminderPanel({
                   />
                 </div>
               )}
-              <p>
+              <p className="hosting-reminder-help">
                 Pings players with attacks left, in{" "}
                 {shared ? "CWL wars only." : "regular and CWL wars."}
               </p>
-              <p>
+              <p className="hosting-reminder-help">
                 {shared
                   ? "New Lazy clans join each month."
                   : "Set this once. It stays on each month."}

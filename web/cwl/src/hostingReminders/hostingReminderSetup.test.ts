@@ -5,6 +5,7 @@ import {
   RemovedHostingClan,
   HostingSetupFailure,
   HostingClanTypeConflict,
+  HostingReminderSettingsConflict,
   type SetupProgress,
 } from "./hostingReminderSetup";
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -139,7 +140,7 @@ it("does not add a clan after an incomplete lookup reply", async () => {
   api.mockResolvedValue({ state: "existing" });
   await expect(
     saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
-  ).rejects.toThrow("could not be confirmed");
+  ).rejects.toThrow("Family clans could not be checked. Try again.");
   expect(api).toHaveBeenCalledTimes(1);
 });
 
@@ -357,4 +358,42 @@ it("does not attribute an ambiguous add when an existing untyped clan then fails
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+});
+
+it.each([true, false])(
+  "does not replace discovered saved settings even without a channel (%s)",
+  async (enabled) => {
+    progress.clan = { ...clan, type: "CWL" };
+    const persisted = {
+      ...reminder,
+      settings: { ...settings, enabled, channel_id: "", minutes: [300, 30] },
+      health: {
+        category: enabled ? "attention" : "off",
+        label: "Saved",
+        detail: "",
+      },
+    };
+    api.mockResolvedValueOnce(persisted);
+    await expect(
+      saveHostingSetup(
+        clan.tag,
+        "CWL",
+        settings,
+        progress,
+        vi.fn(),
+        () => true,
+        null,
+      ),
+    ).rejects.toBeInstanceOf(HostingReminderSettingsConflict);
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+  },
+);
+
+it("an initial failed Family check makes no add claim or write", async () => {
+  api.mockRejectedValueOnce(new ApiError("Unavailable", 503));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toThrow("Family clans could not be checked. Try again.");
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(progress.addAttempted).toBe(false);
 });

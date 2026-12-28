@@ -121,3 +121,46 @@ it.each(["/manage/war-reminders/overview", "/manage/clans"])(
     ).toBeNull();
   },
 );
+
+it("keeps the last status visible while refreshing the same season", async () => {
+  const latest = {
+    settings: { enabled: true },
+    clans: [],
+    season: { cycle: "2027-01" },
+  };
+  let finish: (value: unknown) => void = () => {};
+  vi.mocked(api)
+    .mockResolvedValueOnce(latest)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const render = await setup(["cwl_reminders"]);
+  await render();
+  await act(async () => {
+    void result.refresh();
+  });
+  expect(result.loading).toBe(false);
+  expect(result.lazy?.settings.enabled).toBe(true);
+  await act(async () => finish({ ...latest, settings: { enabled: false } }));
+  expect(result.lazy?.settings.enabled).toBe(false);
+});
+
+it("requires only the Lazy response when both optional Family reads fail", async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path !== "/manage/lazy-cwl-reminders") throw new Error("Unavailable");
+    return {
+      settings: { enabled: true },
+      clans: [],
+      season: { cycle: "2027-01" },
+    };
+  });
+  const render = await setup(["cwl_reminders", "clans"]);
+  await render();
+  expect(result.error).toBe("");
+  expect(result.lazy?.settings.enabled).toBe(true);
+  expect(result.overview).toBeNull();
+  expect(result.familyClans).toBeNull();
+});

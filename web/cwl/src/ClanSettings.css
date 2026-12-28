@@ -210,6 +210,7 @@
 .hosting-reminder-line {
   border-top: 1px solid var(--roster-border);
   padding-inline: var(--wu-space-2);
+  color: var(--roster-text);
 }
 .hosting-reminder-line > svg {
   flex: none;
@@ -230,15 +231,6 @@
   color: var(--roster-text-muted);
   font-size: 14px;
   overflow-wrap: anywhere;
-}
-.hosting-reminder-line.is-on {
-  color: var(--roster-success);
-}
-.hosting-reminder-line.is-muted {
-  color: var(--roster-text-muted);
-}
-.hosting-reminder-line.is-setup {
-  color: var(--roster-warning);
 }
 .hosting-reminder-line.is-error {
   color: var(--roster-danger);

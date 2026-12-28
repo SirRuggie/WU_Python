@@ -193,6 +193,7 @@ it("renders a reminder sibling and summary without a nested action in the clan b
   expect(reminder.textContent).toContain("Reminders on");
   expect(host.querySelector('[data-reminder-clan="#Q2Y"]')).toBeNull();
   expect(host.textContent).toContain("1 on");
+  expect(button("Edit").getAttribute("aria-label")).toBe(`Edit ${main.name}`);
   expect(mocks.api).not.toHaveBeenCalled();
   await act(async () => button("Edit").click());
   expect(mocks.target).toMatchObject({
@@ -246,6 +247,34 @@ it("Lazy attention opens a Review under the Lazy scope without a Family grant", 
     scope: "lazy",
   });
 });
+it.each(["main", "lazy", "future Lazy host"] as const)(
+  "passes the known per-clan Review reason in %s",
+  async (scope) => {
+    const pool = scope === "main" ? "main" : "lazy";
+    if (scope === "future Lazy host") {
+      data.visibility = "future";
+      data.lazy.clans = [];
+    } else {
+      data.lazy.clans[0].own_reminders = true;
+    }
+    data.overview.clans[0].health = {
+      category: "attention",
+      label: "War log is private",
+      detail: "",
+    };
+    await render({ pool, clans: [{ ...main, pool }] });
+    expect(
+      host.querySelector("[data-reminder-clan] .lucide-triangle-alert"),
+    ).not.toBeNull();
+    await act(async () => button("Review").click());
+    expect(mocks.target).toMatchObject({
+      kind: "clan",
+      mode: "review",
+      reason: "War log is private",
+      scope: undefined,
+    });
+  },
+);
 it("hides summaries and rows for a past season", async () => {
   data.visibility = "hidden";
   await render();
