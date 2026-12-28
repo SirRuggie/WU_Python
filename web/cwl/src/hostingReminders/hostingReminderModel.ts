@@ -9,6 +9,26 @@ import {
 import type { LazyReminderData } from "../lazyWarReminders";
 import type { RosterClan } from "../roster";
 
+export function hasHostingLazySchedule(
+  data: LazyReminderData | null | undefined,
+): data is LazyReminderData {
+  return (
+    typeof data?.settings?.enabled === "boolean" &&
+    typeof data.settings.channel_id === "string" &&
+    typeof data.settings.war_started === "boolean" &&
+    Array.isArray(data.settings.minutes) &&
+    data.settings.minutes.every(Number.isFinite) &&
+    Array.isArray(data.clans) &&
+    data.clans.every(
+      (row) =>
+        typeof row?.tag === "string" &&
+        typeof row.name === "string" &&
+        typeof row.own_reminders === "boolean" &&
+        typeof row.health === "string",
+    )
+  );
+}
+
 export type HostingReminderAction = "setup" | "edit" | "channel" | "review";
 export type HostingReminderLine = {
   icon?: "bell" | "off" | "warning" | "clock";

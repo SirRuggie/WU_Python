@@ -5,7 +5,10 @@ import type { Clan } from "../clanManagement/types";
 import type { OverviewData } from "../clanManagement/reminderOverview";
 import type { LazyReminderData } from "../lazyWarReminders";
 import { readLazyReminderSettings } from "../warReminders/lazyReminderSettings";
-import { hostingReminderSeason } from "./hostingReminderModel";
+import {
+  hasHostingLazySchedule,
+  hostingReminderSeason,
+} from "./hostingReminderModel";
 
 type Data = {
   overview: OverviewData | null;
@@ -35,8 +38,13 @@ export function useHostingReminderData({
     const activeRead = lazyRead.current;
     if (activeRead && activeRead.seasonId === seasonId)
       return activeRead.promise;
-    const promise: Promise<LazyReminderData> =
-      readLazyReminderSettings().finally(() => {
+    const promise: Promise<LazyReminderData> = readLazyReminderSettings()
+      .then((data) => {
+        if (!hasHostingLazySchedule(data))
+          throw new Error("Reminder status unavailable");
+        return data;
+      })
+      .finally(() => {
         if (lazyRead.current?.promise === promise) lazyRead.current = null;
       });
     lazyRead.current = { seasonId, promise };

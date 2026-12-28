@@ -314,7 +314,13 @@ it("adds the shared-schedule message only after an explicit Lazy add when the sc
     `${main.name} added as a hosting clan.`,
   );
 });
-it.each(["enabled", "failure", "malformed", "no permission"] as const)(
+it.each([
+  "enabled",
+  "failure",
+  "malformed",
+  "malformed row",
+  "no permission",
+] as const)(
   "adds a Lazy clan from Main and checks shared reminders only when permitted (%s)",
   async (mode) => {
     const notice = vi.fn();
@@ -327,6 +333,11 @@ it.each(["enabled", "failure", "malformed", "no permission"] as const)(
       data.readLazyForNotice.mockResolvedValueOnce(
         {} as ReturnType<typeof makeLazyData>,
       );
+    if (mode === "malformed row")
+      data.readLazyForNotice.mockResolvedValueOnce({
+        ...makeLazyData(),
+        clans: [null],
+      } as unknown as ReturnType<typeof makeLazyData>);
     await render({
       pool: "main",
       onHostingChanged: async () => undefined,

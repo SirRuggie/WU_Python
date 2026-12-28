@@ -25,6 +25,7 @@ import type { AnnouncementChannel } from "./announcements";
 import LoadError from "./LoadError";
 import { useHostingReminderData } from "./hostingReminders/useHostingReminderData";
 import {
+  hasHostingLazySchedule,
   lazyHostingReminderLine,
   mainHostingReminderLine,
   mainHostingReminderSummary,
@@ -152,10 +153,9 @@ export default function ClanSettings(props: Props) {
     }
     const withSchedule = (lazy: typeof reminders.lazy) =>
       publish(
-        lazy &&
+        hasHostingLazySchedule(lazy) &&
           !lazy.season_error &&
-          lazy.settings?.enabled &&
-          Array.isArray(lazy.clans) &&
+          lazy.settings.enabled &&
           !lazy.clans.some((row) => row.tag === host.tag && row.own_reminders)
           ? text + " War reminders use the shared Lazy schedule."
           : text,
