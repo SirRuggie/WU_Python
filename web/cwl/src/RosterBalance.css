@@ -54,6 +54,7 @@
   font-variant-numeric: tabular-nums;
 }
 .roster-plan-totals > div {
+  align-content: start;
   display: grid;
   gap: var(--wu-space-1);
   padding: var(--wu-space-3);
@@ -101,4 +102,9 @@
 
 .roster-balance-panel .roster-leader-notice {
   color: var(--wu-text-muted);
+}
+
+.roster-plan-totals .roster-ui-status {
+  width: fit-content;
+  max-width: 100%;
 }

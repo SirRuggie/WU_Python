@@ -8,7 +8,7 @@ export default function RosterHelp() {
         Auto-place puts unassigned accounts in a hosting clan. It does not move
         assigned accounts.
       </p>
-      <p>Locked accounts do not move. Assign locks an account.</p>
+      <p>Assign locks an account.</p>
       <p>
         An account that is Leader or Co-leader of a hosting clan goes to that
         clan. It ignores the weight range. If the clan is full, it stays
@@ -21,18 +21,28 @@ export default function RosterHelp() {
         and Lazy stay separate.
       </p>
       <p>
-        If the member already has accounts in a clan, new accounts go there.
-        Locked accounts decide the clan first.
+        Existing placements help keep a member’s accounts together. Unranked
+        priority can place fitting accounts in another clan. Locked accounts
+        anchor the member’s group.
       </p>
-      <p>Clan size and weight rules come first.</p>
+      <p>Clan size and weight rules are hard limits.</p>
       <p>
         If the accounts do not fit, Auto-place uses as few clans as possible.
         The preview marks each split account.
       </p>
       <h3>Order</h3>
+      <ol>
+        <li>Leaders go to their own clan.</li>
+        <li>Locked and assigned accounts stay.</li>
+        <li>Unranked clans, one at a time, highest weights first.</li>
+        <li>Clans with a weight range.</li>
+        <li>Clans with Any weight.</li>
+      </ol>
+      <p>An unranked clan with no minimum fills by weight only.</p>
+      <p>A member's accounts go together when their weights fit the clan.</p>
       <p>
-        Heaviest accounts go first, to the clan with the fewest accounts, then
-        the lowest total weight.
+        Weight ranges are hard limits. Lower the minimum if an unranked clan has
+        open places.
       </p>
       <p>Other accounts with no weight stay unplaced.</p>
       <h3>Balance</h3>

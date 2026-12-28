@@ -69,6 +69,8 @@ export type RosterSnapshot = {
   undo: RosterUndo | null;
 };
 export type AutoPreview = {
+  unranked?: { tag: string; open: number }[];
+  league_revision?: string;
   split?: { tag: string; reason: string }[];
   revision: number;
   leader_unavailable?: string[];

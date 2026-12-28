@@ -1,7 +1,7 @@
 import { rosterEligibilityUnavailable } from "./roster";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Input, StatusPill } from "./rosterUi/primitives";
 import { ArrowLeft, Check, Eye, X, LockKeyhole } from "lucide-react";
 import ActionPanel from "./ActionPanel";
@@ -14,6 +14,8 @@ import {
 } from "./rosterPlanPresentation";
 import "./RosterBalance.css";
 import { formattedRosterWeight, totalRosterWeight } from "./rosterTotalWeight";
+import { compactRosterWeight } from "./rosterCompactWeight";
+import { comparisonWeightRange } from "./comparePresentation";
 
 type Props = {
   roster: RosterSnapshot;
@@ -159,13 +161,75 @@ export default function RosterBalance({
     preview?.unassigned.filter(
       (item) => item.reason === "locked" || item.reason === "kept",
     ) || [];
+  const unrankedOrder = new Map(
+    automatic ? preview?.unranked?.map((clan, index) => [clan.tag, index]) : [],
+  );
+  const previewClans = [...(summary?.clans || [])].sort(
+    (left, right) =>
+      (unrankedOrder.get(left.clan.tag) ?? Number.MAX_SAFE_INTEGER) -
+      (unrankedOrder.get(right.clan.tag) ?? Number.MAX_SAFE_INTEGER),
+  );
+  const destinationOrder = new Map(
+    previewClans.map(({ clan }, index) => [clan.tag, index]),
+  );
+  const displayMoves = [...(preview?.placements || [])];
+  if (automatic) {
+    const weights = new Map(
+      roster.accounts.map((account) => [account.tag, account.effective_weight]),
+    );
+    displayMoves.sort(
+      (left, right) =>
+        (destinationOrder.get(left.assigned_clan_tag) ??
+          Number.MAX_SAFE_INTEGER) -
+          (destinationOrder.get(right.assigned_clan_tag) ??
+            Number.MAX_SAFE_INTEGER) ||
+        (weights.get(right.tag) ?? -Infinity) -
+          (weights.get(left.tag) ?? -Infinity) ||
+        left.tag.localeCompare(right.tag),
+    );
+  }
+  const [retryPreview, setRetryPreview] = useState(false);
+  const [applyReady, setApplyReady] = useState(false);
+  const applyAllowed = useRef(false);
+  const applyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const summaryElement = useRef<HTMLParagraphElement>(null);
+  const errorElement = useRef<HTMLParagraphElement>(null);
+  const retryId = useId();
+  function cancelApplyDelay() {
+    if (applyTimer.current !== null) clearTimeout(applyTimer.current);
+    applyTimer.current = null;
+    applyAllowed.current = false;
+  }
+  function close() {
+    cancelApplyDelay();
+    onClose();
+  }
+  useEffect(() => {
+    cancelApplyDelay();
+    if (!preview) return;
+    summaryElement.current?.focus({ preventScroll: true });
+    applyTimer.current = setTimeout(() => {
+      applyAllowed.current = true;
+      applyTimer.current = null;
+      setApplyReady(true);
+    }, 1000);
+    return cancelApplyDelay;
+  }, [preview]);
+  useEffect(() => {
+    if (!error) return;
+    errorElement.current?.scrollIntoView({ block: "nearest" });
+    if (retryPreview)
+      document.getElementById(retryId)?.focus({ preventScroll: true });
+    else errorElement.current?.focus({ preventScroll: true });
+  }, [error, retryPreview]);
   const [planNotice, setPlanNotice] = useState("");
   async function run(apply: boolean, lockedOverride?: boolean) {
-    if (pending.current || !allowed) return;
+    if (pending.current || !allowed || (apply && !applyAllowed.current)) return;
     pending.current = true;
     setBusy(true);
     onBusy(true);
     setError("");
+    setRetryPreview(false);
     const body = automatic
       ? { revision: preview?.revision ?? roster.revision, pool: chosenPool }
       : {
@@ -180,7 +244,13 @@ export default function RosterBalance({
         await api(
           `/seasons/${encodeURIComponent(seasonId)}/roster/auto-apply`,
           "POST",
-          { ...body, placements: preview.placements },
+          {
+            ...body,
+            placements: preview.placements,
+            ...(automatic && preview.league_revision
+              ? { league_revision: preview.league_revision }
+              : {}),
+          },
         );
         if (alive.current) {
           await onSaved();
@@ -193,6 +263,8 @@ export default function RosterBalance({
           body,
         );
         if (alive.current) {
+          cancelApplyDelay();
+          setApplyReady(false);
           setPreview(value);
           if (lockedOverride === undefined) setPlanNotice("");
           if (lockedOverride !== undefined) {
@@ -213,7 +285,9 @@ export default function RosterBalance({
             : "Could not prepare placements. Try again.",
         );
         if (cause instanceof ApiError) {
-          if (cause.status === 409) setPreview(null);
+          if (cause.status === 409 || (automatic && cause.status === 503))
+            setPreview(null);
+          if (automatic && cause.status === 503) setRetryPreview(true);
           if ([401, 403].includes(cause.status)) onPermissionError?.(cause);
         }
       }
@@ -229,7 +303,7 @@ export default function RosterBalance({
       title={automatic ? "Auto-place unplaced" : "Balance across clans"}
       trigger={trigger}
       busy={busy}
-      onClose={onClose}
+      onClose={close}
       footer={
         preview ? (
           <>
@@ -251,6 +325,7 @@ export default function RosterBalance({
               disabled={
                 busy ||
                 !allowed ||
+                !applyReady ||
                 !preview.placements.length ||
                 preview.revision !== roster.revision
               }
@@ -263,16 +338,21 @@ export default function RosterBalance({
           </>
         ) : (
           <>
-            <Button icon={X} disabled={busy} onClick={onClose}>
+            <Button icon={X} disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button
               icon={Eye}
+              id={retryId}
               variant="primary"
               disabled={busy || !allowed}
               onClick={() => void run(false)}
             >
-              {busy ? "Preparing…" : "Preview placements"}
+              {busy
+                ? "Preparing…"
+                : retryPreview
+                  ? "Try again"
+                  : "Preview placements"}
             </Button>
           </>
         )
@@ -281,7 +361,12 @@ export default function RosterBalance({
     >
       <div className="roster-balance-panel">
         {error && (
-          <p role="alert" className="notice error">
+          <p
+            role="alert"
+            className="notice error"
+            ref={errorElement}
+            tabIndex={-1}
+          >
             {error}
           </p>
         )}
@@ -324,7 +409,11 @@ export default function RosterBalance({
                       type="button"
                       aria-pressed={chosenPool === p}
                       key={p}
-                      onClick={() => setChosenPool(p)}
+                      onClick={() => {
+                        setChosenPool(p);
+                        setError("");
+                        setRetryPreview(false);
+                      }}
                     >
                       {p === "main" ? "Main CWL" : "Lazy CWL"}
                     </Button>
@@ -433,7 +522,7 @@ export default function RosterBalance({
                   : `Include ${countLabel(skippedLocked.length, "locked account")}`}
               </Button>
             )}
-            <p role="status">
+            <p role="status" ref={summaryElement} tabIndex={-1}>
               {countLabel(preview.placements.length, "move")} ·{" "}
               {formatNumber(preview.unassigned.length)} skipped ·{" "}
               {summary ? formatNumber(summary.unchanged.length) : ""} unchanged
@@ -484,38 +573,58 @@ export default function RosterBalance({
               </ul>
             )}
             <div className="roster-plan-totals">
-              {summary?.clans.map(({ clan, before, after }) => (
-                <div key={clan.tag}>
-                  <strong>{clan.name}</strong>
-                  <span>
-                    {before.count} → {after.count}/{clan.effective_capacity}{" "}
-                    accounts
-                  </span>
-                  <span>
-                    {totalText(before.total)} →{" "}
-                    {after.total === null
-                      ? "Total: no weights yet"
-                      : formattedRosterWeight(after.total)}
-                  </span>
-                  {after.weighed < after.count && (
-                    <small>
-                      {after.weighed} of {after.count} weighed
-                    </small>
-                  )}
-                </div>
-              ))}
+              {previewClans.map(({ clan, before, after }) => {
+                const unranked = automatic
+                  ? preview.unranked?.find((item) => item.tag === clan.tag)
+                  : undefined;
+                const range = comparisonWeightRange(clan);
+                return (
+                  <div key={clan.tag}>
+                    <strong>{clan.name}</strong>
+                    {unrankedOrder.has(clan.tag) && (
+                      <StatusPill tone="neutral">Unranked</StatusPill>
+                    )}
+                    <span>
+                      {before.count} → {after.count}/{clan.effective_capacity}{" "}
+                      accounts
+                    </span>
+                    <span>
+                      {totalText(before.total)} →{" "}
+                      {after.total === null
+                        ? "Total: no weights yet"
+                        : formattedRosterWeight(after.total)}
+                    </span>
+                    {unranked && unranked.open > 0 && (
+                      <small>
+                        {unranked.open} open
+                        {range &&
+                          ` · no more unplaced accounts ${clan.min_weight !== null ? `at ${range}` : range}`}
+                      </small>
+                    )}
+                    {after.weighed < after.count && (
+                      <small>
+                        {after.weighed} of {after.count} weighed
+                      </small>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             <details open>
               <summary>Moves · {preview.placements.length}</summary>
               <ul>
-                {preview.placements.map((p) => {
+                {displayMoves.map((p) => {
                   const a = roster.accounts.find((a) => a.tag === p.tag);
                   const split =
                     automatic &&
                     preview.split?.find((item) => item.tag === p.tag);
                   return (
                     <li key={p.tag}>
-                      <strong>{a?.player_name || p.tag}</strong>
+                      <strong>
+                        {a?.player_name || p.tag}
+                        {automatic &&
+                          ` · ${a?.effective_weight == null ? "no weight" : compactRosterWeight(a.effective_weight)}`}
+                      </strong>
                       <span>
                         {clanName(a?.assigned_clan_tag ?? null)} →{" "}
                         {clanName(p.assigned_clan_tag)}

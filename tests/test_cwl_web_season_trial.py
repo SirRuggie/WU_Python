@@ -34,7 +34,7 @@ class SeasonTrial(unittest.IsolatedAsyncioTestCase):
         await request('POST', '/roster/refresh-weights', {'revision': await self.revision()})
         preview = await request('POST', '/roster/auto-preview', {'revision': await self.revision()})
         self.assertEqual(len(preview['placements']), 2)
-        await request('POST', '/roster/auto-apply', {'revision': preview['revision'], 'placements': preview['placements']})
+        await request('POST', '/roster/auto-apply', {'revision': preview['revision'], 'placements': preview['placements'], 'league_revision': preview['league_revision']})
         provisional = await request('GET', '/my-assignments', who=self.member)
         self.assertEqual(len(provisional['accounts']), 2)
         self.assertTrue(all(row['assigned_clan_tag'] is None for row in provisional['accounts']))

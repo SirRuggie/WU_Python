@@ -107,6 +107,7 @@ it("shows leader moves, full skips, unavailable clan names and notes and submits
         (node) => node.textContent === "Leader",
       ),
     ).toBe(true);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
     await act(async () => button("Apply 1 move").click());
     expect(apiMock).toHaveBeenLastCalledWith(
       "/seasons/1/roster/auto-apply",
@@ -195,6 +196,7 @@ it("previews assigned leader notes with zero candidates and keeps Apply disabled
       "Assigned leader · Leader of Alpha · assigned to Bravo",
     );
     expect(button("Apply 0 moves").disabled).toBe(true);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
     await act(async () => button("Apply 0 moves").click());
     expect(
       apiMock.mock.calls.filter(([path]) =>

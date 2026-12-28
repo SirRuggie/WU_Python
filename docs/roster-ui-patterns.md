@@ -1286,3 +1286,7 @@ Status: implemented for review in batch 336. Isolated narrow/wide evidence is re
 - D6. All/Main/FWA is a segmented toolbar scope, retaining the existing URL and clan combination behavior and contributing no filter count or chip.
 - D7. My strikes has one title and retains its help banner, with the Strike status eyebrow removed.
 - D8. My strikes lists active accounts by descending strike count and name, with zero-strike accounts behind one Show/Hide disclosure and a muted zero count.
+
+## Auto-place league priority (2026-12-28)
+
+Auto-place preview puts Unranked clans first with the neutral Unranked pill, shows their remaining open places and weight range, and includes each account’s weight in Moves.
