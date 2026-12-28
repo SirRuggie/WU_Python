@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ClanSettings from "./ClanSettings";
@@ -36,12 +36,27 @@ vi.mock("./api", async (original) => ({
   api: mocks.api,
 }));
 vi.mock("./hostingReminders/HostingReminderPanel", () => ({
-  default: (props: { target: unknown; onSaved: (message: string) => void }) => {
+  default: (props: {
+    target: unknown;
+    onSaved: (message: string) => void;
+    onClose: () => void;
+  }) => {
     mocks.target = props.target;
+    useEffect(
+      () => () => {
+        document
+          .querySelector<HTMLElement>("[data-fixture-focus-fallback]")
+          ?.focus();
+      },
+      [],
+    );
     return (
-      <button onClick={() => props.onSaved("Reminder schedule saved.")}>
-        Fixture save
-      </button>
+      <>
+        <button onClick={() => props.onSaved("Reminder schedule saved.")}>
+          Fixture save
+        </button>
+        <button onClick={props.onClose}>Fixture close</button>
+      </>
     );
   },
 }));
@@ -259,4 +274,76 @@ it("refreshes status and emits one success notice after the panel saves", async 
   expect(notice).toHaveBeenCalledOnce();
   expect(notice).toHaveBeenLastCalledWith("Reminder schedule saved.");
   expect(button("Fixture save")).toBeUndefined();
+});
+
+async function flushReminderFocus() {
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+}
+
+it.each(["main", "lazy"] as const)(
+  "manual close recovers the replaced %s reminder trigger",
+  async (pool) => {
+    const heading = document.createElement("h1");
+    heading.tabIndex = -1;
+    heading.dataset.fixtureFocusFallback = "true";
+    document.body.append(heading);
+    const options = {
+      pool,
+      clans: [{ ...main, pool }],
+    };
+    await render(options);
+    const trigger = button(pool === "main" ? "Edit" : "Edit shared");
+    await act(async () => trigger.click());
+    data.loading = true;
+    await render(options);
+    expect(trigger.isConnected).toBe(false);
+    data.loading = false;
+    await render(options);
+    const expected = host.querySelector<HTMLElement>(
+      pool === "main" ? "[data-reminder-clan]" : "[data-shared-reminders]",
+    )!;
+    await act(async () => button("Fixture close").click());
+    await flushReminderFocus();
+    expect(document.activeElement).toBe(expected);
+    heading.remove();
+  },
+);
+
+it("does not restore a replaced trigger after its permission is revoked", async () => {
+  await render();
+  const trigger = button("Edit");
+  await act(async () => trigger.click());
+  data.loading = true;
+  await render();
+  data.loading = false;
+  data.canReadClans = false;
+  await render();
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  await act(async () => button("Fixture close").click());
+  await flushReminderFocus();
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
+
+it("cancels pending reminder focus when the season scope changes", async () => {
+  await render();
+  const trigger = button("Edit");
+  await act(async () => trigger.click());
+  data.loading = true;
+  await render();
+  await act(async () => button("Fixture close").click());
+  data.loading = false;
+  await render({ seasonId: "2", season: { ...season, id: 2 } });
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  await flushReminderFocus();
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
 });

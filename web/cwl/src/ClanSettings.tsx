@@ -87,6 +87,17 @@ export default function ClanSettings(props: Props) {
     target: HostingReminderTarget;
     trigger: HTMLElement;
   } | null>(null);
+  const [reminderFocus, setReminderFocus] = useState<{
+    scope: string;
+    target: HostingReminderTarget;
+  } | null>(null);
+  const reminderFocusContext = useRef({
+    scope: reminderScope,
+    panelOpen: !!panel,
+    visible: false,
+    canReadClans: reminders.canReadClans,
+    canReadLazy: reminders.canReadLazy,
+  });
   const channelRead = useRef<Promise<void> | null>(null);
   const channelsKnown = useRef(false);
   const mounted = useRef(true);
@@ -153,6 +164,13 @@ export default function ClanSettings(props: Props) {
   const writable = !!props.remindersWritable && !props.archived;
   const visibleReminders =
     reminders.visibility !== "hidden" && reminders.visibility !== "unknown";
+  reminderFocusContext.current = {
+    scope: reminderScope,
+    panelOpen: !!panel,
+    visible: visibleReminders,
+    canReadClans: reminders.canReadClans,
+    canReadLazy: reminders.canReadLazy,
+  };
   const lines = new Map<string, HostingReminderLine>();
   if (visibleReminders && !reminders.loading && !reminders.error) {
     for (const clan of props.clans) {
@@ -251,6 +269,50 @@ export default function ClanSettings(props: Props) {
   const [highlight, setHighlight] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const addedHighlight = useRef(false);
+  useEffect(() => {
+    if (!reminderFocus) return;
+    const hasAccess = () => {
+      const current = reminderFocusContext.current;
+      const needsLazy =
+        reminderFocus.target.kind === "shared" ||
+        reminderFocus.target.scope === "lazy";
+      return (
+        mounted.current &&
+        current.scope === reminderFocus.scope &&
+        current.visible &&
+        (needsLazy ? current.canReadLazy : current.canReadClans)
+      );
+    };
+    if (!hasAccess()) {
+      setReminderFocus(null);
+      return;
+    }
+    if (panel) {
+      setReminderFocus(null);
+      return;
+    }
+    if (reminders.loading) return;
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        if (hasAccess() && !reminderFocusContext.current.panelOpen)
+          focusReminder(reminderFocus.target);
+        setReminderFocus(null);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
+  }, [
+    reminderFocus,
+    reminderScope,
+    panel,
+    reminders.loading,
+    visibleReminders,
+    reminders.canReadClans,
+    reminders.canReadLazy,
+  ]);
   const clan = props.clans.find(
     (item) => item.tag === tag && !item.archived && !item.awaiting,
   );
@@ -570,19 +632,18 @@ export default function ClanSettings(props: Props) {
             onUpdated={() => void reminders.refresh()}
             trigger={panel.trigger}
             writable={writable}
-            onClose={() => setReminderPanel(null)}
+            onClose={() => {
+              if (!panel.trigger.isConnected)
+                setReminderFocus({ scope: panel.scope, target: panel.target });
+              setReminderPanel(null);
+            }}
             onSetupProgress={() => void reminders.refresh()}
             onSaved={(message) => {
               const target = panel.target;
               setReminderPanel(null);
               notify(message);
-              void reminders
-                .refresh()
-                .then(() =>
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() => focusReminder(target)),
-                  ),
-                );
+              setReminderFocus({ scope: panel.scope, target });
+              void reminders.refresh();
             }}
           />
         </>
