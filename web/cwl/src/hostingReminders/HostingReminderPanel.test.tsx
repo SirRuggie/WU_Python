@@ -7,6 +7,7 @@ import HostingReminderPanel, {
 } from "./HostingReminderPanel";
 import { DashboardPermissions } from "../DashboardPermissions";
 import { ApiError } from "../api";
+import { pickOption } from "../searchPickerTestUtils";
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (original) => ({ ...(await original<object>()), api }));
 vi.mock("../ActionPanel", () => ({
@@ -58,6 +59,7 @@ async function render(
         <HostingReminderPanel
           target={value}
           channels={[{ id: settings.channel_id, name: "war", type: 0 }]}
+          channelsComplete
           trigger={null}
           writable
           onClose={close}
@@ -260,3 +262,100 @@ it.each([401, 403])(
     ).toBe(true);
   },
 );
+
+it("a deleted saved channel needs a current selection after a complete inventory", async () => {
+  const replacement = {
+    id: "223456789012345678",
+    name: "replacement-war",
+    type: 0,
+  };
+  await render(target, true, { channels: [replacement] });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "No reminder channel. Select one.",
+  );
+  expect(button("Save schedule").disabled).toBe(true);
+  expect(host.textContent).not.toContain(settings.channel_id);
+  await pickOption(
+    host.querySelector<HTMLElement>(".search-picker")!,
+    "#replacement-war",
+  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(button("Save schedule").disabled).toBe(false);
+  api.mockResolvedValueOnce({
+    settings: { ...settings, channel_id: replacement.id },
+    revision: "new",
+    history: [],
+  });
+  await act(async () => button("Save schedule").click());
+  expect(api.mock.calls.find((call) => call[1] === "PUT")?.[2]).toEqual({
+    revision: "r1",
+    settings: { ...settings, channel_id: replacement.id },
+  });
+});
+
+it("an empty complete inventory marks a nonempty saved channel missing", async () => {
+  await render(target, true, { channels: [] });
+  expect(host.textContent).toContain("No reminder channel. Select one.");
+  expect(host.textContent).not.toContain(settings.channel_id);
+  expect(button("Save schedule").disabled).toBe(true);
+});
+
+it("pending or failed channel reads make no missing-channel claim", async () => {
+  await render(target, true, {
+    channels: [],
+    channelsComplete: false,
+    channelsLoading: true,
+  });
+  expect(host.textContent).toContain("Loading reminder channels");
+  expect(host.textContent).not.toContain("No reminder channel");
+  expect(host.textContent).not.toContain("Selected channel unavailable");
+  expect(button("Save schedule").disabled).toBe(true);
+  await render(target, true, {
+    channels: [],
+    channelsComplete: false,
+    channelsError: "Offline",
+  });
+  expect(host.textContent).toContain("Reminder channels unavailable");
+  expect(host.textContent).not.toContain("No reminder channel");
+  expect(host.textContent).not.toContain(settings.channel_id);
+  expect(button("Save schedule").disabled).toBe(true);
+});
+
+it("a saved channel in the complete authorized inventory keeps normal editing", async () => {
+  await render();
+  expect(host.textContent).not.toContain("No reminder channel");
+  expect(host.textContent).toContain("#war");
+  expect(button("Save schedule").disabled).toBe(false);
+  expect(host.textContent).not.toContain(settings.channel_id);
+});
+
+it("Review describes an unknown destination without an identifier", async () => {
+  await render({ ...target, mode: "review" }, true, {
+    channels: [],
+    channelsComplete: false,
+  });
+  expect(host.textContent).toContain("The channel can receive posts.");
+  expect(host.textContent).not.toContain("#channel can receive posts.");
+  expect(host.textContent).not.toContain(settings.channel_id);
+  expect(api).not.toHaveBeenCalled();
+});
+
+it("Select channel waits for its inventory before asserting a missing destination", async () => {
+  await render({ ...target, mode: "channel" }, true, {
+    channels: [],
+    channelsComplete: false,
+    channelsLoading: true,
+  });
+  expect(host.textContent).not.toContain("No reminder channel");
+  await render({ ...target, mode: "channel" }, true, {
+    channels: [],
+    channelsComplete: false,
+    channelsError: "Offline",
+  });
+  expect(host.textContent).not.toContain("No reminder channel");
+  await render({ ...target, mode: "channel" }, true, {
+    channels: [],
+    channelsComplete: true,
+  });
+  expect(host.textContent).toContain("No reminder channel. Select one.");
+});

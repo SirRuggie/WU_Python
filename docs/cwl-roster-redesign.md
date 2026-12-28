@@ -23,7 +23,16 @@ Status: frontend prepared for review. The review covers status, permission, mont
 retry and stale-response behavior using isolated fixtures at narrow and wide widths.
 The first commit includes the three 385 follow-ups requested in Shaka 1939.
 
+A “No reminder channel” list state means the saved channel is empty. List reads
+do not fetch the channel inventory. A deleted saved channel is exposed by existing
+overview health only after the first failed delivery. Editors validate the saved
+destination after a complete successful channel inventory read, show “No reminder
+channel. Select one.” for a missing destination, and require a current selection
+before saving. Failed or pending inventory reads use loading or error feedback.
+
 Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Family clans).
+
+Later: Overview health for a deleted reminder channel before the first send (backend).
 
 ## Clear assignment selection after save (391, approved December 28, 2026)
 

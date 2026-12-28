@@ -127,6 +127,8 @@ export default function ClanSettings(props: Props) {
     )
       .then((value) => {
         if (!mounted.current) return;
+        if (!Array.isArray(value.channels))
+          throw new Error("Reminder channels unavailable");
         channelsKnown.current = true;
         setChannels(value.channels);
         setChannelError("");
@@ -146,21 +148,6 @@ export default function ClanSettings(props: Props) {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (
-      props.remindersWritable &&
-      props.pool === "lazy" &&
-      reminders.canReadLazy &&
-      reminders.visibility !== "hidden" &&
-      reminders.visibility !== "unknown"
-    )
-      void loadChannels();
-  }, [
-    props.remindersWritable,
-    props.pool,
-    reminders.canReadLazy,
-    reminders.visibility,
-  ]);
   const writable = !!props.remindersWritable && !props.archived;
   const visibleReminders =
     reminders.visibility !== "hidden" && reminders.visibility !== "unknown";
@@ -624,6 +611,7 @@ export default function ClanSettings(props: Props) {
             key={`${props.seasonId}:${panel.target.kind}:${panel.target.kind === "clan" ? `${panel.target.clan.tag}:${panel.target.mode}` : "shared"}`}
             target={panel.target}
             channels={channels}
+            channelsComplete={channelsKnown.current}
             channelsLoading={channelLoading}
             channelsError={channelError}
             onRetryChannels={() => void loadChannels()}

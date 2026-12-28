@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   refresh: vi.fn().mockResolvedValue(undefined),
   target: null as unknown,
+  panelChannels: null as {
+    complete?: boolean;
+    loading?: boolean;
+    error?: string;
+  } | null,
 }));
 vi.mock("./hostingReminders/useHostingReminderData", () => ({
   useHostingReminderData: mocks.read,
@@ -40,8 +45,16 @@ vi.mock("./hostingReminders/HostingReminderPanel", () => ({
     target: unknown;
     onSaved: (message: string) => void;
     onClose: () => void;
+    channelsComplete?: boolean;
+    channelsLoading?: boolean;
+    channelsError?: string;
   }) => {
     mocks.target = props.target;
+    mocks.panelChannels = {
+      complete: props.channelsComplete,
+      loading: props.channelsLoading,
+      error: props.channelsError,
+    };
     useEffect(
       () => () => {
         document
@@ -136,6 +149,7 @@ beforeEach(() => {
     channels: [{ id: settings.channel_id, name: "war-reminders", type: 0 }],
   });
   mocks.target = null;
+  mocks.panelChannels = null;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -223,7 +237,7 @@ it("Lazy attention opens a Review under the Lazy scope without a Family grant", 
   data.canReadClans = false;
   data.lazy.clans[0].health = "attention";
   await render({ pool: "lazy", clans: [{ ...main, pool: "lazy" }] });
-  expect(host.textContent).toContain("#war-reminders");
+  expect(mocks.api).not.toHaveBeenCalled();
   await act(async () => button("Review").click());
   expect(mocks.target).toMatchObject({
     kind: "clan",
@@ -347,3 +361,32 @@ it("cancels pending reminder focus when the season scope changes", async () => {
   expect(document.activeElement).toBe(outside);
   outside.remove();
 });
+
+it("the editable Lazy list does not request an inventory before opening its shared panel", async () => {
+  await render({ pool: "lazy", clans: [{ ...main, pool: "lazy" }] });
+  expect(mocks.api).not.toHaveBeenCalled();
+  await act(async () => button("Edit shared").click());
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
+  expect(mocks.panelChannels).toMatchObject({
+    complete: true,
+    loading: false,
+    error: "",
+  });
+});
+
+it.each(["rejected", "incomplete"])(
+  "a %s panel inventory stays incomplete and exposes the load error",
+  async (kind) => {
+    await render();
+    if (kind === "rejected")
+      mocks.api.mockRejectedValueOnce(new Error("Offline"));
+    else mocks.api.mockResolvedValueOnce({});
+    await act(async () => button("Edit").click());
+    expect(mocks.api).toHaveBeenCalledExactlyOnceWith("/announcement-channels");
+    expect(mocks.panelChannels).toMatchObject({
+      complete: false,
+      loading: false,
+      error: "Reminder channels unavailable",
+    });
+  },
+);

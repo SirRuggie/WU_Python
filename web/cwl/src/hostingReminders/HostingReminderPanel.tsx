@@ -36,6 +36,7 @@ export type HostingReminderTarget =
 type Props = {
   target: HostingReminderTarget;
   channels: AnnouncementChannel[];
+  channelsComplete?: boolean;
   channelsLoading?: boolean;
   channelsError?: string;
   onRetryChannels?: () => void;
@@ -58,6 +59,7 @@ const defaults: ReminderSettings = {
 export default function HostingReminderPanel({
   target,
   channels,
+  channelsComplete = false,
   channelsLoading = false,
   channelsError = "",
   onRetryChannels,
@@ -119,6 +121,29 @@ export default function HostingReminderPanel({
     setup &&
     target.kind === "clan" &&
     (!target.clan.type || target.missingFamily);
+  const inventoryReady = channelsComplete && !channelsLoading && !channelsError;
+  const isAvailableChannel = (id: string) =>
+    channels.some(
+      (channel) => channel.id === id && [0, 5].includes(channel.type),
+    );
+  const draftChannelValid =
+    inventoryReady && isAvailableChannel(draft.channel_id);
+  const missingSavedChannel =
+    !!saved &&
+    !!saved.settings.channel_id &&
+    inventoryReady &&
+    !isAvailableChannel(saved.settings.channel_id);
+  const showChannelAlert =
+    inventoryReady &&
+    !draftChannelValid &&
+    ((target.kind === "clan" && target.mode === "channel") ||
+      (!setup &&
+        !!saved &&
+        (!saved.settings.channel_id || missingSavedChannel)));
+  const editorDraft =
+    !inventoryReady || (draft.channel_id && !draftChannelValid)
+      ? { ...draft, channel_id: "" }
+      : draft;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -186,11 +211,16 @@ export default function HostingReminderPanel({
       removed ||
       loading ||
       channelsLoading ||
+      !channelsComplete ||
       !!channelsError
     )
       return;
-    if (toggle === true && !saved?.settings.channel_id) return;
-    if (toggle === undefined && (!draft.channel_id || (needsType && !type)))
+    if (
+      toggle === true &&
+      (!saved || !isAvailableChannel(saved.settings.channel_id))
+    )
+      return;
+    if (toggle === undefined && (!draftChannelValid || (needsType && !type)))
       return;
     operation.current = true;
     setBusy(true);
@@ -306,9 +336,10 @@ export default function HostingReminderPanel({
               busy ||
               loading ||
               channelsLoading ||
+              !channelsComplete ||
               !!channelsError ||
               removed ||
-              ((setup || !!saved) && !draft.channel_id) ||
+              ((setup || !!saved) && !draftChannelValid) ||
               (needsType && !type)
             }
             onClick={() => void (!saved && !setup ? load() : save())}
@@ -337,7 +368,7 @@ export default function HostingReminderPanel({
           <ul>
             <li>The war log is public in Clash.</li>
             <li>Players have linked accounts.</li>
-            <li>#channel can receive posts.</li>
+            <li>The channel can receive posts.</li>
           </ul>
           <p>Checks run each minute. This clears when a check passes.</p>
         </>
@@ -382,7 +413,11 @@ export default function HostingReminderPanel({
                   <select
                     value={type}
                     disabled={
-                      busy || !canWrite || channelsLoading || !!channelsError
+                      busy ||
+                      !canWrite ||
+                      channelsLoading ||
+                      !channelsComplete ||
+                      !!channelsError
                     }
                     onChange={(e) => setType(e.target.value)}
                   >
@@ -408,7 +443,7 @@ export default function HostingReminderPanel({
                     : ""}
                 </p>
               )}
-              {target.kind === "clan" && target.mode === "channel" && (
+              {showChannelAlert && (
                 <p className="notice error" role="alert">
                   No reminder channel. Select one.
                 </p>
@@ -422,12 +457,20 @@ export default function HostingReminderPanel({
               {(setup || saved) && (
                 <div className={setup ? "hosting-reminder-setup-schedule" : ""}>
                   <ScheduleEditor
-                    settings={draft}
+                    settings={editorDraft}
                     channels={channels}
                     disabled={
-                      busy || !canWrite || channelsLoading || !!channelsError
+                      busy ||
+                      !canWrite ||
+                      channelsLoading ||
+                      !channelsComplete ||
+                      !!channelsError
                     }
-                    hasChannel={!!saved?.settings.channel_id}
+                    hasChannel={
+                      !!saved &&
+                      inventoryReady &&
+                      isAvailableChannel(saved.settings.channel_id)
+                    }
                     hideAudience
                     onToggle={(next) => void save(next)}
                     onChange={(patch) =>
