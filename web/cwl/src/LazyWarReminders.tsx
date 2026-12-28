@@ -34,7 +34,13 @@ export type {
   LazyReminderSettings,
 } from "./lazyWarReminders";
 import LazyReminderClans from "./LazyReminderClans";
-const base = "/manage/lazy-cwl-reminders";
+import {
+  lazyReminderBase as base,
+  readLazyReminderSettings,
+  saveLazyReminderSettings,
+  lazyEditorSettings as editorSettings,
+  lazySavedSettings as savedSettings,
+} from "./warReminders/lazyReminderSettings";
 function preserveClanOrder(
   previous: LazyReminderClan[],
   next: LazyReminderClan[],
@@ -46,22 +52,6 @@ function preserveClanOrder(
       (positions.get(b.tag) ?? previous.length),
   );
 }
-const editorSettings = (settings: LazyReminderSettings): ReminderSettings => ({
-  ...settings,
-  audience: "remaining",
-});
-const savedSettings = ({
-  enabled,
-  channel_id,
-  minutes,
-  war_started,
-}: ReminderSettings): LazyReminderSettings => ({
-  enabled,
-  channel_id,
-  minutes,
-  war_started,
-});
-
 export default function LazyWarReminders({
   disabled = false,
   onDirty,
@@ -174,7 +164,7 @@ export default function LazyWarReminders({
       pendingRead.current = turn;
       if (replaceDraft) setLoading(true);
       try {
-        const result = await api<LazyReminderData>(base);
+        const result = await readLazyReminderSettings();
         if (!mounted.current || turn !== generation.current || writing.current)
           return;
         if (replaceDraft) {
@@ -272,12 +262,12 @@ export default function LazyWarReminders({
     setError("");
     setSwitchError("");
     try {
-      const result = await api<LazyReminderData>(base, "PUT", {
-        settings: toggle
+      const result = await saveLazyReminderSettings(
+        toggle
           ? { ...data.settings, enabled: nextEnabled }
           : { ...savedSettings(draft), enabled: data.settings.enabled },
-        revision: data.revision,
-      });
+        data.revision,
+      );
       if (!mounted.current) return;
       accept(result, !toggle);
       if (toggle)

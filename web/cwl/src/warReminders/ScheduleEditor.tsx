@@ -13,6 +13,8 @@ type Props = {
   hasChannel?: boolean;
   hideAudience?: boolean;
   switchBusy?: boolean;
+  switchDisabled?: boolean;
+  switchDescribedBy?: string;
   switchError?: string;
   onToggle?: (next: boolean) => void;
   onChange: (patch: Partial<ReminderSettings>) => void;
@@ -25,6 +27,8 @@ export default function ScheduleEditor({
   hasChannel = !!settings.channel_id,
   hideAudience = false,
   switchBusy = false,
+  switchDisabled = false,
+  switchDescribedBy,
   switchError = "",
   onToggle,
   onChange,
@@ -51,8 +55,12 @@ export default function ScheduleEditor({
           label="Reminders"
           checked={settings.enabled}
           disabled={
-            disabled || switchBusy || (!hasChannel && !settings.enabled)
+            disabled ||
+            switchBusy ||
+            switchDisabled ||
+            (!hasChannel && !settings.enabled)
           }
+          aria-describedby={switchDescribedBy}
           onChange={(next) => onToggle?.(next)}
         />
         {!hasChannel && !settings.enabled && (

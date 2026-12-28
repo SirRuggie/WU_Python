@@ -10,6 +10,7 @@ type Props = {
   /** Visible name shown before the On/Off state text. */
   label?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
   className?: string;
 };
 
@@ -22,6 +23,7 @@ export default function Switch({
   label,
   className = "",
   "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   return (
     <label
@@ -33,6 +35,7 @@ export default function Switch({
         checked={checked}
         disabled={disabled}
         aria-label={label ? undefined : ariaLabel}
+        aria-describedby={ariaDescribedBy}
         onChange={(event) => onChange(event.target.checked)}
       />
       <span className="wu-switch-track" aria-hidden="true" />

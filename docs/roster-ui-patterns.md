@@ -1291,3 +1291,11 @@ Status: implemented for review in batch 336. Isolated narrow/wide evidence is re
 ## Auto-place league priority (2026-12-28)
 
 Auto-place preview puts Unranked clans first with the neutral Unranked pill, shows their remaining open places and weight range, and includes each account’s weight in Moves.
+
+### Hosting clan reminder setup
+
+Hosting clans shows one war reminder line for each clan. Lazy clans use the shared schedule,
+edited in one place. Main clans are set up once in a side panel.
+The line is a sibling of the clan button, has a 44px target, and uses the saved status.
+Reads follow the open season and permission scope. Failure replaces the summary with
+“Reminder status unavailable” and hides the reminder lines until a successful retry.

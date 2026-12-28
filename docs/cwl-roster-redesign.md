@@ -1,3 +1,85 @@
+## Hosting clan war reminders (387, approved December 28, 2026)
+
+Ruggie approved showing and setting up reminders beside Hosting clans. Each configured
+pool row has a separate reminder status and action below its clan button. Main clans
+are set up once through the existing Family clan lookup, add, type and reminder
+settings endpoints. Shared Lazy settings are edited once for the current member CWL
+month. Historical seasons show no reminder lines. Later months show the start month
+for an enabled shared schedule. A disabled shared schedule stays off and a clan
+with its own schedule keeps its individual status.
+
+Settings reads start when Hosting clans opens and refresh after saves, without polling.
+Permission guards run before requests. The setup flow retains completed steps and typed
+values. After an uncertain add, a successful lookup confirming the clan is absent permits
+one new explicit add. An existing clan continues without an add. If that clan already has
+a different type, the panel shows and preserves the saved type for the next explicit
+schedule save.
+Switches immediately save only the saved schedule. A switch failure keeps the
+schedule editor open and asks staff to select the switch again. After a lost
+reply, the refreshed enabled value and clan list reflect the known saved state.
+A changed revision with different settings requires staff to review the latest
+settings before another write. Add and type conflicts retain the form and name
+the step that failed. Set up turns reminders on using the displayed schedule and
+retains the saved audience when one exists. A setup retry recognizes a previous
+write when the refreshed settings match the requested schedule.
+Channel and type setup remain explicit actions. The absence of a Family clan type
+does not hide its saved reminder status, and the editor loads the existing
+schedule before asking for a type. No test reminder is sent from this workflow.
+
+Main and Lazy own rows share the saved reminder status rules. For an own schedule,
+a successful overview shows its state and action, or reports an unavailable
+individual row. Without the overview, an own-schedule row falls back to
+“Reminders on” and “Own schedule” when eligibility is unknown. Inferring that an
+own-schedule clan is missing or inactive requires successful Family and overview
+reads. A removed own-schedule clan shows “Not in Family clans” and “No reminders
+are sent.” A known Awaiting Family type shows “Reminders off” and “Awaiting in
+Family clans” for shared and own schedules.
+
+Shared Lazy hosts can receive reminders without a Family clan row. They show the
+shared schedule state or the start month, without a Family-clan setup action.
+A host with a known Family row omitted from a complete available active overview
+shows “Reminders off” and “Not active in Family clans.” The shared worker allows
+an absent Family row and checks whether a kept row is active
+(`utils/clan_directory.py:47–55`). It also verifies current host membership and
+skips clans with enabled own reminders. If the overview is unavailable or the
+identity or clan is marked incomplete, omission cannot prove inactive status.
+The Family response does not identify the archived or removed reason separately.
+
+A failed Family read leaves the Lazy summaries and other Lazy rows available.
+Delivery-count failures preserve known reminder statuses and actions. A malformed
+summary affects only its own row. After adding a Lazy clan from Main, an authorized
+read checks whether the add notice can mention the shared schedule. A failed read
+leaves the plain add notice. The Lazy endpoint groups pending and maintenance as waiting on shared schedules.
+Refreshes retain the currently visible statuses while same-season reads are in
+flight. These rules follow Shaka 1938 and 1969–1972.
+
+Status: frontend prepared for review. The review covers status, permission, month,
+retry and stale-response behavior using isolated fixtures at narrow and wide widths.
+The first commit includes the three 385 follow-ups requested in Shaka 1939.
+
+A “No reminder channel” list state means the saved channel is empty. The Main list
+uses overview health for a deleted saved channel after the first failed delivery.
+The Lazy list loads channel names once for staff with access to that inventory. If
+the name lookup fails, the summary keeps its schedule state and times. Editors
+validate the saved destination after a complete successful channel inventory read,
+show “No reminder channel. Select one.” for a missing destination, and require a
+current selection before saving. Failed or pending inventory reads use loading or
+error feedback.
+
+Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Family clans).
+
+Later: Shared schedule-editor heading levels, unifying the Hosting clan status
+surface and fitting the shared edit action at 320 px (Shaka D17–D19).
+
+Later: Overview health for a deleted reminder channel before the first send (backend).
+
+When a complete editor inventory shows a deleted saved channel, the Hosting clans
+switch stays disabled in its saved state and describes the channel alert. Staff
+choose a replacement and save it together with the saved enabled value. The switch
+resumes after that save. Empty-channel and failed-read behavior is unchanged.
+
+Later: Let staff turn reminders off when the saved channel is deleted (backend validation).
+
 ## Clear assignment selection after save (391, approved December 28, 2026)
 
 Ruggie reported that assigned accounts stayed selected after moving out of the
@@ -2662,3 +2744,9 @@ Shaka 1930: API status 0 and request timeouts retain the uncertain add until a r
 ### Hosting clan interaction review (385, Shaka 1934, 2026-12-28)
 
 Selecting a clan collapses the choice list to its identity and a guarded Change action. Hosting feedback appears once immediately above the hosting list; closing an unfinished setup says to set its size and weights. Returning clans with unchanged saved rules have an enabled Done action that closes without PATCH; edits use Save settings. In-flight operations say Saving…. Lookup and restored settings focus the selected clan, and failed saves focus a single styled error with the matching recovery action. Ambiguous settings outcomes remain unconfirmed through failed reads. Assigned-player archive guidance is linked to the blocked control. Shared weight-layout and footer clearance follow the accompanying F13 change.
+
+### Hosting clan follow-ups (387 first commit, Shaka 1939, 2026-12-28)
+
+Closing or discarding a failed or uncertain add performs one read-only roster refresh before the panel closes. The result reports the clan as added with setup still needed, not added, or still unconfirmed; it never repeats the add or settings write. Failed reads retain the pending attempt for later confirmation. The panel uses its local discard guard for this read so a workspace discard remount cannot lose the outcome.
+
+While a newly added row is highlighted, its single list-adjacent message stays visible below the shared top bar, including long lists. Change restores keyboard focus to the current family search or clan-tag field, and a successful Check add focuses the selected clan. Scope: frontend hosting follow-ups only; reminder setup is a separate subsequent commit. Required usability checks cover these isolated states at narrow and wide widths; no live provider or Discord requests are part of development verification.

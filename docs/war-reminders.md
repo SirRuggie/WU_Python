@@ -303,3 +303,7 @@ including failed and unconfirmed receipts, plus the earliest enabled next run.
 The view does not infer zero when counts are unavailable. The summary names a
 partial response while leaving its available data visible. Next-run timestamps
 come from the backend scheduler projection and are not recomputed in the browser.
+
+Hosting clans also exposes reminder status and setup in the roster workflow. See
+[Hosting clan war reminders](cwl-roster-redesign.md#hosting-clan-war-reminders-387-approved-december-28-2026)
+for the approved placement and shared Lazy schedule behavior.

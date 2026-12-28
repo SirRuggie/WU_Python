@@ -11,10 +11,31 @@ import {
   clanRulesDraft,
   validateClanRules,
 } from "./clanSettingsModel";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
-import { Check } from "lucide-react";
-import type { Pool } from "./api";
+import { Bell, BellOff, Check, Clock, TriangleAlert } from "lucide-react";
+import { api, type Pool, type Season } from "./api";
+import type { AnnouncementChannel } from "./announcements";
+import LoadError from "./LoadError";
+import { useHostingReminderData } from "./hostingReminders/useHostingReminderData";
+import {
+  hasHostingLazySchedule,
+  lazyHostingReminderLine,
+  mainHostingReminderLine,
+  mainHostingReminderSummary,
+  sharedLazyReminderSummary,
+  type HostingReminderAction,
+  type HostingReminderLine,
+} from "./hostingReminders/hostingReminderModel";
+import HostingReminderPanel, {
+  type HostingReminderTarget,
+} from "./hostingReminders/HostingReminderPanel";
 import type { RosterAccount, RosterClan, RosterSnapshot } from "./roster";
 import { comparisonWeightRange } from "./comparePresentation";
 import {
@@ -28,7 +49,23 @@ import { Button, ProgressBar } from "./rosterUi/primitives";
 import "./RosterClanChips.css";
 import "./ClanSettings.css";
 
+const reminderActions = {
+  setup: "Set up",
+  edit: "Edit",
+  channel: "Select channel",
+  review: "Review",
+};
+const reminderIcons = {
+  bell: Bell,
+  off: BellOff,
+  warning: TriangleAlert,
+  clock: Clock,
+};
+
 type Props = {
+  season?: Season | null;
+  memberMonth?: string | null;
+  remindersWritable?: boolean;
   seasonId?: string;
   hostingAttempts?: Map<string, HostingClanAttempt>;
   eligibilityUnavailable?: boolean;
@@ -54,13 +91,251 @@ type Props = {
 };
 
 export default function ClanSettings(props: Props) {
+  const reminders = useHostingReminderData({
+    active: true,
+    rosterReady: true,
+    season: props.season || null,
+    memberMonth: props.memberMonth || null,
+    pool: props.pool,
+  });
+  const [channels, setChannels] = useState<AnnouncementChannel[]>([]);
+  const [channelError, setChannelError] = useState("");
+  const [channelLoading, setChannelLoading] = useState(false);
+  const reminderScope = `${props.seasonId}:${props.pool}`;
+  const [panel, setReminderPanel] = useState<{
+    scope: string;
+    target: HostingReminderTarget;
+    trigger: HTMLElement;
+    reviewChannelId?: string;
+  } | null>(null);
+  const [reminderFocus, setReminderFocus] = useState<{
+    scope: string;
+    target: HostingReminderTarget;
+  } | null>(null);
+  const reminderFocusContext = useRef({
+    scope: reminderScope,
+    panelOpen: !!panel,
+    visible: false,
+    canReadClans: reminders.canReadClans,
+    canReadLazy: reminders.canReadLazy,
+  });
+  const channelRead = useRef<Promise<void> | null>(null);
+  const channelsKnown = useRef(false);
+  const lazySummaryRequested = useRef(false);
+  const mounted = useRef(true);
+  const added = useRef<Pick<RosterClan, "name" | "tag" | "pool"> | null>(null);
+  const noticeTurn = useRef(0);
+  const noticeSeason = useRef(props.seasonId);
+  noticeSeason.current = props.seasonId;
   const [hostingNotice, setHostingNotice] = useState<string | null>(null);
   const notify = (text: string | null) => {
-    setHostingNotice(text);
-    props.onNotice?.(text);
+    const turn = ++noticeTurn.current;
+    const host = added.current;
+    if (text) added.current = null;
+    const publish = (message: string | null) => {
+      if (
+        !mounted.current ||
+        noticeTurn.current !== turn ||
+        noticeSeason.current !== props.seasonId
+      )
+        return;
+      setHostingNotice(message);
+      props.onNotice?.(message);
+    };
+    if (
+      !text ||
+      host?.pool !== "lazy" ||
+      !text.startsWith(`${host.name} added`) ||
+      !reminders.canReadLazy
+    ) {
+      publish(text);
+      return;
+    }
+    const withSchedule = (lazy: typeof reminders.lazy) =>
+      publish(
+        hasHostingLazySchedule(lazy) &&
+          !lazy.season_error &&
+          lazy.settings.enabled &&
+          !lazy.clans.some((row) => row.tag === host.tag && row.own_reminders)
+          ? text + " War reminders use the shared Lazy schedule."
+          : text,
+      );
+    if (props.pool === "lazy" && reminders.lazy) {
+      withSchedule(reminders.lazy);
+    } else if (reminders.readLazyForNotice) {
+      void reminders
+        .readLazyForNotice()
+        .then(withSchedule, () => publish(text));
+    } else {
+      publish(text);
+    }
   };
   const visibleNotice =
     props.notice === undefined ? hostingNotice : props.notice;
+  const loadChannels = useCallback(() => {
+    if (channelsKnown.current) return Promise.resolve();
+    if (channelRead.current) return channelRead.current;
+    setChannelLoading(true);
+    channelRead.current = api<{ channels: AnnouncementChannel[] }>(
+      "/announcement-channels",
+    )
+      .then((value) => {
+        if (!mounted.current) return;
+        if (!Array.isArray(value.channels))
+          throw new Error("Reminder channels unavailable");
+        channelsKnown.current = true;
+        setChannels(value.channels);
+        setChannelError("");
+      })
+      .catch(() => {
+        if (mounted.current) setChannelError("Reminder channels unavailable");
+      })
+      .finally(() => {
+        channelRead.current = null;
+        if (mounted.current) setChannelLoading(false);
+      });
+    return channelRead.current;
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const writable = !!props.remindersWritable && !props.archived;
+  const visibleReminders =
+    reminders.visibility !== "hidden" && reminders.visibility !== "unknown";
+  const showLazyChannelName =
+    props.pool === "lazy" &&
+    reminders.canReadLazy &&
+    writable &&
+    visibleReminders &&
+    !!reminders.lazy &&
+    !reminders.error;
+  useEffect(() => {
+    if (!showLazyChannelName || lazySummaryRequested.current) return;
+    lazySummaryRequested.current = true;
+    void loadChannels();
+  }, [loadChannels, showLazyChannelName]);
+  reminderFocusContext.current = {
+    scope: reminderScope,
+    panelOpen: !!panel,
+    visible: visibleReminders,
+    canReadClans: reminders.canReadClans,
+    canReadLazy: reminders.canReadLazy,
+  };
+  const lines = new Map<string, HostingReminderLine>();
+  if (visibleReminders && !reminders.loading && !reminders.error) {
+    for (const clan of props.clans) {
+      const line =
+        props.pool === "main"
+          ? reminders.overview &&
+            reminders.familyClans &&
+            reminders.canReadClans
+            ? mainHostingReminderLine(
+                clan,
+                reminders.overview,
+                reminders.familyClans,
+                writable,
+              )
+            : null
+          : reminders.lazy && reminders.canReadLazy
+            ? lazyHostingReminderLine(
+                clan,
+                reminders.lazy,
+                reminders.visibility,
+                props.season?.cwl_month || null,
+                reminders.canReadClans ? reminders.overview : null,
+                writable,
+                reminders.canReadClans ? reminders.familyClans : null,
+              )
+            : null;
+      if (line && clan.pool === props.pool) lines.set(clan.tag, line);
+    }
+  }
+  const sharedSummary =
+    reminders.lazy &&
+    sharedLazyReminderSummary(
+      reminders.lazy,
+      showLazyChannelName && !channelError
+        ? channels.find(
+            (item) => item.id === reminders.lazy?.settings.channel_id,
+          )?.name
+        : undefined,
+    );
+  const hasReminders =
+    (visibleReminders || !!reminders.error) &&
+    (props.pool === "main" ? reminders.canReadClans : reminders.canReadLazy);
+  const openReminder = (
+    clan: RosterClan,
+    action: HostingReminderAction,
+    trigger: HTMLElement,
+  ) => {
+    const overviewRow = reminders.overview?.clans.find(
+      (row) => row.clan.tag === clan.tag,
+    );
+    const lazyOwnSchedule =
+      reminders.lazy?.clans.find((row) => row.tag === clan.tag)
+        ?.own_reminders ??
+      (reminders.visibility === "future" && overviewRow?.settings.enabled);
+    const lazyReview =
+      props.pool === "lazy" && action === "review" && !lazyOwnSchedule;
+    if (
+      !writable ||
+      (lazyReview ? !reminders.canReadLazy : !reminders.canReadClans)
+    )
+      return;
+    const family = reminders.familyClans?.find((item) => item.tag === clan.tag);
+    const reason =
+      action === "review" && !lazyReview
+        ? overviewRow?.health.label
+        : undefined;
+    const reviewChannelId =
+      action === "review"
+        ? lazyReview
+          ? reminders.lazy?.settings.channel_id
+          : overviewRow?.settings.channel_id
+        : undefined;
+    setReminderPanel({
+      scope: reminderScope,
+      target: {
+        kind: "clan",
+        mode: action,
+        scope: lazyReview ? "lazy" : undefined,
+        clan: {
+          tag: clan.tag,
+          name: clan.name,
+          type: family?.type,
+          revision: family?.revision,
+        },
+        missingFamily: !family,
+        reason,
+      },
+      trigger,
+      reviewChannelId,
+    });
+    if (action !== "review" || reviewChannelId) void loadChannels();
+  };
+  const focusReminder = (target: HostingReminderTarget) => {
+    const node =
+      target.kind === "shared"
+        ? list.current?.parentElement?.querySelector<HTMLElement>(
+            "[data-shared-reminders]",
+          )
+        : [
+            ...(list.current?.querySelectorAll<HTMLElement>(
+              "[data-reminder-clan]",
+            ) || []),
+          ].find((item) => item.dataset.reminderClan === target.clan.tag);
+    const fallback =
+      target.kind === "clan"
+        ? [
+            ...(list.current?.querySelectorAll<HTMLElement>("[data-clan]") ||
+              []),
+          ].find((item) => item.dataset.clan === target.clan.tag)
+        : null;
+    (node || fallback)?.focus({ preventScroll: true });
+  };
   const [tag, setTag] = useState<string | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const [moved, setMoved] = useState<{
@@ -71,6 +346,50 @@ export default function ClanSettings(props: Props) {
   const [highlight, setHighlight] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const addedHighlight = useRef(false);
+  useEffect(() => {
+    if (!reminderFocus) return;
+    const hasAccess = () => {
+      const current = reminderFocusContext.current;
+      const needsLazy =
+        reminderFocus.target.kind === "shared" ||
+        reminderFocus.target.scope === "lazy";
+      return (
+        mounted.current &&
+        current.scope === reminderFocus.scope &&
+        current.visible &&
+        (needsLazy ? current.canReadLazy : current.canReadClans)
+      );
+    };
+    if (!hasAccess()) {
+      setReminderFocus(null);
+      return;
+    }
+    if (panel) {
+      setReminderFocus(null);
+      return;
+    }
+    if (reminders.loading) return;
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        if (hasAccess() && !reminderFocusContext.current.panelOpen)
+          focusReminder(reminderFocus.target);
+        setReminderFocus(null);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
+  }, [
+    reminderFocus,
+    reminderScope,
+    panel,
+    reminders.loading,
+    visibleReminders,
+    reminders.canReadClans,
+    reminders.canReadLazy,
+  ]);
   const clan = props.clans.find(
     (item) => item.tag === tag && !item.archived && !item.awaiting,
   );
@@ -87,7 +406,8 @@ export default function ClanSettings(props: Props) {
   const visible = settingsClans(props.clans, props.pool);
   useEffect(() => {
     setTag(null);
-  }, [props.pool]);
+    setReminderPanel(null);
+  }, [props.pool, props.seasonId]);
   useEffect(() => {
     if (props.focusClanTag) setHighlight(props.focusClanTag);
   }, [props.focusClanTag, props.focusClanRequest]);
@@ -142,12 +462,14 @@ export default function ClanSettings(props: Props) {
           onBusy={props.onHostingBusy}
           onFamily={props.onFamily}
           onNotice={notify}
-          onAdded={(added) => {
+          onAdded={(host) => {
+            added.current = { name: host.name, tag: host.tag, pool: host.pool };
+            void reminders.refresh();
             addedHighlight.current = true;
-            if (added.pool) props.onPoolChange(added.pool);
-            setHighlight(added.tag);
+            if (host.pool) props.onPoolChange(host.pool);
+            setHighlight(host.tag);
           }}
-          disabled={props.busy || !!clan}
+          disabled={props.busy || !!clan || !!panel}
         />
       )}
       {(!props.onHostingChanged || !props.onHostingBusy || props.archived) && (
@@ -156,6 +478,57 @@ export default function ClanSettings(props: Props) {
           scope={props.toolbarScope}
           actions={props.toolbarActions}
         />
+      )}
+      {hasReminders && (
+        <div
+          className="hosting-reminder-summary"
+          data-shared-reminders={props.pool === "lazy" || undefined}
+          tabIndex={-1}
+        >
+          {reminders.error ? (
+            <LoadError
+              message="Reminder status unavailable"
+              busy={reminders.loading}
+              onRetry={() => void reminders.retry()}
+            />
+          ) : reminders.loading ? (
+            <span role="status">Loading reminder status…</span>
+          ) : props.pool === "main" ? (
+            <>
+              <strong>War reminders</strong>
+              <span>{mainHostingReminderSummary([...lines.values()])}</span>
+            </>
+          ) : sharedSummary ? (
+            <>
+              <strong>{sharedSummary.label}</strong>
+              <span>{sharedSummary.detail}</span>
+              {writable && (
+                <button
+                  type="button"
+                  className="hosting-reminder-action"
+                  onClick={(event) => {
+                    setReminderPanel({
+                      scope: reminderScope,
+                      target: {
+                        kind: "shared",
+                        clanCount: reminders.lazy!.clans.filter(
+                          (item) => !item.own_reminders,
+                        ).length,
+                        ownClanNames: reminders
+                          .lazy!.clans.filter((item) => item.own_reminders)
+                          .map((item) => item.name),
+                      },
+                      trigger: event.currentTarget,
+                    });
+                    void loadChannels();
+                  }}
+                >
+                  Edit shared
+                </button>
+              )}
+            </>
+          ) : null}
+        </div>
       )}
       {moved && (
         <div role="status" className="clan-settings-moved">
@@ -176,7 +549,10 @@ export default function ClanSettings(props: Props) {
         </div>
       )}
       {visibleNotice && (
-        <p className="notice success" role="status">
+        <p
+          className={`notice success clan-settings-notice${highlight ? " is-highlighted" : ""}`}
+          role="status"
+        >
           {visibleNotice}
         </p>
       )}
@@ -196,84 +572,158 @@ export default function ClanSettings(props: Props) {
           return rows.length ? (
             <div key={group || "unset"} className="clan-settings-group">
               {!group && <h3>Needs a pool</h3>}
-              {rows.map((item) => (
-                <Button
-                  key={item.tag}
-                  data-clan={item.tag}
-                  className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
-                  disabled={props.busy}
-                  onClick={(event) => {
-                    notify(null);
-                    setTrigger(event.currentTarget);
-                    setTag(item.tag);
-                    setHighlight(null);
-                    setMoved(null);
-                  }}
-                >
-                  <span className="roster-clan-chip-content">
-                    <span className="roster-clan-chip-top">
-                      <strong>{item.name}</strong>
-                      <span className="roster-clan-chip-count">
-                        {item.assigned_count} / {item.capacity ?? "—"}
-                        {rosterCapacity(
-                          item.assigned_count,
-                          item.assigned_filler_count || 0,
-                          item.capacity,
-                        ).fillerLabel && (
-                          <small>
-                            {" "}
-                            ·{" "}
-                            {
+              {rows.map((item) => {
+                const reminder = lines.get(item.tag);
+                const action = reminder?.action;
+                const ReminderIcon = reminderIcons[reminder?.icon ?? "bell"];
+                return (
+                  <div className="hosting-clan-card" key={item.tag}>
+                    <Button
+                      data-clan={item.tag}
+                      className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
+                      disabled={props.busy}
+                      onClick={(event) => {
+                        notify(null);
+                        setTrigger(event.currentTarget);
+                        setTag(item.tag);
+                        setHighlight(null);
+                        setMoved(null);
+                      }}
+                    >
+                      <span className="roster-clan-chip-content">
+                        <span className="roster-clan-chip-top">
+                          <strong>{item.name}</strong>
+                          <span className="roster-clan-chip-count">
+                            {item.assigned_count} / {item.capacity ?? "—"}
+                            {rosterCapacity(
+                              item.assigned_count,
+                              item.assigned_filler_count || 0,
+                              item.capacity,
+                            ).fillerLabel && (
+                              <small>
+                                {" "}
+                                ·{" "}
+                                {
+                                  rosterCapacity(
+                                    item.assigned_count,
+                                    item.assigned_filler_count || 0,
+                                    item.capacity,
+                                  ).fillerLabel
+                                }
+                              </small>
+                            )}
+                            {item.capacity &&
                               rosterCapacity(
                                 item.assigned_count,
                                 item.assigned_filler_count || 0,
                                 item.capacity,
-                              ).fillerLabel
-                            }
-                          </small>
+                              ).over && (
+                                <span className="clan-settings-over">
+                                  {" "}
+                                  · +
+                                  {
+                                    rosterCapacity(
+                                      item.assigned_count,
+                                      item.assigned_filler_count || 0,
+                                      item.capacity,
+                                    ).regularOverflow
+                                  }{" "}
+                                  over
+                                </span>
+                              )}
+                          </span>
+                        </span>
+                        <span className="clan-settings-description">
+                          {item.pool && item.capacity
+                            ? `${item.capacity}v${item.capacity} · ${comparisonWeightRange(item) || "Any weight"} · ${item.cwl_league || "League unavailable"}`
+                            : "Not set up"}
+                        </span>
+                        {item.capacity && (
+                          <ProgressBar
+                            decorative
+                            value={item.assigned_count}
+                            max={item.capacity}
+                            label={`${item.name} assigned accounts`}
+                          />
                         )}
-                        {item.capacity &&
-                          rosterCapacity(
-                            item.assigned_count,
-                            item.assigned_filler_count || 0,
-                            item.capacity,
-                          ).over && (
-                            <span className="clan-settings-over">
-                              {" "}
-                              · +
-                              {
-                                rosterCapacity(
-                                  item.assigned_count,
-                                  item.assigned_filler_count || 0,
-                                  item.capacity,
-                                ).regularOverflow
-                              }{" "}
-                              over
-                            </span>
-                          )}
                       </span>
-                    </span>
-                    <span className="clan-settings-description">
-                      {item.pool && item.capacity
-                        ? `${item.capacity}v${item.capacity} · ${comparisonWeightRange(item) || "Any weight"} · ${item.cwl_league || "League unavailable"}`
-                        : "Not set up"}
-                    </span>
-                    {item.capacity && (
-                      <ProgressBar
-                        decorative
-                        value={item.assigned_count}
-                        max={item.capacity}
-                        label={`${item.name} assigned accounts`}
-                      />
+                    </Button>
+                    {reminder && (
+                      <div
+                        className={`hosting-reminder-line is-${reminder.tone}`}
+                        data-reminder-clan={item.tag}
+                        tabIndex={-1}
+                        role="group"
+                        aria-label={`${item.name} reminders`}
+                      >
+                        <ReminderIcon size={16} aria-hidden="true" />
+                        <span className="hosting-reminder-copy">
+                          <strong>{reminder.label}</strong>
+                          {reminder.detail && <span>{reminder.detail}</span>}
+                        </span>
+                        {action && (
+                          <button
+                            type="button"
+                            className="hosting-reminder-action"
+                            disabled={props.busy}
+                            aria-label={`${reminderActions[action]} ${item.name}`}
+                            onClick={(event) =>
+                              openReminder(item, action, event.currentTarget)
+                            }
+                          >
+                            {reminderActions[action]}
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </span>
-                </Button>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           ) : null;
         })}
         {!visible.length && <p>No hosting clans in this pool.</p>}
       </div>
+      {panel && panel.scope === reminderScope && (
+        <>
+          <HostingReminderPanel
+            key={`${props.seasonId}:${panel.target.kind}:${panel.target.kind === "clan" ? `${panel.target.clan.tag}:${panel.target.mode}` : "shared"}`}
+            target={
+              panel.target.kind === "clan" && panel.reviewChannelId
+                ? {
+                    ...panel.target,
+                    channelName: channels.find(
+                      (channel) => channel.id === panel.reviewChannelId,
+                    )?.name,
+                  }
+                : panel.target
+            }
+            channels={channels}
+            channelsComplete={channelsKnown.current}
+            channelsLoading={channelLoading}
+            channelsError={channelError}
+            onRetryChannels={() => void loadChannels()}
+            onDirty={props.onDirty}
+            onBusy={props.onHostingBusy}
+            onUpdated={() => void reminders.refresh()}
+            trigger={panel.trigger}
+            writable={writable}
+            onClose={() => {
+              if (!panel.trigger.isConnected)
+                setReminderFocus({ scope: panel.scope, target: panel.target });
+              setReminderPanel(null);
+            }}
+            onSetupProgress={() => void reminders.refresh()}
+            onSaved={(message) => {
+              const target = panel.target;
+              setReminderPanel(null);
+              notify(message);
+              setReminderFocus({ scope: panel.scope, target });
+              void reminders.refresh();
+            }}
+          />
+        </>
+      )}
       {clan && (
         <ClanSettingsEditor
           key={clan.tag}

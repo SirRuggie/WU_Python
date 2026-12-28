@@ -1,0 +1,63 @@
+.hosting-reminder-panel .action-panel-content {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.hosting-reminder-panel .action-panel-content > p {
+  margin: 0;
+}
+.hosting-reminder-panel label:not(.war-toggle):not(.wu-switch) {
+  display: grid;
+  gap: 8px;
+}
+.hosting-reminder-panel select {
+  min-height: 44px;
+  width: 100%;
+}
+.hosting-reminder-panel .action-panel-footer > button {
+  width: 100%;
+  min-height: 44px;
+}
+.hosting-reminder-panel .notice {
+  overflow-wrap: anywhere;
+}
+.hosting-reminder-setup-schedule .war-switch-row {
+  display: none;
+}
+.hosting-reminder-panel .notice:focus {
+  outline: 2px solid var(--gold, #f7cc58);
+  outline-offset: 3px;
+}
+
+.hosting-reminder-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.hosting-reminder-panel .war-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hosting-reminder-panel .hosting-reminder-help {
+  color: var(--wu-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.hosting-reminder-panel .hosting-reminder-help + .hosting-reminder-help {
+  margin-top: -12px;
+}
+
+.hosting-reminder-panel .notice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+}
+.hosting-reminder-panel .notice button {
+  white-space: normal;
+  max-width: 100%;
+}

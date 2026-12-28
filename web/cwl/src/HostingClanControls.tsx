@@ -128,6 +128,9 @@ export default function HostingClanControls({
   const rulesSaved = useRef(false);
   const settingsUncertain = useRef(false);
   const selectedFocus = useRef(false);
+  const selectionInputFocus = useRef(false);
+  const familySearch = useRef<HTMLInputElement>(null);
+  const tagInput = useRef<HTMLInputElement>(null);
   const selectedElement = useRef<HTMLDivElement>(null);
   const errorElement = useRef<HTMLDivElement>(null);
   const needsSettingsRead = useRef(false);
@@ -168,8 +171,11 @@ export default function HostingClanControls({
     else if (selectedFocus.current && choice) {
       selectedElement.current?.focus();
       selectedFocus.current = false;
+    } else if (selectionInputFocus.current && !choice) {
+      (mode === "family" ? familySearch : tagInput).current?.focus();
+      selectionInputFocus.current = false;
     }
-  }, [choice, posted, busy, error]);
+  }, [choice, posted, busy, error, mode]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -257,27 +263,81 @@ export default function HostingClanControls({
 
   function finish(message?: string) {
     setOpen(false);
+    setError("");
     onDirty?.(false);
-    if (addedHost.current) {
-      attempts.delete(addedHost.current.tag);
-      onAdded?.(addedHost.current);
-      const text =
-        message ||
-        (setupAllowed &&
-        !rulesSaved.current &&
-        (!hasSavedRules ||
-          changed ||
-          partialFailure ||
-          settingsUncertain.current)
-          ? `${addedHost.current.name} added. Set its size and weights.`
-          : `${addedHost.current.name} added as a hosting clan.`);
+    const host = addedHost.current;
+    if (host) {
+      attempts.delete(host.tag);
+      onAdded?.(host);
+    }
+    const text =
+      message ||
+      (host
+        ? setupAllowed &&
+          !rulesSaved.current &&
+          (!hasSavedRules ||
+            changed ||
+            partialFailure ||
+            settingsUncertain.current)
+          ? `${host.name} added. Set its size and weights.`
+          : `${host.name} added as a hosting clan.`
+        : null);
+    if (text) {
       if (onNotice) onNotice(text);
       else setNotice(text);
     }
   }
 
+  async function checkClosedAdd(selected: Choice, after?: () => void) {
+    if (submitted.current) return;
+    submitted.current = true;
+    setBusy(true);
+    const id = generation.current;
+    let message = `The add of ${selected.name} is not confirmed. Refresh the roster.`;
+    try {
+      const result = await refreshAdded(selected);
+      if (
+        !mounted.current ||
+        id !== generation.current ||
+        !permission.current.allowed
+      )
+        return;
+      if (result?.host) {
+        message = `${selected.name} added. Set its size and weights.`;
+      } else {
+        attempts.delete(selected.tag);
+        message = `${selected.name} was not added.`;
+      }
+    } catch {
+      // The outcome remains unresolved. Keep its identity for a later Check add.
+      addedHost.current = null;
+    } finally {
+      submitted.current = false;
+      if (mounted.current) setBusy(false);
+    }
+    if (
+      !mounted.current ||
+      id !== generation.current ||
+      !permission.current.allowed
+    )
+      return;
+    finish(message);
+    after?.();
+  }
+
   function close(after?: () => void) {
     if (busy || submitted.current) return false;
+    if (
+      choice &&
+      attempts.has(choice.tag) &&
+      (uncertain || !addedHost.current)
+    ) {
+      const selected = choice;
+      const complete = () => void checkClosedAdd(selected, after);
+      if (showFields && changed) setPendingSelection(() => complete);
+      else complete();
+      return false;
+    }
     const complete = () => {
       finish();
       after?.();
@@ -407,6 +467,7 @@ export default function HostingClanControls({
           return;
         }
         attempts.set(selected.tag, { choice: selected, confirmed: true });
+        selectedFocus.current = true;
         setUncertain(false);
         setPosted(true);
         if (returning) revealSettings(result.host);
@@ -697,6 +758,7 @@ export default function HostingClanControls({
                 <>
                   <Input
                     {...searchInputProps}
+                    ref={familySearch}
                     label="Search family clans"
                     value={search}
                     disabled={busy}
@@ -736,6 +798,7 @@ export default function HostingClanControls({
                 <>
                   <Input
                     {...identifierInputProps}
+                    ref={tagInput}
                     label="Clan tag"
                     value={tag}
                     disabled={busy}
@@ -783,7 +846,12 @@ export default function HostingClanControls({
               {!posted && !uncertain && (
                 <Button
                   disabled={busy}
-                  onClick={() => changeSelection(() => select(null))}
+                  onClick={() =>
+                    changeSelection(() => {
+                      selectionInputFocus.current = true;
+                      select(null);
+                    })
+                  }
                 >
                   Change
                 </Button>

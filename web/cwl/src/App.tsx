@@ -2772,6 +2772,8 @@ function App() {
               )}
               {view === "roster" && session.can_edit && (
                 <RosterWorkspace
+                  memberSeasonId={memberSeason.season_id}
+                  remindersWritable={session.can_edit}
                   hostingAttempts={hostingClanAttempts}
                   steps={rosterSteps}
                   onPublication={(draft) =>
