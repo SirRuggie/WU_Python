@@ -403,8 +403,8 @@ it("only marks inactive Lazy Family rows after both authorized reads succeeded",
         family,
       ),
     ).toMatchObject({
-      label: "Reminders off",
-      detail: "Not active in Family clans",
+      label: ownReminders ? "Reminders off" : "Reminders on",
+      detail: ownReminders ? "Not active in Family clans" : "Shared schedule",
       action: null,
     });
   }
@@ -603,8 +603,12 @@ it("requires both successful reads before removed, Awaiting or inactive Family c
           [],
         ),
       ).toMatchObject({
-        label: "Not in Family clans",
-        detail: "No reminders are sent",
+        label: own_reminders
+          ? "Not in Family clans"
+          : visibility === "same"
+            ? "Reminders on"
+            : "Starts with January CWL",
+        detail: own_reminders ? "No reminders are sent" : "Shared schedule",
       });
       expect(
         lazyHostingReminderLine(
@@ -754,4 +758,102 @@ it("keeps future-only hosts visible when the Lazy endpoint lists current hosts o
       [],
     )?.label,
   ).not.toBe("Not in Family clans");
+});
+
+it("keeps Lazy.132, Lazy.133 and Lazy.134 on shared states without Family membership", () => {
+  for (const [index, name] of ["Lazy.132", "Lazy.133", "Lazy.134"].entries()) {
+    const host = {
+      ...clan,
+      pool: "lazy",
+      name,
+      tag: `#HOST${index}`,
+    } as RosterClan;
+    for (const visibility of ["same", "future"] as const) {
+      for (const health of ["ok", "waiting", "attention", "off"] as const) {
+        const data = {
+          ...lazyOwnData,
+          settings: { ...settings, enabled: health !== "off" },
+          clans: [
+            {
+              ...lazyOwnData.clans[0],
+              tag: host.tag,
+              name,
+              own_reminders: false,
+              health,
+            },
+          ],
+        };
+        const expected =
+          health === "off"
+            ? "Reminders off"
+            : visibility === "future"
+              ? "Starts with January CWL"
+              : {
+                  ok: "Reminders on",
+                  waiting: "Waiting for a check",
+                  attention: "Reminders need attention",
+                }[health];
+        for (const unavailable of [undefined, [host.tag], ["clan_identity"]]) {
+          const source = { ...overview, clans: [], unavailable };
+          for (const members of [[], [{ ...family[0], tag: host.tag }], null]) {
+            const line = lazyHostingReminderLine(
+              host,
+              data,
+              visibility,
+              "2027-01",
+              source,
+              true,
+              members,
+            );
+            expect(line?.label).toBe(expected);
+            expect(line?.action).not.toBe("setup");
+            expect(line?.detail).not.toMatch(/Family clans/);
+          }
+        }
+        expect(
+          lazyHostingReminderLine(
+            host,
+            data,
+            visibility,
+            "2027-01",
+            null,
+            true,
+            [],
+          )?.label,
+        ).toBe(expected);
+      }
+    }
+  }
+});
+
+it("keeps explicit Awaiting evidence when the optional overview is unavailable", () => {
+  for (const own_reminders of [true, false]) {
+    const data = {
+      ...lazyOwnData,
+      clans: [{ ...lazyOwnData.clans[0], own_reminders }],
+    };
+    for (const visibility of ["same", "future"] as const) {
+      for (const source of [
+        null,
+        { ...overview, unavailable: [clan.tag] },
+        { ...overview, unavailable: ["clan_identity"] },
+      ]) {
+        expect(
+          lazyHostingReminderLine(
+            clan,
+            data,
+            visibility,
+            "2027-01",
+            source,
+            true,
+            [{ ...family[0], type: "Awaiting" }],
+          ),
+        ).toMatchObject({
+          label: "Reminders off",
+          detail: "Awaiting in Family clans",
+          action: null,
+        });
+      }
+    }
+  }
 });

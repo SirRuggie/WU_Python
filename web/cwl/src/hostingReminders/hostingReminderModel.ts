@@ -202,15 +202,31 @@ export function lazyHostingReminderLine(
   const unavailable = overview
     ? unavailableOwnLine(clan, overview, writable)
     : null;
-  // Negative Family claims require both authoritative reads to have succeeded.
+  // The Lazy worker allows shared hosts without a Family row. Only own
+  // schedules need active Family membership; Awaiting excludes both paths.
+  const usesOwnSchedule = !!(
+    row?.own_reminders ||
+    (!row && own?.settings.enabled)
+  );
+  const member = family?.find((item) => item.tag === clan.tag);
+  // A successfully read explicit type remains evidence even if the independent
+  // overview failed. Missing membership, in contrast, needs both reads.
+  if (member?.type === AWAITING_CLAN_TYPE)
+    return {
+      label: "Reminders off",
+      detail: "Awaiting in Family clans",
+      tone: "muted",
+      icon: "off",
+      action: null,
+    };
   const gate =
-    overview && family && !unavailable
+    overview && family && !unavailable && usesOwnSchedule
       ? familyGate(clan, overview, family, writable, true)
       : null;
   if (gate) return gate;
   // The Lazy endpoint lists current-month hosts only. A future-only host can
   // still have an enabled own schedule in the authorized Family overview.
-  if (row?.own_reminders || (!row && own?.settings.enabled)) {
+  if (usesOwnSchedule) {
     const line =
       unavailable ||
       (overview

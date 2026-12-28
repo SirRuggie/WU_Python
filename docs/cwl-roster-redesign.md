@@ -26,15 +26,25 @@ schedule before asking for a type. No test reminder is sent from this workflow.
 Main and Lazy own rows share the saved reminder status rules. For an own schedule,
 a successful overview shows its state and action, or reports an unavailable
 individual row. Without the overview, an own-schedule row falls back to
-“Reminders on” and “Own schedule.” A negative Family-clan conclusion requires
-successful Family and overview reads. A removed own-schedule clan shows “Not in
-Family clans” and “No reminders are sent.” An Awaiting Family clan shows
-“Reminders off” and “Awaiting in Family clans.” A known Family clan omitted from
-an available overview can show the inactive reason with no action. A failed
-Family read leaves the Lazy summaries and other Lazy rows available. The Lazy
-endpoint groups pending and maintenance as waiting on shared schedules. Refreshes
-retain the currently visible statuses while same-season reads are in flight.
-These rules follow Shaka 1938, 1969 and 1970.
+“Reminders on” and “Own schedule” when eligibility is unknown. Inferring that an
+own-schedule clan is missing or inactive requires successful Family and overview
+reads. A removed own-schedule clan shows “Not in Family clans” and “No reminders
+are sent.” A known Awaiting Family type shows “Reminders off” and “Awaiting in
+Family clans” for shared and own schedules.
+
+Shared Lazy hosts can receive reminders without a Family clan row. They show the
+shared schedule state or the start month, without a Family-clan setup action.
+A missing overview row alone gives no reason to mark a shared host inactive.
+The shared worker allows an absent Family row and checks whether a kept row is
+active (`utils/clan_directory.py:47–55`). It also verifies the current host roster
+and skips clans with enabled own reminders. The Family response has no typed
+archived or removed flag for kept rows, so the list cannot distinguish those
+worker exclusions from other overview omissions.
+
+A failed Family read leaves the Lazy summaries and other Lazy rows available.
+The Lazy endpoint groups pending and maintenance as waiting on shared schedules.
+Refreshes retain the currently visible statuses while same-season reads are in
+flight. These rules follow Shaka 1938 and 1969–1971.
 
 Status: frontend prepared for review. The review covers status, permission, month,
 retry and stale-response behavior using isolated fixtures at narrow and wide widths.
