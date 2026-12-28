@@ -75,8 +75,21 @@
 }
 .clan-settings-weights {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--wu-space-3);
+}
+.clan-settings-weight-errors {
+  display: grid;
+  gap: var(--wu-space-1);
+  margin-top: var(--wu-space-2);
+  padding-bottom: var(--wu-space-2);
+  scroll-margin-block: var(--wu-space-3);
+  color: var(--roster-danger);
+}
+.clan-settings-weight-errors p {
+  margin: 0;
+  font-size: var(--wu-text-sm);
 }
 .clan-settings-moved {
   font-size: var(--wu-text-sm);
@@ -85,13 +98,13 @@
   padding-block: var(--wu-space-1);
 }
 .clan-settings .clan-settings-row.is-room .roster-ui-progress-track > span {
-  background: var(--roster-text-muted);
+  background: var(--wu-success);
 }
 .clan-settings-row.is-full .roster-ui-progress-track > span {
   background: var(--roster-warning);
 }
 .clan-settings-row.is-over .roster-ui-progress-track > span {
-  background: var(--roster-danger);
+  background: var(--wu-brand-red);
 }
 .clan-settings-row .roster-clan-chip-top strong,
 .clan-settings-row .roster-clan-chip-count {

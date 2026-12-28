@@ -33,6 +33,7 @@ const expected = {
       "Announcements",
       "Declaration check",
       "Return reminders",
+      "Lazy war reminders",
       "Results & bonuses",
       "Exports & history",
     ],

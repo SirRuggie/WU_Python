@@ -86,7 +86,7 @@ it("family selection is read-only until explicit Confirm uses the existing add P
     await click("Add hosting clan");
     await click("New family clan · #P2Y");
     expect(api.mock.calls.every((c) => !c[1])).toBe(true);
-    await click("Confirm add hosting clan");
+    await click("Add clan");
     expect(api).toHaveBeenCalledWith("/clans", "POST", {
       tag: "#P2Y",
       pool: null,
@@ -118,7 +118,7 @@ it("archive requires confirmation and keeps assignments via the existing archive
       ),
     );
     await act(async () => host.querySelector("button")!.click());
-    expect(host.textContent).toContain("This season's assignments stay.");
+    expect(host.textContent).not.toContain("This season's assignments stay.");
     expect(api).not.toHaveBeenCalled();
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
@@ -211,7 +211,7 @@ it("by-tag lookup displays the name before Confirm and requires a resolved choic
     );
     await act(async () => button("Add hosting clan").click());
     await act(async () => button("By clan tag").click());
-    expect(button("Confirm add hosting clan").disabled).toBe(true);
+    expect(button("Add clan").disabled).toBe(true);
     const input = host.querySelector("input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(
@@ -221,16 +221,16 @@ it("by-tag lookup displays the name before Confirm and requires a resolved choic
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => button("Look up clan").click());
-    expect(button("Confirm add hosting clan").disabled).toBe(true);
+    expect(button("Add clan").disabled).toBe(true);
     await act(async () =>
       resolveLookup({ tag: "#P2Y", name: "Resolved host" }),
     );
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain(
       "Resolved host",
     );
-    expect(button("Confirm add hosting clan").disabled).toBe(false);
+    expect(button("Add clan").disabled).toBe(false);
     expect(api.mock.calls.every((c) => !c[1])).toBe(true);
-    await act(async () => button("Confirm add hosting clan").click());
+    await act(async () => button("Add clan").click());
     expect(api).toHaveBeenCalledWith("/clans", "POST", {
       tag: "#P2Y",
       pool: null,
@@ -283,8 +283,8 @@ it("keeps exact Awaiting lookup visible while blocking new host confirmation", a
     await act(async () => button("Look up clan").click());
     expect(host.textContent).toContain("Kept clan");
     expect(host.textContent).toContain("Paused: Awaiting");
-    expect(button("Confirm add hosting clan").disabled).toBe(true);
-    await act(async () => button("Confirm add hosting clan").click());
+    expect(button("Add clan").disabled).toBe(true);
+    await act(async () => button("Add clan").click());
     expect(api.mock.calls.every((call) => !call[1])).toBe(true);
   } finally {
     await act(async () => root.unmount());

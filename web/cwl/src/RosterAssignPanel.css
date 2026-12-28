@@ -193,3 +193,22 @@
   color: var(--wu-danger);
   -webkit-text-fill-color: currentColor;
 }
+
+.roster-assign-panel
+  .roster-ui-progress.has-room
+  .roster-ui-progress-track
+  > span {
+  background: var(--wu-success);
+}
+.roster-assign-panel
+  .roster-ui-progress.is-full
+  .roster-ui-progress-track
+  > span {
+  background: var(--roster-warning);
+}
+.roster-assign-panel
+  .roster-ui-progress.is-over
+  .roster-ui-progress-track
+  > span {
+  background: var(--wu-brand-red);
+}

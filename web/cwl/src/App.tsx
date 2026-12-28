@@ -1,3 +1,4 @@
+import type { HostingClanAttempt } from "./HostingClanControls";
 import HelpButton from "./HelpButton";
 import { clearSnapshots } from "./snapshotCache";
 import { clearStartOperation } from "./seasonStartRecovery";
@@ -148,6 +149,10 @@ const tagPath = (tag: string) => encodeURIComponent(tag);
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
+  const hostingClanAttempts = useMemo(
+    () => new Map<string, HostingClanAttempt>(),
+    [session?.user.id],
+  );
   const [authState, setAuthState] = useState<
     "loading" | "signed-out" | "error" | "ready"
   >("loading");
@@ -2767,6 +2772,7 @@ function App() {
               )}
               {view === "roster" && session.can_edit && (
                 <RosterWorkspace
+                  hostingAttempts={hostingClanAttempts}
                   steps={rosterSteps}
                   onPublication={(draft) =>
                     setFlowPublication({ season: seasonId, draft })

@@ -18,3 +18,14 @@
   text-decoration: underline;
   padding-inline: 0;
 }
+
+.hosting-clan-selected {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+  margin-block: var(--wu-space-3);
+}
+.hosting-clan-selected > .roster-ui-button {
+  margin-left: auto;
+}

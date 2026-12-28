@@ -1,7 +1,7 @@
 import { rosterCapacity } from "./rosterCapacity";
 import { outsideComparisonRange } from "./comparePresentation";
 import type { Pool } from "./api";
-import type { RosterAccount, RosterClan } from "./roster";
+import { weightInputText, type RosterAccount, type RosterClan } from "./roster";
 
 export type ClanRules = {
   pool: Pool;
@@ -17,9 +17,13 @@ export function settingsClans(clans: RosterClan[], pool: Pool) {
   );
 }
 
+export function assignedPlayersReason(count: number) {
+  return `${count} ${count === 1 ? "player is" : "players are"} assigned here. Assign them elsewhere first.`;
+}
+
 export function poolChangeReason(clan: RosterClan, pool: Pool) {
   return clan.pool && clan.pool !== pool && clan.assigned_count > 0
-    ? `Cannot move to ${pool === "main" ? "Main" : "Lazy"} CWL: ${clan.assigned_count} players are assigned here. Assign them elsewhere first.`
+    ? `Cannot move to ${pool === "main" ? "Main" : "Lazy"} CWL: ${assignedPlayersReason(clan.assigned_count)}`
     : "";
 }
 
@@ -79,4 +83,50 @@ export function rangeImpact(
         max_weight: max,
       }),
   );
+}
+
+export type ClanRulesDraft = {
+  pool: string;
+  capacity: string;
+  min: string;
+  max: string;
+};
+
+export function hasClanRules(clan: RosterClan) {
+  return (
+    clan.pool !== null ||
+    clan.capacity !== null ||
+    clan.min_weight !== null ||
+    clan.max_weight !== null
+  );
+}
+
+export function clanRulesDraft(
+  clan: RosterClan,
+  defaultPool: Pool | "" = "",
+): ClanRulesDraft {
+  return {
+    pool: clan.pool || (hasClanRules(clan) ? "" : defaultPool),
+    capacity: clan.capacity === null ? "" : String(clan.capacity),
+    min: weightInputText(clan.min_weight),
+    max: weightInputText(clan.max_weight),
+  };
+}
+
+export function validateClanRules(draft: ClanRulesDraft) {
+  const min = settingsWeight(draft.min);
+  const max = settingsWeight(draft.max);
+  const rangeError =
+    !min.error &&
+    !max.error &&
+    min.value !== null &&
+    max.value !== null &&
+    min.value >= max.value
+      ? "The maximum weight must be more than the minimum weight."
+      : "";
+  const invalid =
+    !!(min.error || max.error || rangeError) ||
+    !["main", "lazy"].includes(draft.pool) ||
+    !["15", "30"].includes(draft.capacity);
+  return { min, max, rangeError, invalid };
 }

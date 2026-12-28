@@ -1,18 +1,21 @@
 import { rosterCapacity } from "./rosterCapacity";
-import HostingClanControls, { ArchiveHostingClan } from "./HostingClanControls";
+import HostingClanControls, {
+  ArchiveHostingClan,
+  type HostingClanAttempt,
+} from "./HostingClanControls";
 import { compactRosterWeight } from "./rosterCompactWeight";
 import {
   capacityState,
   rangeImpact,
   settingsWeight,
-  weightKeystroke,
+  clanRulesDraft,
+  validateClanRules,
 } from "./clanSettingsModel";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { Check } from "lucide-react";
 import type { Pool } from "./api";
-import type { RosterAccount, RosterClan } from "./roster";
-import { weightInputText } from "./roster";
+import type { RosterAccount, RosterClan, RosterSnapshot } from "./roster";
 import { comparisonWeightRange } from "./comparePresentation";
 import {
   poolChangeReason,
@@ -20,19 +23,23 @@ import {
   type ClanRules,
 } from "./clanSettingsModel";
 import ActionPanel from "./ActionPanel";
-import RosterMenu from "./rosterUi/Menu";
-import { Button, Input, ProgressBar } from "./rosterUi/primitives";
+import ClanRulesFields from "./ClanRulesFields";
+import { Button, ProgressBar } from "./rosterUi/primitives";
 import "./RosterClanChips.css";
 import "./ClanSettings.css";
 
 type Props = {
+  seasonId?: string;
+  hostingAttempts?: Map<string, HostingClanAttempt>;
   eligibilityUnavailable?: boolean;
   toolbarScope?: ReactNode;
   toolbarActions?: ReactNode;
   focusClanTag?: string | null;
   focusClanRequest?: number;
   onFocusHandled?: () => void;
-  onHostingChanged?: () => Promise<void>;
+  onHostingChanged?: () => Promise<RosterSnapshot | void>;
+  notice?: string | null;
+  onNotice?: (text: string | null) => void;
   onHostingBusy?: (busy: boolean) => void;
   onFamily?: () => void;
   clans: RosterClan[];
@@ -47,6 +54,13 @@ type Props = {
 };
 
 export default function ClanSettings(props: Props) {
+  const [hostingNotice, setHostingNotice] = useState<string | null>(null);
+  const notify = (text: string | null) => {
+    setHostingNotice(text);
+    props.onNotice?.(text);
+  };
+  const visibleNotice =
+    props.notice === undefined ? hostingNotice : props.notice;
   const [tag, setTag] = useState<string | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const [moved, setMoved] = useState<{
@@ -56,7 +70,20 @@ export default function ClanSettings(props: Props) {
   } | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const clan = props.clans.find((item) => item.tag === tag && !item.archived);
+  const addedHighlight = useRef(false);
+  const clan = props.clans.find(
+    (item) => item.tag === tag && !item.archived && !item.awaiting,
+  );
+  useEffect(() => {
+    if (tag && !clan) {
+      setTag(null);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          list.current?.focus({ preventScroll: true }),
+        ),
+      );
+    }
+  }, [tag, clan]);
   const visible = settingsClans(props.clans, props.pool);
   useEffect(() => {
     setTag(null);
@@ -66,12 +93,32 @@ export default function ClanSettings(props: Props) {
   }, [props.focusClanTag, props.focusClanRequest]);
   useEffect(() => {
     if (!highlight) return;
-    const row = Array.from(
-      list.current?.querySelectorAll<HTMLButtonElement>("[data-clan]") || [],
-    ).find((item) => item.dataset.clan === highlight);
-    row?.scrollIntoView({ block: "nearest", behavior: "auto" });
-    row?.focus({ preventScroll: true });
-    if (row && highlight === props.focusClanTag) props.onFocusHandled?.();
+    const reveal = () => {
+      const row = Array.from(
+        list.current?.querySelectorAll<HTMLButtonElement>("[data-clan]") || [],
+      ).find((item) => item.dataset.clan === highlight);
+      row?.scrollIntoView({
+        block: addedHighlight.current ? "center" : "nearest",
+        behavior: "auto",
+      });
+      row?.focus({ preventScroll: true });
+      if (row) addedHighlight.current = false;
+      if (row && highlight === props.focusClanTag) props.onFocusHandled?.();
+    };
+    if (!addedHighlight.current) {
+      reveal();
+      return;
+    }
+    // The native panel restores focus and consumes its history entry on close.
+    // Reveal the new row after those close effects have completed.
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(reveal);
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
   }, [highlight, props.pool, props.focusClanRequest]);
   const close = () => {
     if (!props.onLeave(() => setTag(null))) return false;
@@ -85,11 +132,22 @@ export default function ClanSettings(props: Props) {
           toolbarScope={props.toolbarScope}
           toolbarActions={props.toolbarActions}
           clans={props.clans}
+          seasonId={props.seasonId}
+          attempts={props.hostingAttempts}
+          pool={props.pool}
+          onDirty={props.onDirty}
+          onLeave={props.onLeave}
           eligibilityUnavailable={props.eligibilityUnavailable}
           onChanged={props.onHostingChanged}
           onBusy={props.onHostingBusy}
           onFamily={props.onFamily}
-          disabled={props.busy || !!tag}
+          onNotice={notify}
+          onAdded={(added) => {
+            addedHighlight.current = true;
+            if (added.pool) props.onPoolChange(added.pool);
+            setHighlight(added.tag);
+          }}
+          disabled={props.busy || !!clan}
         />
       )}
       {(!props.onHostingChanged || !props.onHostingBusy || props.archived) && (
@@ -117,7 +175,17 @@ export default function ClanSettings(props: Props) {
           </Button>
         </div>
       )}
-      <div ref={list} className="clan-settings-list">
+      {visibleNotice && (
+        <p className="notice success" role="status">
+          {visibleNotice}
+        </p>
+      )}
+      <div
+        ref={list}
+        className="clan-settings-list"
+        tabIndex={-1}
+        aria-label="Hosting clans list"
+      >
         {props.archived && (
           <p className="clan-settings-archived">
             Archived season · settings are read-only.
@@ -135,6 +203,7 @@ export default function ClanSettings(props: Props) {
                   className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
                   disabled={props.busy}
                   onClick={(event) => {
+                    notify(null);
                     setTrigger(event.currentTarget);
                     setTag(item.tag);
                     setHighlight(null);
@@ -208,7 +277,21 @@ export default function ClanSettings(props: Props) {
       {clan && (
         <ClanSettingsEditor
           key={clan.tag}
-          onArchiveChanged={props.onHostingChanged}
+          onArchiveChanged={
+            props.onHostingChanged
+              ? async () => {
+                  await props.onHostingChanged!();
+                  notify(`${clan.name} archived.`);
+                  setTag(null);
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() =>
+                      list.current?.focus({ preventScroll: true }),
+                    ),
+                  );
+                }
+              : undefined
+          }
+          onArchiveStart={() => notify(null)}
           onArchiveBusy={props.onHostingBusy}
           clan={clan}
           clans={props.clans}
@@ -235,6 +318,7 @@ export default function ClanSettings(props: Props) {
 
 export function ClanSettingsEditor({
   onArchiveChanged,
+  onArchiveStart,
   onArchiveBusy,
   clan,
   clans = [],
@@ -247,6 +331,7 @@ export function ClanSettingsEditor({
   onSave,
 }: {
   onArchiveChanged?: () => Promise<void>;
+  onArchiveStart?: () => void;
   onArchiveBusy?: (busy: boolean) => void;
   clan: RosterClan;
   clans?: RosterClan[];
@@ -258,17 +343,11 @@ export function ClanSettingsEditor({
   onDirty: (dirty: boolean) => void;
   onSave: (rules: ClanRules) => Promise<boolean>;
 }) {
-  const values = () => ({
-    pool: clan.pool && clan.capacity ? clan.pool : "",
-    capacity: clan.pool && clan.capacity ? String(clan.capacity) : "",
-    min: weightInputText(clan.min_weight),
-    max: weightInputText(clan.max_weight),
-  });
+  const values = () => clanRulesDraft(clan);
   const [base, setBase] = useState(values);
   const [draft, setDraft] = useState(values);
   const [error, setError] = useState("");
   const submitting = useRef(false);
-  const unitId = useId();
   const changed = JSON.stringify(base) !== JSON.stringify(draft);
   const stale = JSON.stringify(base) !== JSON.stringify(values());
   const latest = () => {
@@ -285,31 +364,7 @@ export function ClanSettingsEditor({
   }, [changed, onDirty]);
   const min = settingsWeight(draft.min),
     max = settingsWeight(draft.max);
-  const sharedBoundary =
-    draft.pool && !min.error && !max.error
-      ? clans.find(
-          (other) =>
-            other.tag !== clan.tag &&
-            !other.archived &&
-            !other.awaiting &&
-            other.pool === draft.pool &&
-            ((max.value !== null && other.min_weight === max.value) ||
-              (min.value !== null && other.max_weight === min.value)),
-        )
-      : null;
-  const sharedWeight =
-    sharedBoundary && max.value === sharedBoundary.min_weight
-      ? max.value
-      : min.value;
-  const rangeError =
-    !min.error &&
-    !max.error &&
-    min.value !== null &&
-    max.value !== null &&
-    min.value >= max.value
-      ? "The maximum weight must be more than the minimum weight."
-      : "";
-  const invalid = !!(min.error || max.error || rangeError);
+  const { invalid } = validateClanRules(draft);
   const poolError = draft.pool
     ? poolChangeReason(clan, draft.pool as Pool)
     : "";
@@ -457,83 +512,13 @@ export function ClanSettingsEditor({
           <p className="clan-settings-description">
             Auto-place uses these settings. Existing assignments do not change.
           </p>
-          <RosterMenu
-            label="Pool"
-            value={draft.pool}
-            disabled={busy}
-            onValueChange={(pool) => setDraft({ ...draft, pool })}
-            options={(["main", "lazy"] as const).map((pool) => ({
-              value: pool,
-              label: `${pool === "main" ? "Main" : "Lazy"} CWL`,
-              disabled: !!poolChangeReason(clan, pool),
-              description: poolChangeReason(clan, pool),
-            }))}
+          <ClanRulesFields
+            clan={clan}
+            clans={clans}
+            draft={draft}
+            onChange={setDraft}
+            busy={busy}
           />
-          <RosterMenu
-            label="Clan size"
-            value={draft.capacity}
-            disabled={busy}
-            onValueChange={(capacity) => setDraft({ ...draft, capacity })}
-            options={[
-              { value: "15", label: "15v15" },
-              { value: "30", label: "30v30" },
-            ]}
-          />
-          <span id={unitId} className="sr-only">
-            Weights in thousands (k)
-          </span>
-          <div className="clan-settings-weights">
-            <Input
-              className="clan-settings-k-input"
-              inputMode="decimal"
-              error={min.error}
-              label="Minimum weight"
-              aria-describedby={unitId}
-              value={draft.min}
-              disabled={busy}
-              onChange={(event) =>
-                weightKeystroke(event.target.value) &&
-                setDraft({ ...draft, min: event.target.value })
-              }
-            />
-            <Input
-              className="clan-settings-k-input"
-              inputMode="decimal"
-              error={max.error || rangeError}
-              label="Maximum weight"
-              aria-describedby={unitId}
-              value={draft.max}
-              disabled={busy}
-              onChange={(event) =>
-                weightKeystroke(event.target.value) &&
-                setDraft({ ...draft, max: event.target.value })
-              }
-            />
-          </div>
-          {!invalid && (
-            <div className="clan-settings-range" aria-live="polite">
-              <p>
-                Range:{" "}
-                {comparisonWeightRange({
-                  min_weight: min.value,
-                  max_weight: max.value,
-                }) || "Any weight"}
-              </p>
-              {min.value !== null && max.value !== null && (
-                <small>
-                  Includes {compactRosterWeight(min.value)} to{" "}
-                  {compactRosterWeight(max.value)}.
-                </small>
-              )}
-              {sharedBoundary && sharedWeight !== null && (
-                <small>
-                  {" "}
-                  {compactRosterWeight(sharedWeight)} fits both {clan.name} and{" "}
-                  {sharedBoundary.name}.
-                </small>
-              )}
-            </div>
-          )}
           {count}
           {(impact.length > 0 || inside.length > 0) && (
             <details className="clan-settings-impact">
@@ -578,6 +563,7 @@ export function ClanSettingsEditor({
           clan={clan}
           disabled={busy || changed}
           onChanged={onArchiveChanged}
+          onStart={onArchiveStart}
           onBusy={onArchiveBusy}
         />
       )}

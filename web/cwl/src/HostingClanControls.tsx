@@ -1,42 +1,84 @@
 import { identifierInputProps, searchInputProps } from "./inputProps";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
 import useChoiceRail from "./useChoiceRail";
 import "./SectionTabs.css";
 import "./ChoiceGroupLayout.css";
 import { Archive, Plus, Search } from "lucide-react";
-import { api } from "./api";
-import type { RosterClan } from "./roster";
+import { api, ApiError, type Pool } from "./api";
+import type { RosterClan, RosterSnapshot } from "./roster";
 import { useDashboardPermission } from "./DashboardPermissions";
 import ActionPanel from "./ActionPanel";
 import ConfirmDialog from "./ConfirmDialog";
+import ClanRulesFields from "./ClanRulesFields";
+import {
+  clanRulesDraft,
+  assignedPlayersReason,
+  hasClanRules,
+  validateClanRules,
+  type ClanRulesDraft,
+} from "./clanSettingsModel";
 import { Button, Input } from "./rosterUi/primitives";
 import "./HostingClanControls.css";
 
-type Choice = { tag: string; name: string; awaiting?: boolean };
+type Choice = {
+  tag: string;
+  name: string;
+  awaiting?: boolean;
+  archived?: boolean;
+};
+export type HostingClanAttempt = { choice: Choice; confirmed: boolean };
 export function availableFamily(clans: Choice[], hosts: RosterClan[]) {
   const existing = new Set(
     hosts.filter((item) => !item.archived).map((item) => item.tag),
   );
   return clans.filter((item) => !item.awaiting && !existing.has(item.tag));
 }
+
+function emptyHost(choice: Choice): RosterClan {
+  return {
+    ...choice,
+    pool: null,
+    capacity: null,
+    effective_capacity: 30,
+    min_weight: null,
+    max_weight: null,
+    assigned_count: 0,
+    archived: false,
+  };
+}
+
 export default function HostingClanControls({
   clans,
+  seasonId,
+  attempts: providedAttempts,
+  pool = "main",
   toolbarScope,
   toolbarActions,
   onChanged,
   onBusy,
   onFamily,
+  onAdded,
+  onNotice,
+  onDirty,
+  onLeave,
   disabled: providedDisabled,
   eligibilityUnavailable = false,
 }: {
   clans: RosterClan[];
+  seasonId?: string;
+  attempts?: Map<string, HostingClanAttempt>;
+  pool?: Pool;
   eligibilityUnavailable?: boolean;
   toolbarScope?: ReactNode;
   toolbarActions?: ReactNode;
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<RosterSnapshot | void>;
   onBusy: (value: boolean) => void;
   onFamily?: () => void;
+  onAdded?: (clan: RosterClan) => void;
+  onNotice?: (text: string | null) => void;
+  onDirty?: (dirty: boolean) => void;
+  onLeave?: (action: () => void) => boolean;
   disabled: boolean;
 }) {
   const disabled =
@@ -47,32 +89,108 @@ export default function HostingClanControls({
   const canRoster = useDashboardPermission("cwl_roster");
   const canSignups = useDashboardPermission("cwl_signups");
   const allowed = canSettings && (canRoster || canSignups);
+  const setupAllowed = canSettings && canRoster && !!seasonId;
+  const permission = useRef({ allowed, setupAllowed });
+  permission.current = { allowed, setupAllowed };
   const familyAllowed = useDashboardPermission("clans");
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"family" | "tag">("family");
   const modeTabs = useChoiceRail<HTMLDivElement>(mode);
   const [family, setFamily] = useState<Choice[]>([]);
+  const [directory, setDirectory] = useState<Choice[] | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
   const [choice, setChoice] = useState<Choice | null>(null);
+  const [draft, setDraft] = useState<ClanRulesDraft>({
+    pool,
+    capacity: "",
+    min: "",
+    max: "",
+  });
+  const [base, setBase] = useState(draft);
+  const [posted, setPosted] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [partialFailure, setPartialFailure] = useState(false);
+  const [hasSavedRules, setHasSavedRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [familyLoading, setFamilyLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const generation = useRef(0),
-    submitted = useRef(false);
+  const [pendingSelection, setPendingSelection] = useState<(() => void) | null>(
+    null,
+  );
+  const generation = useRef(0);
+  const submitted = useRef(false);
+  const mounted = useRef(true);
+  const addedHost = useRef<RosterClan | null>(null);
+  const rulesSaved = useRef(false);
+  const settingsUncertain = useRef(false);
+  const selectedFocus = useRef(false);
+  const selectedElement = useRef<HTMLDivElement>(null);
+  const errorElement = useRef<HTMLDivElement>(null);
+  const needsSettingsRead = useRef(false);
+  const [staleSettings, setStaleSettings] = useState<RosterClan | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const localAttempts = useRef(new Map<string, HostingClanAttempt>());
+  const attempts = providedAttempts || localAttempts.current;
+  const returning =
+    directory === null || !!directory.find((item) => item.tag === choice?.tag);
+  const choiceAlreadyHosting =
+    !!choice &&
+    !attempts.has(choice.tag) &&
+    !posted &&
+    !uncertain &&
+    [...clans, ...(directory || [])].some(
+      (item) => item.tag === choice.tag && item.archived === false,
+    );
+  const showFields =
+    !!choice &&
+    !choice.awaiting &&
+    setupAllowed &&
+    !directoryLoading &&
+    !choiceAlreadyHosting &&
+    (!returning || posted) &&
+    !needsSettingsRead.current;
+  const changed = JSON.stringify(draft) !== JSON.stringify(base);
+  const validation = validateClanRules(draft);
+  const canFinish =
+    posted &&
+    hasSavedRules &&
+    !changed &&
+    !partialFailure &&
+    !needsSettingsRead.current &&
+    !staleSettings;
+  useEffect(() => {
+    if (busy) return;
+    if (error) errorElement.current?.focus();
+    else if (selectedFocus.current && choice) {
+      selectedElement.current?.focus();
+      selectedFocus.current = false;
+    }
+  }, [choice, posted, busy, error]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current++;
+    };
+  }, []);
   useEffect(() => {
     onBusy(busy);
     return () => onBusy(false);
   }, [busy, onBusy]);
   useEffect(() => {
-    let active = true;
+    onDirty?.(open && showFields && changed);
+    return () => onDirty?.(false);
+  }, [open, showFields, changed, onDirty]);
+  useEffect(() => {
     if (!open) return;
-    setChoice(null);
-    setError("");
+    let active = true;
     setFamilyLoading(true);
+    setDirectory(null);
+    setDirectoryLoading(setupAllowed);
     void api<{ clans: Choice[] }>("/approved-clans")
       .then((result) => {
         if (active) setFamily(result.clans);
@@ -88,58 +206,354 @@ export default function HostingClanControls({
       .finally(() => {
         if (active) setFamilyLoading(false);
       });
+    if (setupAllowed) {
+      void api<{ clans: Choice[] }>("/clans")
+        .then((result) => {
+          if (active) setDirectory(result.clans);
+        })
+        .catch(() => {
+          if (active) setDirectory(null);
+        })
+        .finally(() => {
+          if (active) setDirectoryLoading(false);
+        });
+    }
     return () => {
       active = false;
       generation.current++;
     };
-  }, [open]);
+  }, [open, setupAllowed]);
+
+  function select(next: Choice | null) {
+    setChoice(next);
+    selectedFocus.current = !!next;
+    settingsUncertain.current = false;
+    const initial = clanRulesDraft(
+      next ? emptyHost(next) : emptyHost({ tag: "", name: "" }),
+      pool,
+    );
+    setDraft(initial);
+    setBase(initial);
+    const attempt = next ? attempts.get(next.tag) : undefined;
+    setPosted(!!attempt?.confirmed);
+    setUncertain(!!attempt && !attempt.confirmed);
+    setPartialFailure(!!attempt?.confirmed);
+    setHasSavedRules(false);
+    addedHost.current = null;
+    rulesSaved.current = false;
+    needsSettingsRead.current = !!attempt && setupAllowed;
+    setStaleSettings(null);
+    setError("");
+  }
+
+  function changeSelection(action: () => void) {
+    if (busy || submitted.current) return;
+    if (showFields && changed) {
+      setPendingSelection(() => action);
+      return;
+    }
+    action();
+  }
+
+  function finish(message?: string) {
+    setOpen(false);
+    onDirty?.(false);
+    if (addedHost.current) {
+      attempts.delete(addedHost.current.tag);
+      onAdded?.(addedHost.current);
+      const text =
+        message ||
+        (setupAllowed &&
+        !rulesSaved.current &&
+        (!hasSavedRules ||
+          changed ||
+          partialFailure ||
+          settingsUncertain.current)
+          ? `${addedHost.current.name} added. Set its size and weights.`
+          : `${addedHost.current.name} added as a hosting clan.`);
+      if (onNotice) onNotice(text);
+      else setNotice(text);
+    }
+  }
+
+  function close(after?: () => void) {
+    if (busy || submitted.current) return false;
+    const complete = () => {
+      finish();
+      after?.();
+    };
+    if (onLeave) return onLeave(complete);
+    complete();
+    return true;
+  }
+
   async function lookup() {
-    if (busy || disabled || !allowed) return;
+    if (busy || disabled || !allowed || posted || uncertain) return;
     const id = ++generation.current;
     setLoading(true);
-    setChoice(null);
-    setError("");
+    select(null);
     try {
       const result = await api<Choice>(
         `/clans/lookup?tag=${encodeURIComponent(tag.trim())}`,
       );
-      if (id !== generation.current) return;
-      if (clans.some((item) => item.tag === result.tag && !item.archived))
+      if (id !== generation.current || !mounted.current) return;
+      if (
+        !attempts.has(result.tag) &&
+        (clans.some((item) => item.tag === result.tag && !item.archived) ||
+          directory?.some(
+            (item) => item.tag === result.tag && item.archived === false,
+          ))
+      )
         throw new Error("This clan is already hosting.");
-      setChoice(result);
+      select(result);
     } catch (cause) {
-      if (id === generation.current)
+      if (id === generation.current && mounted.current)
         setError(
           cause instanceof Error ? cause.message : "Could not find clan.",
         );
     } finally {
-      if (id === generation.current) setLoading(false);
+      if (id === generation.current && mounted.current) setLoading(false);
     }
   }
+
+  async function refreshAdded(selected: Choice) {
+    const snapshot = await onChanged();
+    if (!mounted.current) return null;
+    if (!snapshot || !Array.isArray(snapshot.clans))
+      throw new Error(
+        "The added clan could not be confirmed. Refresh before making more changes.",
+      );
+    const host = snapshot.clans.find(
+      (item) => item.tag === selected.tag && !item.archived && !item.awaiting,
+    );
+    addedHost.current = host || null;
+    return { snapshot, host };
+  }
+
+  function clearMissingAttempt(selected: Choice, confirmed: boolean) {
+    attempts.delete(selected.tag);
+    setDirectory(
+      (current) =>
+        current?.map((item) =>
+          item.tag === selected.tag ? { ...item, archived: true } : item,
+        ) ?? null,
+    );
+    setPosted(false);
+    setUncertain(false);
+    setPartialFailure(false);
+    setHasSavedRules(false);
+    rulesSaved.current = false;
+    settingsUncertain.current = false;
+    needsSettingsRead.current = false;
+    addedHost.current = null;
+    setStaleSettings(null);
+    setError(
+      confirmed
+        ? `${selected.name} is no longer a hosting clan.`
+        : `${selected.name} was not added. Select Add clan to try again.`,
+    );
+  }
+
+  function revealSettings(host: RosterClan) {
+    selectedFocus.current = true;
+    settingsUncertain.current = false;
+    const initial = clanRulesDraft(host, pool);
+    setDraft(initial);
+    setBase(initial);
+    setHasSavedRules(hasClanRules(host));
+  }
+
   async function add() {
-    if (!choice || choice.awaiting || submitted.current || disabled || !allowed)
+    if (
+      !choice ||
+      choice.awaiting ||
+      choiceAlreadyHosting ||
+      submitted.current ||
+      disabled ||
+      !permission.current.allowed ||
+      loading ||
+      directoryLoading
+    )
+      return;
+    if (canFinish) {
+      close();
+      return;
+    }
+    if (
+      showFields &&
+      !rulesSaved.current &&
+      !needsSettingsRead.current &&
+      (validation.invalid ||
+        staleSettings ||
+        (posted && hasSavedRules && !changed && !partialFailure))
+    )
       return;
     submitted.current = true;
     setBusy(true);
     setError("");
+    onNotice?.(null);
+    const selected = choice;
+    const id = generation.current;
+    const stillCurrent = () =>
+      mounted.current &&
+      id === generation.current &&
+      permission.current.allowed;
     try {
-      await api("/clans", "POST", { tag: choice.tag, pool: null });
-      setNotice(`${choice.name} added as a hosting clan.`);
-      setOpen(false);
-      try {
-        await onChanged();
-      } catch {
-        setError("Clan added. Refresh the roster to see it.");
+      if (uncertain) {
+        const result = await refreshAdded(selected);
+        if (!result || !stillCurrent()) return;
+        if (!result.host) {
+          clearMissingAttempt(selected, false);
+          return;
+        }
+        attempts.set(selected.tag, { choice: selected, confirmed: true });
+        setUncertain(false);
+        setPosted(true);
+        if (returning) revealSettings(result.host);
+        else if (hasClanRules(result.host)) {
+          const saved = clanRulesDraft(result.host, pool);
+          if (
+            JSON.stringify(saved) !== JSON.stringify(base) &&
+            JSON.stringify(saved) !== JSON.stringify(draft)
+          ) {
+            setStaleSettings(result.host);
+            setError(
+              "Hosting clans changed elsewhere. Your edits are preserved.",
+            );
+          }
+        }
+        needsSettingsRead.current = false;
+        setPartialFailure(false);
+        return;
       }
+      if (!posted) {
+        // The existing add endpoint has no request identity. Retain an uncertain
+        // attempt through panel closes until a read confirms its outcome.
+        attempts.set(selected.tag, { choice: selected, confirmed: false });
+        needsSettingsRead.current = setupAllowed && returning;
+        try {
+          await api("/clans", "POST", { tag: selected.tag, pool: null });
+          attempts.set(selected.tag, { choice: selected, confirmed: true });
+        } catch (cause) {
+          if (!stillCurrent()) return;
+          if (
+            !(cause instanceof ApiError) ||
+            cause.status === 0 ||
+            cause.status === 408 ||
+            cause.status >= 500
+          ) {
+            setUncertain(true);
+            setError(
+              "The add could not be confirmed. Check whether it was saved before continuing.",
+            );
+          } else {
+            attempts.delete(selected.tag);
+            setError(cause.message);
+          }
+          return;
+        }
+        if (!stillCurrent()) return;
+        setPosted(true);
+        if (!setupAllowed) {
+          const snapshot = await onChanged();
+          if (!stillCurrent()) return;
+          addedHost.current =
+            snapshot?.clans.find((item) => item.tag === selected.tag) ||
+            emptyHost(selected);
+          finish();
+          return;
+        }
+      }
+      const result = await refreshAdded(selected);
+      if (!result || !stillCurrent() || !permission.current.setupAllowed)
+        return;
+      if (!result.host) {
+        clearMissingAttempt(selected, true);
+        return;
+      }
+      const { snapshot } = result;
+      settingsUncertain.current = false;
+      if (needsSettingsRead.current) {
+        revealSettings(addedHost.current!);
+        needsSettingsRead.current = false;
+        setPartialFailure(false);
+        return;
+      }
+      const refreshedDraft = clanRulesDraft(addedHost.current!, pool);
+      if (
+        !rulesSaved.current &&
+        JSON.stringify(refreshedDraft) === JSON.stringify(draft)
+      )
+        rulesSaved.current = true;
+      if (
+        !rulesSaved.current &&
+        JSON.stringify(refreshedDraft) !== JSON.stringify(base)
+      ) {
+        setStaleSettings(addedHost.current!);
+        throw new Error(
+          "Hosting clans changed elsewhere. Your edits are preserved.",
+        );
+      }
+      if (!rulesSaved.current) {
+        const current = validateClanRules(draft);
+        if (current.invalid) return;
+        try {
+          await api(
+            `/seasons/${encodeURIComponent(seasonId!)}/lineup/${encodeURIComponent(selected.tag)}/rules`,
+            "PATCH",
+            {
+              revision: snapshot.revision,
+              pool: draft.pool,
+              capacity: Number(draft.capacity),
+              min_weight: current.min.value,
+              max_weight: current.max.value,
+            },
+          );
+        } catch (cause) {
+          settingsUncertain.current =
+            !(cause instanceof ApiError) ||
+            cause.status === 0 ||
+            cause.status === 408 ||
+            cause.status >= 500;
+          throw cause;
+        }
+        rulesSaved.current = true;
+      }
+      if (!stillCurrent()) return;
+      const latest = await refreshAdded(selected);
+      if (!latest || !stillCurrent()) return;
+      if (!latest.host) {
+        clearMissingAttempt(selected, true);
+        return;
+      }
+      finish();
     } catch (cause) {
+      if (!stillCurrent()) return;
+      setPartialFailure(!uncertain);
       setError(
-        cause instanceof Error ? cause.message : "Could not add hosting clan.",
+        uncertain
+          ? "The add could not be confirmed. Check whether it was saved before continuing."
+          : rulesSaved.current
+            ? "Settings saved. Select Refresh roster to finish."
+            : settingsUncertain.current
+              ? "Settings save could not be confirmed. Select Try again to check the saved settings."
+              : `${selected.name} added. Its settings were not saved. Select Try again to save them.`,
       );
+      if (
+        !rulesSaved.current &&
+        cause instanceof Error &&
+        cause.message.startsWith("Hosting clans changed elsewhere")
+      ) {
+        setError(
+          `${cause.message} Select Discard edits and use latest settings to review them.`,
+        );
+      }
     } finally {
       submitted.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
+
   if (!allowed)
     return toolbarScope || toolbarActions ? (
       <ListToolbar
@@ -148,11 +562,31 @@ export default function HostingClanControls({
         actions={toolbarActions}
       />
     ) : null;
-  const matches = availableFamily(family, clans).filter((item) =>
+  const knownHosts = [
+    ...clans.filter((item) => !attempts.has(item.tag)),
+    ...(directory || [])
+      .filter((item) => item.archived === false && !attempts.has(item.tag))
+      .map(emptyHost),
+  ];
+  const matches = availableFamily(family, knownHosts).filter((item) =>
     `${item.name} ${item.tag}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
+  const fieldsClan = addedHost.current || (choice ? emptyHost(choice) : null);
+  const submitLabel = busy
+    ? "Saving…"
+    : canFinish
+      ? "Done"
+      : rulesSaved.current
+        ? "Refresh roster"
+        : uncertain
+          ? "Check add"
+          : posted
+            ? partialFailure
+              ? "Try again"
+              : "Save settings"
+            : "Add clan";
   return (
     <>
       <ListToolbar
@@ -167,10 +601,13 @@ export default function HostingClanControls({
               aria-label="Add hosting clan"
               disabled={disabled || busy}
               onClick={() => {
+                onNotice?.(null);
                 setMode("family");
                 setSearch("");
                 setTag("");
                 setNotice("");
+                setDirectoryLoading(setupAllowed);
+                select(null);
                 setOpen(true);
               }}
             >
@@ -186,135 +623,245 @@ export default function HostingClanControls({
       {open && (
         <ActionPanel
           title="Add hosting clan"
-          className="roster-ui"
+          className="roster-ui clan-settings-panel"
           trigger={trigger.current}
           busy={busy}
-          onClose={() => {
-            if (busy) return false;
-            setOpen(false);
-            return true;
-          }}
+          onClose={() => close()}
           footer={
             <Button
               variant="primary"
               disabled={
-                !choice || choice.awaiting || busy || disabled || loading
+                !choice ||
+                choice.awaiting ||
+                choiceAlreadyHosting ||
+                busy ||
+                disabled ||
+                loading ||
+                directoryLoading ||
+                (showFields &&
+                  !canFinish &&
+                  !rulesSaved.current &&
+                  !uncertain &&
+                  !needsSettingsRead.current &&
+                  (validation.invalid ||
+                    !!staleSettings ||
+                    (posted &&
+                      hasSavedRules &&
+                      !changed &&
+                      !partialFailure &&
+                      !canFinish)))
               }
               onClick={() => void add()}
             >
-              Confirm add hosting clan
+              {submitLabel}
             </Button>
           }
         >
-          <div
-            {...modeTabs.fadeProps}
-            ref={modeTabs.ref}
-            className="workflow-tabs section-tabs section-tabs--flow has-horizontal-fades"
-          >
-            <Button
-              aria-pressed={mode === "family"}
-              disabled={busy}
-              onClick={() => {
-                generation.current++;
-                setLoading(false);
-                setMode("family");
-                setChoice(null);
-                setError("");
-              }}
-            >
-              From family clans
-            </Button>
-            <Button
-              aria-pressed={mode === "tag"}
-              disabled={busy}
-              onClick={() => {
-                generation.current++;
-                setLoading(false);
-                setMode("tag");
-                setChoice(null);
-                setError("");
-              }}
-            >
-              By clan tag
-            </Button>
-          </div>
-          {mode === "family" ? (
+          {!posted && !uncertain && !choice && (
             <>
-              <Input
-                {...searchInputProps}
-                label="Search family clans"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              {familyLoading ? (
-                <p role="status">Loading family clans…</p>
-              ) : (
-                <div className="hosting-clan-choices">
-                  {matches.map((item) => (
-                    <Button
-                      key={item.tag}
-                      aria-pressed={choice?.tag === item.tag}
-                      disabled={busy}
-                      onClick={() => setChoice(item)}
-                    >
-                      {item.name} · {item.tag}
-                    </Button>
-                  ))}
-                  {!matches.length && <p>No other family clans match.</p>}
-                </div>
-              )}
-              {familyAllowed && onFamily && (
+              <div
+                {...modeTabs.fadeProps}
+                ref={modeTabs.ref}
+                className="workflow-tabs section-tabs section-tabs--flow has-horizontal-fades"
+              >
                 <Button
-                  className="hosting-family-link"
+                  aria-pressed={mode === "family"}
                   disabled={busy}
                   onClick={() => {
-                    setOpen(false);
-                    onFamily();
+                    changeSelection(() => {
+                      generation.current++;
+                      setLoading(false);
+                      setMode("family");
+                      select(null);
+                    });
                   }}
                 >
-                  Family clans are managed in Clan management ›
+                  From family clans
                 </Button>
+                <Button
+                  aria-pressed={mode === "tag"}
+                  disabled={busy}
+                  onClick={() => {
+                    changeSelection(() => {
+                      generation.current++;
+                      setLoading(false);
+                      setMode("tag");
+                      select(null);
+                    });
+                  }}
+                >
+                  By clan tag
+                </Button>
+              </div>
+              {mode === "family" ? (
+                <>
+                  <Input
+                    {...searchInputProps}
+                    label="Search family clans"
+                    value={search}
+                    disabled={busy}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  {familyLoading ? (
+                    <p role="status">Loading family clans…</p>
+                  ) : (
+                    <div className="hosting-clan-choices">
+                      {matches.map((item) => (
+                        <Button
+                          key={item.tag}
+                          disabled={busy}
+                          onClick={() => {
+                            changeSelection(() => select(item));
+                          }}
+                        >
+                          {item.name} · {item.tag}
+                        </Button>
+                      ))}
+                      {!matches.length && <p>No other family clans match.</p>}
+                    </div>
+                  )}
+                  {familyAllowed && onFamily && (
+                    <Button
+                      className="hosting-family-link"
+                      disabled={busy}
+                      onClick={() => {
+                        close(onFamily);
+                      }}
+                    >
+                      Family clans are managed in Clan management ›
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Input
+                    {...identifierInputProps}
+                    label="Clan tag"
+                    value={tag}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      changeSelection(() => {
+                        generation.current++;
+                        setLoading(false);
+                        setTag(value);
+                        select(null);
+                      });
+                    }}
+                    placeholder="#CLANTAG"
+                    autoComplete="off"
+                    inputMode="text"
+                  />
+                  <Button
+                    icon={Search}
+                    disabled={!tag.trim() || busy || loading}
+                    onClick={() => void lookup()}
+                  >
+                    Look up clan
+                  </Button>
+                </>
               )}
-            </>
-          ) : (
-            <>
-              <Input
-                {...identifierInputProps}
-                label="Clan tag"
-                value={tag}
-                disabled={busy}
-                onChange={(event) => {
-                  generation.current++;
-                  setLoading(false);
-                  setTag(event.target.value);
-                  setChoice(null);
-                  setError("");
-                }}
-                placeholder="#CLANTAG"
-                autoComplete="off"
-                inputMode="text"
-              />
-              <Button
-                icon={Search}
-                disabled={!tag.trim() || busy || loading}
-                onClick={() => void lookup()}
-              >
-                Look up clan
-              </Button>
             </>
           )}
           {choice && (
-            <p>
+            <div
+              aria-label={`Selected clan: ${choice.name}`}
+              className="hosting-clan-selected"
+              ref={selectedElement}
+              tabIndex={-1}
+            >
               <strong>{choice.name}</strong> · {choice.tag}
-              <br />
-              <span className="small">
-                {choice.awaiting
-                  ? "Paused: Awaiting. Change its type in Clans before adding it as a host."
-                  : "Confirm to add this hosting clan. Set its pool and rules next."}
-              </span>
-            </p>
+              {choice.awaiting && (
+                <>
+                  <br />
+                  <span className="small">
+                    Paused: Awaiting. Change its type in Clans before adding it
+                    as a host.
+                  </span>
+                </>
+              )}
+              {!posted && !uncertain && (
+                <Button
+                  disabled={busy}
+                  onClick={() => changeSelection(() => select(null))}
+                >
+                  Change
+                </Button>
+              )}
+            </div>
           )}
-          {error && <p role="alert">{error}</p>}
+          {choiceAlreadyHosting && (
+            <p role="status">This clan is already hosting.</p>
+          )}
+          {choice &&
+            !choiceAlreadyHosting &&
+            setupAllowed &&
+            returning &&
+            !posted &&
+            !uncertain &&
+            !choice.awaiting && (
+              <p role={directoryLoading ? "status" : undefined}>
+                {directoryLoading
+                  ? "Loading…"
+                  : directory === null
+                    ? "Add it to see its saved settings."
+                    : "Hosted before. Add it to see its saved settings."}
+              </p>
+            )}
+          {busy && needsSettingsRead.current && (
+            <p role="status">Loading saved settings…</p>
+          )}
+          {posted && !partialFailure && !needsSettingsRead.current && (
+            <p role="status">{choice?.name} added.</p>
+          )}
+          {error && (
+            <div
+              className="notice error"
+              role="alert"
+              ref={errorElement}
+              tabIndex={-1}
+            >
+              <p>{error}</p>
+            </div>
+          )}
+          {showFields && fieldsClan && (
+            <ClanRulesFields
+              clan={fieldsClan}
+              clans={clans}
+              draft={draft}
+              onChange={setDraft}
+              busy={busy || rulesSaved.current}
+            />
+          )}
+          {pendingSelection && (
+            <ConfirmDialog
+              heading="Unsaved changes"
+              text="You have unsaved clan settings."
+              confirmLabel="Discard"
+              cancelLabel="Keep editing"
+              danger
+              disabled={busy}
+              onCancel={() => setPendingSelection(null)}
+              onConfirm={() => {
+                const action = pendingSelection;
+                setPendingSelection(null);
+                action();
+              }}
+            />
+          )}
+          {staleSettings && (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                revealSettings(staleSettings);
+                setStaleSettings(null);
+                setError("");
+                setPartialFailure(false);
+              }}
+            >
+              Discard edits and use latest settings
+            </Button>
+          )}
         </ActionPanel>
       )}
     </>
@@ -325,11 +872,13 @@ export function ArchiveHostingClan({
   clan,
   disabled,
   onChanged,
+  onStart,
   onBusy,
 }: {
   clan: RosterClan;
   disabled: boolean;
   onChanged: () => Promise<void>;
+  onStart?: () => void;
   onBusy: (value: boolean) => void;
 }) {
   const canSettings = useDashboardPermission("cwl_settings");
@@ -340,13 +889,16 @@ export function ArchiveHostingClan({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const submitted = useRef(false);
+  const assignedReasonId = useId();
   useEffect(() => {
     onBusy(busy);
     return () => onBusy(false);
   }, [busy, onBusy]);
   async function archive() {
-    if (!allowed || disabled || submitted.current) return;
+    if (!allowed || disabled || clan.assigned_count > 0 || submitted.current)
+      return;
     submitted.current = true;
+    onStart?.();
     setBusy(true);
     setConfirm(false);
     setError("");
@@ -372,19 +924,30 @@ export function ArchiveHostingClan({
       <Button
         variant="danger"
         icon={Archive}
-        disabled={disabled || busy}
-        onClick={() => setConfirm(true)}
+        aria-describedby={
+          clan.assigned_count > 0 ? assignedReasonId : undefined
+        }
+        disabled={disabled || busy || clan.assigned_count > 0}
+        onClick={() => {
+          onStart?.();
+          setConfirm(true);
+        }}
       >
         Archive hosting clan
       </Button>
+      {clan.assigned_count > 0 && (
+        <p id={assignedReasonId}>
+          {assignedPlayersReason(clan.assigned_count)}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {confirm && (
         <ConfirmDialog
           heading="Archive hosting clan"
           danger
-          text={`Archive ${clan.name}? It will not host CWL in future seasons until you add it again. This season's assignments stay.`}
+          text={`Archive ${clan.name}? It will not host CWL in future seasons until you add it again.`}
           confirmLabel="Archive clan"
-          disabled={disabled || busy}
+          disabled={disabled || busy || clan.assigned_count > 0}
           onCancel={() => setConfirm(false)}
           onConfirm={() => void archive()}
         >
