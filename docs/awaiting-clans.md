@@ -39,6 +39,9 @@ Existing assignments and season history remain; staff can move accounts out.
 
 ## Timing and safety
 
+Lazy CWL reminders exclude a clan only when its Family clans row is Awaiting,
+archived or removed. A missing row does not exclude it.
+
 Autocomplete caches expire after 300 seconds. Clan choices exclude Awaiting; the
 staff type-setting autocomplete includes it. A cache already loaded before a type
 change can remain visible until its ordinary expiry.

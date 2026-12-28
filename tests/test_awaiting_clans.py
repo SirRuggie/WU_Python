@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from utils.clan_directory import AWAITING, active_clan_query, is_active_clan, active_directory, active_clan_tag
+from utils.clan_directory import AWAITING, active_clan_query, is_active_clan, active_directory, active_clan_tag, lazy_cwl_host_tag
 from utils.constants import CLAN_TYPES
 
 
@@ -75,6 +75,27 @@ def test_active_clan_tag_retains_legacy_tag_lookup_and_exact_pause():
         rows["#P2Y"]["type"] = AWAITING
         rows["P2Y"]["type"] = "FWA"
         assert not await active_clan_tag(mongo, "#P2Y")
+    asyncio.run(run())
+
+
+def test_lazy_host_allows_absent_row_and_preserves_exact_legacy_precedence():
+    async def run():
+        rows = {}
+        mongo = SimpleNamespace(
+            clans=SimpleNamespace(find_one=AsyncMock(side_effect=lambda query: rows.get(query['tag'])))
+        )
+        assert await lazy_cwl_host_tag(mongo, ' p2y ')
+        assert not await active_clan_tag(mongo, '#P2Y')
+        rows['P2Y'] = {'tag':'P2Y', 'type':AWAITING}
+        assert not await lazy_cwl_host_tag(mongo, '#P2Y')
+        rows['#P2Y'] = {'tag':'#P2Y', 'type':'CWL'}
+        assert await lazy_cwl_host_tag(mongo, 'P2Y')
+        rows['#P2Y']['archived'] = True
+        rows['P2Y']['type'] = 'CWL'
+        assert not await lazy_cwl_host_tag(mongo, '#P2Y')
+        mongo.clans.find_one.reset_mock()
+        assert not await lazy_cwl_host_tag(mongo, '')
+        mongo.clans.find_one.assert_not_awaited()
     asyncio.run(run())
 
 

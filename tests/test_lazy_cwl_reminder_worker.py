@@ -74,6 +74,68 @@ def test_due_cwl_threshold_is_claimed_once(setup):
     assert next(iter(store.receipts.values()))['clan_name'] == args[-1]['name']
 
 
+def test_host_without_family_row_tracks_and_sends_once(setup):
+    store,war,raw,hosts,bot,links,args=setup
+    args[0].clans.find_one.return_value = None
+    async def run():
+        await worker.scan_clan(*args)
+        await worker.scan_clan(*args)
+    asyncio.run(run())
+    assert bot.rest.create_message.await_count == 1
+    assert len(store.receipts) == 1
+    assert store.status['#P2Y']['detail'] == 'Tracking battle day'
+    assert store.status['#P2Y']['error'] is None
+
+
+@pytest.mark.parametrize('stored_tag', ['#P2Y', 'P2Y'])
+@pytest.mark.parametrize('paused', [{'type': 'Awaiting'}, {'archived': True}, {'removed': True}])
+def test_excluded_family_host_records_status_without_war_fetch(setup, stored_tag, paused):
+    store,war,raw,hosts,bot,links,args=setup
+    row = {'tag': stored_tag, 'type': 'CWL', **paused}
+    args[0].clans.find_one.side_effect = lambda query: row if query['tag'] == stored_tag else None
+    asyncio.run(worker.scan_clan(*args))
+    args[1].get_current_war.assert_not_awaited()
+    bot.rest.fetch_channel.assert_not_awaited()
+    bot.rest.create_message.assert_not_awaited()
+    assert not store.receipts
+    assert store.status['#P2Y']['error'] is None
+    assert store.status['#P2Y']['detail'] == 'Awaiting in Family clans. No reminders are sent.'
+    assert store.status['#P2Y']['war_start'] is None
+    assert store.status['#P2Y']['war_end'] is None
+
+
+@pytest.mark.parametrize('has_family_row', [True, False])
+def test_own_reminders_skip_with_or_without_family_row(setup, has_family_row):
+    store,war,raw,hosts,bot,links,args=setup
+    if not has_family_row:
+        args[0].clans.find_one.return_value = None
+    store.own = {'#P2Y'}
+    asyncio.run(worker.scan_clan(*args))
+    args[1].get_current_war.assert_not_awaited()
+    bot.rest.create_message.assert_not_awaited()
+    assert not store.receipts
+    assert store.status['#P2Y']['detail'] == 'Uses its own war reminders.'
+
+
+@pytest.mark.parametrize('stage', ['scan', 'send'])
+def test_family_read_failure_records_failure_and_never_sends(setup, stage):
+    store,war,raw,hosts,bot,links,args=setup
+    if stage == 'scan':
+        args[0].clans.find_one.side_effect = RuntimeError('Isolated family read failure')
+    else:
+        async def fail_before_send(tags):
+            args[0].clans.find_one.side_effect = RuntimeError('Isolated family read failure')
+            return {}
+        links.linked_owners.side_effect = fail_before_send
+    assert asyncio.run(worker.scan_clan(*args)) is False
+    bot.rest.create_message.assert_not_awaited()
+    assert not store.receipts
+    assert store.status['#P2Y']['error'] == 'RuntimeError'
+    assert store.status['#P2Y']['detail'].startswith('The bot could not check or send the reminders.')
+    if stage == 'scan':
+        args[1].get_current_war.assert_not_awaited()
+
+
 @pytest.mark.parametrize('change',['normal','no_tag','own','maintenance'])
 def test_ineligible_wars_never_send(setup,monkeypatch,change):
     store,war,raw,hosts,bot,links,args=setup
@@ -86,7 +148,7 @@ def test_ineligible_wars_never_send(setup,monkeypatch,change):
     if change=='own':assert store.status['#P2Y']['detail']=='Uses its own war reminders.'
 
 
-@pytest.mark.parametrize('change',['disable','version','removed','season','own'])
+@pytest.mark.parametrize('change',['disable','version','removed','season','cycle','own','awaiting'])
 def test_changes_during_scan_cancel_send(setup,change):
     store,war,raw,hosts,bot,links,args=setup
     async def lookup(tags):
@@ -94,12 +156,41 @@ def test_changes_during_scan_cancel_send(setup,change):
         if change=='version':store.config['version']+=1
         if change=='removed':hosts['clans']=[]
         if change=='season':hosts['season_id']=3
+        if change=='cycle':hosts['cycle']='2027-01'
         if change=='own':store.own={'#P2Y'}
+        if change=='awaiting':args[0].clans.find_one.return_value={'tag':'#P2Y','type':'Awaiting'}
         return {}
     links.linked_owners.side_effect=lookup
     asyncio.run(worker.scan_clan(*args))
     bot.rest.create_message.assert_not_awaited()
     assert not store.receipts
+    if change=='awaiting':
+        assert store.status['#P2Y']['error'] is None
+        assert store.status['#P2Y']['detail'] == 'Awaiting in Family clans. No reminders are sent.'
+
+
+def test_next_scan_uses_new_member_month_hosts_with_same_schedule(setup, monkeypatch):
+    store,war,raw,hosts,bot,links,args=setup
+    store.ensure_indexes = AsyncMock()
+    args[0].clans.find_one.return_value = None
+    schedule = {key: store.config[key] for key in ('enabled', 'channel_id', 'minutes', 'war_started', 'version')}
+    async def two_scans(name, scan, interval, **kwargs):
+        assert name == 'lazy-cwl-reminders' and interval == 60
+        assert await scan() is True
+        hosts.update(season_id=3, cycle='2027-01', clans=[{'tag':'#Q2Y','name':'January Lazy'}])
+        war.update(tag='#Q2Y', start=war['start']+timedelta(minutes=1))
+        assert await scan() is True
+    monkeypatch.setattr(worker, 'run_periodic', two_scans)
+    monkeypatch.setattr(worker, 'account_links', links)
+    asyncio.run(worker.loop(args[0], args[1], bot))
+    assert args[1].get_current_war.await_args_list[0].args == ('#P2Y',)
+    assert args[1].get_current_war.await_args_list[1].args == ('#Q2Y',)
+    assert bot.rest.create_message.await_count == 2
+    assert len(store.receipts) == 2
+    assert {receipt['clan_tag'] for receipt in store.receipts.values()} == {'#P2Y', '#Q2Y'}
+    assert store.status['#Q2Y']['detail'] == 'Tracking battle day'
+    assert {key: store.config[key] for key in schedule} == schedule
+    store.ensure_indexes.assert_awaited_once()
 
 
 def test_uncertain_partial_delivery_never_retried(setup,monkeypatch):

@@ -44,6 +44,17 @@ async def active_clan_tag(db, clan_tag):
     return is_active_clan(row)
 
 
+async def lazy_cwl_host_tag(db, clan_tag):
+    """Allow a Lazy host unless a kept Family clans row excludes it."""
+    clan_tag = normalize(clan_tag)
+    if not clan_tag:
+        return False
+    row = await db.clans.find_one({"tag": clan_tag})
+    if row is None:
+        row = await db.clans.find_one({"tag": clan_tag[1:]})
+    return row is None or is_active_clan(row)
+
+
 async def awaiting_clan_tags(mongo):
     """Read kept tags excluded from inferred departures."""
     # Awaiting allowlist: preserve paused activity and history boundaries.

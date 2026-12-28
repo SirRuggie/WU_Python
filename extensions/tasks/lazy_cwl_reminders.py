@@ -1,6 +1,6 @@
 """Global Lazy CWL attack reminders, using the existing Discord transport."""
 
-from utils.clan_directory import active_clan_tag
+from utils.clan_directory import lazy_cwl_host_tag
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -27,8 +27,6 @@ FETCH_CONCURRENCY = 4
 async def scan_clan(db, client, bot, links, config, clan):
     store = LazyCwlReminderStore(db)
     tag = clan['tag']
-    if not await active_clan_tag(db, tag):
-        return
     send_config = {**config, '_id': tag, 'audience': 'remaining'}
 
     async def record(**values):
@@ -37,7 +35,9 @@ async def scan_clan(db, client, bot, links, config, clan):
             settings_version=config.get('version'), checked_at=datetime.now(timezone.utc), **values)
 
     async def still_current():
-        if not await active_clan_tag(db, tag):
+        if not await lazy_cwl_host_tag(db, tag):
+            await record(error=None, detail='Awaiting in Family clans. No reminders are sent.',
+                         war_end=None, war_start=None)
             return False
         hosts = await read_lazy_hosting_clans(db)
         if (hosts['season_id'] != config['_member_season_id']
@@ -51,6 +51,10 @@ async def scan_clan(db, client, bot, links, config, clan):
                     == settings_identity(config.get('updated_at'), config.get('version')))
 
     try:
+        if not await lazy_cwl_host_tag(db, tag):
+            await record(error=None, detail='Awaiting in Family clans. No reminders are sent.',
+                         war_end=None, war_start=None)
+            return
         if tag in await store.own_reminders_enabled([tag]):
             await record(error=None, detail='Uses its own war reminders.', war_end=None, war_start=None)
             return
