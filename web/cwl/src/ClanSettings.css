@@ -232,6 +232,9 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+.hosting-reminder-line.is-on > svg {
+  color: var(--roster-success);
+}
 .hosting-reminder-line.is-error {
   color: var(--roster-danger);
 }

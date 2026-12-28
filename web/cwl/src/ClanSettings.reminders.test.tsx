@@ -106,6 +106,15 @@ const settings = {
 let host: HTMLDivElement;
 let root: Root;
 let data: ReturnType<typeof state>;
+function makeLazyData() {
+  return {
+    settings: { ...settings },
+    season: { cycle: "2027-01" },
+    clans: [
+      { tag: main.tag, name: main.name, own_reminders: false, health: "ok" },
+    ],
+  };
+}
 function state() {
   return {
     overview: {
@@ -120,19 +129,14 @@ function state() {
       unavailable: [],
     },
     familyClans: [family],
-    lazy: {
-      settings: { ...settings },
-      season: { cycle: "2027-01" },
-      clans: [
-        { tag: main.tag, name: main.name, own_reminders: false, health: "ok" },
-      ],
-    },
+    lazy: makeLazyData(),
     loading: false,
     error: "",
     refresh: mocks.refresh,
     retry: mocks.refresh,
     canReadClans: true,
     canReadLazy: true,
+    readLazyForNotice: vi.fn<() => Promise<ReturnType<typeof makeLazyData>>>(),
     visibility: "same",
   };
 }
@@ -271,6 +275,7 @@ it.each(["main", "lazy", "future Lazy host"] as const)(
       kind: "clan",
       mode: "review",
       reason: "War log is private",
+      channelName: "war-reminders",
       scope: undefined,
     });
   },
@@ -309,6 +314,33 @@ it("adds the shared-schedule message only after an explicit Lazy add when the sc
     `${main.name} added as a hosting clan.`,
   );
 });
+it.each(["enabled", "failure", "no permission"] as const)(
+  "adds a Lazy clan from Main and checks shared reminders only when permitted (%s)",
+  async (mode) => {
+    const notice = vi.fn();
+    data.canReadLazy = mode !== "no permission";
+    if (mode === "enabled")
+      data.readLazyForNotice.mockResolvedValueOnce(makeLazyData());
+    if (mode === "failure")
+      data.readLazyForNotice.mockRejectedValueOnce(new Error("Unavailable"));
+    await render({
+      pool: "main",
+      onHostingChanged: async () => undefined,
+      onHostingBusy: () => {},
+      onNotice: notice,
+    });
+    expect(data.readLazyForNotice).not.toHaveBeenCalled();
+    await act(async () => button("Fixture add lazy").click());
+    expect(data.readLazyForNotice).toHaveBeenCalledTimes(
+      mode === "no permission" ? 0 : 1,
+    );
+    const detail =
+      mode === "enabled" ? " War reminders use the shared Lazy schedule." : "";
+    expect(notice).toHaveBeenLastCalledWith(
+      `${main.name} added as a hosting clan.${detail}`,
+    );
+  },
+);
 it("refreshes status and emits one success notice after the panel saves", async () => {
   const notice = vi.fn();
   await render({ onNotice: notice });

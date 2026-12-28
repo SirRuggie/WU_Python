@@ -26,6 +26,22 @@ export function useHostingReminderData({
   memberMonth: string | null;
   pool: Pool;
 }) {
+  const seasonId = season?.id;
+  const lazyRead = useRef<{
+    seasonId: typeof seasonId;
+    promise: Promise<LazyReminderData>;
+  } | null>(null);
+  const readLazy = useCallback(() => {
+    const activeRead = lazyRead.current;
+    if (activeRead && activeRead.seasonId === seasonId)
+      return activeRead.promise;
+    const promise: Promise<LazyReminderData> =
+      readLazyReminderSettings().finally(() => {
+        if (lazyRead.current?.promise === promise) lazyRead.current = null;
+      });
+    lazyRead.current = { seasonId, promise };
+    return promise;
+  }, [seasonId]);
   const canReadClans = useDashboardPermission("clans");
   const canReadLazy = useDashboardPermission("cwl_reminders");
   const visibility = hostingReminderSeason(season, memberMonth);
@@ -64,7 +80,7 @@ export function useHostingReminderData({
       const [overview, family, lazy] = await Promise.all([
         readClanData<OverviewData>("/manage/war-reminders/overview"),
         readClanData<{ clans: Clan[] }>("/manage/clans"),
-        pool === "lazy" ? readLazyReminderSettings() : null,
+        pool === "lazy" ? readLazy() : null,
       ]);
       if (generation.current !== turn || currentKey.current !== key) return;
       if (lazy?.season_error) throw new Error("Reminder status unavailable");
@@ -83,7 +99,7 @@ export function useHostingReminderData({
           error: "Reminder status unavailable",
         });
     }
-  }, [allowed, key, canReadClans, pool]);
+  }, [allowed, key, canReadClans, pool, readLazy]);
   useEffect(() => {
     if (allowed) void refresh();
     return () => {
@@ -107,6 +123,7 @@ export function useHostingReminderData({
     retry: refresh,
     canReadClans,
     canReadLazy,
+    readLazyForNotice: canReadLazy ? readLazy : null,
     visibility: resolvedVisibility,
   };
 }

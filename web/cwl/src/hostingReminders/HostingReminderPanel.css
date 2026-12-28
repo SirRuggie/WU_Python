@@ -43,10 +43,21 @@
   gap: 8px;
 }
 .hosting-reminder-panel .hosting-reminder-help {
-  color: var(--roster-text-muted);
+  color: var(--wu-text-muted);
   font-size: 14px;
   line-height: 1.5;
 }
 .hosting-reminder-panel .hosting-reminder-help + .hosting-reminder-help {
   margin-top: -12px;
+}
+
+.hosting-reminder-panel .notice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+}
+.hosting-reminder-panel .notice button {
+  white-space: normal;
+  max-width: 100%;
 }

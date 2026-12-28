@@ -58,7 +58,7 @@ it("does not infer a missing family row during unavailable identity", () => {
       [],
       true,
     ),
-  ).toMatchObject({ label: "Reminder status unavailable", action: null });
+  ).toMatchObject({ label: "Reminders on", action: "edit" });
   expect(mainHostingReminderLine(clan, overview, [], true)?.label).toBe(
     "Not in Family clans",
   );
@@ -403,8 +403,8 @@ it("only marks inactive Lazy Family rows after both authorized reads succeeded",
         family,
       ),
     ).toMatchObject({
-      label: ownReminders ? "Reminders off" : "Reminders on",
-      detail: ownReminders ? "Not active in Family clans" : "Shared schedule",
+      label: "Reminders off",
+      detail: "Not active in Family clans",
       action: null,
     });
   }
@@ -805,9 +805,13 @@ it("keeps Lazy.132, Lazy.133 and Lazy.134 on shared states without Family member
               true,
               members,
             );
-            expect(line?.label).toBe(expected);
+            expect(line?.label).toBe(
+              members?.length && !unavailable ? "Reminders off" : expected,
+            );
             expect(line?.action).not.toBe("setup");
-            expect(line?.detail).not.toMatch(/Family clans/);
+            if (members?.length && !unavailable)
+              expect(line?.detail).toBe("Not active in Family clans");
+            else expect(line?.detail).not.toMatch(/Family clans/);
           }
         }
         expect(
@@ -856,4 +860,82 @@ it("keeps explicit Awaiting evidence when the optional overview is unavailable",
       }
     }
   }
+});
+
+it("keeps valid settings and actions when delivery counts or another identity fail", () => {
+  for (const unavailable of [
+    [clan.tag],
+    ["clan_identity"],
+    [clan.tag, "clan_identity"],
+  ]) {
+    for (const enabled of [true, false]) {
+      const current = {
+        ...overview,
+        counts: null,
+        unavailable,
+        clans: [{ ...overview.clans[0], settings: { ...settings, enabled } }],
+      };
+      const expected = mainHostingReminderLine(
+        clan,
+        { ...current, unavailable: [] },
+        family,
+        true,
+      )!;
+      expect(mainHostingReminderLine(clan, current, family, true)).toEqual(
+        expected,
+      );
+      expect(
+        lazyHostingReminderLine(
+          clan,
+          lazyOwnData,
+          "same",
+          "2027-01",
+          current,
+          true,
+          family,
+        ),
+      ).toEqual({
+        ...expected,
+        detail: `Own schedule${expected.detail ? ` · ${expected.detail}` : ""}`,
+      });
+    }
+  }
+});
+
+it("isolates a malformed summary to its tag and protects identity omissions", () => {
+  const other = { ...clan, tag: "#OTHER", name: "Other" };
+  const current: OverviewData = {
+    ...overview,
+    unavailable: [other.tag, "clan_identity"],
+    clans: [
+      overview.clans[0],
+      {
+        ...overview.clans[0],
+        clan: { ...family[0], tag: other.tag },
+        settings: { ...settings, enabled: false, channel_id: "" },
+        health: {
+          category: "attention",
+          label: "Summary unavailable",
+          detail: "Could not read this clan’s reminder summary.",
+        },
+      },
+    ],
+  };
+  expect(mainHostingReminderLine(clan, current, family, true)).toMatchObject({
+    label: "Reminders on",
+    action: "edit",
+  });
+  expect(mainHostingReminderLine(other, current, family, true)).toMatchObject({
+    label: "Reminders need attention",
+    detail: "Summary unavailable",
+    action: "review",
+  });
+  expect(
+    mainHostingReminderLine(
+      other,
+      { ...current, clans: [overview.clans[0]] },
+      family,
+      true,
+    ),
+  ).toMatchObject({ label: "Reminder status unavailable", action: null });
 });

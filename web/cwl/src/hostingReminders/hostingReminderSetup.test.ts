@@ -475,3 +475,88 @@ it("a definite rejected add after a successful lookup is not a lookup failure", 
   expect(progress.addAttempted).toBe(false);
   expect(progress.clan).toBeNull();
 });
+
+it("explicit setup turns on the latest off schedule while preserving its settings", async () => {
+  progress.clan = { ...clan, type: "CWL" };
+  const existing = {
+    ...reminder,
+    revision: "latest-off",
+    settings: {
+      ...settings,
+      enabled: false,
+      audience: "zero" as const,
+      minutes: [300, 30],
+    },
+    health: { category: "off", label: "Off", detail: "" },
+  };
+  api.mockResolvedValueOnce(existing).mockResolvedValueOnce({
+    ...existing,
+    settings: { ...existing.settings, enabled: true },
+  });
+  await saveHostingSetup(
+    clan.tag,
+    "CWL",
+    existing.settings,
+    progress,
+    vi.fn(),
+    () => true,
+    existing.revision,
+  );
+  expect(api.mock.calls[1]).toEqual([
+    expect.any(String),
+    "PUT",
+    {
+      revision: existing.revision,
+      settings: { ...existing.settings, enabled: true },
+    },
+  ]);
+  expect(progress.reminderSave).toBe("written");
+});
+
+it("recognizes a saved setup PUT after a lost reply before checking its revision", async () => {
+  progress.clan = { ...clan, type: "CWL" };
+  const absent = {
+    ...reminder,
+    health: { category: "not_configured", label: "Not configured", detail: "" },
+  };
+  const persisted = {
+    ...reminder,
+    revision: "new-revision",
+    settings,
+    health: { category: "pending", label: "Awaiting check", detail: "" },
+  };
+  api
+    .mockResolvedValueOnce(absent)
+    .mockRejectedValueOnce(new ApiError("Lost reply", 0))
+    .mockResolvedValueOnce(persisted);
+  const save = () =>
+    saveHostingSetup(
+      clan.tag,
+      "CWL",
+      settings,
+      progress,
+      vi.fn(),
+      () => true,
+      null,
+    );
+  await expect(save()).rejects.toThrow("Reminders did not save");
+  await expect(save()).resolves.toEqual(persisted);
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(progress.reminderSave).toBe("recovered");
+});
+
+it("names the add step when a conflict lookup still finds an absent clan", async () => {
+  const found = { state: "found", name: clan.name };
+  api
+    .mockResolvedValueOnce(found)
+    .mockRejectedValueOnce(new ApiError("Conflict", 409))
+    .mockResolvedValueOnce(found);
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toMatchObject({
+    step: "clan",
+    message: "The clan add did not save. Try again.",
+  });
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(progress.addAttempted).toBe(false);
+});

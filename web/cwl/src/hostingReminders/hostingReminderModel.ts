@@ -117,7 +117,8 @@ function unavailableOwnLine(
   const row = overview.clans.find((item) => item.clan.tag === clan.tag);
   if (
     overview.unavailable.includes(clan.tag) &&
-    row?.health.category === "attention"
+    row?.health.category === "attention" &&
+    row.health.label === "Summary unavailable"
   )
     return {
       label: "Reminders need attention",
@@ -126,7 +127,9 @@ function unavailableOwnLine(
       icon: "warning",
       action: writable ? "review" : null,
     };
-  return unavailableLine();
+  // Count/next-run failures add tags without invalidating saved settings.
+  // Identity omissions affect missing rows, not independently valid rows.
+  return row ? null : unavailableLine();
 }
 function familyGate(
   clan: RosterClan,
@@ -172,7 +175,9 @@ export function mainHostingReminderLine(
   if (!overview || !family) return unavailableLine();
   return (
     unavailableOwnLine(clan, overview, writable) ||
-    familyGate(clan, overview, family, writable, false) ||
+    (!overview.unavailable?.includes("clan_identity")
+      ? familyGate(clan, overview, family, writable, false)
+      : null) ||
     savedReminderLine(
       overview.clans.find((item) => item.clan.tag === clan.tag),
       writable,
@@ -220,7 +225,12 @@ export function lazyHostingReminderLine(
       action: null,
     };
   const gate =
-    overview && family && !unavailable && usesOwnSchedule
+    overview &&
+    family &&
+    !unavailable &&
+    !overview.unavailable?.includes("clan_identity") &&
+    !overview.unavailable?.includes(clan.tag) &&
+    (usesOwnSchedule || !!member)
       ? familyGate(clan, overview, family, writable, true)
       : null;
   if (gate) return gate;

@@ -12,11 +12,13 @@ export type SetupProgress = {
   addAttempted: boolean;
   addedHere?: boolean;
   typeSaved: boolean;
+  pendingReminderSettings?: ReminderSettings;
+  reminderSave?: "written" | "recovered" | "unchanged";
 };
 export class RemovedHostingClan extends Error {}
 export class HostingReminderSettingsConflict extends Error {
   constructor(public data: ReminderData) {
-    super("Reminders changed elsewhere. Your edits are preserved.");
+    super("Reminders changed elsewhere.");
   }
 }
 export const hasSavedReminderSettings = (data: ReminderData) =>
@@ -47,7 +49,10 @@ export class HostingSetupFailure extends Error {
 export const reminderPath = (tag: string) =>
   `/manage/clans/${encodeURIComponent(tag)}/war-reminders`;
 const clanPath = (tag: string) => `/manage/clans/${encodeURIComponent(tag)}`;
-const equalSettings = (a: ReminderSettings, b: ReminderSettings) =>
+export const equalReminderSettings = (
+  a: ReminderSettings,
+  b: ReminderSettings,
+) =>
   a.enabled === b.enabled &&
   a.channel_id === b.channel_id &&
   a.war_started === b.war_started &&
@@ -63,6 +68,7 @@ export async function saveHostingSetup(
   onProgress: () => void,
   current: () => boolean = () => true,
   expectedRevision?: string | null,
+  turnOn = true,
 ): Promise<ReminderData | null> {
   if (!current()) return null;
   const acceptExistingClan = (clan: SetupClan) => {
@@ -135,7 +141,12 @@ export async function saveHostingSetup(
             throw new RemovedHostingClan(
               "This clan was removed from Family clans before. Restore it there.",
             );
-          if (existing.state !== "existing" || !existing.clan) throw error;
+          if (existing.state !== "existing" || !existing.clan)
+            throw new HostingSetupFailure(
+              "clan",
+              error,
+              "The clan add did not save. Try again.",
+            );
           acceptExistingClan(existing.clan);
         }
       }
@@ -199,30 +210,48 @@ export async function saveHostingSetup(
   try {
     const existing = await api<ReminderData>(reminderPath(tag));
     if (!current()) return null;
+    const desired = {
+      ...settings,
+      enabled: turnOn ? true : settings.enabled,
+      audience:
+        expectedRevision && hasSavedReminderSettings(existing)
+          ? existing.revision === expectedRevision
+            ? existing.settings.audience
+            : settings.audience
+          : ("remaining" as const),
+    };
+    if (equalReminderSettings(existing.settings, desired)) {
+      progress.reminderSave =
+        progress.pendingReminderSettings &&
+        equalReminderSettings(progress.pendingReminderSettings, desired)
+          ? "recovered"
+          : "unchanged";
+      progress.pendingReminderSettings = undefined;
+      return existing;
+    }
     if (
       expectedRevision !== undefined &&
       ((expectedRevision === null && hasSavedReminderSettings(existing)) ||
         (expectedRevision !== null && existing.revision !== expectedRevision))
     )
       throw new HostingReminderSettingsConflict(existing);
-    const desired = {
-      ...settings,
-      enabled:
-        expectedRevision && hasSavedReminderSettings(existing)
-          ? settings.enabled
-          : true,
-      audience:
-        expectedRevision && hasSavedReminderSettings(existing)
-          ? existing.settings.audience
-          : ("remaining" as const),
-    };
-    if (equalSettings(existing.settings, desired)) return existing;
-    return await api<ReminderData>(reminderPath(tag), "PUT", {
+    progress.pendingReminderSettings = desired;
+    const result = await api<ReminderData>(reminderPath(tag), "PUT", {
       settings: desired,
       revision: existing.revision,
     });
+    progress.pendingReminderSettings = undefined;
+    progress.reminderSave = "written";
+    return result;
   } catch (error) {
     if (error instanceof HostingReminderSettingsConflict) throw error;
+    if (
+      error instanceof ApiError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408
+    )
+      progress.pendingReminderSettings = undefined;
     throw new HostingSetupFailure("reminders", error);
   }
 }

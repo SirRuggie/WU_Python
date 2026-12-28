@@ -105,6 +105,7 @@ export default function ClanSettings(props: Props) {
     scope: string;
     target: HostingReminderTarget;
     trigger: HTMLElement;
+    reviewChannelId?: string;
   } | null>(null);
   const [reminderFocus, setReminderFocus] = useState<{
     scope: string;
@@ -121,20 +122,45 @@ export default function ClanSettings(props: Props) {
   const channelsKnown = useRef(false);
   const lazySummaryRequested = useRef(false);
   const mounted = useRef(true);
-  const added = useRef<{ name: string; pool: Pool | null } | null>(null);
+  const added = useRef<Pick<RosterClan, "name" | "tag" | "pool"> | null>(null);
+  const noticeTurn = useRef(0);
   const [hostingNotice, setHostingNotice] = useState<string | null>(null);
   const notify = (text: string | null) => {
-    const suffix =
-      text &&
-      added.current?.pool === "lazy" &&
-      reminders.lazy?.settings.enabled &&
-      text.startsWith(`${added.current.name} added`)
-        ? " War reminders use the shared Lazy schedule."
-        : "";
-    const message = text ? text + suffix : null;
-    setHostingNotice(message);
-    props.onNotice?.(message);
+    const turn = ++noticeTurn.current;
+    const host = added.current;
     if (text) added.current = null;
+    const publish = (message: string | null) => {
+      if (!mounted.current || noticeTurn.current !== turn) return;
+      setHostingNotice(message);
+      props.onNotice?.(message);
+    };
+    if (
+      !text ||
+      host?.pool !== "lazy" ||
+      !text.startsWith(`${host.name} added`) ||
+      !reminders.canReadLazy
+    ) {
+      publish(text);
+      return;
+    }
+    const withSchedule = (lazy: typeof reminders.lazy) =>
+      publish(
+        lazy &&
+          !lazy.season_error &&
+          lazy.settings.enabled &&
+          !lazy.clans.some((row) => row.tag === host.tag && row.own_reminders)
+          ? text + " War reminders use the shared Lazy schedule."
+          : text,
+      );
+    if (props.pool === "lazy" && reminders.lazy) {
+      withSchedule(reminders.lazy);
+    } else if (reminders.readLazyForNotice) {
+      void reminders
+        .readLazyForNotice()
+        .then(withSchedule, () => publish(text));
+    } else {
+      publish(text);
+    }
   };
   const visibleNotice =
     props.notice === undefined ? hostingNotice : props.notice;
@@ -256,6 +282,12 @@ export default function ClanSettings(props: Props) {
       action === "review" && !lazyReview
         ? overviewRow?.health.label
         : undefined;
+    const reviewChannelId =
+      action === "review"
+        ? lazyReview
+          ? reminders.lazy?.settings.channel_id
+          : overviewRow?.settings.channel_id
+        : undefined;
     setReminderPanel({
       scope: reminderScope,
       target: {
@@ -272,8 +304,9 @@ export default function ClanSettings(props: Props) {
         reason,
       },
       trigger,
+      reviewChannelId,
     });
-    if (action !== "review") void loadChannels();
+    if (action !== "review" || reviewChannelId) void loadChannels();
   };
   const focusReminder = (target: HostingReminderTarget) => {
     const node =
@@ -422,7 +455,7 @@ export default function ClanSettings(props: Props) {
           onFamily={props.onFamily}
           onNotice={notify}
           onAdded={(host) => {
-            added.current = { name: host.name, pool: host.pool };
+            added.current = { name: host.name, tag: host.tag, pool: host.pool };
             void reminders.refresh();
             addedHighlight.current = true;
             if (host.pool) props.onPoolChange(host.pool);
@@ -647,7 +680,16 @@ export default function ClanSettings(props: Props) {
         <>
           <HostingReminderPanel
             key={`${props.seasonId}:${panel.target.kind}:${panel.target.kind === "clan" ? `${panel.target.clan.tag}:${panel.target.mode}` : "shared"}`}
-            target={panel.target}
+            target={
+              panel.target.kind === "clan" && panel.reviewChannelId
+                ? {
+                    ...panel.target,
+                    channelName: channels.find(
+                      (channel) => channel.id === panel.reviewChannelId,
+                    )?.name,
+                  }
+                : panel.target
+            }
             channels={channels}
             channelsComplete={channelsKnown.current}
             channelsLoading={channelLoading}

@@ -212,14 +212,20 @@ it("a conflict refresh keeps typed fields and retries the current revision", asy
     host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
   ).toBe(false);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Reminders did not save",
+    "Reminders changed elsewhere.",
+  );
+  await act(async () =>
+    button("Discard edits and use latest settings").click(),
+  );
+  await act(async () =>
+    host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
   );
   api.mockResolvedValueOnce({
     settings: { ...settings, war_started: false },
     revision: "saved",
     history: [],
   });
-  await act(async () => button("Try again").click());
+  await act(async () => button("Save schedule").click());
   expect(
     api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
   ).toEqual({
@@ -529,19 +535,8 @@ it.each([
       history: [],
     });
     expect(button("Try again")).toBeUndefined();
-    if (status === 409) {
-      expect(button("Save schedule").disabled).toBe(true);
-      await act(async () =>
-        button("Discard edits and use latest settings").click(),
-      );
-      await act(async () =>
-        host.querySelector<HTMLInputElement>(".war-toggle input")!.click(),
-      );
-    } else {
-      expect(host.textContent).toContain(
-        "The switch did not save. Select it again.",
-      );
-    }
+    expect(button("Discard edits and use latest settings")).toBeUndefined();
+    expect(host.textContent).not.toContain("The switch did not save.");
     await act(async () => button("Save schedule").click());
     expect(
       api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
@@ -615,9 +610,7 @@ it("keeps an existing different Family type for a fresh staff decision", async (
     host.querySelector<HTMLElement>(".search-picker")!.textContent,
   ).toContain("#war");
   await act(async () => button("Turn on reminders").click());
-  expect(host.textContent).toContain(
-    "Reminders changed elsewhere. Your edits are preserved.",
-  );
+  expect(host.textContent).toContain("Reminders changed elsewhere.");
   expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
   await act(async () =>
     button("Discard edits and use latest settings").click(),
@@ -703,9 +696,7 @@ it("a 409 preserves drafts until explicit discard, and discard performs no save"
       history: [],
     });
   await act(async () => button("Save schedule").click());
-  expect(host.textContent).toContain(
-    "Reminders changed elsewhere. Your edits are preserved.",
-  );
+  expect(host.textContent).toContain("Reminders changed elsewhere.");
   expect(
     host.querySelector<HTMLInputElement>(".war-toggle input")!.checked,
   ).toBe(false);
@@ -778,7 +769,7 @@ it.each([false, true])(
     );
     api
       .mockRejectedValueOnce(new ApiError("Unavailable", 503))
-      .mockResolvedValueOnce({ settings, revision: "fresh", history: [] });
+      .mockResolvedValueOnce({ settings, revision: "r1", history: [] });
     await act(async () =>
       host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
     );
@@ -800,6 +791,85 @@ it.each([false, true])(
     expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(2);
     expect(
       api.mock.calls.filter((call) => call[1] === "PUT").at(-1)?.[2],
-    ).toMatchObject({ revision: "fresh", settings: { enabled: false } });
+    ).toMatchObject({ revision: "r1", settings: { enabled: false } });
   },
 );
+
+it("refreshes the list after a lost switch reply confirms the requested state", async () => {
+  const updated = vi.fn();
+  await render(target, true, { onUpdated: updated });
+  api.mockRejectedValueOnce(new ApiError("Lost", 0)).mockResolvedValueOnce({
+    settings: { ...settings, enabled: false },
+    revision: "off",
+    history: [],
+  });
+  await act(async () =>
+    host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
+  );
+  expect(updated).toHaveBeenCalledOnce();
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.checked).toBe(
+    false,
+  );
+  expect(host.textContent).not.toContain("did not save");
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("keeps a Family type 409 in its step without reminder reconciliation", async () => {
+  const untyped = {
+    ...target,
+    clan: { tag: "#P2Y", name: "Untyped", type: "", revision: "family" },
+  } as HostingReminderTarget;
+  await render(untyped);
+  const select = host.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    select.value = "CWL";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  api
+    .mockResolvedValueOnce({
+      state: "existing",
+      clan: { tag: "#P2Y", name: "Untyped", type: "", revision: "family" },
+    })
+    .mockRejectedValueOnce(new ApiError("Type changed", 409));
+  await act(async () => button("Save schedule").click());
+  expect(host.textContent).toContain("The type did not save. Try again.");
+  expect(host.textContent).not.toContain("Reminders changed elsewhere");
+  expect(button("Try again").disabled).toBe(false);
+  expect(
+    api.mock.calls.filter((call) => call[0].endsWith("/war-reminders")),
+  ).toHaveLength(1);
+});
+
+it("shows a single missing-channel prompt after loading", async () => {
+  api.mockResolvedValueOnce({
+    settings: { ...settings, channel_id: "" },
+    revision: "empty",
+    history: [],
+  });
+  await render({ ...target, mode: "channel" });
+  expect(host.textContent?.match(/Select (?:a channel|one)\./g)).toHaveLength(
+    1,
+  );
+});
+
+it("Set up explicitly turns on a loaded saved Off schedule", async () => {
+  const off = { ...settings, enabled: false };
+  api.mockImplementation(async (_path, method, body) =>
+    method === "PUT"
+      ? { settings: body.settings, revision: "on", history: [] }
+      : {
+          settings: off,
+          revision: "off",
+          history: [],
+          health: { category: "off", label: "Off", detail: "" },
+        },
+  );
+  await render({ ...target, mode: "setup" });
+  await act(async () => button("Turn on reminders").click());
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(api.mock.calls.find((call) => call[1] === "PUT")?.[2]).toMatchObject({
+    settings: { enabled: true },
+    revision: "off",
+  });
+  expect(saved).toHaveBeenCalledWith("FifteenCharClan! reminders saved.");
+});

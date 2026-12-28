@@ -16,9 +16,12 @@ a different type, the panel shows and preserves the saved type for the next expl
 schedule save.
 Switches immediately save only the saved schedule. A switch failure keeps the
 schedule editor open and asks staff to select the switch again. After a lost
-reply, the refreshed enabled value is shown while typed schedule fields are
-preserved. A concurrent change keeps those edits visible and lets staff discard
-them and use the latest settings. Any later save requires a new explicit action.
+reply, the refreshed enabled value and clan list reflect the known saved state.
+A changed revision with different settings requires staff to review the latest
+settings before another write. Add and type conflicts retain the form and name
+the step that failed. Set up turns reminders on using the displayed schedule and
+retains the saved audience when one exists. A setup retry recognizes a previous
+write when the refreshed settings match the requested schedule.
 Channel and type setup remain explicit actions. The absence of a Family clan type
 does not hide its saved reminder status, and the editor loads the existing
 schedule before asking for a type. No test reminder is sent from this workflow.
@@ -34,17 +37,21 @@ Family clans” for shared and own schedules.
 
 Shared Lazy hosts can receive reminders without a Family clan row. They show the
 shared schedule state or the start month, without a Family-clan setup action.
-A missing overview row alone gives no reason to mark a shared host inactive.
-The shared worker allows an absent Family row and checks whether a kept row is
-active (`utils/clan_directory.py:47–55`). It also verifies the current host roster
-and skips clans with enabled own reminders. The Family response has no typed
-archived or removed flag for kept rows, so the list cannot distinguish those
-worker exclusions from other overview omissions.
+A host with a known Family row omitted from a complete available active overview
+shows “Reminders off” and “Not active in Family clans.” The shared worker allows
+an absent Family row and checks whether a kept row is active
+(`utils/clan_directory.py:47–55`). It also verifies current host membership and
+skips clans with enabled own reminders. If the overview is unavailable or the
+identity or clan is marked incomplete, omission cannot prove inactive status.
+The Family response does not identify the archived or removed reason separately.
 
 A failed Family read leaves the Lazy summaries and other Lazy rows available.
-The Lazy endpoint groups pending and maintenance as waiting on shared schedules.
+Delivery-count failures preserve known reminder statuses and actions. A malformed
+summary affects only its own row. After adding a Lazy clan from Main, an authorized
+read checks whether the add notice can mention the shared schedule. A failed read
+leaves the plain add notice. The Lazy endpoint groups pending and maintenance as waiting on shared schedules.
 Refreshes retain the currently visible statuses while same-season reads are in
-flight. These rules follow Shaka 1938 and 1969–1971.
+flight. These rules follow Shaka 1938 and 1969–1972.
 
 Status: frontend prepared for review. The review covers status, permission, month,
 retry and stale-response behavior using isolated fixtures at narrow and wide widths.
