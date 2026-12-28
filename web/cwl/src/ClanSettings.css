@@ -85,13 +85,13 @@
   padding-block: var(--wu-space-1);
 }
 .clan-settings .clan-settings-row.is-room .roster-ui-progress-track > span {
-  background: var(--roster-text-muted);
+  background: var(--wu-success);
 }
 .clan-settings-row.is-full .roster-ui-progress-track > span {
   background: var(--roster-warning);
 }
 .clan-settings-row.is-over .roster-ui-progress-track > span {
-  background: var(--roster-danger);
+  background: var(--wu-brand-red);
 }
 .clan-settings-row .roster-clan-chip-top strong,
 .clan-settings-row .roster-clan-chip-count {

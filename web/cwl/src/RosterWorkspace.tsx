@@ -14,6 +14,7 @@ import { sortClans } from "./clanSort";
 import { comparisonOrder } from "./compare";
 import useLocationNow from "./useLocationNow";
 import ClanSettings from "./ClanSettings";
+import type { HostingClanAttempt } from "./HostingClanControls";
 import type { ClanRules } from "./clanSettingsModel";
 import { placementMessage } from "./publicationAwareness";
 import { createComparisonMemory } from "./comparisonMemory";
@@ -79,6 +80,7 @@ import {
 
 type Props = {
   steps?: ReactNode;
+  hostingAttempts?: Map<string, HostingClanAttempt>;
   onFamilyClans?: () => void;
   onPublication?: (draft: import("./publication").PublicationDraft) => void;
   onClanWeights?: (player?: string, clan?: string) => void;
@@ -105,6 +107,7 @@ const encoded = (value: string) => encodeURIComponent(value);
 
 export default function RosterWorkspace({
   steps,
+  hostingAttempts: providedHostingAttempts,
   seasonId,
   onClanWeights,
   onFamilyClans,
@@ -140,6 +143,9 @@ export default function RosterWorkspace({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hostingBusy, setHostingBusy] = useState(false);
+  const localHostingAttempts = useRef(new Map<string, HostingClanAttempt>());
+  const hostingAttempts =
+    providedHostingAttempts || localHostingAttempts.current;
   const [compareJump, setCompareJump] = useState(0);
   const [hasPublication, setHasPublication] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -1471,6 +1477,8 @@ export default function RosterWorkspace({
             )}
             {canRoster && mode === "rules" && (
               <ClanSettings
+                seasonId={seasonId}
+                hostingAttempts={hostingAttempts}
                 toolbarScope={rosterPoolControl}
                 toolbarActions={signupToolbarTarget}
                 key={`rules:${seasonId}:${discardToken}`}
@@ -1478,11 +1486,16 @@ export default function RosterWorkspace({
                 focusClanRequest={focusClanRequest}
                 onFocusHandled={() => setFocusClanTag(null)}
                 onHostingChanged={async () => {
-                  if (!(await refresh()))
+                  const snapshot = await refresh();
+                  if (!snapshot)
                     throw new Error(
                       "Saved, but the roster could not refresh. Refresh before making more changes.",
                     );
+                  return snapshot;
                 }}
+                onNotice={(text) =>
+                  setFeedback(text ? { kind: "success", text } : null)
+                }
                 onHostingBusy={setHostingBusy}
                 onFamily={onFamilyClans}
                 clans={roster.clans}

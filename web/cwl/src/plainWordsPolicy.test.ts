@@ -8,7 +8,7 @@ const terms: [string, RegExp][] = [
   ["SignupPage.tsx", /Lazy: relaxed CWL\. You can upgrade during the event\./],
   ["SignupPage.tsx", /If you’re in FWA… it’s Lazy Way or No Way!!!/],
   ["App.tsx", /<h1>Signup reminders<\/h1>/],
-  ["ClanSettings.tsx", /Clan size/],
+  ["ClanRulesFields.tsx", /Clan size/],
   ["RosterPlayerDialog.tsx", /Summary/],
   ["DeclarationPingReview.tsx", /Message \$\{i \+ 1\} of/],
   ["rosterImagePosting.ts", /Discord is slow · wait/],
@@ -17,7 +17,7 @@ const terms: [string, RegExp][] = [
   ["MemberAssignments.tsx", /<h2>Waiting for a clan<\/h2>/],
   ["RosterFilters.tsx", /unassigned: "Unplaced"/],
   ["RosterPlayerDialog.tsx", /account\.assigned_clan_tag \|\| "Unplaced"/],
-  ["ClanSettings.tsx", /label="Clan size"/],
+  ["ClanRulesFields.tsx", /label="Clan size"/],
   ["PublicationWorkspace.tsx", /heading="Hide roster from members\?"/],
   ["PublicationWorkspace.tsx", /confirmLabel="Hide roster"/],
   [

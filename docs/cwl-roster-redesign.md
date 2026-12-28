@@ -2508,7 +2508,6 @@ Release remains with Shaka after review.
 
 Later. Staff Save/Replace union with home snapshot (needs a cross-process fence)
 
-
 ### Page header and toolbar rules — 2026-12-14 (337)
 
 - D10 — Existing live reads use the shared Updated time and icon Refresh in the page header. The control retains the read's busy state, error recovery and discard confirmation. Completion times follow successful reads.
@@ -2541,7 +2540,6 @@ Status. Approved for implementation. Release follows Shaka's exact-head review.
 - Show the next signup date in the quiet-period line if the campaign schedule
   has it (not decided).
 
-
 ### CWL strikes and missed declarations (2026-12-22)
 
 D1. Record missed League Declarations permanently. Main Missed attack and Lazy Missed sync and Lingering use the regular strike ledger with a CWL label.
@@ -2569,3 +2567,15 @@ subject to owner authorization for the new declaration table.
 - Off carries forward as Off. History months never copy.
 - No backfill: seasons created before this change keep their saved setting.
 - Settings shows "New months keep this setting." under the capture switch.
+
+## Hosting clan setup and archive fixes (385, approved 2026-12-28)
+
+Ruggie selected “Fixes and one-step setup” for Hosting clans. New hosting clans set Pool, Clan size and optional weights in the Add panel using the same fields and validation as the existing settings editor. Explicit Add clan sends the existing add POST, refreshes the roster, then saves rules with the fresh revision. A failed rules save preserves the fields, reports partial success and retries only the rules save after a fresh read. Unconfirmed add responses require a read before continuing. Unresolved add attempts stay in memory for the signed-in app session through panel and route changes; sign-out, account changes and a full page reload end that memory. Fresh roster and directory reads remain the recovery boundary after a full reload because the existing add endpoint has no durable request identity. Concurrent rules changes require review.
+
+Shaka clarified the returning-clan contract in handoff 1927. Existing APIs omit archived, empty clans' saved seasonal rules before an add. Returning clans and unknown directory state use an explicit Add clan first, then reveal saved settings. Save settings stays disabled until saved values change, or until a clan without saved rules has Pool and Clan size. Closing after the add keeps saved rules and opens the clan's saved pool with its row highlighted. This staged returning flow is the approved difference from one-step setup. Existing Add grantees without permission to save rules retain Add without setup fields.
+
+Archive requires 0 assigned players and explains blocked assignments. Archive feedback returns focus to Hosting clans. An archived, Awaiting or removed editor no longer keeps Add disabled. Hosting list, clan-card and Assign capacity bars use the same state tokens. Signup, assignment and lock counts stay outside this workflow's writes. The existing POST's global directory update and other-season revision changes remain the backend contract.
+
+Implementation and isolated fixture review are in progress. No release is recorded by this development decision.
+
+Later: Return a season's saved rules for archived clans before the add, for one-step setup of returning clans (backend).
