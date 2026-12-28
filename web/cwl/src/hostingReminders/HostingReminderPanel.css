@@ -1,0 +1,29 @@
+.hosting-reminder-panel .action-panel-content {
+  display: grid;
+  gap: 16px;
+}
+.hosting-reminder-panel .action-panel-content > p {
+  margin: 0;
+}
+.hosting-reminder-panel label {
+  display: grid;
+  gap: 8px;
+}
+.hosting-reminder-panel select {
+  min-height: 44px;
+  width: 100%;
+}
+.hosting-reminder-panel .action-panel-footer > button {
+  width: 100%;
+  min-height: 44px;
+}
+.hosting-reminder-panel .notice {
+  overflow-wrap: anywhere;
+}
+.hosting-reminder-setup-schedule .war-switch-row {
+  display: none;
+}
+.hosting-reminder-panel .notice:focus {
+  outline: 2px solid var(--gold, #f7cc58);
+  outline-offset: 3px;
+}

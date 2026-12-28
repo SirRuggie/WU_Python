@@ -79,6 +79,8 @@ import {
 } from "./roster";
 
 type Props = {
+  memberSeasonId?: number | null;
+  remindersWritable?: boolean;
   steps?: ReactNode;
   hostingAttempts?: Map<string, HostingClanAttempt>;
   onFamilyClans?: () => void;
@@ -106,6 +108,8 @@ const errorText = (error: unknown) =>
 const encoded = (value: string) => encodeURIComponent(value);
 
 export default function RosterWorkspace({
+  memberSeasonId,
+  remindersWritable = false,
   steps,
   hostingAttempts: providedHostingAttempts,
   seasonId,
@@ -1550,6 +1554,12 @@ export default function RosterWorkspace({
             )}
             {canRoster && mode === "rules" && (
               <ClanSettings
+                season={season || null}
+                memberMonth={
+                  seasons.find((item) => item.id === memberSeasonId)
+                    ?.cwl_month || null
+                }
+                remindersWritable={remindersWritable}
                 seasonId={seasonId}
                 hostingAttempts={hostingAttempts}
                 toolbarScope={rosterPoolControl}

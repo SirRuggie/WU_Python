@@ -1,3 +1,30 @@
+## Hosting clan war reminders (387, approved December 28, 2026)
+
+Ruggie approved showing and setting up reminders beside Hosting clans. Each configured
+pool row has a separate reminder status and action below its clan button. Main clans
+are set up once through the existing Family clan lookup, add, type and reminder
+settings endpoints. Shared Lazy settings are edited once for the current member CWL
+month. Historical seasons show no reminder lines. Later months show when the shared
+schedule starts.
+
+Settings reads start when Hosting clans opens and refresh after saves, without polling.
+Permission guards run before requests. The setup flow retains completed steps, reconciles
+uncertain adds without repeating the POST, and keeps typed values across conflicts.
+Switches immediately save only the saved schedule. Channel and type setup remain an
+explicit footer action. No test reminder is sent from this workflow.
+
+The Lazy endpoint currently folds pending and maintenance into health=waiting, shown
+as “Waiting for a check”; health=ok is shown as “Reminders on” without inspecting raw
+detail text (Shaka 1938). Family list and overview responses have no typed removal or
+archive marker. Family removal deletes the live row, while the explicit setup lookup
+can return its removed history. The list makes no extra per-clan lookup or inference.
+
+Status: frontend prepared for review. The review covers status, permission, month,
+retry and stale-response behavior using isolated fixtures at narrow and wide widths.
+The first commit includes the three 385 follow-ups requested in Shaka 1939.
+
+Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Family clans).
+
 ## Clear assignment selection after save (391, approved December 28, 2026)
 
 Ruggie reported that assigned accounts stayed selected after moving out of the

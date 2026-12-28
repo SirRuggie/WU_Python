@@ -174,3 +174,102 @@
   z-index: 2;
   background: var(--wu-surface);
 }
+
+.hosting-clan-card {
+  min-width: 0;
+  border: 1px solid var(--roster-border);
+  border-radius: var(--wu-radius-md);
+  overflow: clip;
+}
+.hosting-clan-card .clan-settings-row {
+  border: 0;
+  border-radius: 0;
+}
+.hosting-clan-card:has(.clan-settings-row.is-selected) {
+  border-color: var(--roster-gold);
+}
+.hosting-reminder-summary,
+.hosting-reminder-line {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-2);
+  min-width: 0;
+  font-size: 14px;
+}
+.hosting-reminder-summary {
+  margin-block: var(--wu-space-2);
+  flex-wrap: wrap;
+}
+.hosting-reminder-summary > span {
+  color: var(--roster-text-muted);
+}
+.hosting-reminder-summary .load-error {
+  width: 100%;
+}
+.hosting-reminder-line {
+  border-top: 1px solid var(--roster-border);
+  padding-inline: var(--wu-space-2);
+}
+.hosting-reminder-line > svg {
+  flex: none;
+}
+.hosting-reminder-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  padding-block: var(--wu-space-2);
+}
+.hosting-reminder-copy > strong {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hosting-reminder-copy > span {
+  color: var(--roster-text-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.hosting-reminder-line.is-on {
+  color: var(--roster-success);
+}
+.hosting-reminder-line.is-muted {
+  color: var(--roster-text-muted);
+}
+.hosting-reminder-line.is-setup {
+  color: var(--roster-warning);
+}
+.hosting-reminder-line.is-error {
+  color: var(--roster-danger);
+}
+.hosting-reminder-action {
+  flex: none;
+  margin-left: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--wu-space-1) var(--wu-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--roster-gold);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hosting-reminder-action:focus-visible,
+.hosting-reminder-line:focus-visible,
+.hosting-reminder-summary:focus-visible {
+  outline: 2px solid var(--roster-gold);
+  outline-offset: -2px;
+}
+.hosting-reminder-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (min-width: 700px) {
+  .hosting-reminder-copy {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--wu-space-2);
+  }
+}
