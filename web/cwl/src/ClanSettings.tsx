@@ -38,6 +38,7 @@ type Props = {
   focusClanRequest?: number;
   onFocusHandled?: () => void;
   onHostingChanged?: () => Promise<RosterSnapshot | void>;
+  notice?: string | null;
   onNotice?: (text: string | null) => void;
   onHostingBusy?: (busy: boolean) => void;
   onFamily?: () => void;
@@ -53,6 +54,13 @@ type Props = {
 };
 
 export default function ClanSettings(props: Props) {
+  const [hostingNotice, setHostingNotice] = useState<string | null>(null);
+  const notify = (text: string | null) => {
+    setHostingNotice(text);
+    props.onNotice?.(text);
+  };
+  const visibleNotice =
+    props.notice === undefined ? hostingNotice : props.notice;
   const [tag, setTag] = useState<string | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const [moved, setMoved] = useState<{
@@ -133,7 +141,7 @@ export default function ClanSettings(props: Props) {
           onChanged={props.onHostingChanged}
           onBusy={props.onHostingBusy}
           onFamily={props.onFamily}
-          onNotice={props.onNotice}
+          onNotice={notify}
           onAdded={(added) => {
             addedHighlight.current = true;
             if (added.pool) props.onPoolChange(added.pool);
@@ -167,6 +175,11 @@ export default function ClanSettings(props: Props) {
           </Button>
         </div>
       )}
+      {visibleNotice && (
+        <p className="notice success" role="status">
+          {visibleNotice}
+        </p>
+      )}
       <div
         ref={list}
         className="clan-settings-list"
@@ -190,7 +203,7 @@ export default function ClanSettings(props: Props) {
                   className={`roster-clan-chip clan-settings-row is-${capacityState(item.assigned_count, item.capacity, item.assigned_filler_count || 0)}${highlight === item.tag ? " is-selected" : ""}`}
                   disabled={props.busy}
                   onClick={(event) => {
-                    props.onNotice?.(null);
+                    notify(null);
                     setTrigger(event.currentTarget);
                     setTag(item.tag);
                     setHighlight(null);
@@ -268,7 +281,7 @@ export default function ClanSettings(props: Props) {
             props.onHostingChanged
               ? async () => {
                   await props.onHostingChanged!();
-                  props.onNotice?.(`${clan.name} archived.`);
+                  notify(`${clan.name} archived.`);
                   setTag(null);
                   requestAnimationFrame(() =>
                     requestAnimationFrame(() =>
@@ -278,7 +291,7 @@ export default function ClanSettings(props: Props) {
                 }
               : undefined
           }
-          onArchiveStart={() => props.onNotice?.(null)}
+          onArchiveStart={() => notify(null)}
           onArchiveBusy={props.onHostingBusy}
           clan={clan}
           clans={props.clans}

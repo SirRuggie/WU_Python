@@ -143,6 +143,7 @@ export default function RosterWorkspace({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hostingBusy, setHostingBusy] = useState(false);
+  const [hostingNotice, setHostingNotice] = useState<string | null>(null);
   const localHostingAttempts = useRef(new Map<string, HostingClanAttempt>());
   const hostingAttempts =
     providedHostingAttempts || localHostingAttempts.current;
@@ -500,6 +501,7 @@ export default function RosterWorkspace({
     setUndoToast(null);
     undoReceipt.current = null;
     setFeedback(null);
+    setHostingNotice(null);
     setSelectedTags([]);
     if (!seasonId) return;
     let alive = true;
@@ -1493,9 +1495,11 @@ export default function RosterWorkspace({
                     );
                   return snapshot;
                 }}
-                onNotice={(text) =>
-                  setFeedback(text ? { kind: "success", text } : null)
-                }
+                notice={hostingNotice}
+                onNotice={(text) => {
+                  setFeedback(null);
+                  setHostingNotice(text);
+                }}
                 onHostingBusy={setHostingBusy}
                 onFamily={onFamilyClans}
                 clans={roster.clans}

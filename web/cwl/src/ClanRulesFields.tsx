@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { RosterClan } from "./roster";
 import { compactRosterWeight } from "./rosterCompactWeight";
 import { comparisonWeightRange } from "./comparePresentation";
@@ -26,6 +26,14 @@ export default function ClanRulesFields({
 }) {
   const unitId = useId();
   const { min, max, rangeError } = validateClanRules(draft);
+  const minErrorId = `${unitId}-minimum-error`;
+  const maxErrorId = `${unitId}-maximum-error`;
+  const maxError = max.error || rangeError;
+  const errors = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (min.error || maxError)
+      errors.current?.scrollIntoView({ block: "nearest" });
+  }, [min.error, maxError]);
   const sharedBoundary =
     draft.pool && !min.error && !max.error
       ? clans.find(
@@ -73,9 +81,9 @@ export default function ClanRulesFields({
         <Input
           className="clan-settings-k-input"
           inputMode="decimal"
-          error={min.error}
+          aria-invalid={!!min.error}
           label="Minimum weight"
-          aria-describedby={unitId}
+          aria-describedby={`${unitId}${min.error ? ` ${minErrorId}` : ""}`}
           value={draft.min}
           disabled={busy}
           onChange={(event) =>
@@ -86,9 +94,9 @@ export default function ClanRulesFields({
         <Input
           className="clan-settings-k-input"
           inputMode="decimal"
-          error={max.error || rangeError}
+          aria-invalid={!!maxError}
           label="Maximum weight"
-          aria-describedby={unitId}
+          aria-describedby={`${unitId}${maxError ? ` ${maxErrorId}` : ""}`}
           value={draft.max}
           disabled={busy}
           onChange={(event) =>
@@ -97,6 +105,24 @@ export default function ClanRulesFields({
           }
         />
       </div>
+      {(min.error || maxError) && (
+        <div
+          ref={errors}
+          className="clan-settings-weight-errors"
+          aria-live="polite"
+        >
+          {min.error && (
+            <p id={minErrorId} className="roster-ui-input-error">
+              {min.error}
+            </p>
+          )}
+          {maxError && (
+            <p id={maxErrorId} className="roster-ui-input-error">
+              {maxError}
+            </p>
+          )}
+        </div>
+      )}
       {!min.error && !max.error && !rangeError && (
         <div className="clan-settings-range" aria-live="polite">
           <p>

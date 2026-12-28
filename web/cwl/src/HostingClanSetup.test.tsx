@@ -241,7 +241,7 @@ it("returning saved rules are shown after POST, preserved on close, and reveal t
   expect(host.textContent).not.toContain("Minimum weight");
   await click("Add clan");
   expect(host.textContent).toContain("Main CWL");
-  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Done").disabled).toBe(false);
   expect(
     [
       ...host.querySelectorAll<HTMLInputElement>(
@@ -274,7 +274,8 @@ it("directory failure uses the returning flow", async () => {
   failDirectory = true;
   await renderControls();
   await choose();
-  expect(host.textContent).toContain("Hosted before.");
+  expect(host.textContent).toContain("Add it to see its saved settings.");
+  expect(host.textContent).not.toContain("Hosted before.");
   await click("Add clan");
   expect(button("Save settings").disabled).toBe(true);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
@@ -296,11 +297,11 @@ it("a failed returning refresh retries the read, reveals saved rules and never P
   );
   await click("Try again");
   expect(host.textContent).toContain("Main CWL");
-  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Done").disabled).toBe(false);
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
-for (const status of [409, 500]) {
+for (const status of [0, 408, 409, 500]) {
   it(`PATCH ${status} keeps fields and retry sends only PATCH with a new read revision`, async () => {
     let fail = true;
     const originalPatch = patch;
@@ -313,7 +314,9 @@ for (const status of [409, 500]) {
     await capacity();
     await click("Add clan");
     expect(host.textContent).toContain(
-      "New host added. Its settings were not saved.",
+      status === 409
+        ? "New host added. Its settings were not saved."
+        : "Settings save could not be confirmed. Select Try again to check the saved settings.",
     );
     snapshot = { ...snapshot, revision: 12 };
     fail = false;
@@ -340,7 +343,7 @@ it("concurrent saved rules after the POST require review before any PATCH", asyn
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
   await click("Discard edits and use latest settings");
   expect(host.textContent).toContain("Main CWL");
-  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Done").disabled).toBe(false);
 });
 it("a lost PATCH response is reconciled by reads and never overwrites a later staff edit", async () => {
   patch = async () => {
@@ -349,7 +352,7 @@ it("a lost PATCH response is reconciled by reads and never overwrites a later st
       revision: 12,
       clans: [{ ...hostClan, pool: "main", capacity: 15 }],
     };
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   await renderControls();
   await choose();
@@ -361,7 +364,7 @@ it("a lost PATCH response is reconciled by reads and never overwrites a later st
 });
 it("a lost POST response checks saved state before continuing and sends no second POST", async () => {
   post = async () => {
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   await renderControls();
   await choose();
@@ -448,7 +451,7 @@ it("archive blocks assigned players and stays available at zero", async () => {
   await render(1);
   expect(button("Archive hosting clan").disabled).toBe(true);
   expect(host.textContent).toContain(
-    "1 players are assigned here. Assign them elsewhere first.",
+    "1 player is assigned here. Assign them elsewhere first.",
   );
   await render(0);
   expect(button("Archive hosting clan").disabled).toBe(false);
@@ -577,7 +580,7 @@ it("returning fields remain hidden while the saved-settings refresh is pending",
   };
   await act(async () => resolve(snapshot));
   expect(host.textContent).toContain("Main CWL");
-  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Done").disabled).toBe(false);
 });
 it("permission loss during POST prevents settings writes and success feedback", async () => {
   let resolve!: () => void;
@@ -648,9 +651,9 @@ it("closing a returning clan opens its saved pool and highlights and scrolls its
   });
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
-it("an unconfirmed add check keeps uncertainty visible when no host can be read", async () => {
+it("a successful add check that finds no host returns to selection with the draft kept", async () => {
   post = async () => {
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   snapshot = { ...snapshot, clans: [] };
   await renderControls();
@@ -658,7 +661,11 @@ it("an unconfirmed add check keeps uncertainty visible when no host can be read"
   await capacity();
   await click("Add clan");
   await click("Check add");
-  expect(host.textContent).toContain("The add could not be confirmed.");
+  expect(host.textContent).toContain(
+    "New host was not added. Select Add clan to try again.",
+  );
+  expect(button("Add clan").disabled).toBe(false);
+  expect(host.textContent).toContain("30v30");
   expect(host.textContent).not.toContain("New host added.");
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
 });
@@ -696,7 +703,7 @@ for (const saved of [
       saved.min_weight ? String(saved.min_weight / 1000) : "",
       saved.max_weight ? String(saved.max_weight / 1000) : "",
     ]);
-    expect(button("Save settings").disabled).toBe(true);
+    expect(button("Done").disabled).toBe(false);
     await act(async () =>
       host
         .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
@@ -729,7 +736,7 @@ it("setting a missing size preserves a returning clan's saved Main pool and weig
   );
 });
 
-it("changing the selected clan preserves dirty fields until explicit discard", async () => {
+it("Change preserves dirty fields until explicit discard, then exposes the clan list", async () => {
   api.mockImplementation(
     async (path: string, method?: string, body?: unknown) => {
       if (method === "POST") return post();
@@ -743,26 +750,31 @@ it("changing the selected clan preserves dirty fields until explicit discard", a
   await renderControls();
   await choose();
   await capacity();
-  await click("Other host · #PYY");
+  expect(button("Other host · #PYY")).toBeUndefined();
+  expect(host.querySelector('input[type="search"]')).toBeNull();
+  await click("Change");
   expect(host.textContent).toContain("You have unsaved clan settings.");
   await click("Keep editing");
-  expect(button("New host · #P2Y").getAttribute("aria-pressed")).toBe("true");
   expect(host.textContent).toContain("30v30");
-  await click("Other host · #PYY");
+  await click("Change");
   await click("Discard");
-  expect(button("Other host · #PYY").getAttribute("aria-pressed")).toBe("true");
+  await click("Other host · #PYY");
+  expect(host.querySelector(".hosting-clan-selected")?.textContent).toContain(
+    "Other host",
+  );
   expect(button("Add clan").disabled).toBe(true);
   expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
 });
-it("switching selection mode requires discard and retains the intended mode", async () => {
+it("Change permits mode switching only after the dirty draft is discarded", async () => {
   await renderControls();
   await choose();
   await capacity();
-  await click("By clan tag");
+  await click("Change");
   await click("Keep editing");
   expect(host.textContent).toContain("30v30");
-  await click("By clan tag");
+  await click("Change");
   await click("Discard");
+  await click("By clan tag");
   expect(host.querySelector('input[placeholder="#CLANTAG"]')).not.toBeNull();
   expect(host.textContent).not.toContain("Minimum weight");
   expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
@@ -770,7 +782,7 @@ it("switching selection mode requires discard and retains the intended mode", as
 
 it("an ambiguous POST survives close and reopen without another POST", async () => {
   post = async () => {
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   await renderControls();
   await choose();
@@ -782,6 +794,7 @@ it("an ambiguous POST survives close and reopen without another POST", async () 
       .click(),
   );
   await click("Add hosting clan");
+  await click("New host · #P2Y");
   expect(button("Check add")).toBeDefined();
   await click("Check add");
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
@@ -805,9 +818,10 @@ it("a confirmed POST with failed refresh survives close and reopen until saved r
       .click(),
   );
   await click("Add hosting clan");
+  await click("New host · #P2Y");
   await click("Try again");
   expect(host.textContent).toContain("Main CWL");
-  expect(button("Save settings").disabled).toBe(true);
+  expect(button("Done").disabled).toBe(false);
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
 });
@@ -826,7 +840,7 @@ it("directory reads exclude active hosts even while the displayed roster is stal
 it("the app-owned attempt record survives a route remount", async () => {
   const attempts = new Map();
   post = async () => {
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   const render = async (key: string) =>
     act(async () =>
@@ -851,6 +865,7 @@ it("the app-owned attempt record survives a route remount", async () => {
   await click("Add clan");
   await render("after");
   await click("Add hosting clan");
+  await click("New host · #P2Y");
   await click("Check add");
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
 });
@@ -858,7 +873,7 @@ it("the app-owned attempt record survives a route remount", async () => {
 it("an unresolved attempt cannot POST again after returning when directory and roster reads fail", async () => {
   const attempts = new Map();
   post = async () => {
-    throw new TypeError("Network lost");
+    throw new ApiError("Network lost", 0);
   };
   const render = async (active: boolean) =>
     act(async () =>
@@ -889,7 +904,452 @@ it("an unresolved attempt cannot POST again after returning when directory and r
   changed.mockRejectedValue(new Error("Roster unavailable"));
   await render(true);
   await click("Add hosting clan");
+  await click("New host · #P2Y");
   await click("Check add");
   expect(host.textContent).toContain("The add could not be confirmed.");
   expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+});
+
+for (const status of [0, 408, 502]) {
+  it(`POST ${status} with no saved clan permits only an explicit new Add after a successful absent check`, async () => {
+    let attempts = 0;
+    snapshot = { ...snapshot, clans: [] };
+    post = async () => {
+      attempts++;
+      if (attempts === 1) throw new ApiError("Clash unavailable", status);
+      snapshot = { ...snapshot, revision: 12, clans: [hostClan] };
+      return {};
+    };
+    await renderControls();
+    await choose();
+    await capacity();
+    await changeInput("Minimum weight", "170");
+    await click("Add clan");
+    expect(button("Check add")).toBeDefined();
+    await click("Check add");
+    expect(host.textContent).toContain(
+      "New host was not added. Select Add clan to try again.",
+    );
+    expect(host.textContent).toContain("30v30");
+    expect(
+      host.querySelector<HTMLInputElement>(".clan-settings-k-input input")
+        ?.value,
+    ).toBe("170");
+    expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+    expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(
+      0,
+    );
+    await click("Add clan");
+    expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(2);
+    expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(
+      1,
+    );
+    expect(
+      api.mock.calls.find((call) => call[1] === "PATCH")?.[2],
+    ).toMatchObject({
+      revision: 12,
+      pool: "lazy",
+      capacity: 30,
+      min_weight: 170000,
+    });
+  });
+}
+it("a failed add check keeps uncertainty and never allows an automatic second POST", async () => {
+  post = async () => {
+    throw new ApiError("Network lost", 0);
+  };
+  changed.mockRejectedValue(new Error("Roster unavailable"));
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  await click("Check add");
+  expect(host.textContent).toContain("The add could not be confirmed.");
+  expect(button("Check add")).toBeDefined();
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+});
+it("staff can add clan B while A is unresolved, then select active A through either recovery route", async () => {
+  const other = { tag: "#PYY", name: "Other host" };
+  const otherHost = { ...hostClan, ...other };
+  snapshot = { ...snapshot, clans: [] };
+  api.mockImplementation(async (path: string, method?: string, body?: any) => {
+    if (method === "POST") {
+      if (body.tag === choice.tag) {
+        snapshot = { ...snapshot, clans: [hostClan] };
+        directory = [{ ...choice, archived: false }];
+        throw new TypeError("Response lost after save");
+      }
+      snapshot = {
+        ...snapshot,
+        revision: 11,
+        clans: [...snapshot.clans, otherHost],
+      };
+      return {};
+    }
+    if (method === "PATCH") {
+      snapshot = {
+        ...snapshot,
+        revision: 12,
+        clans: snapshot.clans.map((clan) =>
+          clan.tag === other.tag ? { ...clan, ...body } : clan,
+        ),
+      };
+      return {};
+    }
+    if (path === "/approved-clans") return { clans: [choice, other] };
+    if (path === "/clans") return { clans: directory };
+    return choice;
+  });
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  await click("Add hosting clan");
+  expect(button("Other host · #PYY")).toBeDefined();
+  expect(button("New host · #P2Y")).toBeDefined();
+  expect(button("Check add")).toBeUndefined();
+  await click("Other host · #PYY");
+  await capacity();
+  await click("Add clan");
+  expect(
+    api.mock.calls
+      .filter((call) => call[1] === "POST")
+      .map((call) => call[2].tag),
+  ).toEqual([choice.tag, other.tag]);
+  expect(
+    api.mock.calls.filter((call) => call[1] === "PATCH").map((call) => call[0]),
+  ).toEqual(["/seasons/1/lineup/%23PYY/rules"]);
+  await click("Add hosting clan");
+  await click("New host · #P2Y");
+  expect(button("Check add")).toBeDefined();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  await click("Add hosting clan");
+  await click("By clan tag");
+  await changeInput("Clan tag", choice.tag);
+  await click("Look up clan");
+  expect(button("Check add")).toBeDefined();
+  await click("Check add");
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(2);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+});
+it("a returning clan archived by another staff member before Save never receives a PATCH", async () => {
+  directory = [{ ...choice, archived: true }];
+  snapshot = {
+    ...snapshot,
+    clans: [{ ...hostClan, pool: "main", capacity: 15 }],
+  };
+  await renderControls();
+  await choose();
+  await click("Add clan");
+  await changeInput("Minimum weight", "150");
+  snapshot = {
+    ...snapshot,
+    revision: 12,
+    clans: [{ ...snapshot.clans[0], archived: true }],
+  };
+  await click("Save settings");
+  expect(host.textContent).toContain("New host is no longer a hosting clan.");
+  expect(button("Add clan")).toBeDefined();
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+it("an archive between the new-clan POST and its fresh roster read stops the automatic PATCH", async () => {
+  post = async () => {
+    snapshot = { ...snapshot, clans: [{ ...hostClan, archived: true }] };
+    return {};
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  expect(host.textContent).toContain("New host is no longer a hosting clan.");
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+it("directory loading has neutral copy and blocks Add until the read completes", async () => {
+  let finish!: (value: unknown) => void;
+  api.mockImplementation(async (path: string) => {
+    if (path === "/approved-clans") return { clans: [choice] };
+    if (path === "/clans")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    return choice;
+  });
+  await renderControls();
+  await choose();
+  expect(host.textContent).toContain("Loading…");
+  expect(host.textContent).not.toContain("Hosted before.");
+  expect(button("Add clan").disabled).toBe(true);
+  await act(async () => finish({ clans: [] }));
+  expect(host.textContent).not.toContain("Loading…");
+  await capacity();
+  expect(button("Add clan").disabled).toBe(false);
+  expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
+});
+
+it("a status-0 PATCH that committed the requested rules is reconciled without a second PATCH", async () => {
+  const apply = patch;
+  patch = async (body) => {
+    await apply(body);
+    throw new ApiError("Network lost", 0);
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  expect(button("Try again")).toBeDefined();
+  expect(host.textContent).toContain("Settings save could not be confirmed.");
+  expect(host.textContent).not.toContain("Its settings were not saved.");
+  await click("Try again");
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(snapshot.clans[0]).toMatchObject({ pool: "lazy", capacity: 30 });
+});
+for (const source of ["family", "tag"] as const) {
+  it(`a late directory result blocks an ordinary active host selected through ${source}`, async () => {
+    let finish!: (value: unknown) => void;
+    api.mockImplementation(async (path: string) => {
+      if (path === "/approved-clans") return { clans: [choice] };
+      if (path === "/clans")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return choice;
+    });
+    await renderControls();
+    await click("Add hosting clan");
+    if (source === "family") await click("New host · #P2Y");
+    else {
+      await click("By clan tag");
+      await changeInput("Clan tag", "#P2Y");
+      await click("Look up clan");
+    }
+    expect(button("Add clan").disabled).toBe(true);
+    await act(async () => finish({ clans: [{ ...choice, archived: false }] }));
+    expect(host.textContent).toContain("This clan is already hosting.");
+    expect(button("Add clan").disabled).toBe(true);
+    expect(api.mock.calls.filter((call) => call[1])).toHaveLength(0);
+  });
+}
+it("archive confirmation omits the obsolete current-season assignment promise", async () => {
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider
+        value={{ owner: false, permissions: ["cwl_settings", "cwl_roster"] }}
+      >
+        <ArchiveHostingClan
+          clan={hostClan}
+          disabled={false}
+          onChanged={async () => {}}
+          onBusy={() => {}}
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  await click("Archive hosting clan");
+  expect(host.textContent).not.toContain("This season's assignments stay.");
+  expect(host.textContent).toContain(
+    "It will not host CWL in future seasons until you add it again.",
+  );
+});
+
+it("a status-0 saved add retains the typed draft when another staff member already saved rules", async () => {
+  post = async () => {
+    snapshot = {
+      ...snapshot,
+      clans: [{ ...hostClan, pool: "main", capacity: 15, min_weight: 155000 }],
+    };
+    throw new ApiError("Network lost", 0);
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await changeInput("Minimum weight", "170");
+  await click("Add clan");
+  await click("Check add");
+  expect(host.textContent).toContain("30v30");
+  expect(
+    host.querySelector<HTMLInputElement>(".clan-settings-k-input input")?.value,
+  ).toBe("170");
+  expect(host.textContent).toContain("Your edits are preserved.");
+  expect(button("Save settings").disabled).toBe(true);
+  expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+  await click("Discard edits and use latest settings");
+  expect(host.textContent).toContain("15v15");
+  expect(host.textContent).toContain("Main CWL");
+});
+
+it("Done closes unchanged returning settings without PATCH and edits restore Save settings", async () => {
+  directory = [{ ...choice, archived: true }];
+  snapshot = {
+    ...snapshot,
+    clans: [{ ...hostClan, pool: "main", capacity: 15 }],
+  };
+  await renderControls();
+  await choose();
+  await click("Add clan");
+  expect(button("Done").disabled).toBe(false);
+  await changeInput("Minimum weight", "150");
+  expect(button("Done")).toBeUndefined();
+  expect(button("Save settings").disabled).toBe(false);
+  await changeInput("Minimum weight", "");
+  await click("Done");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(0);
+});
+it("closing an unfinished settings save reports setup still needed", async () => {
+  patch = async () => {
+    throw new ApiError("Conflict", 409);
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  expect(notice).toHaveBeenLastCalledWith(
+    "New host added. Set its size and weights.",
+  );
+});
+it("Saving remains visible through the write and its roster refresh", async () => {
+  let finishPost!: () => void;
+  let finishRead!: (value: RosterSnapshot) => void;
+  post = () =>
+    new Promise((resolve) => {
+      finishPost = () => resolve({});
+    });
+  changed.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  expect(button("Saving…").disabled).toBe(true);
+  await act(async () => finishPost());
+  expect(button("Saving…").disabled).toBe(true);
+  await act(async () => finishRead(snapshot));
+  expect(button("Saving…")).toBeUndefined();
+});
+it("lookup and restored settings focus the selected clan", async () => {
+  await renderControls();
+  await click("Add hosting clan");
+  await click("By clan tag");
+  await changeInput("Clan tag", choice.tag);
+  await click("Look up clan");
+  expect(document.activeElement).toBe(
+    host.querySelector(".hosting-clan-selected"),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
+  directory = [{ ...choice, archived: true }];
+  snapshot = {
+    ...snapshot,
+    clans: [{ ...hostClan, pool: "main", capacity: 15 }],
+  };
+  await choose();
+  await click("Add clan");
+  expect(document.activeElement).toBe(
+    host.querySelector(".hosting-clan-selected"),
+  );
+});
+it("an unconfirmed PATCH stays unconfirmed and focused when the retry read fails", async () => {
+  const apply = patch;
+  patch = async (body) => {
+    await apply(body);
+    throw new ApiError("Network lost", 0);
+  };
+  await renderControls();
+  await choose();
+  await capacity();
+  await click("Add clan");
+  changed.mockRejectedValueOnce(new Error("Refresh before you edit"));
+  await click("Try again");
+  const error = host.querySelector('[role="alert"]');
+  expect(error?.classList.contains("error")).toBe(true);
+  expect(document.activeElement).toBe(error);
+  expect(error?.textContent).toContain(
+    "Settings save could not be confirmed. Select Try again",
+  );
+  expect(error?.textContent).not.toContain("Its settings were not saved.");
+  expect(error?.textContent).not.toContain("Refresh before you edit");
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+  await click("Try again");
+  expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toHaveLength(1);
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+it("the assigned-player reason is the blocked Archive button description", async () => {
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider
+        value={{ owner: false, permissions: ["cwl_settings", "cwl_roster"] }}
+      >
+        <ArchiveHostingClan
+          clan={{ ...hostClan, assigned_count: 1 }}
+          disabled={false}
+          onChanged={async () => {}}
+          onBusy={() => {}}
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  const control = button("Archive hosting clan");
+  const id = control.getAttribute("aria-describedby");
+  expect(id).toBeTruthy();
+  expect(document.getElementById(id!)?.textContent).toBe(
+    "1 player is assigned here. Assign them elsewhere first.",
+  );
+});
+it("hosting feedback appears once directly above the clan list", async () => {
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider
+        value={{ owner: false, permissions: ["cwl_settings", "cwl_roster"] }}
+      >
+        <ClanSettings
+          seasonId="1"
+          clans={[hostClan]}
+          pool="lazy"
+          busy={false}
+          archived={false}
+          onPoolChange={() => {}}
+          onDirty={() => {}}
+          onLeave={(action) => {
+            action();
+            return true;
+          }}
+          onSave={async () => true}
+          notice="New host archived."
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  const list = host.querySelector(".clan-settings-list")!;
+  expect(list.previousElementSibling?.getAttribute("role")).toBe("status");
+  expect(list.previousElementSibling?.textContent).toBe("New host archived.");
+  expect(
+    [...host.querySelectorAll('[role="status"]')].filter(
+      (item) => item.textContent === "New host archived.",
+    ),
+  ).toHaveLength(1);
 });

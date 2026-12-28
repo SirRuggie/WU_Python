@@ -2579,3 +2579,15 @@ Archive requires 0 assigned players and explains blocked assignments. Archive fe
 Implementation and isolated fixture review are in progress. No release is recorded by this development decision.
 
 Later: Return a season's saved rules for archived clans before the add, for one-step setup of returning clans (backend).
+
+### Hosting clan retry review (385, Shaka 1929, 2026-12-28)
+
+A successful check that finds no active host clears the pending add and preserves the selected clan and typed settings. Staff explicitly select Add clan to try the upsert again. Failed checks retain uncertainty. A confirmed add whose host was archived elsewhere returns to selection without a rules PATCH. Pending attempts belong only to their selected clan, so staff can close the panel and add a different clan.
+
+The Add panel waits for the hosting-directory read before enabling Add clan. A failed directory read uses “Add it to see its saved settings.” Known returning clans retain “Hosted before.” Assigned-player guidance uses singular wording for one player in both archive and pool-change controls.
+
+Shaka 1930: API status 0 and request timeouts retain the uncertain add until a read confirms active, absent, or unavailable. A lost settings response is reconciled against fresh saved values before any explicit retry; committed matching settings are never replayed. The archive dialog omits the obsolete current-season assignment promise and retains the global/history explanation. A late directory result also blocks a selected ordinary active host while retained attempts remain recoverable.
+
+### Hosting clan interaction review (385, Shaka 1934, 2026-12-28)
+
+Selecting a clan collapses the choice list to its identity and a guarded Change action. Hosting feedback appears once immediately above the hosting list; closing an unfinished setup says to set its size and weights. Returning clans with unchanged saved rules have an enabled Done action that closes without PATCH; edits use Save settings. In-flight operations say Saving…. Lookup and restored settings focus the selected clan, and failed saves focus a single styled error with the matching recovery action. Ambiguous settings outcomes remain unconfirmed through failed reads. Assigned-player archive guidance is linked to the blocked control. Shared weight-layout and footer clearance follow the accompanying F13 change.

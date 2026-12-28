@@ -118,7 +118,7 @@ it("archive requires confirmation and keeps assignments via the existing archive
       ),
     );
     await act(async () => host.querySelector("button")!.click());
-    expect(host.textContent).toContain("This season's assignments stay.");
+    expect(host.textContent).not.toContain("This season's assignments stay.");
     expect(api).not.toHaveBeenCalled();
     await act(async () =>
       Array.from(host.querySelectorAll("button"))

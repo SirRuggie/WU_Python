@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   capacityState,
+  poolChangeReason,
   rangeImpact,
   settingsWeight,
   weightKeystroke,
@@ -57,4 +58,18 @@ it("counts only assigned, known weights outside inclusive min and max", () => {
     "4",
   ]);
   expect(rangeImpact(accounts, "A", null, null)).toEqual([]);
+});
+
+it("pool-change guidance uses singular assigned-player wording", () => {
+  expect(
+    poolChangeReason(
+      {
+        pool: "main",
+        assigned_count: 1,
+      } as import("./roster").RosterClan,
+      "lazy",
+    ),
+  ).toBe(
+    "Cannot move to Lazy CWL: 1 player is assigned here. Assign them elsewhere first.",
+  );
 });
