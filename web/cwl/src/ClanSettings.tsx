@@ -230,7 +230,7 @@ export default function ClanSettings(props: Props) {
         : undefined,
     );
   const hasReminders =
-    visibleReminders &&
+    (visibleReminders || !!reminders.error) &&
     (props.pool === "main" ? reminders.canReadClans : reminders.canReadLazy);
   const openReminder = (
     clan: RosterClan,

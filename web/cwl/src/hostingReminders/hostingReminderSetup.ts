@@ -116,8 +116,15 @@ export async function saveHostingSetup(
             error.status >= 400 &&
             error.status < 500 &&
             error.status !== 408
-          )
+          ) {
             progress.addAttempted = false;
+            if (error.status !== 409)
+              throw new HostingSetupFailure(
+                "clan",
+                error,
+                `${lookup.name || tag} was not added. Try again.`,
+              );
+          }
           if (!(error instanceof ApiError) || error.status !== 409) throw error;
           const existing = await api<{
             state: "found" | "existing" | "removed";
@@ -204,7 +211,10 @@ export async function saveHostingSetup(
         expectedRevision && hasSavedReminderSettings(existing)
           ? settings.enabled
           : true,
-      audience: "remaining" as const,
+      audience:
+        expectedRevision && hasSavedReminderSettings(existing)
+          ? existing.settings.audience
+          : ("remaining" as const),
     };
     if (equalSettings(existing.settings, desired)) return existing;
     return await api<ReminderData>(reminderPath(tag), "PUT", {

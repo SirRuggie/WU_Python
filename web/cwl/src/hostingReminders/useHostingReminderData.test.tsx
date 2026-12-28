@@ -164,3 +164,16 @@ it("requires only the Lazy response when both optional Family reads fail", async
   expect(result.overview).toBeNull();
   expect(result.familyClans).toBeNull();
 });
+
+it("reports an invalid month from the Lazy endpoint without showing a schedule", async () => {
+  vi.mocked(api).mockResolvedValue({
+    settings: { enabled: true },
+    clans: [],
+    season: { cycle: "unknown" },
+  });
+  const render = await setup(["cwl_reminders"]);
+  await render();
+  expect(result.visibility).toBe("unknown");
+  expect(result.error).toBe("Reminder status unavailable");
+  expect(result.lazy).toBeNull();
+});

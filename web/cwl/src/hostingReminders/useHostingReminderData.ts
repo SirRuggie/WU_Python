@@ -94,16 +94,19 @@ export function useHostingReminderData({
     allowed && state.key === key
       ? state
       : { data: empty, loading: allowed, error: "" };
+  const resolvedVisibility = visible.data.lazy
+    ? hostingReminderSeason(season, visible.data.lazy.season?.cycle ?? null)
+    : visibility;
+  const invalidLazyMonth =
+    resolvedVisibility === "unknown" && visible.data.lazy !== null;
   return {
-    ...visible.data,
+    ...(invalidLazyMonth ? empty : visible.data),
     loading: visible.loading,
-    error: visible.error,
+    error: invalidLazyMonth ? "Reminder status unavailable" : visible.error,
     refresh,
     retry: refresh,
     canReadClans,
     canReadLazy,
-    visibility: visible.data.lazy
-      ? hostingReminderSeason(season, visible.data.lazy.season?.cycle ?? null)
-      : visibility,
+    visibility: resolvedVisibility,
   };
 }

@@ -397,3 +397,81 @@ it("an initial failed Family check makes no add claim or write", async () => {
   expect(api).toHaveBeenCalledTimes(1);
   expect(progress.addAttempted).toBe(false);
 });
+
+it("preserves the authenticated saved hidden audience while adding a missing Family type", async () => {
+  progress.clan = clan;
+  const existing = {
+    ...reminder,
+    settings: { ...settings, audience: "zero" as const },
+    health: { category: "tracking", label: "Monitoring", detail: "" },
+  };
+  const typed = { ...settings, minutes: [300, 30] };
+  api
+    .mockResolvedValueOnce({ state: "existing", clan })
+    .mockResolvedValueOnce({ ...clan, type: "CWL", revision: "typed" })
+    .mockResolvedValueOnce(existing)
+    .mockResolvedValueOnce({
+      ...existing,
+      settings: { ...typed, audience: "zero" },
+    });
+  await saveHostingSetup(
+    clan.tag,
+    "CWL",
+    typed,
+    progress,
+    vi.fn(),
+    () => true,
+    existing.revision,
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(api.mock.calls.find((call) => call[1] === "PUT")?.[2]).toEqual({
+    revision: existing.revision,
+    settings: { ...typed, audience: "zero" },
+  });
+});
+
+it("uses the approved remaining audience for genuinely new setup", async () => {
+  progress.clan = { ...clan, type: "CWL" };
+  api
+    .mockResolvedValueOnce({
+      ...reminder,
+      health: {
+        category: "not_configured",
+        label: "Not configured",
+        detail: "",
+      },
+    })
+    .mockResolvedValueOnce({ ...reminder, settings });
+  await saveHostingSetup(
+    clan.tag,
+    "CWL",
+    { ...settings, audience: "zero" },
+    progress,
+    vi.fn(),
+    () => true,
+    reminder.revision,
+  );
+  expect(api.mock.calls.find((call) => call[1] === "PUT")?.[2]).toEqual({
+    settings,
+    revision: reminder.revision,
+  });
+});
+
+it("a definite rejected add after a successful lookup is not a lookup failure", async () => {
+  api
+    .mockResolvedValueOnce({ state: "found", name: clan.name })
+    .mockRejectedValueOnce(new ApiError("Invalid clan", 400));
+  await expect(
+    saveHostingSetup(clan.tag, "CWL", settings, progress, vi.fn()),
+  ).rejects.toMatchObject({
+    step: "clan",
+    message: "A clan was not added. Try again.",
+    cause: expect.objectContaining({ status: 400 }),
+  });
+  expect(api.mock.calls.map((call) => call[1] || "GET")).toEqual([
+    "GET",
+    "POST",
+  ]);
+  expect(progress.addAttempted).toBe(false);
+  expect(progress.clan).toBeNull();
+});
