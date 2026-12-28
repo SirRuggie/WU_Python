@@ -1,3 +1,18 @@
+## Automatic Lazy hosting reminders (386, approved December 28, 2026)
+
+Ruggie selected “Yes, automatic for Lazy hosts.” The member season's Lazy hosting
+list determines the shared schedule's clans, including hosts absent from Family
+clans. An existing Awaiting, archived or removed Family clans row excludes its
+host and records “Awaiting in Family clans. No reminders are sent.” Eligibility
+is read again before delivery. Failed directory reads suppress delivery and use
+the existing failure status. The next scan follows a changed member season and
+its copied hosts using the same saved schedule. Existing own-reminder precedence,
+CWL-only checks, transport, receipts and delivery timing remain in force.
+
+Status: bot implementation prepared for review. Merge requires Shaka's approval
+of the current head. Shaka owns release after Ruggie says “release 386.”
+Later: none.
+
 ## Strikes clan and Town Hall filters, December 15, 2026
 
 Status: implemented for review in batch 338. Merge remains held until Shaka's

@@ -7,8 +7,10 @@ are off by default. The CWL reminders grant controls access. Saving settings and
 sending tests require write access.
 
 The worker reads the published dashboard snapshot at majority read concern. It
-uses the member season's Lazy hosting rules and excludes archived clans. It
-checks up to four clans concurrently every 60 seconds. A clan must have an
+uses the member season's Lazy hosting rules and excludes archived clans.
+A Lazy host does not need a Family clans row. A host that is Awaiting, archived
+or removed in Family clans gets no reminders.
+It checks up to four clans concurrently every 60 seconds. A clan must have an
 active CWL war with a war tag. A clan with its own War reminders enabled is
 skipped. Before claiming a send, the worker checks that the clan still belongs
 to the same Lazy member season and that the settings and maintenance state
