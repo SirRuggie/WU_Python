@@ -170,12 +170,19 @@ export function lazyHostingReminderLine(
     };
   if (row.own_reminders) {
     if (!own)
-      return {
-        label: "Reminders on",
-        detail: "Own schedule",
-        tone: "on",
-        action: writable && overview ? "edit" : null,
-      };
+      return overview
+        ? {
+            label: "Reminder status unavailable",
+            detail: "Own schedule",
+            tone: "error",
+            action: null,
+          }
+        : {
+            label: "Reminders on",
+            detail: "Own schedule",
+            tone: "on",
+            action: null,
+          };
     const ownLine = mainHostingReminderLine(
       clan,
       overview!,

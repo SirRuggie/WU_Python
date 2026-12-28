@@ -418,13 +418,44 @@ it("only marks inactive Lazy Family rows after both authorized reads succeeded",
         { ...absent, unavailable },
         true,
         family,
-      )?.label,
-    ).toBe("Reminders on");
+      ),
+    ).toMatchObject({
+      label: "Reminder status unavailable",
+      detail: "Own schedule",
+      tone: "error",
+      action: null,
+    });
   }
-  expect(
-    lazyHostingReminderLine(own, lazyOwnData, "same", "2027-01", absent, false)
-      ?.label,
-  ).toBe("Reminders on");
+  for (const writable of [true, false]) {
+    expect(
+      lazyHostingReminderLine(
+        own,
+        lazyOwnData,
+        "same",
+        "2027-01",
+        absent,
+        writable,
+      ),
+    ).toMatchObject({
+      label: "Reminder status unavailable",
+      detail: "Own schedule",
+      action: null,
+    });
+    expect(
+      lazyHostingReminderLine(
+        own,
+        lazyOwnData,
+        "same",
+        "2027-01",
+        null,
+        writable,
+      ),
+    ).toMatchObject({
+      label: "Reminders on",
+      detail: "Own schedule",
+      action: null,
+    });
+  }
   expect(
     lazyHostingReminderLine(
       own,
