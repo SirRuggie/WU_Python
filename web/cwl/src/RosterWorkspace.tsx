@@ -622,8 +622,14 @@ export default function RosterWorkspace({
     }
   }, [roster, canRoster, canSignups]);
 
-  const afterWrite = async (success: string, placement = false) => {
+  const afterWrite = async (
+    success: string,
+    placement = false,
+    resultMessage?: string,
+  ) => {
     if (placement) success = placementMessage(success, hasPublication);
+    if (resultMessage)
+      resultMessage = placementMessage(resultMessage, hasPublication);
     try {
       const latest = await refresh();
       if (latest?.undo && latest.undo.revision === latest.revision) {
@@ -631,10 +637,18 @@ export default function RosterWorkspace({
         setUndoToast({
           status: "available",
           label: placementMessage(latest.undo.label, hasPublication),
+          message: resultMessage,
         });
+      } else if (resultMessage) {
+        undoReceipt.current = null;
+        setUndoToast({ status: "unavailable", message: resultMessage });
       }
-      setFeedback({ kind: "success", text: success });
+      setFeedback(resultMessage ? null : { kind: "success", text: success });
     } catch (error) {
+      if (resultMessage) {
+        undoReceipt.current = null;
+        setUndoToast(null);
+      }
       setFeedback({
         kind: "error",
         text: `${success} The latest roster could not be loaded: ${errorText(error)}`,
@@ -667,6 +681,13 @@ export default function RosterWorkspace({
       });
     } else setFeedback({ kind: "error", text: errorText(error) });
   };
+  const removeAssignedSelection = (tags: string[]) => {
+    const previous = selectionRef.current;
+    const assigned = new Set(tags);
+    const remaining = previous.filter((tag) => !assigned.has(tag));
+    applySelection(remaining);
+    return previous.length > 0 && remaining.length === 0;
+  };
   const edit = async (
     tag: string,
     body: Record<string, unknown>,
@@ -681,11 +702,18 @@ export default function RosterWorkspace({
         revision: roster.revision,
         ...body,
       });
-      if (activeSeason.current === sid)
+      if (activeSeason.current === sid) {
+        const assignment = "assigned_clan_tag" in body;
+        const selectionClosed = assignment && removeAssignedSelection([tag]);
         await afterWrite(
           success,
-          "assigned_clan_tag" in body || "kept" in body,
+          assignment || "kept" in body,
+          assignment
+            ? `1 ${body.assigned_clan_tag ? "assigned" : "unplaced"}`
+            : undefined,
         );
+        if (selectionClosed) focusListHeading();
+      }
       return true;
     } catch (error) {
       if (activeSeason.current === sid) {
@@ -868,23 +896,28 @@ export default function RosterWorkspace({
     )
       return false;
     const sid = seasonId;
+    const requestedTags = [...panelTags];
     mutationPending.current = true;
     setBusy(true);
     setFeedback(null);
     try {
       await api(`/seasons/${encoded(sid)}/roster/assignments`, "PATCH", {
         revision: roster.revision,
-        tags: panelTags,
+        tags: requestedTags,
         assigned_clan_tag: destination,
         include_locked: true,
       });
-      if (activeSeason.current === sid)
+      if (activeSeason.current === sid) {
+        const selectionClosed = removeAssignedSelection(requestedTags);
         await afterWrite(
           destination
             ? "Accounts assigned. Placements locked."
             : "Accounts unplaced. Signups kept.",
           true,
+          `${requestedTags.length} ${destination ? "assigned" : "unplaced"}`,
         );
+        if (selectionClosed) focusListHeading();
+      }
       return true;
     } catch (cause) {
       if (activeSeason.current === sid) await fail(cause);

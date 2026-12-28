@@ -1,3 +1,20 @@
+## Clear assignment selection after save (391, approved December 28, 2026)
+
+Ruggie reported that assigned accounts stayed selected after moving out of the
+loaded rows, causing the next Assign to include an unseen account. A confirmed
+Assign or Unassign now removes the tags sent in that request from the current
+selection. Row-menu and Details actions keep other selected accounts. A failed
+or unconfirmed write keeps the selection, while a confirmed write clears its
+tags even when reloading fails. One result bar shows the assigned or unplaced
+count with Undo when available and retains the publication reminder. Undo does
+not select those accounts again. Closing the selection bar focuses the list
+heading without scrolling.
+
+Status: frontend implementation prepared for review. Regression coverage includes
+hidden and unloaded selections, changes during a pending save, reload failures,
+write failures, row-menu and Details actions, and Undo. Isolated narrow/wide
+visual review remains part of the batch report. Later: none.
+
 ## Missing weights current clan, sort and search (389, approved December 28, 2026)
 
 Ruggie asked to see each missing-weight account's current clan so staff can find
