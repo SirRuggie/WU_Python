@@ -123,7 +123,7 @@ export function useHostingReminderData({
     retry: refresh,
     canReadClans,
     canReadLazy,
-    readLazyForNotice: canReadLazy ? readLazy : null,
+    readLazyForNotice: canReadLazy && seasonId !== undefined ? readLazy : null,
     visibility: resolvedVisibility,
   };
 }

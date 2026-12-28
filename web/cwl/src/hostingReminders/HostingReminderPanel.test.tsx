@@ -873,3 +873,58 @@ it("Set up explicitly turns on a loaded saved Off schedule", async () => {
   });
   expect(saved).toHaveBeenCalledWith("FifteenCharClan! reminders saved.");
 });
+
+it("finishes a lost setup PUT as saved after matching the refreshed settings", async () => {
+  const off = {
+    settings: { ...settings, enabled: false },
+    revision: "off",
+    history: [],
+    health: { category: "off", label: "Off", detail: "" },
+  };
+  api
+    .mockResolvedValueOnce(off)
+    .mockResolvedValueOnce(off)
+    .mockRejectedValueOnce(new ApiError("Lost reply", 0))
+    .mockResolvedValueOnce({ ...off, settings, revision: "confirmed-on" });
+  const updated = vi.fn();
+  await render({ ...target, mode: "setup" }, true, { onUpdated: updated });
+  await act(async () => button("Turn on reminders").click());
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(updated).toHaveBeenCalledOnce();
+  expect(saved).toHaveBeenCalledExactlyOnceWith(
+    "FifteenCharClan! reminders saved.",
+  );
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("shows one missing-channel prompt only after the channel editor loads", async () => {
+  let finish: (value: unknown) => void = () => {};
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render({ ...target, mode: "channel" }, true, { channelsLoading: true });
+  expect(host.textContent).toContain("Loading reminders");
+  expect(host.textContent).not.toContain("No reminder channel.");
+  expect(host.textContent).not.toContain("Select a channel");
+  await act(async () =>
+    finish({
+      settings: { ...settings, channel_id: "" },
+      revision: "missing-channel",
+      history: [],
+    }),
+  );
+  expect(host.textContent).toContain("Loading reminder channels");
+  expect(host.textContent).not.toContain("Select a channel");
+  await render({ ...target, mode: "channel" });
+  expect(
+    [...host.querySelectorAll('[role="alert"]')].filter((item) =>
+      item.textContent?.includes("No reminder channel."),
+    ),
+  ).toHaveLength(1);
+  expect(host.querySelector(".hosting-reminder-help")?.textContent).not.toBe(
+    "Select a channel",
+  );
+});

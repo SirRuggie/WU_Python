@@ -140,6 +140,7 @@ export default function HostingReminderPanel({
     needsType &&
     ((!progress.current.typeSaved && !progress.current.clan?.type) ||
       typeConflict);
+  const channelPanel = target.kind === "clan" && target.mode === "channel";
   const inventoryReady = channelsComplete && !channelsLoading && !channelsError;
   const isAvailableChannel = (id: string) =>
     channels.some(
@@ -156,8 +157,7 @@ export default function HostingReminderPanel({
     inventoryReady &&
     (missingSavedChannel ||
       (!draftChannelValid &&
-        ((target.kind === "clan" && target.mode === "channel") ||
-          (!setup && !!saved && !saved.settings.channel_id))));
+        (channelPanel || (!setup && !!saved && !saved.settings.channel_id))));
   const editorDraft =
     !inventoryReady || (draft.channel_id && !draftChannelValid)
       ? { ...draft, channel_id: "" }
@@ -270,6 +270,10 @@ export default function HostingReminderPanel({
       a.audience === b.audience &&
       JSON.stringify(a.minutes) === JSON.stringify(b.minutes);
     const unchanged = !!saved && sameSettings(saved.settings, expected);
+    const savedMessage =
+      target.kind === "shared"
+        ? "Shared Lazy schedule saved."
+        : `${target.clan.name} reminders saved.`;
     let reminderAttempt = false;
     try {
       if (
@@ -335,9 +339,7 @@ export default function HostingReminderPanel({
             : unchanged
         )
           ? "Reminders are already up to date."
-          : shared
-            ? "Shared Lazy schedule saved."
-            : `${target.clan.name} reminders saved.`,
+          : savedMessage,
       );
       onClose();
     } catch (cause) {
@@ -404,7 +406,16 @@ export default function HostingReminderPanel({
               if (toggle === undefined) {
                 initial.current = JSON.stringify(draft);
                 initialType.current = type;
-                onSaved("Reminders are already up to date.");
+                const pending = progress.current.pendingReminderSettings;
+                const recoveredWrite =
+                  !unchanged &&
+                  (reminderAttempt ||
+                    !!(pending && sameSettings(pending, settings)));
+                onSaved(
+                  recoveredWrite
+                    ? savedMessage
+                    : "Reminders are already up to date.",
+                );
                 onClose();
               }
             } else if (conflict || fresh.revision !== saved?.revision) {
@@ -520,6 +531,7 @@ export default function HostingReminderPanel({
       {!review &&
         ((needsType && !type) || !draftChannelValid) &&
         !loading &&
+        inventoryReady &&
         !showChannelAlert && (
           <p className="hosting-reminder-help">
             {needsType && !type
@@ -664,7 +676,7 @@ export default function HostingReminderPanel({
                     {progress.current.clan.type || "Type not set"}
                   </p>
                 )}
-              {(setup || saved) && (
+              {!(channelPanel && channelsLoading) && (setup || saved) && (
                 <div className={setup ? "hosting-reminder-setup-schedule" : ""}>
                   <ScheduleEditor
                     settings={editorDraft}

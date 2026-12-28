@@ -124,13 +124,20 @@ export default function ClanSettings(props: Props) {
   const mounted = useRef(true);
   const added = useRef<Pick<RosterClan, "name" | "tag" | "pool"> | null>(null);
   const noticeTurn = useRef(0);
+  const noticeSeason = useRef(props.seasonId);
+  noticeSeason.current = props.seasonId;
   const [hostingNotice, setHostingNotice] = useState<string | null>(null);
   const notify = (text: string | null) => {
     const turn = ++noticeTurn.current;
     const host = added.current;
     if (text) added.current = null;
     const publish = (message: string | null) => {
-      if (!mounted.current || noticeTurn.current !== turn) return;
+      if (
+        !mounted.current ||
+        noticeTurn.current !== turn ||
+        noticeSeason.current !== props.seasonId
+      )
+        return;
       setHostingNotice(message);
       props.onNotice?.(message);
     };
@@ -147,7 +154,8 @@ export default function ClanSettings(props: Props) {
       publish(
         lazy &&
           !lazy.season_error &&
-          lazy.settings.enabled &&
+          lazy.settings?.enabled &&
+          Array.isArray(lazy.clans) &&
           !lazy.clans.some((row) => row.tag === host.tag && row.own_reminders)
           ? text + " War reminders use the shared Lazy schedule."
           : text,
