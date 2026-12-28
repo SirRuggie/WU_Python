@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import RosterWorkspace from "./RosterWorkspace";
@@ -11,7 +11,9 @@ vi.mock("./api", async (original) => ({
   ...(await original<object>()),
   api: state.api,
 }));
-vi.mock("./RosterHeader", () => ({ default: () => null }));
+vi.mock("./RosterHeader", () => ({
+  default: () => <h1 tabIndex={-1}>Roster heading</h1>,
+}));
 vi.mock("./SignupActivity", () => ({ default: () => null }));
 vi.mock("./RosterAccountCard", () => ({
   default: ({
@@ -45,24 +47,32 @@ vi.mock("./RosterAssignPanel", () => ({
   }: {
     onAssign: (destination: string | null) => Promise<boolean>;
     onClose: () => void;
-  }) => (
-    <div>
-      <button
-        onClick={async () => {
-          if (await onAssign("#CLAN")) onClose();
-        }}
-      >
-        Confirm assign
-      </button>
-      <button
-        onClick={async () => {
-          if (await onAssign(null)) onClose();
-        }}
-      >
-        Confirm unassign
-      </button>
-    </div>
-  ),
+  }) => {
+    useEffect(
+      () => () => {
+        document.querySelector<HTMLHeadingElement>("h1")?.focus();
+      },
+      [],
+    );
+    return (
+      <div>
+        <button
+          onClick={async () => {
+            if (await onAssign("#CLAN")) onClose();
+          }}
+        >
+          Confirm assign
+        </button>
+        <button
+          onClick={async () => {
+            if (await onAssign(null)) onClose();
+          }}
+        >
+          Confirm unassign
+        </button>
+      </div>
+    );
+  },
 }));
 vi.mock("./RosterPlayerDialog", () => ({
   default: ({

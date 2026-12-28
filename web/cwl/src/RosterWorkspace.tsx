@@ -448,14 +448,39 @@ export default function RosterWorkspace({
     );
   };
   const listHeading = useRef<HTMLDivElement>(null);
-  const assignmentView = useRef({ seasonId, mode, editingTag });
-  assignmentView.current = { seasonId, mode, editingTag };
+  const assignmentView = useRef({ seasonId, mode, editingTag, panel });
+  assignmentView.current = { seasonId, mode, editingTag, panel };
   const focusListHeading = (canFocus = () => true) =>
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         if (canFocus()) listHeading.current?.focus({ preventScroll: true });
       }),
     );
+  const [assignmentFocus, setAssignmentFocus] = useState<{
+    seasonId: string;
+    mode: typeof mode;
+  } | null>(null);
+  useEffect(() => {
+    if (!assignmentFocus) return;
+    if (
+      assignmentFocus.seasonId !== seasonId ||
+      assignmentFocus.mode !== mode ||
+      selectedTags.length > 0
+    ) {
+      setAssignmentFocus(null);
+      return;
+    }
+    if (panel || editingTag) return;
+    setAssignmentFocus(null);
+    focusListHeading(
+      () =>
+        assignmentView.current.seasonId === assignmentFocus.seasonId &&
+        assignmentView.current.mode === assignmentFocus.mode &&
+        !assignmentView.current.panel &&
+        !assignmentView.current.editingTag &&
+        selectionRef.current.length === 0,
+    );
+  }, [assignmentFocus, seasonId, mode, selectedTags.length, panel, editingTag]);
   const requestId = useRef(0);
   const [metadataRequest, setMetadataRequest] = useState(0);
   const [metadataNotice, setMetadataNotice] = useState("");
@@ -722,13 +747,7 @@ export default function RosterWorkspace({
           selectionRef.current.length === 0
         ) {
           setEditingTag(null);
-          focusListHeading(
-            () =>
-              assignmentView.current.seasonId === sid &&
-              assignmentView.current.mode === mode &&
-              !assignmentView.current.editingTag &&
-              selectionRef.current.length === 0,
-          );
+          setAssignmentFocus({ seasonId: sid, mode });
         }
       }
       return true;
@@ -933,14 +952,7 @@ export default function RosterWorkspace({
           true,
           `${requestedTags.length} ${destination ? "assigned" : "unplaced"}`,
         );
-        if (selectionClosed)
-          focusListHeading(
-            () =>
-              assignmentView.current.seasonId === sid &&
-              assignmentView.current.mode === mode &&
-              !assignmentView.current.editingTag &&
-              selectionRef.current.length === 0,
-          );
+        if (selectionClosed) setAssignmentFocus({ seasonId: sid, mode });
       }
       return true;
     } catch (cause) {
