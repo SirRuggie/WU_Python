@@ -92,7 +92,7 @@ function preview(): AutoPreview {
     unassigned: [],
   };
 }
-async function render(automatic = true) {
+async function render(automatic = true, pool: "main" | "all" = "main") {
   const host = document.createElement("div");
   hosts.push(host);
   document.body.append(host);
@@ -105,7 +105,7 @@ async function render(automatic = true) {
         tags={["#A", "#B", "#C", "#D"]}
         trigger={null}
         automatic={automatic}
-        pool="main"
+        pool={pool}
         onClose={() => {}}
         onSaved={async () => {}}
         onBusy={() => {}}
@@ -137,7 +137,7 @@ it("orders unranked cards and weighted moves for display while applying the orig
       cards.map((card) => card.querySelector("strong")?.textContent),
     ).toEqual(["First unranked", "Second unranked", "Ranked first in roster"]);
     expect(cards[0].textContent).toContain(
-      "7 open · no more accounts in 180k–190k",
+      "7 open · no more unplaced accounts at 180k–190k",
     );
     expect(cards[1].textContent).toContain("15 open");
     expect(cards[1].textContent).not.toContain("no more accounts in");
@@ -158,6 +158,7 @@ it("orders unranked cards and weighted moves for display while applying the orig
       "Ranked · 150k",
     ]);
     expect(plan.placements).toEqual(original);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
     await act(async () => button("Apply 4 moves").click());
     expect(apiMock).toHaveBeenLastCalledWith(
       "/seasons/1/roster/auto-apply",
@@ -180,7 +181,7 @@ it("clears a stale preview after a league 503 and keeps an explicit retry availa
     if (path.endsWith("/publication")) return { published: null };
     if (fail)
       throw new ApiError(
-        "CWL league check unavailable for First unranked. Refresh, then run Auto-place again.",
+        "CWL league check unavailable for First unranked. Try again.",
         503,
       );
     return preview();
@@ -189,6 +190,7 @@ it("clears a stale preview after a league 503 and keeps an explicit retry availa
   try {
     await act(async () => button("Preview placements").click());
     fail = true;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
     await act(async () => button("Apply 4 moves").click());
     expect(host.querySelector(".roster-plan-totals")).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
@@ -234,6 +236,7 @@ it("keeps Balance presentation order and omits the Auto-place league token", asy
         (node) => node.textContent,
       ),
     ).toEqual(["Ranked", "Lighter", "No weight leader", "Heavy"]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
     await act(async () => button("Apply 4 moves").click());
     expect(apiMock.mock.calls.at(-1)?.[2]).not.toHaveProperty(
       "league_revision",
@@ -258,5 +261,105 @@ it("shows a full unranked clan without an open-place warning", async () => {
     expect(first.textContent).not.toContain("open");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it.each([true, false])(
+  "blocks rapid second taps and restarts the delay for each preview (automatic=%s)",
+  async (automatic) => {
+    vi.useFakeTimers();
+    apiMock.mockImplementation(async (path: string) =>
+      path.endsWith("/publication")
+        ? { published: null }
+        : path.endsWith("auto-preview")
+          ? preview()
+          : { applied: 4 },
+    );
+    const { host, root, button } = await render(automatic);
+    try {
+      if (!automatic) {
+        const boxes = host.querySelectorAll<HTMLInputElement>(
+          ".roster-plan-clan input",
+        );
+        await act(async () => {
+          boxes[0].click();
+          boxes[1].click();
+        });
+      }
+      await act(async () => button("Preview placements").click());
+      expect(document.activeElement?.textContent).toContain("4 moves");
+      for (const delay of [250, 150, 300]) {
+        await act(async () => vi.advanceTimersByTime(delay));
+        expect(button("Apply 4 moves").disabled).toBe(true);
+        await act(async () => button("Apply 4 moves").click());
+      }
+      expect(
+        apiMock.mock.calls.filter(([path]) =>
+          String(path).endsWith("auto-apply"),
+        ),
+      ).toHaveLength(0);
+      await act(async () => button("Back to clans").click());
+      await act(async () => button("Preview placements").click());
+      await act(async () => vi.advanceTimersByTime(700));
+      expect(button("Apply 4 moves").disabled).toBe(true);
+      await act(async () => vi.advanceTimersByTime(300));
+      expect(button("Apply 4 moves").disabled).toBe(false);
+      await act(async () => button("Apply 4 moves").click());
+      expect(
+        apiMock.mock.calls.filter(([path]) =>
+          String(path).endsWith("auto-apply"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await act(async () => root.unmount());
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("cancels the preview delay when the panel unmounts", async () => {
+  vi.useFakeTimers();
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : preview(),
+  );
+  const { root, button } = await render();
+  try {
+    await act(async () => button("Preview placements").click());
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => vi.advanceTimersByTime(2000));
+    expect(
+      apiMock.mock.calls.filter(([path]) =>
+        String(path).endsWith("auto-apply"),
+      ),
+    ).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("focuses Try again, reveals the failure, and clears it when the pool changes", async () => {
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  apiMock.mockImplementation(async (path: string) => {
+    if (path.endsWith("/publication")) return { published: null };
+    throw new ApiError(
+      "CWL league check unavailable for First unranked. Try again.",
+      503,
+    );
+  });
+  const { host, root, button } = await render(true, "all");
+  try {
+    await act(async () => button("Main CWL").click());
+    await act(async () => button("Preview placements").click());
+    expect(document.activeElement).toBe(button("Try again"));
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    await act(async () => button("Lazy CWL").click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Try again")).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    scroll.mockRestore();
   }
 });

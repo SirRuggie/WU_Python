@@ -1914,7 +1914,7 @@ async def _request_plan_metadata(request, sid, body, pool, excluded_clan_tags):
     missing = [clan["name"] for clan in clans if clan["tag"] not in leagues]
     if missing:
         _fail(503, "CWL league check unavailable for " + ", ".join(missing)
-              + ". Refresh, then run Auto-place again.")
+              + ". Try again.")
     league_revision = hashlib.sha256(json.dumps(
         sorted((tag, league.casefold()) for tag, league in leagues.items()),
         separators=(",", ":")).encode()).hexdigest()

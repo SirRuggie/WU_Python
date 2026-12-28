@@ -1,7 +1,7 @@
 import { rosterEligibilityUnavailable } from "./roster";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Input, StatusPill } from "./rosterUi/primitives";
 import { ArrowLeft, Check, Eye, X, LockKeyhole } from "lucide-react";
 import ActionPanel from "./ActionPanel";
@@ -188,10 +188,43 @@ export default function RosterBalance({
         left.tag.localeCompare(right.tag),
     );
   }
-  const [planNotice, setPlanNotice] = useState("");
   const [retryPreview, setRetryPreview] = useState(false);
+  const [applyReady, setApplyReady] = useState(false);
+  const applyAllowed = useRef(false);
+  const applyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const summaryElement = useRef<HTMLParagraphElement>(null);
+  const errorElement = useRef<HTMLParagraphElement>(null);
+  const retryId = useId();
+  function cancelApplyDelay() {
+    if (applyTimer.current !== null) clearTimeout(applyTimer.current);
+    applyTimer.current = null;
+    applyAllowed.current = false;
+  }
+  function close() {
+    cancelApplyDelay();
+    onClose();
+  }
+  useEffect(() => {
+    cancelApplyDelay();
+    if (!preview) return;
+    summaryElement.current?.focus({ preventScroll: true });
+    applyTimer.current = setTimeout(() => {
+      applyAllowed.current = true;
+      applyTimer.current = null;
+      setApplyReady(true);
+    }, 1000);
+    return cancelApplyDelay;
+  }, [preview]);
+  useEffect(() => {
+    if (!error) return;
+    errorElement.current?.scrollIntoView({ block: "nearest" });
+    if (retryPreview)
+      document.getElementById(retryId)?.focus({ preventScroll: true });
+    else errorElement.current?.focus({ preventScroll: true });
+  }, [error, retryPreview]);
+  const [planNotice, setPlanNotice] = useState("");
   async function run(apply: boolean, lockedOverride?: boolean) {
-    if (pending.current || !allowed) return;
+    if (pending.current || !allowed || (apply && !applyAllowed.current)) return;
     pending.current = true;
     setBusy(true);
     onBusy(true);
@@ -230,6 +263,8 @@ export default function RosterBalance({
           body,
         );
         if (alive.current) {
+          cancelApplyDelay();
+          setApplyReady(false);
           setPreview(value);
           if (lockedOverride === undefined) setPlanNotice("");
           if (lockedOverride !== undefined) {
@@ -268,7 +303,7 @@ export default function RosterBalance({
       title={automatic ? "Auto-place unplaced" : "Balance across clans"}
       trigger={trigger}
       busy={busy}
-      onClose={onClose}
+      onClose={close}
       footer={
         preview ? (
           <>
@@ -290,6 +325,7 @@ export default function RosterBalance({
               disabled={
                 busy ||
                 !allowed ||
+                !applyReady ||
                 !preview.placements.length ||
                 preview.revision !== roster.revision
               }
@@ -302,11 +338,12 @@ export default function RosterBalance({
           </>
         ) : (
           <>
-            <Button icon={X} disabled={busy} onClick={onClose}>
+            <Button icon={X} disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button
               icon={Eye}
+              id={retryId}
               variant="primary"
               disabled={busy || !allowed}
               onClick={() => void run(false)}
@@ -324,7 +361,12 @@ export default function RosterBalance({
     >
       <div className="roster-balance-panel">
         {error && (
-          <p role="alert" className="notice error">
+          <p
+            role="alert"
+            className="notice error"
+            ref={errorElement}
+            tabIndex={-1}
+          >
             {error}
           </p>
         )}
@@ -367,7 +409,11 @@ export default function RosterBalance({
                       type="button"
                       aria-pressed={chosenPool === p}
                       key={p}
-                      onClick={() => setChosenPool(p)}
+                      onClick={() => {
+                        setChosenPool(p);
+                        setError("");
+                        setRetryPreview(false);
+                      }}
                     >
                       {p === "main" ? "Main CWL" : "Lazy CWL"}
                     </Button>
@@ -476,7 +522,7 @@ export default function RosterBalance({
                   : `Include ${countLabel(skippedLocked.length, "locked account")}`}
               </Button>
             )}
-            <p role="status">
+            <p role="status" ref={summaryElement} tabIndex={-1}>
               {countLabel(preview.placements.length, "move")} ·{" "}
               {formatNumber(preview.unassigned.length)} skipped ·{" "}
               {summary ? formatNumber(summary.unchanged.length) : ""} unchanged
@@ -551,7 +597,8 @@ export default function RosterBalance({
                     {unranked && unranked.open > 0 && (
                       <small>
                         {unranked.open} open
-                        {range && ` · no more accounts in ${range}`}
+                        {range &&
+                          ` · no more unplaced accounts ${clan.min_weight !== null ? `at ${range}` : range}`}
                       </small>
                     )}
                     {after.weighed < after.count && (

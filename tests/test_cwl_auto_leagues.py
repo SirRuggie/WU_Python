@@ -51,7 +51,7 @@ class AutoLeagueTests(unittest.IsolatedAsyncioTestCase):
                 for response in (await self.preview(body), await self.apply({**body, 'placements': [], 'league_revision': 'old'})):
                     self.assertEqual(response.status, 503)
                     self.assertEqual((await response.json())['error'],
-                                     'CWL league check unavailable for Host #C2Y. Refresh, then run Auto-place again.')
+                                     'CWL league check unavailable for Host #C2Y. Try again.')
                 self.assertEqual(self.snapshot(), before)
         self.app['clan_league_cache']['#C2Y'] = {
             'expires': time.monotonic() + 30,

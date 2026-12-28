@@ -32,9 +32,12 @@ it("keeps Auto-place help closed until selected, then returns focus to the ?", a
     expect(dialog.textContent).toContain(
       "An account that is Leader or Co-leader of a hosting clan goes to that clan.",
     );
-    expect(dialog.textContent).toContain("Unranked clans come first.");
     expect(dialog.textContent).toContain(
-      "Unranked clans fill first, one at a time.",
+      "Unranked priority can place fitting accounts in another clan.",
+    );
+    expect(dialog.querySelectorAll("ol li")).toHaveLength(5);
+    expect(dialog.textContent).toContain(
+      "Unranked clans, one at a time, highest weights first.",
     );
     expect(dialog.textContent).toContain("Weight ranges are hard limits.");
     expect(
