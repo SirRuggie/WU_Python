@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import ActionPanel from "../ActionPanel";
 import LoadError from "../LoadError";
 import ConfirmDialog from "../ConfirmDialog";
@@ -82,6 +82,7 @@ export default function HostingReminderPanel({
   );
   const setup = target.kind === "clan" && target.mode === "setup";
   const review = target.kind === "clan" && target.mode === "review";
+  const channelAlertId = useId();
   const [draft, setDraft] = useState<ReminderSettings>(defaults);
   const [saved, setSaved] = useState<ReminderData | null>(null);
   const [loading, setLoading] = useState(!setup && !review);
@@ -135,11 +136,10 @@ export default function HostingReminderPanel({
     !isAvailableChannel(saved.settings.channel_id);
   const showChannelAlert =
     inventoryReady &&
-    !draftChannelValid &&
-    ((target.kind === "clan" && target.mode === "channel") ||
-      (!setup &&
-        !!saved &&
-        (!saved.settings.channel_id || missingSavedChannel)));
+    (missingSavedChannel ||
+      (!draftChannelValid &&
+        ((target.kind === "clan" && target.mode === "channel") ||
+          (!setup && !!saved && !saved.settings.channel_id))));
   const editorDraft =
     !inventoryReady || (draft.channel_id && !draftChannelValid)
       ? { ...draft, channel_id: "" }
@@ -215,6 +215,7 @@ export default function HostingReminderPanel({
       !!channelsError
     )
       return;
+    if (toggle !== undefined && missingSavedChannel) return;
     if (
       toggle === true &&
       (!saved || !isAvailableChannel(saved.settings.channel_id))
@@ -444,7 +445,7 @@ export default function HostingReminderPanel({
                 </p>
               )}
               {showChannelAlert && (
-                <p className="notice error" role="alert">
+                <p id={channelAlertId} className="notice error" role="alert">
                   No reminder channel. Select one.
                 </p>
               )}
@@ -472,6 +473,10 @@ export default function HostingReminderPanel({
                       isAvailableChannel(saved.settings.channel_id)
                     }
                     hideAudience
+                    switchDisabled={missingSavedChannel}
+                    switchDescribedBy={
+                      missingSavedChannel ? channelAlertId : undefined
+                    }
                     onToggle={(next) => void save(next)}
                     onChange={(patch) =>
                       setDraft((current) => ({ ...current, ...patch }))

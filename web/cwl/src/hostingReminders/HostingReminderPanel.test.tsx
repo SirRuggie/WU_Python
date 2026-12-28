@@ -279,7 +279,9 @@ it("a deleted saved channel needs a current selection after a complete inventory
     host.querySelector<HTMLElement>(".search-picker")!,
     "#replacement-war",
   );
-  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "No reminder channel. Select one.",
+  );
   expect(button("Save schedule").disabled).toBe(false);
   api.mockResolvedValueOnce({
     settings: { ...settings, channel_id: replacement.id },
@@ -358,4 +360,88 @@ it("Select channel waits for its inventory before asserting a missing destinatio
     channelsComplete: true,
   });
   expect(host.textContent).toContain("No reminder channel. Select one.");
+});
+
+it.each([true, false])(
+  "a deleted saved channel keeps the %s switch disabled until the replacement is saved",
+  async (enabled) => {
+    const savedSettings = { ...settings, enabled };
+    const replacement = {
+      id: "223456789012345678",
+      name: "new-destination",
+      type: 0,
+    };
+    api.mockResolvedValueOnce({
+      settings: savedSettings,
+      revision: "r1",
+      history: [],
+    });
+    await render(target, true, { channels: [replacement] });
+    const toggle = host.querySelector<HTMLInputElement>("[role=switch]")!;
+    expect(toggle.checked).toBe(enabled);
+    expect(toggle.disabled).toBe(true);
+    const description = toggle.getAttribute("aria-describedby");
+    expect(description).toBeTruthy();
+    expect(document.getElementById(description!)?.textContent).toContain(
+      "No reminder channel. Select one.",
+    );
+    await act(async () => toggle.click());
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
+    await pickOption(
+      host.querySelector<HTMLElement>(".search-picker")!,
+      "#new-destination",
+    );
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(enabled);
+    api.mockResolvedValueOnce({
+      settings: { ...savedSettings, channel_id: replacement.id },
+      revision: "r2",
+      history: [],
+    });
+    await act(async () => button("Save schedule").click());
+    const writes = api.mock.calls.filter((call) => call[1] === "PUT");
+    expect(writes).toHaveLength(1);
+    expect(writes[0][2]).toEqual({
+      revision: "r1",
+      settings: { ...savedSettings, channel_id: replacement.id },
+    });
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(enabled);
+    expect(toggle.hasAttribute("aria-describedby")).toBe(false);
+    expect(host.textContent).not.toContain(settings.channel_id);
+    api.mockResolvedValueOnce({
+      settings: {
+        ...savedSettings,
+        channel_id: replacement.id,
+        enabled: !enabled,
+      },
+      revision: "r3",
+      history: [],
+    });
+    await act(async () => toggle.click());
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(2);
+    expect(api.mock.calls.filter((call) => call[1] === "PUT")[1][2]).toEqual({
+      revision: "r2",
+      settings: {
+        ...savedSettings,
+        channel_id: replacement.id,
+        enabled: !enabled,
+      },
+    });
+  },
+);
+
+it("a failed inventory does not attach the deleted-channel switch rule", async () => {
+  await render(target, true, {
+    channels: [],
+    channelsComplete: false,
+    channelsError: "Offline",
+  });
+  const toggle = host.querySelector<HTMLInputElement>("[role=switch]")!;
+  expect(toggle.checked).toBe(true);
+  expect(toggle.disabled).toBe(true);
+  expect(toggle.hasAttribute("aria-describedby")).toBe(false);
+  expect(host.textContent).not.toContain("No reminder channel");
+  expect(host.textContent).toContain("Reminder channels unavailable");
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(0);
 });

@@ -34,6 +34,13 @@ Later: Typed reasons in the Lazy reminders endpoint (maintenance, excluded in Fa
 
 Later: Overview health for a deleted reminder channel before the first send (backend).
 
+When a complete editor inventory shows a deleted saved channel, the Hosting clans
+switch stays disabled in its saved state and describes the channel alert. Staff
+choose a replacement and save it together with the saved enabled value. The switch
+resumes after that save. Empty-channel and failed-read behavior is unchanged.
+
+Later: Let staff turn reminders off when the saved channel is deleted (backend validation).
+
 ## Clear assignment selection after save (391, approved December 28, 2026)
 
 Ruggie reported that assigned accounts stayed selected after moving out of the

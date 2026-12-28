@@ -145,3 +145,24 @@ it("offers one phrasing for the audience and ends placeholders with an ellipsis"
   ).toBe("Example: 8…");
   expect(host.textContent).toContain("+ Add time");
 });
+
+it("keeps the existing switch behavior when the Hosting-only overrides are absent", () => {
+  const onToggle = vi.fn();
+  act(() =>
+    root.render(
+      <ScheduleEditor
+        settings={{ ...settings, enabled: true }}
+        channels={[]}
+        disabled={false}
+        onChange={vi.fn()}
+        onToggle={onToggle}
+      />,
+    ),
+  );
+  const toggle = host.querySelector<HTMLInputElement>('[role="switch"]')!;
+  expect(toggle.checked).toBe(true);
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.hasAttribute("aria-describedby")).toBe(false);
+  act(() => toggle.click());
+  expect(onToggle).toHaveBeenCalledExactlyOnceWith(false);
+});
