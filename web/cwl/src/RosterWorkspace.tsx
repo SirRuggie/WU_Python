@@ -1,3 +1,4 @@
+import RosterListCount from "./RosterListCount";
 import {
   beginAssignmentAttempt,
   type AssignmentAttempt,
@@ -2258,7 +2259,10 @@ export default function RosterWorkspace({
                   </div>
                   <span className="roster-list-count">
                     <span className="roster-list-count-text">
-                      {`${filtered.length} matching${selectedTags.length ? ` · ${selectedTags.length} selected` : ""}`}
+                      <RosterListCount
+                        matching={filtered.length}
+                        selected={selectedTags.length}
+                      />
                       <span className="roster-count-sort">
                         {" · "}
                         <button

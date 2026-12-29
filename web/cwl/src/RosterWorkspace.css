@@ -455,3 +455,22 @@ body:has(.roster-workspace)
     flex: none;
   }
 }
+
+.roster-list-count-phone {
+  display: none;
+}
+@media (max-width: 650px) {
+  .roster-list-count-wide {
+    display: none;
+  }
+  .roster-list-count-phone {
+    display: inline;
+  }
+  .roster-list-count-text {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .roster-count-sort {
+    align-items: center;
+  }
+}

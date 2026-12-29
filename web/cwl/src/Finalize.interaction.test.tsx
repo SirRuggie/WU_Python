@@ -1,3 +1,4 @@
+import RosterHeader from "./RosterHeader";
 // @vitest-environment happy-dom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -511,6 +512,7 @@ it("shows Not set up without capacity warnings for a null-capacity preview with 
   Object.assign(data.preview.clans[0], {
     capacity: null,
     effective_capacity: 50,
+    pool: "main",
   });
   data.preview.accounts = Array.from({ length: 51 }, (_, i) => ({
     ...data.preview.accounts[0],
@@ -534,8 +536,14 @@ it.each([0, 1, 2])(
     data.preview.clans = Array.from({ length: count }, (_, i) => ({
       tag: `#A${i}`,
       name: i ? "Other host" : "Funnies",
+      pool: "main",
       effective_capacity: 50,
       capacity: null,
+    }));
+    data.preview.accounts = data.preview.clans.map((clan) => ({
+      ...data.preview.accounts[0],
+      tag: `#P${clan.tag}`,
+      assigned_clan_tag: clan.tag,
     }));
     api.mockResolvedValue(data);
     await render();
@@ -566,3 +574,93 @@ it("restores the dash for an assignment whose clan was removed", async () => {
     host.querySelector(".publication-readiness")!.textContent,
   ).not.toContain("not set up");
 });
+
+it.each(["all", "main", "lazy"] as const)(
+  "agrees with Needs attention for the same setup data in pool %s",
+  async (pool) => {
+    const data = base();
+    data.preview.clans = [
+      {
+        tag: "#A",
+        name: "Active",
+        capacity: null,
+        effective_capacity: 50,
+        pool: "lazy",
+        archived: false,
+      },
+      {
+        tag: "#EMPTY",
+        name: "Empty",
+        capacity: null,
+        effective_capacity: 50,
+        pool: "main",
+        archived: false,
+      },
+      {
+        tag: "#OLD",
+        name: "Archived",
+        capacity: null,
+        effective_capacity: 50,
+        pool: "main",
+        archived: true,
+      },
+      {
+        tag: "#WAIT",
+        name: "Awaiting",
+        capacity: null,
+        effective_capacity: 50,
+        pool: "main",
+        archived: false,
+        awaiting: true,
+      },
+      {
+        tag: "#NONE",
+        name: "No pool",
+        capacity: null,
+        effective_capacity: 50,
+        pool: null,
+        archived: false,
+      },
+    ].map((clan) => ({
+      ...clan,
+      min_weight: null,
+      max_weight: null,
+      assigned_count: 0,
+    }));
+    data.preview.accounts = ["#A", "#OLD", "#WAIT", "#NONE"].map((tag) => ({
+      ...data.preview.accounts[0],
+      tag: `#P${tag}`,
+      assigned_clan_tag: tag,
+    }));
+    api.mockResolvedValue(data);
+    await render();
+    const text = host.querySelector(".publication-readiness")!.textContent!;
+    expect(text).toContain("Active is not set up");
+    for (const name of ["Empty", "Archived", "Awaiting", "No pool"])
+      expect(text).not.toContain(`${name} is not set up`);
+    await act(async () =>
+      root.render(
+        <RosterHeader
+          seasonId="1"
+          seasons={[]}
+          roster={{ ...data.preview, revision: 1, undo: null } as never}
+          pool={pool}
+          canRoster
+          canSignups={false}
+          canPublish={false}
+          uiLocked={false}
+          archived={false}
+          onSeasonChange={() => {}}
+          onRefresh={() => {}}
+          onAutoPlace={() => {}}
+          onAccessError={() => {}}
+          onFillSignupSpot={() => false}
+          onSignupDetails={() => false}
+        />,
+      ),
+    );
+    const alerts = [...host.querySelectorAll(".roster-capacity-alert")];
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain("Active is not set up");
+  },
+);

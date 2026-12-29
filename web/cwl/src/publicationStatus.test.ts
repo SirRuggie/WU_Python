@@ -182,7 +182,7 @@ it.each([true, null])(
         },
       ],
       accounts: [
-        { tag: "#P", assigned_clan_tag: null, effective_weight: null },
+        { tag: "#P", assigned_clan_tag: "#UNSET", effective_weight: null },
       ],
       unassigned_count: 1,
       assigned_count: 0,
@@ -197,3 +197,27 @@ it.each([true, null])(
     expect(warnings[1].text).toBe("Funnies is not set up");
   },
 );
+
+it("ignores an empty unset clan even when its summary count is stale", () => {
+  const preview = {
+    accounts: [],
+    clans: [
+      {
+        tag: "#EMPTY",
+        name: "Empty",
+        pool: "main",
+        capacity: null,
+        effective_capacity: 50,
+        archived: false,
+        assigned_count: 51,
+        min_weight: null,
+        max_weight: null,
+      },
+    ],
+    assigned_count: 0,
+    unassigned_count: 0,
+  } as PublicationDraft["preview"];
+  const data = { ...draft, preview };
+  expect(capacityWarnings(data).notSetUp).toEqual([]);
+  expect(publicationWarnings(data, false)).toEqual([]);
+});

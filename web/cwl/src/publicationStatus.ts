@@ -1,3 +1,4 @@
+import { clansNeedingSetup } from "./clansNeedingSetup";
 import { formatDateTime } from "./format";
 import { clanCapacity } from "./rosterCapacity";
 import type { PublicationDraft } from "./publication";
@@ -39,9 +40,10 @@ export function capacityWarnings(draft: PublicationDraft) {
       ).regularOverflow,
   );
   return {
-    notSetUp: draft.preview.clans
-      .filter((clan) => clan.capacity === null)
-      .map(({ tag, name, pool }) => ({ tag, name, pool })),
+    notSetUp: clansNeedingSetup(
+      draft.preview.accounts,
+      draft.preview.clans,
+    ).map(({ tag, name, pool }) => ({ tag, name, pool })),
     clans: excess.filter((count) => count > 0).length,
     players: excess.reduce((sum, count) => sum + count, 0),
   };

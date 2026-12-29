@@ -1,3 +1,4 @@
+import { clansNeedingSetup } from "./clansNeedingSetup";
 import { rosterEligibilityUnavailable } from "./roster";
 import { capacityWarnings } from "./publicationStatus";
 import RefreshControl from "./RefreshControl";
@@ -167,19 +168,10 @@ export default function RosterHeader({
     !archived &&
     accounts.length > 0 &&
     !!roster?.clans.some((clan) => !clan.archived && !clan.awaiting);
-  const assignedClanTags = new Set(
-    allAccounts.map((account) => account.assigned_clan_tag).filter(Boolean),
+  const missingCapacityClans = clansNeedingSetup(
+    allAccounts,
+    roster?.clans ?? [],
   );
-  const missingCapacityClans =
-    roster?.clans.filter(
-      (clan) =>
-        !clan.archived &&
-        !clan.awaiting &&
-        clan.pool &&
-        assignedClanTags.has(clan.tag) &&
-        clan.capacity !== 15 &&
-        clan.capacity !== 30,
-    ) ?? [];
 
   const activitySummary =
     activityAttention.seasonId === seasonId && canSignups
