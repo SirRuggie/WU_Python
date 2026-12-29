@@ -532,3 +532,92 @@ it.each([401, 403])(
     expect(allPickers(host)).toHaveLength(0);
   },
 );
+
+it("a current timer read unlocks restart after a lost reply and failed reconciliation", async () => {
+  vi.useFakeTimers();
+  const state = { ...data(), work_state: "paused" };
+  state.pools[0].role_id = ROLE;
+  const onWorkStatus = vi.fn();
+  let posted = false;
+  let recoverRead = false;
+  vi.mocked(api).mockImplementation(async (_path, method) => {
+    if (method === "POST") {
+      posted = true;
+      throw new ApiError("Lost reply", 0);
+    }
+    if (posted && !recoverRead) throw new ApiError("Read unavailable", 503);
+    return state as never;
+  });
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <CwlPoolRoles onWorkStatus={onWorkStatus} />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  await act(async () => onWorkStatus.mock.lastCall![0].restart());
+  await act(async () => button("Restart role work").click());
+  expect(onWorkStatus.mock.lastCall![0].restarting).toBe(true);
+  expect(onWorkStatus.mock.lastCall![0].error).toContain(
+    "Restart is not confirmed.",
+  );
+  recoverRead = true;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(onWorkStatus.mock.lastCall![0].restarting).toBe(false);
+  expect(onWorkStatus.mock.lastCall![0].error).toContain(
+    "Restart is not confirmed.",
+  );
+  expect(
+    vi.mocked(api).mock.calls.filter((call) => call[1] === "POST"),
+  ).toHaveLength(1);
+  await act(async () => onWorkStatus.mock.lastCall![0].restart());
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Restart role work?",
+  );
+  expect(onWorkStatus.mock.lastCall![0].error).toBeUndefined();
+});
+
+it("a superseded manual read cannot unlock restart before the overlapping current read", async () => {
+  vi.useFakeTimers();
+  const state = { ...data(), work_state: "paused" };
+  const onWorkStatus = vi.fn();
+  let posted = false;
+  let deferred = false;
+  const reads: ((value: unknown) => void)[] = [];
+  vi.mocked(api).mockImplementation(async (_path, method) => {
+    if (method === "POST") {
+      posted = true;
+      throw new ApiError("Lost reply", 0);
+    }
+    if (deferred)
+      return (await new Promise<unknown>((resolve) =>
+        reads.push(resolve),
+      )) as never;
+    if (posted) throw new ApiError("Read unavailable", 503);
+    return state as never;
+  });
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <CwlPoolRoles onWorkStatus={onWorkStatus} />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  await act(async () => onWorkStatus.mock.lastCall![0].restart());
+  await act(async () => button("Restart role work").click());
+  expect(onWorkStatus.mock.lastCall![0].restarting).toBe(true);
+  expect(onWorkStatus.mock.lastCall![0].error).toContain("not confirmed");
+  deferred = true;
+  await act(async () => button("Refresh roles").click());
+  expect(onWorkStatus.mock.lastCall![0].error).toBeUndefined();
+  await act(async () => vi.advanceTimersByTime(5000));
+  expect(reads).toHaveLength(2);
+  await act(async () => reads[0](state));
+  expect(onWorkStatus.mock.lastCall![0].restarting).toBe(true);
+  expect(
+    vi.mocked(api).mock.calls.filter((call) => call[1] === "POST"),
+  ).toHaveLength(1);
+  await act(async () => reads[1](state));
+  expect(onWorkStatus.mock.lastCall![0].restarting).toBe(false);
+  expect(onWorkStatus.mock.lastCall![0].error).toBeUndefined();
+});

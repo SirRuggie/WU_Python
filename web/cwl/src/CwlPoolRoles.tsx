@@ -233,9 +233,11 @@ export default function CwlPoolRoles({
     restartErrorState.current = undefined;
     setLoading(true);
     try {
-      await read(false, choicesRequested.current);
-      setRestartNeedsRead(false);
-      setError("");
+      const latest = await read(false, choicesRequested.current);
+      if (latest) {
+        setRestartNeedsRead(false);
+        setError("");
+      }
     } catch (cause) {
       if (mounted.current) failure(cause);
     } finally {
@@ -279,7 +281,8 @@ export default function CwlPoolRoles({
         return;
       running = true;
       try {
-        await read(true);
+        const latest = await read(true);
+        if (latest) setRestartNeedsRead(false);
       } catch (cause) {
         if (!stopped) failure(cause);
       } finally {

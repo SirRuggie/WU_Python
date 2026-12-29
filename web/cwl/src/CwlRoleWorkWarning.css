@@ -1,0 +1,5 @@
+.cwl-role-work-notices .cwl-role-work-error {
+  display: block;
+  color: var(--wu-text);
+  font-weight: var(--wu-weight-medium);
+}

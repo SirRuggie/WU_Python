@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import AttentionSummary from "./AttentionSummary";
+import "./CwlRoleWorkWarning.css";
 
 export type RoleWorkState = "ok" | "paused" | "unavailable";
 export type RoleWorkStatus = {
@@ -48,7 +49,7 @@ export default function CwlRoleWorkWarning({
       )}
       {status.state === "ok" && status.error && (
         <p
-          className="notice error"
+          className="notice error cwl-role-work-error"
           role="alert"
           tabIndex={-1}
           data-restart-error
@@ -89,7 +90,7 @@ export default function CwlRoleWorkWarning({
                       role="alert"
                       tabIndex={-1}
                       data-restart-error
-                      style={{ display: "block" }}
+                      className="cwl-role-work-error"
                     >
                       {status.error}
                     </span>
