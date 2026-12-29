@@ -88,10 +88,15 @@ it.each([
       [],
       draft,
     ).find((row) => row.id === "signup")!;
-    expect(row.unused).toBe(["manual", "inactive"].includes(status));
+    expect(row.unused).toBe(status === "manual");
   },
 );
-async function mount(draft: Campaign, saved: Campaign, schedule: Occurrence[]) {
+async function mount(
+  draft: Campaign,
+  saved: Campaign,
+  schedule: Occurrence[],
+  activated = true,
+) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -108,7 +113,7 @@ async function mount(draft: Campaign, saved: Campaign, schedule: Occurrence[]) {
         draft={draft}
         saved={saved}
         schedule={schedule}
-        activated
+        activated={activated}
         seasonId="42"
         active
         busy={false}
@@ -326,3 +331,64 @@ it.each([false, true])(
     }
   },
 );
+
+it("X1 inactive campaign keeps timed rows visible, groups manual and untimed, and selects the first visible desktop row", async () => {
+  layout.compact = false;
+  const draft = structuredClone(initial) as Campaign;
+  const ids = ["signup", "reminder:1", "reminder:2", "reminder:3"];
+  draft.messages = Object.fromEntries(
+    ids.map((id) => [id, draft.messages[id]]),
+  );
+  const schedule: Occurrence[] = [
+    {
+      id: "later",
+      message_id: "signup",
+      variant: "main",
+      status: "scheduled",
+      run_at: "2090-01-02T12:00:00Z",
+    },
+    {
+      id: "first",
+      message_id: "reminder:1",
+      variant: "main",
+      status: "scheduled",
+      run_at: "2090-01-01T12:00:00Z",
+    },
+    {
+      id: "manual",
+      message_id: "reminder:2",
+      variant: "main",
+      status: "manual",
+      run_at: null,
+    },
+  ];
+  const { host, cleanup } = await mount(draft, draft, schedule, false);
+  try {
+    const rows = [
+      ...host.querySelectorAll<HTMLButtonElement>("[data-reminder-message]"),
+    ];
+    expect(
+      rows
+        .filter((row) => !row.closest("details"))
+        .map((row) => row.dataset.reminderMessage),
+    ).toEqual(["reminder:1", "signup"]);
+    for (const row of rows.filter((row) => !row.closest("details")))
+      expect(row.textContent).toContain("Not scheduled");
+    const group = host.querySelector("details")!;
+    expect(group.open).toBe(false);
+    expect(group.querySelector("summary")?.textContent).toBe(
+      "2 messages not used",
+    );
+    expect(
+      [...group.querySelectorAll<HTMLElement>("[data-reminder-message]")]
+        .map((row) => row.dataset.reminderMessage)
+        .sort(),
+    ).toEqual(["reminder:2", "reminder:3"]);
+    expect(
+      host.querySelector("[data-editor]")?.getAttribute("data-editor"),
+    ).toBe("reminder:1");
+  } finally {
+    await cleanup();
+    layout.compact = true;
+  }
+});

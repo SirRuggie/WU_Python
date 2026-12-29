@@ -199,7 +199,7 @@ export function reminderRows(
         sent,
         unused:
           timings.length === 0 ||
-          timings.every((item) => ["manual", "inactive"].includes(item.state)),
+          timings.every((item) => item.state === "manual"),
         unsaved:
           !!saved &&
           JSON.stringify(message) !== JSON.stringify(saved.messages[id]),
