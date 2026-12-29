@@ -34,22 +34,26 @@ export function useHostingReminderData({
     seasonId: typeof seasonId;
     promise: Promise<LazyReminderData>;
   } | null>(null);
-  const readLazy = useCallback(() => {
-    const activeRead = lazyRead.current;
-    if (activeRead && activeRead.seasonId === seasonId)
-      return activeRead.promise;
-    const promise: Promise<LazyReminderData> = readLazyReminderSettings()
-      .then((data) => {
-        if (!hasHostingLazySchedule(data))
-          throw new Error("Reminder status unavailable");
-        return data;
-      })
-      .finally(() => {
-        if (lazyRead.current?.promise === promise) lazyRead.current = null;
-      });
-    lazyRead.current = { seasonId, promise };
-    return promise;
-  }, [seasonId]);
+  const readLazy = useCallback(
+    (forNotice = false) => {
+      const activeRead = lazyRead.current;
+      if (forNotice && activeRead && activeRead.seasonId === seasonId)
+        return activeRead.promise;
+      const promise: Promise<LazyReminderData> = readLazyReminderSettings()
+        .then((data) => {
+          if (!hasHostingLazySchedule(data))
+            throw new Error("Reminder status unavailable");
+          return data;
+        })
+        .finally(() => {
+          if (lazyRead.current?.promise === promise) lazyRead.current = null;
+        });
+      lazyRead.current = { seasonId, promise };
+      return promise;
+    },
+    [seasonId],
+  );
+  const readLazyForNotice = useCallback(() => readLazy(true), [readLazy]);
   const canReadClans = useDashboardPermission("clans");
   const canReadLazy = useDashboardPermission("cwl_reminders");
   const visibility = hostingReminderSeason(season, memberMonth);
@@ -131,7 +135,8 @@ export function useHostingReminderData({
     retry: refresh,
     canReadClans,
     canReadLazy,
-    readLazyForNotice: canReadLazy && seasonId !== undefined ? readLazy : null,
+    readLazyForNotice:
+      canReadLazy && seasonId !== undefined ? readLazyForNotice : null,
     visibility: resolvedVisibility,
   };
 }

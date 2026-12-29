@@ -324,6 +324,11 @@ it("Change clan immediately sends the exact manual placement body", async () => 
 
 it("keeps Save disabled for an equivalent full-weight value", async () => {
   await render();
+  expect(
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="Full weight for Amber"]',
+    )?.value,
+  ).toBe("125k");
   const input = document.querySelector<HTMLInputElement>(
     'input[aria-label="Full weight for Amber"]',
   )!;
@@ -357,7 +362,7 @@ it("routes an FWA member without a saved weight to Clan weights consistently", a
   expect(save).not.toHaveBeenCalled();
 });
 
-it.each(["179000", "179,000", "179k"])(
+it.each(["179", "179000", "179,000", "179k"])(
   "FWA popup saves %s through the linked revision",
   async (text) => {
     await render({

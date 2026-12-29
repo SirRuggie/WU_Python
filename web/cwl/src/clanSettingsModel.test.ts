@@ -5,6 +5,9 @@ import {
   rangeImpact,
   settingsWeight,
   weightKeystroke,
+  clanRulesDraft,
+  validateClanRules,
+  sameClanRulesDraft,
 } from "./clanSettingsModel";
 import { comparisonWeightRange } from "./comparePresentation";
 import type { RosterAccount } from "./roster";
@@ -72,4 +75,57 @@ it("pool-change guidance uses singular assigned-player wording", () => {
   ).toBe(
     "Cannot move to Lazy CWL: 1 player is assigned here. Assign them elsewhere first.",
   );
+});
+
+it("shares Full weight syntax and exact precision without applying Loot conversion", () => {
+  for (const text of ["155", "155k", "155K", "155000", "155,000"])
+    expect(settingsWeight(text)).toEqual({ value: 155000, error: "" });
+  expect(settingsWeight(".5")).toEqual({ value: 500, error: "" });
+  expect(settingsWeight("1.")).toEqual({ value: 1000, error: "" });
+  expect(settingsWeight("1.001k")).toEqual({ value: 1001, error: "" });
+  expect(settingsWeight("1000")).toEqual({ value: 1000, error: "" });
+  expect(settingsWeight("1000000k")).toEqual({ value: 1000000000, error: "" });
+  for (const text of [
+    "1e3",
+    "-1",
+    "0k",
+    "1,55",
+    "155000.1",
+    "1.0001k",
+    "1000001k",
+    "NaN",
+    "Infinity",
+  ])
+    expect(settingsWeight(text).error, text).not.toBe("");
+});
+
+it("round-trips saved large limits and keeps range ordering validation", () => {
+  const draft = clanRulesDraft({
+    pool: "main",
+    capacity: 15,
+    min_weight: 1000000,
+    max_weight: 1000000000,
+  } as import("./roster").RosterClan);
+  expect(settingsWeight(draft.min).value).toBe(1000000);
+  expect(settingsWeight(draft.max).value).toBe(1000000000);
+  expect(
+    validateClanRules({ ...draft, min: "155000", max: "155k" }).rangeError,
+  ).toContain("maximum weight must be more");
+  expect(validateClanRules({ ...draft, min: "", max: "" }).invalid).toBe(false);
+});
+
+it("compares saved and typed rules by exact weight while preserving invalid draft distinctions", () => {
+  const saved = { pool: "main", capacity: "15", min: "155k", max: "174.001k" };
+  for (const min of ["155", "155k", "155000", "155,000"])
+    expect(sameClanRulesDraft(saved, { ...saved, min })).toBe(true);
+  for (const min of ["154k", "", "1e3", "0k", "155000.1", "155.0001k"])
+    expect(sameClanRulesDraft(saved, { ...saved, min })).toBe(false);
+  expect(
+    sameClanRulesDraft({ ...saved, min: "bad" }, { ...saved, min: "bad" }),
+  ).toBe(true);
+  expect(
+    sameClanRulesDraft({ ...saved, min: "bad" }, { ...saved, min: "" }),
+  ).toBe(false);
+  expect(sameClanRulesDraft(saved, { ...saved, pool: "lazy" })).toBe(false);
+  expect(sameClanRulesDraft(saved, { ...saved, capacity: "30" })).toBe(false);
 });

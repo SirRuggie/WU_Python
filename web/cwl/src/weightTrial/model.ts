@@ -135,7 +135,12 @@ export function draftFor(row: Member): Draft {
     knownStorages ?? (row.town_hall == null ? null : row.town_hall > 8 ? 5 : 4);
   return {
     storages: storages == null ? "" : String(storages),
-    full: row.weight === null ? "" : String(row.weight),
+    full:
+      row.weight === null
+        ? ""
+        : row.weight < 1000
+          ? `${row.weight / 1000}k`
+          : String(row.weight),
     loot:
       row.weight === null || storages == null
         ? ""
@@ -159,9 +164,14 @@ export function whole(text: string, max: number): number {
     );
   return value;
 }
+export function fullWeight(value: string, maximum = 999999): number {
+  const text = value.trim();
+  const bareThousands = /^\d+(?:\.\d+)?$/.test(text) && Number(text) < 1000;
+  return whole(bareThousands ? `${text}k` : text, maximum);
+}
 export function formatFull(value: string) {
   try {
-    return `${formatNumber(whole(value, 9999999) / 1000, { maximumFractionDigits: 3 })}k`;
+    return `${formatNumber(fullWeight(value, 9999999) / 1000, { maximumFractionDigits: 3 })}k`;
   } catch {
     return value.trim() ? "—" : "N/A";
   }
@@ -187,7 +197,7 @@ export function validateDraft(draft: Draft) {
   const storages = whole(draft.storages, 5);
   if (!draft.full.trim() && !draft.loot.trim())
     return { storages, weight: null };
-  const weight = whole(draft.full, 999999);
+  const weight = fullWeight(draft.full);
   if (weight % 1000)
     throw new Error(
       "Full weight must end in 000. Correct Loot or Full weight; values are never rounded.",
@@ -208,7 +218,7 @@ export function editDraft(
   try {
     const storages = whole(next.storages, 5);
     if (field === "full")
-      next.loot = text.trim() ? String(whole(text, 999999) / storages) : "";
+      next.loot = text.trim() ? String(fullWeight(text) / storages) : "";
     else
       next.full = next.loot.trim()
         ? String(whole(next.loot, 999999) * storages)

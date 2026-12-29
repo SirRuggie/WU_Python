@@ -928,3 +928,45 @@ it("shows one missing-channel prompt only after the channel editor loads", async
     "Select a channel",
   );
 });
+
+it("refreshes the list when both the save reply and reconciliation read are lost", async () => {
+  const updated = vi.fn();
+  await render(target, true, { onUpdated: updated });
+  api
+    .mockRejectedValueOnce(new ApiError("Lost", 0))
+    .mockRejectedValueOnce(new ApiError("Lost check", 0));
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+  );
+  expect(updated).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain(
+    "The reminder change could not be confirmed.",
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("returns keyboard focus to the switch after its save and after adopting settings", async () => {
+  await render();
+  const toggle = host.querySelector<HTMLInputElement>('[role="switch"]')!;
+  toggle.focus();
+  api.mockResolvedValueOnce({
+    settings: { ...settings, enabled: false },
+    revision: "off",
+    history: [],
+  });
+  await act(async () => toggle.click());
+  expect(document.activeElement).toBe(toggle);
+  api
+    .mockRejectedValueOnce(new ApiError("Conflict", 409))
+    .mockResolvedValueOnce({
+      settings: { ...settings, minutes: [240] },
+      revision: "other",
+      history: [],
+    });
+  await act(async () => toggle.click());
+  const discard = button("Discard edits and use latest settings");
+  discard.focus();
+  await act(async () => discard.click());
+  expect(document.activeElement).toBe(toggle);
+});

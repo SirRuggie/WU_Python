@@ -47,12 +47,17 @@
     padding: var(--wu-space-3);
   }
   .details-frame-navigation {
-    flex-wrap: nowrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--wu-space-1);
   }
   .details-frame-navigation .roster-ui-button {
     padding-inline: var(--wu-space-2);
     font-size: var(--wu-text-md);
+    white-space: normal;
+    min-width: 0;
+  }
+  .details-player-navigation .roster-ui-button {
     white-space: nowrap;
   }
   .details-player-navigation {

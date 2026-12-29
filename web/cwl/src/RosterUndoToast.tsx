@@ -9,8 +9,10 @@ export default function RosterUndoToast({
   bottomOffset = 0,
   onDismiss,
   disabled = false,
+  announce = true,
 }: {
   disabled?: boolean;
+  announce?: boolean;
   state: RosterUndoState;
   onUndo: () => void;
   bottomOffset?: number;
@@ -20,8 +22,14 @@ export default function RosterUndoToast({
   return (
     <div
       className={`roster-ui roster-undo-toast is-${state.status}`}
-      role={presentation.live === "assertive" ? "alert" : "status"}
-      aria-live={presentation.live}
+      role={
+        announce
+          ? presentation.live === "assertive"
+            ? "alert"
+            : "status"
+          : undefined
+      }
+      aria-live={announce ? presentation.live : "off"}
       style={
         {
           "--roster-undo-offset": `${Math.max(0, bottomOffset)}px`,

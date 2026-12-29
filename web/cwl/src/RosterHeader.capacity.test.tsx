@@ -6,7 +6,15 @@ import { expect, it, vi } from "vitest";
 import RosterHeader from "./RosterHeader";
 import type { RosterSnapshot } from "./roster";
 
-vi.mock("./SignupActivity", () => ({ default: () => null }));
+vi.mock("./SignupActivity", () => ({
+  default: ({
+    onSummary,
+  }: {
+    onSummary?: (count: number, danger: boolean) => void;
+  }) => (
+    <button onClick={() => onSummary?.(2, true)}>Load attention fixture</button>
+  ),
+}));
 vi.mock("./api", () => ({
   api: vi.fn(() => new Promise(() => {})),
   ApiError: class ApiError extends Error {},
@@ -184,8 +192,11 @@ it("keeps publication Retry next to the visible failed-status alert without open
     });
     await act(async () => retry.click());
     expect(
-      view.host.querySelector(".roster-header-status")?.textContent,
-    ).toContain("Published v2");
+      view.host.querySelector(".publication-awareness-status")?.textContent,
+    ).toContain("Published · v2");
+    expect(
+      view.host.querySelectorAll(".publication-awareness-status"),
+    ).toHaveLength(1);
     expect(
       [...view.host.querySelectorAll("button")].some(
         (button) => button.textContent === "Retry status",
@@ -230,4 +241,126 @@ it("keeps loading publication in the summary without a standalone status box", a
   } finally {
     view.cleanup();
   }
+});
+
+it("counts attention issues, exposes both disclosure icons and hides an empty disclosure", async () => {
+  const empty = await renderHeader(rosterWithAssignments([]));
+  expect(
+    (empty.host.querySelector(".roster-header-attention") as HTMLElement)
+      .hidden,
+  ).toBe(true);
+  empty.cleanup();
+  const view = await renderHeader(
+    rosterWithAssignments(["#04"]),
+    false,
+    undefined,
+    { canSignups: true },
+  );
+  const disclosure = view.host.querySelector(
+    ".roster-header-attention",
+  ) as HTMLDetailsElement;
+  const summary = disclosure.querySelector(".roster-header-disclosure-toggle")!;
+  expect(summary.textContent).toBe("Needs attention (1)");
+  expect(summary.querySelector(".roster-header-attention-icon")).not.toBeNull();
+  expect(
+    summary.querySelector(".roster-header-disclosure-arrow"),
+  ).not.toBeNull();
+  expect(
+    summary
+      .closest(".roster-header-disclosures")
+      ?.querySelector(".roster-header-summary"),
+  ).not.toBeNull();
+  await act(async () =>
+    (
+      disclosure.querySelector(
+        ".roster-header-attention-content button",
+      ) as HTMLButtonElement
+    ).click(),
+  );
+  expect(summary.textContent).toBe("Needs attention (3)");
+  expect(disclosure.dataset.danger).toBe("true");
+  view.cleanup();
+});
+
+it("offers only real seasons when Build has seasons", async () => {
+  const view = await renderHeader(rosterWithAssignments([]), false, undefined, {
+    seasons: [{ id: 1, label: "2026-12", status: "draft", signup_open: true }],
+  });
+  await act(async () =>
+    (
+      view.host.querySelector(".roster-menu-trigger") as HTMLButtonElement
+    ).click(),
+  );
+  const choices = [...document.querySelectorAll('[role="menuitem"]')].map(
+    (option) => option.textContent,
+  );
+  expect(choices).toContain("December 2026");
+  expect(choices).not.toContain("Select a season");
+  view.cleanup();
+});
+
+it("distinguishes a hidden roster from signup visibility", async () => {
+  vi.mocked(sourceApi).mockResolvedValueOnce({
+    published: null,
+    draft_changed: false,
+    last_publication: {
+      version: 1,
+      published_at: "2026-10-15T12:00:00Z",
+      withdrawn_at: "2026-10-16T12:00:00Z",
+    },
+  } as never);
+  const view = await renderHeader(rosterWithAssignments([]));
+  expect(
+    view.host.querySelector(".publication-awareness-status")?.textContent,
+  ).toMatch(/^Roster hidden · v1/);
+  view.cleanup();
+});
+
+it("toggles independently labeled panels and returns Escape focus to the matching control", async () => {
+  const view = await renderHeader(rosterWithAssignments(["#04"]));
+  const tools = view.host.querySelector(
+    ".roster-header-summary > button",
+  ) as HTMLButtonElement;
+  const attention = view.host.querySelector(
+    ".roster-header-attention > button",
+  ) as HTMLButtonElement;
+  const toolsPanel = document.getElementById(
+    tools.getAttribute("aria-controls")!,
+  )!;
+  const attentionPanel = document.getElementById(
+    attention.getAttribute("aria-controls")!,
+  )!;
+  expect(toolsPanel.hidden).toBe(true);
+  expect(attentionPanel.hidden).toBe(true);
+  await act(async () => tools.click());
+  await act(async () => attention.click());
+  expect(tools.getAttribute("aria-expanded")).toBe("true");
+  expect(attention.getAttribute("aria-expanded")).toBe("true");
+  expect(toolsPanel.hidden).toBe(false);
+  expect(attentionPanel.hidden).toBe(false);
+  const settings = attentionPanel.querySelector("button")!;
+  settings.focus();
+  settings.addEventListener("keydown", (event) => event.preventDefault(), {
+    once: true,
+  });
+  await act(async () =>
+    settings.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  expect(attentionPanel.hidden).toBe(false);
+  expect(document.activeElement).toBe(settings);
+  await act(async () =>
+    settings.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(attentionPanel.hidden).toBe(true);
+  expect(document.activeElement).toBe(attention);
+  expect(toolsPanel.hidden).toBe(false);
+  view.cleanup();
 });

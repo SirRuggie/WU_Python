@@ -110,6 +110,24 @@ export default function HostingReminderPanel({
   );
   const [, renderProgress] = useState(0);
   const errorElement = useRef<HTMLDivElement>(null);
+  const scheduleElement = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<HTMLElement | null>(null);
+  const focusSchedule = useRef(false);
+  useEffect(() => {
+    if (busy) return;
+    if (focusSchedule.current) {
+      focusSchedule.current = false;
+      scheduleElement.current
+        ?.querySelector<HTMLElement>(
+          '[role="switch"]:not(:disabled), button:not(:disabled), input:not(:disabled)',
+        )
+        ?.focus();
+    } else if (pendingFocus.current) {
+      const control = pendingFocus.current;
+      pendingFocus.current = null;
+      if (control.isConnected && !control.matches(":disabled")) control.focus();
+    }
+  });
   const operation = useRef(false);
   const loadedAllowed = useRef(allowed);
   loadedAllowed.current = allowed;
@@ -251,6 +269,8 @@ export default function HostingReminderPanel({
       return;
     if (toggle === undefined && (!draftChannelValid || (needsType && !type)))
       return;
+    if (toggle !== undefined && document.activeElement instanceof HTMLElement)
+      pendingFocus.current = document.activeElement;
     operation.current = true;
     setBusy(true);
     setTypeConflict(false);
@@ -440,6 +460,15 @@ export default function HostingReminderPanel({
               "Your reminder access changed. Refresh after access is restored.",
             );
           }
+          const readDenied =
+            readError instanceof ApiError &&
+            (readError.status === 401 || readError.status === 403);
+          if (mounted.current && !denied && !readDenied && !accessLost) {
+            onUpdated?.();
+            setError(
+              "The reminder change could not be confirmed. Refresh the roster before trying again.",
+            );
+          }
           /* Keep the draft and retry the read explicitly after a conflict. */
         }
       }
@@ -588,6 +617,7 @@ export default function HostingReminderPanel({
                   type="button"
                   disabled={busy}
                   onClick={() => {
+                    focusSchedule.current = true;
                     setDraft(latestSettings.settings);
                     initial.current = JSON.stringify(latestSettings.settings);
                     setLatestSettings(null);
@@ -677,7 +707,10 @@ export default function HostingReminderPanel({
                   </p>
                 )}
               {!(channelPanel && channelsLoading) && (setup || saved) && (
-                <div className={setup ? "hosting-reminder-setup-schedule" : ""}>
+                <div
+                  ref={scheduleElement}
+                  className={setup ? "hosting-reminder-setup-schedule" : ""}
+                >
                   <ScheduleEditor
                     settings={editorDraft}
                     channels={channels}

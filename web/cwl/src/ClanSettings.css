@@ -1,7 +1,7 @@
 .clan-settings-list,
 .clan-settings-group {
   display: grid;
-  gap: var(--wu-space-1);
+  gap: 12px;
 }
 .clan-settings-group h3 {
   margin: var(--wu-space-1) 0;
@@ -117,22 +117,6 @@
   font-size: var(--wu-text-sm);
   font-weight: var(--wu-weight-regular);
 }
-.clan-settings-k-input .roster-ui-input-control {
-  position: relative;
-}
-.clan-settings-k-input .roster-ui-input-control::after {
-  content: "k";
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: var(--wu-text-md);
-  color: var(--roster-text-muted);
-  pointer-events: none;
-}
-.clan-settings-k-input input {
-  padding-right: var(--wu-space-6);
-}
 .clan-settings-panel .roster-ui-input-error {
   font-size: var(--wu-text-md);
 }
@@ -186,7 +170,7 @@
   border-radius: 0;
 }
 .hosting-clan-card:has(.clan-settings-row.is-selected) {
-  border-color: var(--roster-gold);
+  border: 2px solid var(--roster-gold);
 }
 .hosting-reminder-summary,
 .hosting-reminder-line {
@@ -200,6 +184,16 @@
 .hosting-reminder-summary {
   margin-block: var(--wu-space-2);
   flex-wrap: wrap;
+}
+.hosting-reminder-summary[data-shared-reminders] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.hosting-reminder-summary[data-shared-reminders] > strong {
+  grid-column: 1 / -1;
+}
+.hosting-reminder-summary[data-shared-reminders] .load-error {
+  grid-column: 1 / -1;
 }
 .hosting-reminder-summary > span {
   color: var(--roster-text-muted);
@@ -267,4 +261,14 @@
     align-items: baseline;
     gap: var(--wu-space-2);
   }
+}
+
+.clan-settings-weights:has(input:disabled) {
+  opacity: 0.65;
+}
+
+.clan-settings-panel .notice {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
 }

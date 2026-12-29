@@ -11,6 +11,7 @@ export default function PublicationAwarenessBanner({
   canPublish,
   onReview,
   disabled = false,
+  hiddenLabel = "Hidden from members",
 }: {
   published: PublicationMeta | null;
   lastPublication?: PublicationDraft["last_publication"];
@@ -18,6 +19,7 @@ export default function PublicationAwarenessBanner({
   canPublish: boolean;
   onReview?: () => void;
   disabled?: boolean;
+  hiddenLabel?: string;
 }) {
   const label = publicationReviewLabel(canPublish, !!onReview);
   const status = published
@@ -25,7 +27,7 @@ export default function PublicationAwarenessBanner({
       ? `Members see v${published.version} ${shortDate(published.published_at)} · Draft changes unpublished`
       : `Published · v${published.version} · ${shortDate(published.published_at)} · Members can see it`
     : lastPublication?.withdrawn_at
-      ? `Hidden from members · v${lastPublication.version} ${shortDate(lastPublication.published_at)}`
+      ? `${hiddenLabel} · v${lastPublication.version} ${shortDate(lastPublication.published_at)}`
       : "Draft · not published yet";
   return (
     <aside

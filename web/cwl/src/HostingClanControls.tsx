@@ -13,6 +13,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import ClanRulesFields from "./ClanRulesFields";
 import {
   clanRulesDraft,
+  sameClanRulesDraft,
   assignedPlayersReason,
   hasClanRules,
   validateClanRules,
@@ -116,6 +117,8 @@ export default function HostingClanControls({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [familyLoading, setFamilyLoading] = useState(false);
+  const [familyError, setFamilyError] = useState("");
+  const [lookupError, setLookupError] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pendingSelection, setPendingSelection] = useState<(() => void) | null>(
@@ -195,19 +198,17 @@ export default function HostingClanControls({
     if (!open) return;
     let active = true;
     setFamilyLoading(true);
+    setFamily([]);
+    setFamilyError("");
     setDirectory(null);
     setDirectoryLoading(setupAllowed);
     void api<{ clans: Choice[] }>("/approved-clans")
       .then((result) => {
         if (active) setFamily(result.clans);
       })
-      .catch((cause) => {
+      .catch(() => {
         if (active)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load family clans.",
-          );
+          setFamilyError("The family clans list could not load. Try again.");
       })
       .finally(() => {
         if (active) setFamilyLoading(false);
@@ -264,6 +265,7 @@ export default function HostingClanControls({
   function finish(message?: string) {
     setOpen(false);
     setError("");
+    setLookupError("");
     onDirty?.(false);
     const host = addedHost.current;
     if (host) {
@@ -351,6 +353,7 @@ export default function HostingClanControls({
     if (busy || disabled || !allowed || posted || uncertain) return;
     const id = ++generation.current;
     setLoading(true);
+    setLookupError("");
     select(null);
     try {
       const result = await api<Choice>(
@@ -368,7 +371,7 @@ export default function HostingClanControls({
       select(result);
     } catch (cause) {
       if (id === generation.current && mounted.current)
-        setError(
+        setLookupError(
           cause instanceof Error ? cause.message : "Could not find clan.",
         );
     } finally {
@@ -474,12 +477,12 @@ export default function HostingClanControls({
         else if (hasClanRules(result.host)) {
           const saved = clanRulesDraft(result.host, pool);
           if (
-            JSON.stringify(saved) !== JSON.stringify(base) &&
-            JSON.stringify(saved) !== JSON.stringify(draft)
+            !sameClanRulesDraft(saved, base) &&
+            !sameClanRulesDraft(saved, draft)
           ) {
             setStaleSettings(result.host);
             setError(
-              "Hosting clans changed elsewhere. Your edits are preserved.",
+              "Hosting clans changed elsewhere. Select Use latest settings to replace your edits.",
             );
           }
         }
@@ -541,18 +544,12 @@ export default function HostingClanControls({
         return;
       }
       const refreshedDraft = clanRulesDraft(addedHost.current!, pool);
-      if (
-        !rulesSaved.current &&
-        JSON.stringify(refreshedDraft) === JSON.stringify(draft)
-      )
+      if (!rulesSaved.current && sameClanRulesDraft(refreshedDraft, draft))
         rulesSaved.current = true;
-      if (
-        !rulesSaved.current &&
-        JSON.stringify(refreshedDraft) !== JSON.stringify(base)
-      ) {
+      if (!rulesSaved.current && !sameClanRulesDraft(refreshedDraft, base)) {
         setStaleSettings(addedHost.current!);
         throw new Error(
-          "Hosting clans changed elsewhere. Your edits are preserved.",
+          "Hosting clans changed elsewhere. Select Use latest settings to replace your edits.",
         );
       }
       if (!rulesSaved.current) {
@@ -593,7 +590,7 @@ export default function HostingClanControls({
       setPartialFailure(!uncertain);
       setError(
         uncertain
-          ? "The add could not be confirmed. Check whether it was saved before continuing."
+          ? "Could not check. Try again."
           : rulesSaved.current
             ? "Settings saved. Select Refresh roster to finish."
             : settingsUncertain.current
@@ -606,7 +603,7 @@ export default function HostingClanControls({
         cause.message.startsWith("Hosting clans changed elsewhere")
       ) {
         setError(
-          `${cause.message} Select Discard edits and use latest settings to review them.`,
+          "Hosting clans changed elsewhere. Select Use latest settings to replace your edits.",
         );
       }
     } finally {
@@ -629,14 +626,19 @@ export default function HostingClanControls({
       .filter((item) => item.archived === false && !attempts.has(item.tag))
       .map(emptyHost),
   ];
-  const matches = availableFamily(family, knownHosts).filter((item) =>
+  const available = availableFamily(family, knownHosts);
+  const matches = available.filter((item) =>
     `${item.name} ${item.tag}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
   const fieldsClan = addedHost.current || (choice ? emptyHost(choice) : null);
+  const checking = uncertain || needsSettingsRead.current;
+  const savedRefreshPending = rulesSaved.current && !!error;
   const submitLabel = busy
-    ? "Saving…"
+    ? checking
+      ? "Checking…"
+      : "Saving…"
     : canFinish
       ? "Done"
       : rulesSaved.current
@@ -680,7 +682,11 @@ export default function HostingClanControls({
         }
       />
       {notice && <p role="status">{notice}</p>}
-      {!open && error && <p role="alert">{error}</p>}
+      {!open && error && (
+        <p className="notice error" role="alert">
+          {error}
+        </p>
+      )}
       {open && (
         <ActionPanel
           title="Add hosting clan"
@@ -776,10 +782,21 @@ export default function HostingClanControls({
                             changeSelection(() => select(item));
                           }}
                         >
-                          {item.name} · {item.tag}
+                          <bdi>{item.name}</bdi> · {item.tag}
                         </Button>
                       ))}
-                      {!matches.length && <p>No other family clans match.</p>}
+                      {!matches.length &&
+                        (familyError ? (
+                          <p className="notice error" role="alert">
+                            {familyError}
+                          </p>
+                        ) : (
+                          <p>
+                            {!search.trim() && available.length === 0
+                              ? "All family clans are hosting."
+                              : "No family clans match."}
+                          </p>
+                        ))}
                     </div>
                   )}
                   {familyAllowed && onFamily && (
@@ -801,13 +818,21 @@ export default function HostingClanControls({
                     ref={tagInput}
                     label="Clan tag"
                     value={tag}
+                    error={lookupError}
                     disabled={busy}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !loading && tag.trim()) {
+                        event.preventDefault();
+                        void lookup();
+                      }
+                    }}
                     onChange={(event) => {
                       const value = event.target.value;
                       changeSelection(() => {
                         generation.current++;
                         setLoading(false);
                         setTag(value);
+                        setLookupError("");
                         select(null);
                       });
                     }}
@@ -830,10 +855,14 @@ export default function HostingClanControls({
             <div
               aria-label={`Selected clan: ${choice.name}`}
               className="hosting-clan-selected"
+              role="group"
               ref={selectedElement}
               tabIndex={-1}
             >
-              <strong>{choice.name}</strong> · {choice.tag}
+              <strong>
+                <bdi>{choice.name}</bdi>
+              </strong>
+              <span className="hosting-clan-selected-tag">{choice.tag}</span>
               {choice.awaiting && (
                 <>
                   <br />
@@ -884,8 +913,10 @@ export default function HostingClanControls({
           )}
           {error && (
             <div
-              className="notice error"
-              role="alert"
+              className={
+                savedRefreshPending ? "notice success" : "notice error"
+              }
+              role={savedRefreshPending ? "status" : "alert"}
               ref={errorElement}
               tabIndex={-1}
             >
@@ -927,7 +958,7 @@ export default function HostingClanControls({
                 setPartialFailure(false);
               }}
             >
-              Discard edits and use latest settings
+              Use latest settings
             </Button>
           )}
         </ActionPanel>
@@ -939,12 +970,14 @@ export default function HostingClanControls({
 export function ArchiveHostingClan({
   clan,
   disabled,
+  disabledReason = "",
   onChanged,
   onStart,
   onBusy,
 }: {
   clan: RosterClan;
   disabled: boolean;
+  disabledReason?: string;
   onChanged: () => Promise<void>;
   onStart?: () => void;
   onBusy: (value: boolean) => void;
@@ -993,7 +1026,9 @@ export function ArchiveHostingClan({
         variant="danger"
         icon={Archive}
         aria-describedby={
-          clan.assigned_count > 0 ? assignedReasonId : undefined
+          clan.assigned_count > 0 || disabledReason
+            ? assignedReasonId
+            : undefined
         }
         disabled={disabled || busy || clan.assigned_count > 0}
         onClick={() => {
@@ -1003,27 +1038,28 @@ export function ArchiveHostingClan({
       >
         Archive hosting clan
       </Button>
-      {clan.assigned_count > 0 && (
+      {(clan.assigned_count > 0 || disabledReason) && (
         <p id={assignedReasonId}>
-          {assignedPlayersReason(clan.assigned_count)}
+          {clan.assigned_count > 0
+            ? assignedPlayersReason(clan.assigned_count)
+            : disabledReason}
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="notice error" role="alert">
+          {error}
+        </p>
+      )}
       {confirm && (
         <ConfirmDialog
           heading="Archive hosting clan"
           danger
-          text={`Archive ${clan.name}? It will not host CWL in future seasons until you add it again.`}
+          text={`Archive ${clan.name} from hosting in every season while keeping existing assignments and history?`}
           confirmLabel="Archive clan"
           disabled={disabled || busy || clan.assigned_count > 0}
           onCancel={() => setConfirm(false)}
           onConfirm={() => void archive()}
-        >
-          <p>
-            Archiving is global: new placements stop in every season. Existing
-            assignments and history stay saved.
-          </p>
-        </ConfirmDialog>
+        />
       )}
     </>
   );

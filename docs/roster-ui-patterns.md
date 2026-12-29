@@ -1299,3 +1299,35 @@ edited in one place. Main clans are set up once in a side panel.
 The line is a sibling of the clan button, has a 44px target, and uses the saved status.
 Reads follow the open season and permission scope. Failure replaces the summary with
 “Reminder status unavailable” and hides the reminder lines until a successful retry.
+
+## Build roster small fixes (390)
+
+The Build roster header shows publication state once with distinct signup and
+roster labels. On desktop, counts and the two statuses share the first line.
+Header actions occupy the next line. On phones, Roster tools and Needs attention
+share one line and the same text size. Needs attention shows a count, warning
+icon and disclosure arrow, uses the error state when any issue is red and is
+hidden when there are no issues. The signup visibility action reads “Show
+signups to members.”
+
+Build, Finalize and Announce show title, help, season and Refresh in that order.
+Details keeps the Next action within 320 px and 360 px layouts. Phone tabs use
+Accounts, Compare, Hosting and Weights visually while preserving their full
+accessible names. Add signup has one Close control, with the existing discard
+confirmation for an unfinished form.
+
+Selection-only changes clear on navigation. Unsaved edits keep their leave
+confirmation. Mixed-pool selection actions list the accounts they would remove.
+Keep Next to Finalize available with the unplaced count beside it. The assignment
+result bar follows the list heading in keyboard order. It clears at the start of
+a new assignment. A confirmed Undo leaves a display-only result and keeps focus
+in open Details.
+While the bar is visible on phones, it takes the place of Back to top.
+
+Full weight accepts 155, 155k and 155000 as equivalent inputs, saves an integer
+and shows 155k after saving. This applies to Hosting clan weight ranges as well
+as player weights. Loot follows its own existing rules. Wait for the
+active pointer or keyboard interaction to finish before reordering a sorted
+weight queue, and keep typed values through refresh and refusal. Keep saved,
+unconfirmed and failed hosting outcomes distinct. Use the shared normal, full
+and over-capacity colors from 385 across the roster surfaces.

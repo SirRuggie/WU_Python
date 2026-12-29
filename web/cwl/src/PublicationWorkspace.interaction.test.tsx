@@ -85,6 +85,20 @@ it("Announcements skips comparison; readiness gates publishing; Cancel and stale
   );
   await act(async () => render("review"));
   const header = host.querySelector(".cwl-page-header")!;
+  const seasonControl = header.querySelector('[aria-label="Season"]')!;
+  const refreshControl = header.querySelector('[aria-label="Refresh"]')!;
+  expect(
+    seasonControl.compareDocumentPosition(refreshControl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await act(async () => (seasonControl as HTMLButtonElement).click());
+  expect(document.body.textContent).not.toContain("Select a season");
+  expect(document.body.textContent).toContain("November 2026");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+      .click(),
+  );
   const steps = host.querySelector('nav[aria-label="Fixture roster steps"]')!;
   expect(
     header.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING,

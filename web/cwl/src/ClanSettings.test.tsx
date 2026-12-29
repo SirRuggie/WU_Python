@@ -124,7 +124,7 @@ it("opens on row tap, focuses Close, respects dirty close guard and writes only 
     expect(
       document.getElementById(input.getAttribute("aria-describedby")!)
         ?.textContent,
-    ).toContain("in thousands (k)");
+    ).toContain("full weight or thousands");
   }
   await type("Minimum weight", "151");
   await act(async () => button("Close").click());
@@ -181,7 +181,8 @@ it("shows inclusive wording and a non-blocking same-pool shared-boundary note", 
       />,
     ),
   );
-  expect(document.body.textContent).toContain("Includes 150k to 170k.");
+  expect(document.body.textContent).toContain("Range: 150k–170k");
+  expect(document.body.textContent).not.toContain("Includes 150k");
   expect(document.body.textContent).toContain(
     "170k fits both Lazy.127 and Lazy.128.",
   );
@@ -500,7 +501,9 @@ it("hides the weight-unit description using always-imported roster CSS, without 
     ),
   );
   const unit = document.querySelector(".clan-settings-panel .sr-only")!;
-  expect(unit.textContent).toBe("Weights in thousands (k)");
+  expect(unit.textContent).toBe(
+    "Enter full weight or thousands: 155000, 155,000, 155 or 155k.",
+  );
   const css = readFileSync("src/rosterUi/primitives.css", "utf8");
   const rule = css.match(/\.roster-ui \.sr-only\s*\{([^}]+)\}/)?.[1];
   expect(rule).toBeDefined();
@@ -530,4 +533,74 @@ it("keeps highlighted hosting feedback below the shared top bar", () => {
   expect(rule).toContain("position: sticky");
   expect(rule).toContain("var(--wu-topbar-h, 0px)");
   expect(rule).toContain("background: var(--wu-surface)");
+});
+
+it.each(["155", "155k", "155K", "155000", "155,000"])(
+  "normalizes Hosting range %s to the same explicit-save payload",
+  async (input) => {
+    const save = vi.fn().mockResolvedValue(true),
+      dirty = vi.fn();
+    await act(async () =>
+      root.render(
+        <ClanSettingsEditor
+          clan={clan}
+          archived={false}
+          busy={false}
+          trigger={null}
+          onClose={() => true}
+          onDirty={dirty}
+          onSave={save}
+        />,
+      ),
+    );
+    await type("Minimum weight", input);
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Range: 155k–170k");
+    await act(async () => button("Save settings").click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      pool: "main",
+      capacity: 15,
+      min_weight: 155000,
+      max_weight: 170000,
+    });
+  },
+);
+
+it("renders saved Hosting limits with k while keeping typed drafts editable and reloaded values exact", async () => {
+  const save = vi.fn().mockResolvedValue(true);
+  const render = (min_weight: number, max_weight: number) =>
+    root.render(
+      <ClanSettingsEditor
+        clan={{ ...clan, min_weight, max_weight }}
+        archived={false}
+        busy={false}
+        trigger={null}
+        onClose={() => true}
+        onDirty={() => {}}
+        onSave={save}
+      />,
+    );
+  await act(async () => render(155000, 174001));
+  const inputs = () =>
+    [
+      ...document.querySelectorAll<HTMLInputElement>(
+        ".clan-settings-weight-input input",
+      ),
+    ].map((input) => input.value);
+  expect(inputs()).toEqual(["155k", "174.001k"]);
+  expect(button("Save settings").disabled).toBe(true);
+  await type("Minimum weight", "156000");
+  expect(inputs()).toEqual(["156000", "174.001k"]);
+  await act(async () => button("Save settings").click());
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    pool: "main",
+    capacity: 15,
+    min_weight: 156000,
+    max_weight: 174001,
+  });
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => render(156000, 174001));
+  expect(inputs()).toEqual(["156k", "174.001k"]);
 });

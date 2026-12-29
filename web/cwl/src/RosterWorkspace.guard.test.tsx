@@ -14,13 +14,16 @@ vi.mock("./RosterHeader", () => ({
   default: ({
     onSeasonChange,
     onCapacitySettings,
+    signupControls,
   }: {
     onSeasonChange: (id: string) => void;
     onCapacitySettings: (tag: string) => void;
+    signupControls?: ReactNode;
   }) => (
     <>
       <button onClick={() => onSeasonChange("2")}>Next season</button>
       <button onClick={() => onCapacitySettings("#FUN")}>Set capacity</button>
+      {signupControls}
     </>
   ),
 }));
@@ -51,7 +54,11 @@ vi.mock("./WeightQueue", () => ({
     );
   },
 }));
-vi.mock("./StaffSignupControls", () => ({ default: () => null }));
+vi.mock("./StaffSignupControls", () => ({
+  default: ({ onDirty }: { onDirty: (dirty: boolean) => void }) => (
+    <button onClick={() => onDirty(true)}>Edit signup draft</button>
+  ),
+}));
 vi.mock("./SignupActivity", () => ({ default: () => null }));
 vi.mock("./CompareClans", () => ({ default: () => <p>Comparison opened</p> }));
 vi.mock("./ClanSettings", () => ({
@@ -428,6 +435,59 @@ it("keeps selection across assign pool filters without a discard dialog", async 
       ).toContain("1 selected");
     }
     expect(window.confirm).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("keeps a real signup draft behind the discard guard on a tab change", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  state.api.mockResolvedValue({
+    revision: 1,
+    accounts: [],
+    clans: [],
+    metadata_updating: false,
+  });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === name,
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <RosterWorkspace
+            seasonId="1"
+            seasons={[
+              {
+                id: 1,
+                label: "January",
+                cwl_month: "2027-01",
+                status: "draft",
+              } as never,
+            ]}
+            onSeasonChange={() => {}}
+          />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    await act(async () => button("Edit signup draft").click());
+    await act(async () => button("Compare clans").click());
+    expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
+      "You have unsaved roster changes.",
+    );
+    await act(async () => button("Keep editing").click());
+    expect(host.textContent).not.toContain("Comparison opened");
   } finally {
     await act(async () => root.unmount());
     host.remove();

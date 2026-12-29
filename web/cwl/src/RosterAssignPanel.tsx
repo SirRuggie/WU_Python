@@ -22,6 +22,7 @@ type Props = {
   trigger: HTMLElement | null;
   onClose: () => void;
   onAssign: (destination: string | null) => Promise<boolean>;
+  onKeepPool?: (pool: "main" | "lazy") => void;
 };
 
 type Destination = {
@@ -75,6 +76,7 @@ export default function RosterAssignPanel({
   trigger,
   onClose,
   onAssign,
+  onKeepPool,
 }: Props) {
   const pending = useRef(false);
   const [error, setError] = useState("");
@@ -206,10 +208,40 @@ export default function RosterAssignPanel({
           </p>
         )}
         {pool === null && selectedAccounts.length > 0 && (
-          <p className="roster-assign-warning">
-            Main and Lazy accounts are selected together. Unassign is available;
-            select one pool to assign a clan.
-          </p>
+          <div className="roster-assign-warning">
+            <p>
+              Main and Lazy accounts are selected together. Keep one pool to
+              assign a clan.
+            </p>
+            {onKeepPool &&
+              (["main", "lazy"] as const).map((keepPool) => {
+                const removed = selectedAccounts.filter(
+                  (account) => account.pool !== keepPool,
+                );
+                return (
+                  <div className="roster-assign-keep-pool" key={keepPool}>
+                    <button
+                      type="button"
+                      className="roster-ui-button"
+                      disabled={busy || submitting}
+                      onClick={() => onKeepPool(keepPool)}
+                    >
+                      Keep {keepPool === "main" ? "Main" : "Lazy"} only
+                    </button>
+                    <p>
+                      Leaves the selection:{" "}
+                      {removed
+                        .map(
+                          (account) =>
+                            `${account.player_name} (${account.tag})`,
+                        )
+                        .join(", ")}
+                      .
+                    </p>
+                  </div>
+                );
+              })}
+          </div>
         )}
         {eligibilityUnavailable && (
           <p role="status">

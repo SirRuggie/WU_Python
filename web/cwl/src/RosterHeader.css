@@ -40,6 +40,38 @@
   order: 1;
   color: var(--roster-text-muted);
 }
+.roster-header-publication {
+  flex: 0 1 auto;
+  min-width: 0;
+  order: 1;
+}
+.roster-header-publication .publication-awareness {
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.roster-header-publication .publication-awareness-status {
+  white-space: normal;
+}
+.roster-header-attention {
+  min-width: 0;
+}
+.roster-header-attention[hidden] {
+  display: none;
+}
+.roster-header-attention > .roster-header-disclosure-toggle {
+  width: fit-content;
+  min-height: 44px;
+  cursor: pointer;
+}
+.roster-header-attention[data-open="true"] > .roster-header-disclosure-toggle {
+  margin-bottom: var(--wu-space-1);
+}
+.roster-header-attention .signup-activity:not(:empty) + .roster-capacity-alert {
+  margin-top: var(--wu-space-1);
+}
 .roster-header-signups,
 .roster-header-signups .staff-signup-controls,
 .roster-header-signups .staff-signup-bar {
@@ -50,10 +82,7 @@
   flex: 0 0 auto;
   min-width: 0;
 }
-.roster-header-summary[open] {
-  flex-basis: 100%;
-}
-.roster-header-summary > summary {
+.roster-header-summary > .roster-header-disclosure-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -68,10 +97,9 @@
   cursor: pointer;
   list-style: none;
 }
-.roster-header-summary > summary::-webkit-details-marker {
-  display: none;
-}
-.roster-header-summary[open] > summary svg {
+.roster-header-summary[data-open="true"]
+  > .roster-header-disclosure-toggle
+  svg {
   transform: rotate(180deg);
 }
 .roster-header-summary-content {
@@ -131,12 +159,6 @@
   color: inherit;
   cursor: pointer;
 }
-@media (min-width: 1100px) {
-  .roster-header > .publication-awareness,
-  .roster-header > .signup-activity {
-    grid-column: 1 / -1;
-  }
-}
 .shell .roster-header .cwl-page-header {
   margin-bottom: 0;
 }
@@ -178,14 +200,16 @@
     line-height: 1.2;
     overflow-wrap: normal;
   }
-  .roster-workspace .roster-header-summary > summary.roster-ui-button {
+  .roster-workspace
+    .roster-header-summary
+    > .roster-header-disclosure-toggle.roster-ui-button {
     box-sizing: border-box;
     min-height: 44px;
     padding: 2px;
     gap: 2px;
     font-size: 12px;
   }
-  .roster-header-summary > summary svg {
+  .roster-header-summary > .roster-header-disclosure-toggle svg {
     width: 14px;
     height: 14px;
     flex: none;
@@ -214,4 +238,104 @@
   .roster-header .cwl-page-header-title {
     grid-column: 1 / -1;
   }
+}
+
+/* Counts and both current statuses precede the action row at every width. */
+.roster-header-overview::after {
+  content: "";
+  flex-basis: 100%;
+  order: 1;
+}
+.roster-header-status-line,
+.roster-header-publication,
+.roster-header-publication .publication-awareness {
+  display: contents;
+}
+.roster-header-status,
+.roster-header-season-status,
+.roster-header-publication .publication-awareness-status {
+  order: 0;
+}
+.roster-header-publication .publication-awareness > button {
+  order: 2;
+  min-height: 44px;
+}
+.roster-header-disclosures {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: 0 4px;
+  order: 4;
+  min-width: 0;
+}
+.roster-header-disclosures:has([data-open="true"]) {
+  flex-basis: 100%;
+}
+.roster-header-disclosures
+  > .roster-header-disclosure
+  > .roster-header-disclosure-toggle.roster-ui-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 4px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.roster-header-attention[data-danger="true"]
+  > .roster-header-disclosure-toggle {
+  color: var(--roster-danger);
+  border-color: currentColor;
+}
+.roster-header-attention[data-open="true"] .roster-header-disclosure-arrow {
+  transform: rotate(180deg);
+}
+.roster-header-disclosures .roster-header-disclosure-toggle svg {
+  flex: none;
+}
+@media (max-width: 650px) {
+  .roster-header-disclosures {
+    flex-basis: 100%;
+  }
+  .roster-header-disclosures
+    > .roster-header-disclosure
+    > .roster-header-disclosure-toggle.roster-ui-button {
+    gap: 3px;
+    padding: 2px 4px;
+    font-size: 12px;
+  }
+}
+
+/* Both native toggle buttons stay in row one; open panels span the next rows. */
+.roster-header-disclosures > .roster-header-disclosure {
+  display: contents;
+}
+.roster-header-disclosures > .roster-header-disclosure[hidden],
+.roster-header-summary-content[hidden],
+.roster-header-attention-content[hidden] {
+  display: none;
+}
+.roster-header-disclosure-toggle {
+  grid-row: 1;
+  width: fit-content;
+  margin-bottom: 0;
+}
+.roster-header-summary > .roster-header-disclosure-toggle {
+  grid-column: 1;
+}
+.roster-header-attention > .roster-header-disclosure-toggle {
+  grid-column: 2;
+}
+.roster-header-summary-content,
+.roster-header-attention-content {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.roster-header-summary-content {
+  grid-row: 2;
+}
+.roster-header-attention-content {
+  grid-row: 3;
+  padding-block: 4px;
 }

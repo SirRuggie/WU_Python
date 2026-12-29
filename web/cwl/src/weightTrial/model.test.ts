@@ -367,3 +367,35 @@ it("keeps exact verified war labeling through a weight-only save without refresh
     ).toBe(true);
   }
 });
+
+it("accepts bare thousands only for the Full field and preserves integer payloads", () => {
+  const blank = { storages: "5", loot: "", full: "" };
+  for (const text of ["155", "155k", "155000"]) {
+    expect(validateDraft(editDraft(blank, "full", text))).toEqual({
+      storages: 5,
+      weight: 155000,
+    });
+  }
+  expect(validateDraft(editDraft(blank, "loot", "155000"))).toEqual({
+    storages: 5,
+    weight: 775000,
+  });
+  for (const text of ["0", "1555555"])
+    expect(() => validateDraft(editDraft(blank, "full", text))).toThrow();
+  expect(validateDraft(editDraft(blank, "full", ""))).toEqual({
+    storages: 5,
+    weight: null,
+  });
+});
+
+it("does not reinterpret an older saved sub-thousand weight as thousands", () => {
+  const draft = draftFor({
+    tag: "#OLD",
+    name: "Old",
+    town_hall: 16,
+    weight: 155,
+    revision: 1,
+  });
+  expect(draft.full).toBe("0.155k");
+  expect(() => validateDraft(draft)).toThrow("Full weight must end in 000");
+});

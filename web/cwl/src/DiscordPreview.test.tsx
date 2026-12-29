@@ -44,6 +44,8 @@ describe("Discord preview content safety", () => {
     expect(html).not.toMatch(/<button|<select|<a\b|href=|<script| onclick="/);
     expect(html).toContain("&lt;script&gt;send()&lt;/script&gt;");
     expect(html).toContain("Preview buttons do not send or open anything.");
+    expect(html).toContain("Live preview");
+    expect(html).not.toContain("LIVE PREVIEW");
   });
   it("blocks executable and private URLs while preserving approved artwork paths", () => {
     for (const value of [

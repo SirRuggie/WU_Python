@@ -2750,3 +2750,39 @@ Selecting a clan collapses the choice list to its identity and a guarded Change 
 Closing or discarding a failed or uncertain add performs one read-only roster refresh before the panel closes. The result reports the clan as added with setup still needed, not added, or still unconfirmed; it never repeats the add or settings write. Failed reads retain the pending attempt for later confirmation. The panel uses its local discard guard for this read so a workspace discard remount cannot lose the outcome.
 
 While a newly added row is highlighted, its single list-adjacent message stays visible below the shared top bar, including long lists. Change restores keyboard focus to the current family search or clan-tag field, and a successful Check add focuses the selected clan. Scope: frontend hosting follow-ups only; reminder setup is a separate subsequent commit. Required usability checks cover these isolated states at narrow and wide widths; no live provider or Discord requests are part of development verification.
+
+## Build roster small fixes (390, approved December 28, 2026)
+
+Build keeps Next to Finalize available and shows the unplaced count beside it. The
+Finalize confirmation stays in place. Leaving a view clears account selection.
+Unsaved signup, rules and weight edits still prompt before leaving a view, season
+or page. Assign offers explicit Main-only and Lazy-only choices and lists the
+accounts each choice would remove from the selection.
+
+Full weight accepts the short and whole-number forms. Saved player values and
+Hosting clan range limits display in thousands with a k suffix. Loot interpretation stays tied to the current entry mode. Missing
+weights delays a clan-sort move until the current interaction is complete and
+longer while typed changes are pending. A refused save preserves and refocuses the
+input with the error reason. No-clan search, location status and spoken ages match
+the other roster views.
+
+The hosting flow distinguishes search, list and save outcomes. Enter runs the
+clan-tag lookup, Archive explains why it is unavailable, and ambiguous reminder
+saves reconcile with a fresh list read or show that the state is unconfirmed. A new Assign attempt clears the previous Undo. The result bar keeps the outcome
+after Undo, including when Details has focus. A completed Undo leaves a
+display-only outcome. Save conflicts explain that the roster
+refreshed and invite a fresh review before saving.
+
+Ruggie approved the revised Build header on December 29, 2026 at 00:40 UTC.
+Needs attention shows the issue count, warning icon and open or closed arrow.
+It is red when any issue is red and is hidden at zero. On phones it shares a row
+and text size with Roster tools. The first account should start within the
+360 × 800 screen. On desktop, counts and both statuses share the first line and
+the buttons sit below. The signup status describes signup visibility. A
+withdrawn roster reads “Roster hidden” beside its version and date.
+
+The review also covers the Build, Finalize and Announce header order, mobile
+workflow tabs, narrow Details navigation, wording and single Add signup close
+control. Capacity colors belong to 385 and are checked for parity. The Auto-place
+help and result copy describe the existing no-weight rules. Planner, provider and
+storage behavior are outside this frontend batch.

@@ -655,3 +655,38 @@ it("uses the lineup clan name and falls back to its tag or generic Clan weights"
   });
   expect(host.textContent).toContain("Saves to Clan weights");
 });
+
+it.each(["155", "155k", "155000"])(
+  "Full accepts %s and submits an integer weight",
+  async (text) => {
+    const props = await render();
+    await click(button("Full"));
+    await type(input(), text);
+    expect(button("Save", rows()[0]).disabled).toBe(false);
+    expect(input().value).toBe(text);
+    await click(button("Save", rows()[0]));
+    expect(props.onSave).toHaveBeenCalledExactlyOnceWith("#P0Y", 155000);
+  },
+);
+
+it.each(["0", "1555555"])(
+  "rejects invalid Full %s without saving",
+  async (text) => {
+    const props = await render();
+    await click(button("Full"));
+    await type(input(), text);
+    expect(button("Save", rows()[0]).disabled).toBe(true);
+    expect(props.onSave).not.toHaveBeenCalled();
+  },
+);
+
+it("shows a refused save reason inline and returns focus to its unchanged draft", async () => {
+  const message = "Changed by someone else. Refresh and try again.";
+  const props = await render({ onSave: vi.fn().mockResolvedValue(message) });
+  await type(input(), "25000");
+  await click(button("Save", rows()[0]));
+  expect(props.onSave).toHaveBeenCalledOnce();
+  expect(rows()[0].textContent).toContain(message);
+  expect(input().value).toBe("25000");
+  expect(document.activeElement).toBe(input());
+});

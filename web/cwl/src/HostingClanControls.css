@@ -29,3 +29,18 @@
 .hosting-clan-selected > .roster-ui-button {
   margin-left: auto;
 }
+
+.hosting-clan-selected-tag {
+  overflow-wrap: anywhere;
+}
+.hosting-clan-selected {
+  row-gap: 12px;
+}
+.hosting-clan-choices {
+  gap: 12px;
+}
+@media (max-width: 699px) {
+  .hosting-clan-selected-tag {
+    flex-basis: 100%;
+  }
+}

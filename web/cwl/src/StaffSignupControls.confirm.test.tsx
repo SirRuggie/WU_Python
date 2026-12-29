@@ -148,18 +148,19 @@ it("adding a signup requires confirmation, Cancel writes zero, double confirmati
     },
   ]);
 });
-it("discard Cancel retains member selection and confirmed discard performs no write", async () => {
-  await act(async () =>
-    button("Cancel", document.querySelector(".staff-signup-form")!).click(),
-  );
+it("one close control confirms discard and never writes an unfinished signup", async () => {
+  const close = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Close panel"]',
+  )!;
+  expect(close).toBeTruthy();
+  expect(button("Cancel")).toBeUndefined();
+  await act(async () => close.click());
   expect(document.querySelector(".confirm-dialog")).not.toBeNull();
   await act(async () =>
     button("Cancel", document.querySelector(".confirm-dialog")!).click(),
   );
   expect(document.body.textContent).toContain("Choose fixture member");
-  await act(async () =>
-    button("Cancel", document.querySelector(".staff-signup-form")!).click(),
-  );
+  await act(async () => close.click());
   await act(async () =>
     button(
       "Discard signup",

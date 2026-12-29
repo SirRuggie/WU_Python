@@ -58,13 +58,18 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
 });
-async function render(items = [item()], version?: number) {
+async function render(
+  items = [item()],
+  version?: number,
+  onSummary?: (count: number, danger: boolean) => void,
+) {
   api.mockImplementation((_path: string, method?: string) =>
     Promise.resolve(method ? { ok: true } : { items }),
   );
   await act(async () =>
     root.render(
       <SignupActivity
+        onSummary={onSummary}
         seasonId="1"
         roster={
           {
@@ -382,4 +387,13 @@ it("a late poll cannot resurrect an item reviewed while the read was in flight",
   expect(host.querySelector(".signup-activity-line")).toBeNull();
   await act(async () => finish({ items: [item()] }));
   expect(host.querySelector(".signup-activity-line")).toBeNull();
+});
+
+it("reports actionable changes and clears the attention count after review", async () => {
+  const summary = vi.fn();
+  await render([item()], undefined, summary);
+  expect(summary).toHaveBeenLastCalledWith(1, false);
+  await open();
+  await click("Mark reviewed");
+  expect(summary).toHaveBeenLastCalledWith(0, false);
 });

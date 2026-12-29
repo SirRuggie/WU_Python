@@ -543,8 +543,9 @@ export default function RosterBalance({
             {publicationStatus === "published" && published && (
               <p className="notice warning">
                 Changes draft placements for{" "}
-                {publishedMoveCount(preview, published)} players with published
-                assignments. Members see no change until you publish.
+                {countLabel(publishedMoveCount(preview, published), "player")}{" "}
+                with published assignments. Members see no change until you
+                publish.
               </p>
             )}
             {publicationStatus === "loading" && (
@@ -633,7 +634,7 @@ export default function RosterBalance({
                       <strong>
                         {a?.player_name || p.tag}
                         {automatic &&
-                          ` · ${a?.effective_weight == null ? "no weight" : compactRosterWeight(a.effective_weight)}`}
+                          ` · ${a?.effective_weight == null ? `${a?.town_hall ? `TH${a.town_hall}` : "Town Hall unknown"} · no weight` : compactRosterWeight(a.effective_weight)}`}
                       </strong>
                       <span>
                         {clanName(a?.assigned_clan_tag ?? null)} →{" "}
@@ -663,7 +664,12 @@ export default function RosterBalance({
                   <li key={p.tag}>
                     {roster.accounts.find((a) => a.tag === p.tag)
                       ?.player_name || p.tag}{" "}
-                    · {reasons[p.reason] || p.reason}
+                    ·{" "}
+                    {automatic &&
+                    chosenPool === "main" &&
+                    p.reason === "missing_weight"
+                      ? "No weight · Main clans have a weight range"
+                      : reasons[p.reason] || p.reason}
                     {hiddenTags.includes(p.tag) && " · Not visible in list"}
                   </li>
                 ))}

@@ -49,11 +49,12 @@ const button = (text: string, scope: ParentNode = document) =>
 async function click(text: string, scope: ParentNode = document) {
   await act(async () => button(text, scope).click());
 }
-async function mount(owner = true) {
+async function mount(owner = true, refreshTarget?: HTMLElement) {
   await act(async () =>
     root.render(
       <DashboardPermissions.Provider value={{ owner, permissions: [] }}>
         <ManageBridgeWorkspace
+          refreshTarget={refreshTarget}
           seasonId="1"
           seasonLabel="November 2026"
           publicationVersion={2}
@@ -149,7 +150,7 @@ it("loads the derived month only on tap, then confirms a linked change once", as
   await click("Change month");
   expect(document.querySelectorAll(".confirm-dialog")).toHaveLength(1);
   expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
-    "from 2026-11 to 2026-12",
+    "from November 2026 to December 2026",
   );
   await click("Cancel");
   expect(api.mock.calls.filter((c) => c[1] === "POST")).toHaveLength(1);
@@ -530,4 +531,24 @@ it("uses closing check-first recovery when the automatic run requires it", async
   expect(host.textContent).not.toContain("closing-review");
   expect(button("Retry")).toBeUndefined();
   expect(api.mock.calls.some(([, method]) => method === "POST")).toBe(false);
+});
+
+it("places the existing refresh in the page header target and preserves its read-only action", async () => {
+  const target = document.createElement("div");
+  host.before(target);
+  try {
+    await mount(true, target);
+    expect(host.querySelector('[aria-label="Refresh"]')).toBeNull();
+    expect(target.querySelectorAll('[aria-label="Refresh"]')).toHaveLength(1);
+    api.mockClear();
+    await click("Refresh status", target);
+    expect(
+      api.mock.calls.some(([path]) => String(path).includes("manage-bridge")),
+    ).toBe(true);
+    expect(
+      api.mock.calls.some(([, method]) => method && method !== "GET"),
+    ).toBe(false);
+  } finally {
+    target.remove();
+  }
 });

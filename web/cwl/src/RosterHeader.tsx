@@ -4,8 +4,8 @@ import RefreshControl from "./RefreshControl";
 import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
 import RosterHelp from "./RosterHelp";
 import CwlPageHeader from "./CwlPageHeader";
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, WandSparkles } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, TriangleAlert, WandSparkles } from "lucide-react";
 import { api, ApiError, type Pool, type Season } from "./api";
 import { draftPublicationStatus, type PublicationDraft } from "./publication";
 import type { RosterSnapshot } from "./roster";
@@ -91,6 +91,14 @@ export default function RosterHeader({
     draft?: PublicationDraft;
   } | null>(null);
   const [publicationAttempt, setPublicationAttempt] = useState(0);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const disclosureId = useId();
+  const [activityAttention, setActivityAttention] = useState({
+    seasonId,
+    count: 0,
+    danger: false,
+  });
   const workingFades = useHorizontalFades<HTMLDivElement>();
   const request = useRef(0);
   const onAccessErrorRef = useRef(onAccessError);
@@ -186,6 +194,13 @@ export default function RosterHeader({
         clan.capacity !== 30,
     ) ?? [];
 
+  const activitySummary =
+    activityAttention.seasonId === seasonId && canSignups
+      ? activityAttention
+      : { count: 0, danger: false };
+  const attentionCount =
+    activitySummary.count + (canRoster ? missingCapacityClans.length : 0);
+
   return (
     <header className="roster-header roster-ui" aria-label="Roster overview">
       <CwlPageHeader
@@ -205,7 +220,9 @@ export default function RosterHeader({
             disabled={navigationDisabled}
             onValueChange={onSeasonChange}
             options={[
-              { value: "", label: "Select a season" },
+              ...(seasons.length
+                ? []
+                : [{ value: "", label: "Select a season" }]),
               ...monthSeasons(seasons).map((season) => ({
                 value: String(season.id),
                 label: seasonMonthLabel(season),
@@ -245,149 +262,218 @@ export default function RosterHeader({
                   : "Signups closed"}
             </span>
           ) : null}
-          <span className="roster-header-status" role="status">
-            {publicationStatus === "current"
-              ? `Published v${publication?.draft?.published?.version}`
-              : publicationStatus === "changed"
-                ? "Unpublished changes"
-                : publicationStatus === "unavailable"
-                  ? "Status unavailable"
-                  : publicationStatus === "unpublished"
-                    ? "Not published"
-                    : "Checking publication…"}
-          </span>
-          <details className="roster-header-summary">
-            <summary
-              className="roster-ui-button"
-              aria-label={`Roster tools · ${viewLabel}`}
-              title="Roster tools"
-            >
-              <span>Roster tools</span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </summary>
-            <div className="roster-header-summary-content">
-              {seasonId &&
-                publicationStatus === "current" &&
-                publication?.draft && (
-                  <PublicationAwarenessBanner
-                    published={publication.draft.published}
-                    lastPublication={publication.draft.last_publication}
-                    changed={publication.draft.draft_changed}
-                    canPublish={canPublish}
-                    onReview={onFinalize}
-                    disabled={uiLocked}
-                  />
-                )}
-              {roster && (
-                <div
-                  ref={workingFades.ref}
-                  className="roster-header-working has-horizontal-fades"
-                  data-fade-left={workingFades.left}
-                  data-fade-right={workingFades.right}
-                  aria-label="Working roster counts"
+          {publication?.seasonId === seasonId && publication.draft ? (
+            <div className="roster-header-publication">
+              <PublicationAwarenessBanner
+                hiddenLabel="Roster hidden"
+                published={publication.draft.published}
+                lastPublication={publication.draft.last_publication}
+                changed={publication.draft.draft_changed}
+                canPublish={canPublish}
+                onReview={onFinalize}
+                disabled={uiLocked}
+              />
+            </div>
+          ) : publicationStatus === "unavailable" ? (
+            <div className="roster-header-publication">
+              <div className="publication-awareness" role="status">
+                <span className="publication-awareness-status">
+                  Publication status unavailable
+                </span>
+                <Button
+                  disabled={uiLocked}
+                  onClick={() => setPublicationAttempt((value) => value + 1)}
                 >
-                  <Button
-                    onClick={() => onStatusFilter("all")}
-                    disabled={uiLocked}
+                  Retry status
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <span className="roster-header-status" role="status">
+              Checking publication…
+            </span>
+          )}
+          <div className="roster-header-disclosures">
+            <div
+              className="roster-header-summary roster-header-disclosure"
+              data-open={toolsOpen}
+            >
+              <button
+                type="button"
+                aria-expanded={toolsOpen}
+                aria-controls={`${disclosureId}-tools`}
+                onClick={() => setToolsOpen((value) => !value)}
+                className="roster-ui-button roster-header-disclosure-toggle"
+                aria-label={`Roster tools · ${viewLabel}`}
+                title="Roster tools"
+              >
+                <span>Roster tools</span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+              <div
+                role="region"
+                aria-label="Roster tools"
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Escape" &&
+                    !event.defaultPrevented &&
+                    event.currentTarget.contains(event.target as Node)
+                  ) {
+                    setToolsOpen(false);
+                    (
+                      event.currentTarget
+                        .previousElementSibling as HTMLButtonElement
+                    )?.focus();
+                  }
+                }}
+                id={`${disclosureId}-tools`}
+                hidden={!toolsOpen}
+                className="roster-header-summary-content"
+              >
+                {roster && (
+                  <div
+                    ref={workingFades.ref}
+                    className="roster-header-working has-horizontal-fades"
+                    data-fade-left={workingFades.left}
+                    data-fade-right={workingFades.right}
+                    aria-label="Working roster counts"
                   >
-                    <strong>{formatNumber(accounts.length)}</strong>{" "}
-                    {countNoun(accounts.length, "signup")}
-                  </Button>
-                  <div className="roster-header-unplaced">
                     <Button
-                      aria-pressed={activeStatuses.includes("unassigned")}
-                      onClick={() => onStatusFilter("unassigned")}
+                      onClick={() => onStatusFilter("all")}
                       disabled={uiLocked}
                     >
-                      <strong>{unplaced}</strong> unplaced
+                      <strong>{formatNumber(accounts.length)}</strong>{" "}
+                      {countNoun(accounts.length, "signup")}
                     </Button>
-                    {canAutoPlace && (
+                    <div className="roster-header-unplaced">
                       <Button
-                        icon={WandSparkles}
+                        aria-pressed={activeStatuses.includes("unassigned")}
+                        onClick={() => onStatusFilter("unassigned")}
                         disabled={uiLocked}
-                        onClick={(event) => onAutoPlace(event.currentTarget)}
                       >
-                        Auto-place
+                        <strong>{unplaced}</strong> unplaced
                       </Button>
+                      {canAutoPlace && (
+                        <Button
+                          icon={WandSparkles}
+                          disabled={uiLocked}
+                          onClick={(event) => onAutoPlace(event.currentTarget)}
+                        >
+                          Auto-place
+                        </Button>
+                      )}
+                    </div>
+                    <Button
+                      aria-pressed={activeStatuses.includes("missing_weight")}
+                      onClick={() => onStatusFilter("missing_weight")}
+                      disabled={uiLocked}
+                    >
+                      <strong>{missingWeight}</strong> no weight
+                      {pool !== "all" && missingWeight !== poolMissingWeight
+                        ? " (all pools)"
+                        : ""}
+                    </Button>
+                  </div>
+                )}{" "}
+              </div>
+            </div>{" "}
+            <div
+              className="roster-header-attention roster-header-disclosure"
+              data-open={attentionOpen}
+              hidden={attentionCount === 0}
+              data-danger={activitySummary.danger}
+            >
+              <button
+                type="button"
+                aria-expanded={attentionOpen}
+                aria-controls={`${disclosureId}-attention`}
+                onClick={() => setAttentionOpen((value) => !value)}
+                className="roster-ui-button roster-header-disclosure-toggle"
+              >
+                <TriangleAlert
+                  className="roster-header-attention-icon"
+                  size={16}
+                  aria-hidden="true"
+                />
+                <span>Needs attention ({attentionCount})</span>
+                <ChevronDown
+                  className="roster-header-disclosure-arrow"
+                  size={16}
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                role="region"
+                aria-label="Needs attention"
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Escape" &&
+                    !event.defaultPrevented &&
+                    event.currentTarget.contains(event.target as Node)
+                  ) {
+                    setAttentionOpen(false);
+                    (
+                      event.currentTarget
+                        .previousElementSibling as HTMLButtonElement
+                    )?.focus();
+                  }
+                }}
+                id={`${disclosureId}-attention`}
+                hidden={!attentionOpen}
+                className="roster-header-attention-content"
+              >
+                {seasonId && canSignups && (
+                  <SignupActivity
+                    key={seasonId}
+                    onSummary={(count, danger) =>
+                      setActivityAttention((current) =>
+                        current.seasonId === seasonId &&
+                        current.count === count &&
+                        current.danger === danger
+                          ? current
+                          : { seasonId, count, danger },
+                      )
+                    }
+                    seasonId={seasonId}
+                    roster={roster}
+                    publishedVersion={
+                      publication?.seasonId === seasonId
+                        ? publication.draft?.published?.version
+                        : undefined
+                    }
+                    disabled={uiLocked}
+                    canCompare={canRoster}
+                    onFill={onFillSignupSpot}
+                    onDetails={onSignupDetails}
+                  />
+                )}
+                {canRoster && missingCapacityClans.length > 0 && (
+                  <div className="roster-capacity-alert">
+                    <span>
+                      ⚠{" "}
+                      {missingCapacityClans.length === 1
+                        ? `${missingCapacityClans[0].name} has`
+                        : `${countLabel(missingCapacityClans.length, "clan")} have`}{" "}
+                      no clan size set
+                    </span>
+                    {onCapacitySettings && (
+                      <button
+                        type="button"
+                        disabled={navigationDisabled}
+                        onClick={() =>
+                          onCapacitySettings(missingCapacityClans[0].tag)
+                        }
+                      >
+                        Set in Hosting clans ›
+                      </button>
                     )}
                   </div>
-                  <Button
-                    aria-pressed={activeStatuses.includes("missing_weight")}
-                    onClick={() => onStatusFilter("missing_weight")}
-                    disabled={uiLocked}
-                  >
-                    <strong>{missingWeight}</strong> no weight
-                    {pool !== "all" && missingWeight !== poolMissingWeight
-                      ? " (all pools)"
-                      : ""}
-                  </Button>
-                </div>
-              )}{" "}
+                )}
+              </div>
             </div>
-          </details>
+          </div>
         </div>
       </div>
-
-      {seasonId &&
-        publicationStatus !== "current" &&
-        (publication?.seasonId === seasonId && publication.draft ? (
-          <PublicationAwarenessBanner
-            published={publication.draft.published}
-            lastPublication={publication.draft.last_publication}
-            changed={publication.draft.draft_changed}
-            canPublish={canPublish}
-            onReview={onFinalize}
-            disabled={uiLocked}
-          />
-        ) : publicationStatus === "unavailable" ? (
-          <div className="publication-awareness" role="status">
-            <span className="publication-awareness-status">
-              Publication status unavailable
-            </span>
-            <Button
-              disabled={uiLocked}
-              onClick={() => setPublicationAttempt((value) => value + 1)}
-            >
-              Retry status
-            </Button>
-          </div>
-        ) : null)}
-      {seasonId && canSignups && (
-        <SignupActivity
-          key={seasonId}
-          seasonId={seasonId}
-          roster={roster}
-          publishedVersion={
-            publication?.seasonId === seasonId
-              ? publication.draft?.published?.version
-              : undefined
-          }
-          disabled={uiLocked}
-          canCompare={canRoster}
-          onFill={onFillSignupSpot}
-          onDetails={onSignupDetails}
-        />
-      )}
-      {canRoster && missingCapacityClans.length > 0 && (
-        <div className="roster-capacity-alert">
-          <span>
-            ⚠{" "}
-            {missingCapacityClans.length === 1
-              ? `${missingCapacityClans[0].name} has`
-              : `${countLabel(missingCapacityClans.length, "clan")} have`}{" "}
-            no clan size set
-          </span>
-          {onCapacitySettings && (
-            <button
-              type="button"
-              disabled={navigationDisabled}
-              onClick={() => onCapacitySettings(missingCapacityClans[0].tag)}
-            >
-              Set in Hosting clans ›
-            </button>
-          )}
-        </div>
-      )}
     </header>
   );
 }

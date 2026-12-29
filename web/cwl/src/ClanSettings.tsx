@@ -170,6 +170,16 @@ export default function ClanSettings(props: Props) {
       publish(text);
     }
   };
+  const previousNoticeScope = useRef(`${props.seasonId}:${props.pool}`);
+  useEffect(() => {
+    const scope = `${props.seasonId}:${props.pool}`;
+    if (previousNoticeScope.current === scope) return;
+    previousNoticeScope.current = scope;
+    noticeTurn.current++;
+    added.current = null;
+    setHostingNotice(null);
+    props.onNotice?.(null);
+  }, [props.pool, props.seasonId, props.onNotice]);
   const visibleNotice =
     props.notice === undefined ? hostingNotice : props.notice;
   const loadChannels = useCallback(() => {
@@ -592,7 +602,9 @@ export default function ClanSettings(props: Props) {
                     >
                       <span className="roster-clan-chip-content">
                         <span className="roster-clan-chip-top">
-                          <strong>{item.name}</strong>
+                          <strong>
+                            <bdi>{item.name}</bdi>
+                          </strong>
                           <span className="roster-clan-chip-count">
                             {item.assigned_count} / {item.capacity ?? "—"}
                             {rosterCapacity(
@@ -996,13 +1008,22 @@ export function ClanSettingsEditor({
               </ul>
             </details>
           )}
-          {poolError && <p role="alert">{poolError}</p>}
-          {error && <p role="alert">{error}</p>}
+          {poolError && (
+            <p className="notice error" role="alert">
+              {poolError}
+            </p>
+          )}
+          {error && (
+            <p className="notice error" role="alert">
+              {error}
+            </p>
+          )}
           {stale && changed && (
-            <p role="alert">
-              Hosting clans changed elsewhere. Your edits are preserved.{" "}
+            <p className="notice error" role="alert">
+              Hosting clans changed elsewhere. Select Use latest settings to
+              replace your edits.{" "}
               <Button disabled={busy} onClick={latest}>
-                Discard edits and use latest settings
+                Use latest settings
               </Button>
             </p>
           )}
@@ -1012,6 +1033,11 @@ export function ClanSettingsEditor({
         <ArchiveHostingClan
           clan={clan}
           disabled={busy || changed}
+          disabledReason={
+            changed
+              ? "Save or discard your clan settings before archiving."
+              : ""
+          }
           onChanged={onArchiveChanged}
           onStart={onArchiveStart}
           onBusy={onArchiveBusy}

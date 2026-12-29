@@ -269,7 +269,7 @@ export default function DiscordPreview({
     <section className="discord-preview" aria-label={label}>
       <header>
         <strong>{label}</strong>
-        <span>LIVE PREVIEW</span>
+        <span>Live preview</span>
       </header>
       <small className="discord-preview-caption">{caption}</small>
       {status && (

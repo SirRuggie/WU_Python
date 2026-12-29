@@ -265,7 +265,7 @@ export default function StaffSignupControls({
             disabled={working || disabled}
             onClick={() => void signup.begin("fix")}
           >
-            Fix ›
+            Show signups to members
           </Button>
         )}
         <span className="staff-signup-bar-actions">
@@ -355,15 +355,6 @@ export default function StaffSignupControls({
           <div className="staff-signup-form">
             <div className="section-heading">
               <h3>Select how to add</h3>
-              <Button
-                icon={X}
-                disabled={working}
-                onClick={async () => {
-                  if (await canDiscard()) close();
-                }}
-              >
-                Cancel
-              </Button>
             </div>
             <SectionTabs
               id="add-signup-method"

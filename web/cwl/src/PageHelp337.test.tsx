@@ -39,7 +39,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function declaredHelp(file: string) {
+function declaredHelp(file: string, step: "review" | "announce") {
   const source = ts.createSourceFile(
     file,
     readFileSync("src/" + file, "utf8"),
@@ -58,14 +58,18 @@ function declaredHelp(file: string) {
           ts.isJsxAttribute(attribute) &&
           attribute.name.getText(source) === "title",
       );
-      if (
-        title &&
-        ts.isJsxAttribute(title) &&
-        title.initializer &&
-        ts.isStringLiteral(title.initializer) &&
-        title.initializer.text.startsWith("About ")
-      ) {
-        expression ??= node.getText(source);
+      if (title && ts.isJsxAttribute(title) && title.initializer) {
+        const initializer = title.initializer;
+        const aboutTitle = (node: ts.Node) =>
+          ts.isStringLiteral(node) && node.text.startsWith("About ");
+        const stepTitle =
+          ts.isJsxExpression(initializer) &&
+          initializer.expression &&
+          ts.isConditionalExpression(initializer.expression) &&
+          aboutTitle(initializer.expression.whenTrue) &&
+          aboutTitle(initializer.expression.whenFalse);
+        if (aboutTitle(initializer) || stepTitle)
+          expression ??= node.getText(source);
       }
     }
     ts.forEachChild(node, visit);
@@ -75,16 +79,24 @@ function declaredHelp(file: string) {
   const program = ts.transpileModule("const help = (" + expression + ");", {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  return new Function("React", "HelpButton", program + "\nreturn help;")(
-    React,
-    HelpButton,
-  ) as React.ReactNode;
+  return new Function(
+    "React",
+    "HelpButton",
+    "step",
+    program + "\nreturn help;",
+  )(React, HelpButton, step) as React.ReactNode;
 }
 
-it.each(files)(
-  "opens and dismisses the declared help for %s with focus restoration",
-  async (file) => {
-    const help = declaredHelp(file);
+const helpCases = files.flatMap((file) =>
+  (file === "PublicationWorkspace.tsx"
+    ? (["review", "announce"] as const)
+    : (["review"] as const)
+  ).map((step) => ({ file, step })),
+);
+it.each(helpCases)(
+  "opens and dismisses the declared help for $file ($step) with focus restoration",
+  async ({ file, step }) => {
+    const help = declaredHelp(file, step);
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -98,6 +110,10 @@ it.each(files)(
         ".cwl-page-header-title .page-help-trigger",
       )!;
       expect(trigger).toBeTruthy();
+      if (file === "PublicationWorkspace.tsx")
+        expect(trigger.getAttribute("aria-label")).toBe(
+          step === "announce" ? "About Announcements" : "About Finalize roster",
+        );
       trigger.getClientRects = () =>
         [{ width: 44, height: 44 }] as unknown as DOMRectList;
       trigger.focus();
