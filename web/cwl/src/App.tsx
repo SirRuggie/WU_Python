@@ -183,6 +183,9 @@ function App() {
   } | null>(null);
   const [rosterReadiness, setRosterReadiness] =
     useState<ReadinessFilter>("all");
+  const [rosterReadinessPool, setRosterReadinessPool] = useState<
+    Pool | undefined
+  >();
   const [view, setView] = useState<View>(entryTarget.view);
   const [townHallPath, setTownHallPath] = useState(entryTarget.townHallPath);
   const [rosterBusy, setRosterBusy] = useState(false);
@@ -1083,6 +1086,7 @@ function App() {
         /* Optional preference. */
       }
       setRosterReadiness("all");
+      setRosterReadinessPool(undefined);
       setRosterVisit((value) => value + 1);
       if (view !== "roster")
         navigation.current?.write(
@@ -2708,8 +2712,10 @@ function App() {
                   step={publicationStep}
                   onStepChange={setPublicationStep}
                   onNavigateStep={openPublication}
-                  onFix={(filter) => {
+                  onSeasons={() => changeView("staff")}
+                  onFix={(filter, pool) => {
                     setRosterReadiness(filter);
+                    setRosterReadinessPool(pool);
                     changeView("roster");
                   }}
                   seasonId={seasonId}
@@ -2795,6 +2801,7 @@ function App() {
                   onDirty={setCwlDirty}
                   key={`${seasonId}:${rosterVisit}`}
                   initialReadiness={rosterReadiness}
+                  initialReadinessPool={rosterReadinessPool}
                   onReviewPublication={
                     allowedView("publication") === "publication"
                       ? () => {

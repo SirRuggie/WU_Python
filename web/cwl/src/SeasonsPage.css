@@ -17,3 +17,21 @@
   padding-block: 10px;
   cursor: pointer;
 }
+
+.season-facts {
+  display: grid;
+  gap: var(--wu-space-2);
+  margin-block: var(--wu-space-3);
+}
+.season-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}
+.season-facts dt {
+  font-weight: 600;
+  min-width: 6rem;
+}
+.season-facts dd {
+  margin: 0;
+}

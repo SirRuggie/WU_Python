@@ -34,10 +34,21 @@ async function mount({
   blockers = [] as string[],
   warnings = [] as string[],
   allowed = true,
+  deadline = null as string | null,
+  readFails = false,
+  bonusFails = false,
 } = {}) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  readiness.mockResolvedValue({ published, blockers, warnings });
-  const seasons = [nov, { ...dec, signup_open: open }];
+  readiness.mockImplementation(async (_id, onPublication) => {
+    if (bonusFails) throw new Error("bonus unavailable");
+    onPublication?.(readFails ? "unavailable" : published);
+    if (readFails) throw new Error("offline");
+    return { published, blockers, warnings };
+  });
+  const seasons = [
+    nov,
+    { ...dec, signup_open: open, signup_deadline: deadline },
+  ];
   api.mockImplementation(async (path: string) =>
     path === "/seasons"
       ? { seasons, member_season: { season_id: id, revision: 4 } }
@@ -103,7 +114,9 @@ it.each([false, true])(
 it("NULL fallback shows and opens newest season through existing confirmation", async () => {
   const { host, cleanup } = await mount({ id: null as unknown as number });
   try {
-    expect(host.textContent).toContain("Not shown to members");
+    expect(host.querySelector(".season-facts")?.textContent).toContain(
+      "MembersHidden",
+    );
     await act(async () => button("Show and open signups", host).click());
     expect(document.querySelector("dialog")?.textContent).toContain(
       "Show it to members and open signups?",
@@ -300,13 +313,13 @@ it.each([false, true])(
   },
 );
 
-it("NULL hidden already-open month offers Show and open via show-only fix", async () => {
+it("NULL hidden already-open month offers Show to members via show-only fix", async () => {
   const { host, cleanup } = await mount({
     id: null as unknown as number,
     open: true,
   });
   try {
-    await act(async () => button("Show and open signups", host).click());
+    await act(async () => button("Show to members", host).click());
     expect(button("Close signups", host)).toBeUndefined();
     expect(document.querySelector("dialog")?.textContent).toContain(
       "Show it to members?",
@@ -314,6 +327,170 @@ it("NULL hidden already-open month offers Show and open via show-only fix", asyn
     expect(
       button("Show to members", document.querySelector("dialog")!),
     ).toBeTruthy();
+  } finally {
+    await cleanup();
+  }
+});
+
+it("keeps one secondary Close signups action after publication while Start remains gold", async () => {
+  const { host, cleanup } = await mount({ open: true, published: true });
+  try {
+    const close = button("Close signups", host);
+    expect(close).toBeDefined();
+    expect(close.classList.contains("is-primary")).toBe(false);
+    expect(
+      button("Start January 2027", host).classList.contains("is-primary"),
+    ).toBe(true);
+    expect(
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Close signups",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await cleanup();
+  }
+});
+
+it("shows a passed deadline in the season card with one Close signups action", async () => {
+  const { host, cleanup } = await mount({
+    open: true,
+    published: true,
+    deadline: "2020-01-01T12:00:00Z",
+  });
+  try {
+    expect(host.querySelector(".card")?.textContent).toContain(
+      "Signup deadline passed",
+    );
+    expect(
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Close signups",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await cleanup();
+  }
+});
+it("shows publication unavailable when the status read fails", async () => {
+  const { host, cleanup } = await mount({ readFails: true });
+  try {
+    expect(host.querySelector(".season-facts")?.textContent).toContain(
+      "RosterUnavailable",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+it.each([false, true])(
+  "hidden open season keeps Show and one Close when deadline or published (%s)",
+  async (published) => {
+    const { host, cleanup } = await mount({
+      id: null as unknown as number,
+      open: true,
+      published,
+      deadline: published ? null : "2020-01-01T12:00:00Z",
+    });
+    try {
+      expect(button("Show to members", host)).toBeDefined();
+      expect(
+        [...host.querySelectorAll("button")].filter(
+          (b) => b.textContent === "Close signups",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+it("bonus failure leaves pending publication Checking until its own read completes", async () => {
+  const { host, cleanup } = await mount({ bonusFails: true });
+  try {
+    expect(host.querySelector(".season-facts")?.textContent).toContain(
+      "RosterChecking…",
+    );
+    expect(button("Open signups", host)).toBeUndefined();
+    await act(async () => readiness.mock.calls.at(-1)![1](true));
+    expect(host.querySelector(".season-facts")?.textContent).toContain(
+      "RosterPublished",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+it.each([2, null])(
+  "does not offer an opening action after an unavailable publication read (%s)",
+  async (id) => {
+    const { host, cleanup } = await mount({
+      id: id as number,
+      readFails: true,
+    });
+    try {
+      expect(button("Open signups", host)).toBeUndefined();
+      expect(button("Show and open signups", host)).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  },
+);
+
+it("hidden open season closes through a confirmation that preserves its hidden visibility", async () => {
+  const { host, cleanup } = await mount({
+    id: null as unknown as number,
+    open: true,
+    published: true,
+  });
+  api.mockClear();
+  try {
+    await act(async () => button("Close signups", host).click());
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain(
+      "The season stays hidden from members.",
+    );
+    expect(dialog.textContent).not.toContain(
+      "The season stays visible to members.",
+    );
+    await act(async () => button("Close signups", dialog).click());
+    const writes = api.mock.calls.filter(
+      ([, method]) => method === "PATCH" || method === "PUT",
+    );
+    expect(writes).toEqual([
+      [
+        "/seasons/2",
+        "PATCH",
+        { signup_open: false, expected_signup_open: true },
+      ],
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+it("returns Cancel focus to the Close opener after the season check disables it", async () => {
+  const { host, cleanup } = await mount({ open: true, published: true });
+  try {
+    const opener = button("Close signups", host);
+    opener.focus();
+    let resolve!: (value: unknown) => void;
+    api.mockImplementation(
+      async () =>
+        new Promise((yes) => {
+          resolve = yes;
+        }),
+    );
+    await act(async () => opener.click());
+    expect(opener.disabled).toBe(true);
+    opener.blur();
+    await act(async () =>
+      resolve({
+        seasons: [{ ...dec, signup_open: true }],
+        member_season: { season_id: 2, revision: 4 },
+      }),
+    );
+    await act(async () =>
+      button("Cancel", document.querySelector("dialog")!).click(),
+    );
+    await act(async () => new Promise((yes) => setTimeout(yes, 30)));
+    expect(document.activeElement).toBe(opener);
   } finally {
     await cleanup();
   }

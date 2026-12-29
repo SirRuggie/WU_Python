@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
   capacityWarnings,
+  underCapacityWarnings,
+  publicationWarnings,
   finalizeStatus,
   publicationDate,
 } from "./publicationStatus";
@@ -50,4 +52,117 @@ it("counts over-full clans and excess players across both pools, not all their p
     clans: 2,
     players: 3,
   });
+});
+
+it("counts filler seats for under-size clans and excludes empty or unset clans", () => {
+  const preview = {
+    accounts: [
+      { assigned_clan_tag: "A" },
+      { assigned_clan_tag: "A", roster_filler: true },
+      { assigned_clan_tag: "B" },
+      { assigned_clan_tag: "C" },
+    ],
+    clans: [
+      { tag: "A", pool: "lazy", capacity: 3, effective_capacity: 3 },
+      { tag: "B", pool: "main", capacity: 2, effective_capacity: 2 },
+      { tag: "C", pool: "main", capacity: null, effective_capacity: 50 },
+      { tag: "D", pool: "main", capacity: 15, effective_capacity: 15 },
+    ],
+  } as PublicationDraft["preview"];
+  expect(underCapacityWarnings({ ...draft, preview })).toEqual({
+    clans: 2,
+    places: 2,
+    pool: "lazy",
+  });
+  expect(
+    publicationWarnings(
+      { ...draft, preview: { ...preview, unassigned_count: 0 } },
+      false,
+    ).at(-1)?.text,
+  ).toBe("2 clans under clan size · 2 open places");
+});
+
+it("shares the ordered applicable publish warnings, including unknown signup state", () => {
+  const preview = {
+    accounts: [
+      { assigned_clan_tag: null, effective_weight: null },
+      { assigned_clan_tag: "A", effective_weight: 1 },
+      { assigned_clan_tag: "A", effective_weight: 1 },
+      { assigned_clan_tag: "B", effective_weight: 1 },
+    ],
+    clans: [
+      { tag: "A", pool: "main", capacity: 1, effective_capacity: 1 },
+      { tag: "B", pool: "lazy", capacity: 2, effective_capacity: 2 },
+    ],
+    unassigned_count: 1,
+  } as PublicationDraft["preview"];
+  expect(
+    publicationWarnings({ ...draft, preview }, true).map((w) => w.text),
+  ).toEqual([
+    "Signups are still open",
+    "1 account unplaced",
+    "1 missing weight",
+    "1 clan over clan size · +1",
+    "1 clan under clan size · 1 open place",
+  ]);
+  expect(publicationWarnings({ ...draft, preview }, null)[0].text).toBe(
+    "Signup state unavailable",
+  );
+  expect(
+    publicationWarnings(
+      {
+        ...draft,
+        preview: {
+          accounts: [],
+          clans: [],
+          unassigned_count: 0,
+          assigned_count: 0,
+        },
+      },
+      false,
+    ),
+  ).toEqual([]);
+});
+
+it.each([
+  "signup",
+  "unassigned",
+  "missing_weight",
+  "over_capacity",
+  "under_capacity",
+])("shows only the applicable %s publish warning", (id) => {
+  const account = {
+    tag: "#P",
+    pool: "main",
+    assigned_clan_tag: "A",
+    effective_weight: 1,
+  };
+  const accounts =
+    id === "over_capacity"
+      ? [account, { ...account, tag: "#Q" }]
+      : [
+          {
+            ...account,
+            assigned_clan_tag: id === "unassigned" ? null : "A",
+            effective_weight: id === "missing_weight" ? null : 1,
+          },
+        ];
+  const preview = {
+    accounts,
+    clans: [
+      {
+        tag: "A",
+        pool: "main",
+        capacity: id === "under_capacity" ? 2 : 1,
+        effective_capacity: id === "under_capacity" ? 2 : 1,
+      },
+    ],
+    assigned_count: id === "unassigned" ? 0 : accounts.length,
+    unassigned_count: id === "unassigned" ? 1 : 0,
+  } as PublicationDraft["preview"];
+  expect(
+    publicationWarnings({ ...draft, preview }, id === "signup").map(
+      (w) => w.id,
+    ),
+  ).toEqual([id]);
 });

@@ -95,7 +95,13 @@ type Props = {
   }) => void;
   onEditFocus?: (element: HTMLElement) => void;
   onSeasonChange: (id: string) => void;
-  initialReadiness?: "all" | "unassigned" | "missing_weight" | "over_capacity";
+  initialReadiness?:
+    | "all"
+    | "unassigned"
+    | "missing_weight"
+    | "over_capacity"
+    | "under_capacity";
+  initialReadinessPool?: Pool;
   onReviewPublication?: () => void;
   onSeasonRefresh?: () => Promise<void>;
   onBusy?: (busy: boolean) => void;
@@ -119,6 +125,7 @@ export default function RosterWorkspace({
   seasons,
   onSeasonChange,
   initialReadiness = "all",
+  initialReadinessPool,
   onReviewPublication,
   onSeasonRefresh,
   onBusy,
@@ -248,17 +255,25 @@ export default function RosterWorkspace({
       setMode(
         initialReadiness === "missing_weight"
           ? "weights"
-          : initialReadiness === "over_capacity"
+          : initialReadiness === "over_capacity" ||
+              initialReadiness === "under_capacity"
             ? "compare"
             : "assign",
       );
       setReleasePreferences((current) => ({
         ...current,
         statuses: initialReadiness === "unassigned" ? ["unassigned"] : [],
-        pool: "all",
+        pool: initialReadinessPool ?? "all",
       }));
+      if (initialReadinessPool) setPoolFilter(initialReadinessPool);
     }
-  }, [initialReadiness, setReleasePreferences, setMode]);
+  }, [
+    initialReadiness,
+    initialReadinessPool,
+    setPoolFilter,
+    setReleasePreferences,
+    setMode,
+  ]);
   useEffect(() => {
     let active = true;
     setGroupMembers({});
@@ -361,7 +376,8 @@ export default function RosterWorkspace({
       openerMode =
         initialReadiness === "missing_weight"
           ? "weights"
-          : initialReadiness === "over_capacity"
+          : initialReadiness === "over_capacity" ||
+              initialReadiness === "under_capacity"
             ? "compare"
             : "assign";
     if (!editingTag)

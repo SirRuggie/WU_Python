@@ -2,6 +2,9 @@ import HelpButton from "./HelpButton";
 import AttentionSummary from "./AttentionSummary";
 import type { RoleWorkState } from "./CwlRoleWorkWarning";
 import StaffLogHealth, { type HealthAccess } from "./clanLogs/StaffLogHealth";
+import SignupDeadlineAttention from "./SignupDeadlineAttention";
+import { useDashboardPermission } from "./DashboardPermissions";
+import type { SeasonState } from "./seasonFlow";
 import EmptyState from "./EmptyState";
 import DashboardLink from "./DashboardLink";
 import { dashboardPath } from "./dashboardHistory";
@@ -51,6 +54,9 @@ export default function StaffOverview({
   seasons?: readonly Season[];
   healthAccess?: HealthAccess;
 }) {
+  const canSettings = useDashboardPermission("cwl_settings");
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  const [memberSeason, setMemberSeason] = useState<Season | undefined>();
   const [data, setData] = useState<Snapshot | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -101,6 +107,38 @@ export default function StaffOverview({
     }, 30000);
     return () => clearInterval(timer);
   }, [paused]);
+  async function refreshMemberSeason() {
+    if (!canSettings) return;
+    const state = await api<SeasonState>("/seasons");
+    setMemberSeason(
+      state.seasons?.find(
+        (season) => season.id === state.member_season?.season_id,
+      ),
+    );
+  }
+  useEffect(() => {
+    let active = true;
+    if (!canSettings) {
+      setMemberSeason(undefined);
+      return;
+    }
+    void api<SeasonState>("/seasons")
+      .then((state) => {
+        if (active)
+          setMemberSeason(
+            state.seasons?.find(
+              (season) => season.id === state.member_season?.season_id,
+            ),
+          );
+      })
+      .catch(() => {
+        if (active) setMemberSeason(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canSettings, refresh, data?.checked_at]);
+
   return (
     <section className="staff-overview">
       <CwlPageHeader
@@ -120,7 +158,11 @@ export default function StaffOverview({
             </p>
           </HelpButton>
         }
-        title={<h1>Staff overview</h1>}
+        title={
+          <h1 ref={pageHeading} tabIndex={-1}>
+            Staff overview
+          </h1>
+        }
         description="What needs attention across your areas."
       >
         <RefreshControl
@@ -150,6 +192,16 @@ export default function StaffOverview({
               },
             },
           ]}
+        />
+      )}
+      {canSettings && memberSeason && (
+        <SignupDeadlineAttention
+          focusFallback={() => pageHeading.current}
+          season={memberSeason}
+          onChanged={async () => {
+            await refreshMemberSeason();
+            refreshRead.current();
+          }}
         />
       )}
       <StaffLogHealth access={healthAccess} refresh={refresh} />

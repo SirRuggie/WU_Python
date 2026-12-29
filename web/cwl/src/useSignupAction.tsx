@@ -12,6 +12,13 @@ import {
 export default function useSignupAction(
   season: Season | undefined,
   onChanged: () => Promise<void>,
+  {
+    requireMemberSeason = false,
+    focusFallback,
+  }: {
+    requireMemberSeason?: boolean;
+    focusFallback?: () => HTMLElement | null;
+  } = {},
 ) {
   const allowed = useDashboardPermission("cwl_settings");
   const [state, setState] = useState<SeasonState | null>(null);
@@ -26,6 +33,26 @@ export default function useSignupAction(
   const [checkFailed, setCheckFailed] = useState(false);
   const [checkAttempt, setCheckAttempt] = useState(0);
   const submitting = useRef(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
+  const returnFocus = () =>
+    opener.current?.isConnected && !opener.current.matches(":disabled")
+      ? opener.current
+      : (focusFallback?.() ?? null);
+  useEffect(() => {
+    if (!focusFallback || !restoreFocus.current || review || busy) return;
+    const frame = requestAnimationFrame(() => {
+      restoreFocus.current = false;
+      const active = document.activeElement;
+      if (
+        active === document.body ||
+        active === opener.current ||
+        active === focusFallback()
+      )
+        returnFocus()?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [review, busy, focusFallback]);
   const generation = useRef(0);
   useEffect(() => {
     const id = ++generation.current;
@@ -45,7 +72,7 @@ export default function useSignupAction(
       generation.current++;
     };
   }, [season?.id, season?.signup_open, checkAttempt]);
-  async function begin(action: SignupAction) {
+  async function begin(action: SignupAction, trigger?: HTMLElement) {
     if (
       !season ||
       !allowed ||
@@ -54,6 +81,13 @@ export default function useSignupAction(
       season.status === "archived"
     )
       return;
+    if (focusFallback) restoreFocus.current = true;
+    if (focusFallback)
+      opener.current =
+        trigger ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null);
     submitting.current = true;
     setBusy(true);
     setError("");
@@ -67,6 +101,15 @@ export default function useSignupAction(
       const selected = fresh.seasons.find((item) => item.id === season.id);
       if (!selected || selected.status === "archived")
         throw new Error("Season is unavailable or archived. Refresh the page.");
+      if (
+        requireMemberSeason &&
+        fresh.member_season.season_id !== selected.id
+      ) {
+        await onChanged();
+        throw new Error(
+          "The member season changed. Review the current season before closing signups.",
+        );
+      }
       if (action === "fix" && fresh.member_season.season_id === selected.id) {
         setReview(null);
         await onChanged();
@@ -90,8 +133,16 @@ export default function useSignupAction(
     setBusy(true);
     setError("");
     const captured = review;
+    restoreFocus.current = true;
     setReview(null);
     try {
+      if (requireMemberSeason) {
+        const fresh = await api<SeasonState>("/seasons");
+        if (fresh.member_season.season_id !== captured.season.id)
+          throw new Error(
+            "The member season changed. Review the current season before closing signups.",
+          );
+      }
       await applySignupPlan(captured.season, captured.state, captured.action);
       setNotice(
         captured.action === "fix" && captured.season.signup_open
@@ -140,12 +191,16 @@ export default function useSignupAction(
     begin,
     dialog: review ? (
       <ConfirmDialog
+        returnFocus={focusFallback ? returnFocus : undefined}
         heading="Signup visibility"
         text={signupPlan(review.season, review.state, review.action).text}
         confirmLabel={
           signupPlan(review.season, review.state, review.action).label
         }
-        onCancel={() => setReview(null)}
+        onCancel={() => {
+          restoreFocus.current = true;
+          setReview(null);
+        }}
         onConfirm={() => void confirm()}
         disabled={busy || !allowed}
       />

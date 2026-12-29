@@ -17,7 +17,7 @@ import CwlNextLink from "./CwlNextLink";
 import useSignupAction from "./useSignupAction";
 import {
   lifecycleSeason,
-  lifecycleStepStates,
+  lifecycleFacts,
   loadLifecycleReadiness,
   type LifecycleReadiness,
 } from "./seasonLifecycle";
@@ -38,6 +38,8 @@ import {
   type SeasonState,
 } from "./seasonFlow";
 import { useDashboardPermission } from "./DashboardPermissions";
+import useSignupDeadline from "./useSignupDeadline";
+import AttentionSummary from "./AttentionSummary";
 import HomeSnapshotStatus from "./clanManagement/HomeSnapshotStatus";
 
 type Props = {
@@ -65,9 +67,9 @@ export default function SeasonsPage({
   onDirty,
 }: Props) {
   const allowed = useDashboardPermission("cwl_settings");
+  const pageHeading = useRef<HTMLHeadingElement>(null);
   const season = lifecycleSeason(seasons, memberSeason.season_id);
   const [roleWork, setRoleWork] = useState<RoleWorkStatus | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const [restartFocus, setRestartFocus] = useState<{
     opener: HTMLElement | null;
   } | null>(null);
@@ -78,7 +80,7 @@ export default function SeasonsPage({
     if (!restartFocus) return;
     const active = document.activeElement;
     if (active === document.body || active === restartFocus.opener)
-      heading.current?.focus({ preventScroll: true });
+      pageHeading.current?.focus({ preventScroll: true });
   }, [restartFocus]);
   const [label, setLabel] = useState("");
   const [createLabel, setCreateLabel] = useState<string | null>(null);
@@ -139,26 +141,38 @@ export default function SeasonsPage({
     !!current &&
     (!targetSeason ||
       (targetSeason.id !== current.id && targetSeason.status !== "archived"));
-  const signup = useSignupAction(season, onRefresh);
+  const signup = useSignupAction(season, onRefresh, {
+    focusFallback: () => pageHeading.current,
+  });
+  const passedDeadline = useSignupDeadline(season);
   const [readEpoch, setReadEpoch] = useState(0);
   const [readiness, setReadiness] = useState<LifecycleReadiness | null>(null);
   const [readError, setReadError] = useState("");
+  const [publicationFact, setPublicationFact] = useState<
+    boolean | "checking" | "unavailable"
+  >("checking");
   const [reminders, setReminders] = useState<CampaignState | null>(null);
   useEffect(() => {
     let active = true;
     setReadiness(null);
+    setPublicationFact("checking");
     setReminders(null);
     setReadError("");
     if (!season || !allowed) return;
-    void loadLifecycleReadiness(season.id)
+    void loadLifecycleReadiness(season.id, (value) => {
+      if (active) setPublicationFact(value);
+    })
       .then((value) => {
-        if (active) setReadiness(value);
+        if (active) {
+          setReadiness(value);
+        }
       })
       .catch(() => {
-        if (active)
+        if (active) {
           setReadError(
             "Season status unavailable. Refresh before starting next month.",
           );
+        }
       });
     void api<CampaignState>(`/seasons/${season.id}/manage-reminders`)
       .then((value) => {
@@ -321,7 +335,7 @@ export default function SeasonsPage({
           </HelpButton>
         }
         title={
-          <h1 ref={heading} tabIndex={-1}>
+          <h1 ref={pageHeading} tabIndex={-1}>
             Seasons
           </h1>
         }
@@ -361,55 +375,78 @@ export default function SeasonsPage({
         )}
         {season && (
           <>
-            <p>
-              {memberSeason.season_id === season.id
-                ? "Shown to members"
-                : "Not shown to members"}
-            </p>
             <HomeSnapshotStatus snapshot={season.home_snapshot} />
-            <ol className="season-lifecycle" aria-label="Season steps">
-              {lifecycleStepStates(
+            <dl className="season-facts" aria-label="Season facts">
+              {lifecycleFacts(
                 season,
                 memberSeason.season_id === season.id,
-                !!readiness?.published,
-              ).map((step) => (
-                <li
-                  key={step.label}
-                  aria-current={step.state === "Current" ? "step" : undefined}
-                >
-                  {step.label} · {step.state}
-                </li>
+                publicationFact,
+              ).map((fact) => (
+                <div key={fact.term}>
+                  <dt>{fact.term}</dt>
+                  <dd>{fact.value}</dd>
+                </div>
               ))}
-            </ol>
+            </dl>
+            {passedDeadline && (
+              <AttentionSummary
+                items={[
+                  {
+                    title: "Signup deadline passed",
+                    detail: passedDeadline,
+                  },
+                ]}
+              />
+            )}
             {warning && (
               <p className="notice warning" role="status">
                 {warning}
               </p>
             )}
-            {allowed &&
-              season.status !== "archived" &&
-              (!readiness?.published ||
-                memberSeason.season_id !== season.id) && (
-                <Button
-                  variant="primary"
-                  disabled={working}
-                  onClick={() =>
-                    void signup.begin(
-                      memberSeason.season_id !== season.id && season.signup_open
-                        ? "fix"
-                        : season.signup_open
-                          ? "close"
-                          : "open",
-                    )
-                  }
-                >
-                  {memberSeason.season_id !== season.id
-                    ? "Show and open signups"
-                    : season.signup_open
-                      ? "Close signups"
+            {allowed && season.status !== "archived" && (
+              <>
+                {memberSeason.season_id !== season.id && season.signup_open && (
+                  <Button
+                    variant={publicationFact === true ? "secondary" : "primary"}
+                    disabled={working}
+                    onClick={(event) =>
+                      void signup.begin("fix", event.currentTarget)
+                    }
+                  >
+                    Show to members
+                  </Button>
+                )}
+                {season.signup_open &&
+                  (memberSeason.season_id === season.id ||
+                    passedDeadline ||
+                    publicationFact === true) && (
+                    <Button
+                      variant={
+                        publicationFact === true ? "secondary" : "primary"
+                      }
+                      disabled={working}
+                      onClick={(event) =>
+                        void signup.begin("close", event.currentTarget)
+                      }
+                    >
+                      Close signups
+                    </Button>
+                  )}
+                {!season.signup_open && publicationFact === false && (
+                  <Button
+                    variant="primary"
+                    disabled={working}
+                    onClick={(event) =>
+                      void signup.begin("open", event.currentTarget)
+                    }
+                  >
+                    {memberSeason.season_id !== season.id
+                      ? "Show and open signups"
                       : "Open signups"}
-                </Button>
-              )}
+                  </Button>
+                )}
+              </>
+            )}
             {signup.visibilityCheck}
             {signup.error && <p role="alert">{signup.error}</p>}
             {signup.notice && <p role="status">{signup.notice}</p>}

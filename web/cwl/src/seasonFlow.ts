@@ -26,7 +26,7 @@ export function signupPlan(
           ? "Show and open signups"
           : "Open signups",
     text: close
-      ? `Close Main and Lazy signups for ${season.label}? Existing signups will stay saved. The season stays visible to members.`
+      ? `Close Main and Lazy signups for ${season.label}? Existing signups will stay saved. The season stays ${hidden ? "hidden from" : "visible to"} members.`
       : fix
         ? `Signups for ${season.label} are open, but members cannot see the season. Show it to members?`
         : hidden

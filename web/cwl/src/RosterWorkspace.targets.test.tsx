@@ -12,11 +12,14 @@ vi.mock("./WeightQueue", () => ({
   default: () => <div>Weights target content</div>,
 }));
 vi.mock("./CompareClans", () => ({
-  default: () => <div>Compare target content</div>,
+  default: ({ pool }: { pool: string }) => (
+    <div data-compare-pool={pool}>Compare target content</div>
+  ),
 }));
 it.each([
   ["missing_weight", "Missing weights", "Weights target content"],
   ["over_capacity", "Compare clans", "Compare target content"],
+  ["under_capacity", "Compare clans", "Compare target content"],
 ] as const)(
   "opens the real workspace mode for %s",
   async (filter, label, content) => {
@@ -41,6 +44,9 @@ it.each([
           >
             <RosterWorkspace
               initialReadiness={filter}
+              initialReadinessPool={
+                filter === "under_capacity" ? "lazy" : undefined
+              }
               seasonId="1"
               seasons={
                 [{ id: 1, label: "November 2026", status: "draft" }] as never
@@ -55,6 +61,12 @@ it.each([
       );
       expect(active?.textContent).toContain(label);
       expect(host.textContent).toContain(content);
+      if (filter === "under_capacity")
+        expect(
+          host
+            .querySelector("[data-compare-pool]")
+            ?.getAttribute("data-compare-pool"),
+        ).toBe("lazy");
     } finally {
       act(() => root.unmount());
       host.remove();
