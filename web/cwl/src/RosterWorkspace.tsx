@@ -168,9 +168,6 @@ export default function RosterWorkspace({
   );
   const [undoToast, setUndoToast] = useState<RosterUndoState | null>(null);
   const announcedUndoToast = useRef<RosterUndoState | null>(null);
-  useEffect(() => {
-    announcedUndoToast.current = undoToast;
-  }, [undoToast]);
   const undoReceipt = useRef<{
     id: number;
     revision: number;
@@ -669,9 +666,10 @@ export default function RosterWorkspace({
     placement = false,
     resultMessage?: string,
     allowUndo = true,
+    placementResult = true,
   ) => {
     if (placement) success = placementMessage(success, hasPublication);
-    if (resultMessage)
+    if (resultMessage && placementResult)
       resultMessage = placementMessage(resultMessage, hasPublication);
     try {
       const latest = await refresh();
@@ -1030,8 +1028,9 @@ export default function RosterWorkspace({
           false,
           action === "remove"
             ? undefined
-            : `${result.count} switched to ${action === "main" ? "Main" : "Lazy"}`,
+            : `${result.count} switched to ${action === "main" ? "Main" : "Lazy"}${hasPublication ? " · Publish again" : ""}`,
           action === "remove",
+          false,
         );
         if (selectionClosed) setListFocusRequest({ seasonId: sid, mode });
         else if (action === "remove" && fromBulk) focusListHeading();
@@ -1193,12 +1192,19 @@ export default function RosterWorkspace({
     <div className="roster-toolbar-signup" ref={setSignupActionTarget} />
   );
   const globalUndoResult =
-    undoToast && !panel && !editingTag && canRoster ? (
+    undoToast && !panel && !editingTag && (canRoster || canSignups) ? (
       <RosterUndoToast
         state={undoToast}
         announce={announcedUndoToast.current !== undoToast}
+        onAnnounced={() => {
+          announcedUndoToast.current = undoToast;
+        }}
+        allowUndo={canRoster}
         bottomOffset={selectedTags.length ? barHeight + 24 : 16}
-        onDismiss={() => setUndoToast(null)}
+        onDismiss={() => {
+          setUndoToast(null);
+          focusListHeading();
+        }}
         onUndo={() => void undoPlacement()}
       />
     ) : null;
@@ -1747,6 +1753,10 @@ export default function RosterWorkspace({
                       <RosterUndoToast
                         state={undoToast}
                         announce={announcedUndoToast.current !== undoToast}
+                        onAnnounced={() => {
+                          announcedUndoToast.current = undoToast;
+                        }}
+                        allowUndo={canRoster}
                         onUndo={() => void undoPlacement()}
                         onDismiss={() => setUndoToast(null)}
                       />

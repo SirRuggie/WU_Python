@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Undo2, X } from "lucide-react";
 import { Button, StatusPill } from "./rosterUi/primitives";
 import { undoPresentation, type RosterUndoState } from "./rosterUndoModel";
@@ -10,26 +11,37 @@ export default function RosterUndoToast({
   onDismiss,
   disabled = false,
   announce = true,
+  onAnnounced,
+  allowUndo = true,
 }: {
   disabled?: boolean;
   announce?: boolean;
+  onAnnounced?: () => void;
+  allowUndo?: boolean;
   state: RosterUndoState;
   onUndo: () => void;
   bottomOffset?: number;
   onDismiss?: () => void;
 }) {
   const presentation = undoPresentation(state);
+  const announcement = useRef({ state, announce });
+  if (announcement.current.state !== state)
+    announcement.current = { state, announce };
+  const shouldAnnounce = announcement.current.announce;
+  useEffect(() => {
+    if (shouldAnnounce) onAnnounced?.();
+  }, [state, shouldAnnounce, onAnnounced]);
   return (
     <div
       className={`roster-ui roster-undo-toast is-${state.status}`}
       role={
-        announce
+        shouldAnnounce
           ? presentation.live === "assertive"
             ? "alert"
             : "status"
           : undefined
       }
-      aria-live={announce ? presentation.live : "off"}
+      aria-live={shouldAnnounce ? presentation.live : "off"}
       style={
         {
           "--roster-undo-offset": `${Math.max(0, bottomOffset)}px`,
@@ -47,7 +59,7 @@ export default function RosterUndoToast({
       >
         {presentation.message}
       </StatusPill>
-      {presentation.canUndo && (
+      {allowUndo && presentation.canUndo && (
         <Button
           icon={Undo2}
           onClick={onUndo}
@@ -62,7 +74,7 @@ export default function RosterUndoToast({
           icon={X}
           className="roster-undo-dismiss"
           onClick={onDismiss}
-          label="Dismiss undo notification"
+          label="Close"
         />
       )}
     </div>

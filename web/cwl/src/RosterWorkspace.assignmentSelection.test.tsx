@@ -728,7 +728,7 @@ async function switchSignup(pool: "main" | "lazy", rowTag?: string) {
     ),
   )!;
   await act(async () => action.click());
-  await click(`Confirm switch to ${pool === "main" ? "main" : "lazy"} cwl`);
+  await click(`Confirm switch to ${pool === "main" ? "Main" : "Lazy"} CWL`);
 }
 function signupWrites() {
   return state.api.mock.calls.filter(
@@ -744,7 +744,7 @@ it("clears both signup switch directions and submits only the next selection", a
   expect(host.querySelector(".roster-selection-dock")).toBeNull();
   expect(host.querySelectorAll(".roster-undo-toast")).toHaveLength(1);
   expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
-    "2 switched to Lazy · Draft only",
+    "2 switched to Lazy",
   );
   expect(host.querySelector(".notice.success")).toBeNull();
   expect(
@@ -802,7 +802,7 @@ it("clears unchanged and hidden request accounts", async () => {
   expect(signupWrites()[0][2].tags).toEqual(["#P00", "#P01"]);
   expect(host.querySelector(".roster-selection-dock")).toBeNull();
   expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
-    "1 switched to Lazy · Draft only",
+    "1 switched to Lazy",
   );
 });
 it("clears a confirmed zero-change request and reports its actual count", async () => {
@@ -814,7 +814,7 @@ it("clears a confirmed zero-change request and reports its actual count", async 
   expect(host.querySelector(".roster-selection-dock")).toBeNull();
   expect(
     host.querySelector('[role="dialog"] .roster-undo-toast')?.textContent,
-  ).toContain("0 switched to Lazy · Draft only");
+  ).toContain("0 switched to Lazy");
   expect(host.querySelector(".notice.success")).toBeNull();
 });
 it.each(["row", "details"])(
@@ -864,6 +864,10 @@ it.each([409, 500, 0])(
     expect(selected("#P00")).toBe(true);
     expect(selected("#P01")).toBe(true);
     expect(host.textContent).toContain("Switch failed");
+    if (status !== 409)
+      expect(document.activeElement).toBe(
+        document.querySelector(".roster-signup-error"),
+      );
     expect(host.querySelector(".roster-undo-toast")).toBeNull();
   },
 );

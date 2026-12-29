@@ -460,11 +460,7 @@ it("148 only shows a new save for the open account and dismisses it without revi
   expect(host.textContent).toContain("Panel Player");
   expect(host.textContent).toContain("Undo");
   await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Dismiss undo notification"]',
-      )!
-      .click(),
+    host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click(),
   );
   await act(async () => show());
   expect(host.textContent).not.toContain("Undo");

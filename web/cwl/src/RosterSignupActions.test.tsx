@@ -49,7 +49,7 @@ describe("reviewing signup changes", () => {
     const html = render("lazy", accounts);
     expect((html.match(/<li>/g) || []).length).toBe(50);
     expect(html).toContain("Cancel</span>");
-    expect(html).toContain("Confirm switch to lazy cwl</span>");
+    expect(html).toContain("Confirm switch to Lazy CWL</span>");
   });
 
   it("shows that removal affects every account and escapes external player names", () => {

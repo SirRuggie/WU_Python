@@ -224,6 +224,19 @@ export default function RosterPlayerDialog({
       setLocalError((cause as Error).message);
     }
   }
+  const poolSwitchButton = useRef<HTMLButtonElement>(null);
+  const restorePoolFocus = useRef(false);
+  useEffect(() => {
+    if (!restorePoolFocus.current || review || busy) return;
+    const frame = requestAnimationFrame(() => {
+      const button = poolSwitchButton.current;
+      if (button?.isConnected && !button.disabled) {
+        restorePoolFocus.current = false;
+        button.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [review, busy]);
   const targetPool: Pool = account.pool === "main" ? "lazy" : "main";
   async function confirm() {
     if (!review || dirty) return;
@@ -237,6 +250,7 @@ export default function RosterPlayerDialog({
           : onSave({ assigned_clan_tag: null, kept: false }),
     );
     if (success) {
+      if (action === "pool") restorePoolFocus.current = true;
       setReview(null);
       if (action === "remove") onClose();
     }
@@ -446,7 +460,10 @@ export default function RosterPlayerDialog({
               <Button
                 icon={ArrowRightLeft}
                 disabled={busy || dirty}
-                onClick={() => setReview("pool")}
+                onClick={(event) => {
+                  poolSwitchButton.current = event.currentTarget;
+                  setReview("pool");
+                }}
               >
                 Switch to {targetPool === "main" ? "Main" : "Lazy"} CWL
               </Button>
@@ -510,6 +527,9 @@ export default function RosterPlayerDialog({
         )}
         {review && (
           <ConfirmDialog
+            returnFocus={
+              review === "pool" ? () => poolSwitchButton.current : undefined
+            }
             danger={review === "remove"}
             heading={
               review === "unassign"
