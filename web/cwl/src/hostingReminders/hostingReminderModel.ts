@@ -322,9 +322,17 @@ export function lazyHostingReminderLine(
   };
 }
 export function mainHostingReminderSummary(lines: HostingReminderLine[]) {
-  const counts = { on: 0, off: 0, setup: 0, attention: 0, waiting: 0 };
+  const counts = {
+    on: 0,
+    off: 0,
+    setup: 0,
+    attention: 0,
+    waiting: 0,
+    unavailable: 0,
+  };
   for (const line of lines) {
-    if (line.tone === "setup") counts.setup++;
+    if (line.label === "Reminder status unavailable") counts.unavailable++;
+    else if (line.tone === "setup") counts.setup++;
     else if (line.tone === "error") counts.attention++;
     else if (line.label === "Reminders off") counts.off++;
     else if (line.label === "Reminders on") counts.on++;
@@ -335,6 +343,7 @@ export function mainHostingReminderSummary(lines: HostingReminderLine[]) {
     [counts.off, "off"],
     [counts.setup, "to set up"],
     [counts.waiting, "waiting"],
+    [counts.unavailable, "unavailable"],
     [
       counts.attention,
       counts.attention === 1 ? "needs attention" : "need attention",

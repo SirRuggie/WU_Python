@@ -161,7 +161,7 @@
 @media (max-width: 650px) {
   .weight-queue-row {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--wu-space-1);
+    gap: var(--wu-space-2);
   }
 }
 /* Override the roster-wide button height only for the compact name link. */
@@ -219,4 +219,13 @@
   text-overflow: ellipsis;
   color: var(--roster-text);
   -webkit-text-fill-color: currentColor;
+}
+
+.weight-queue-location .player-current-clan.is-location-unknown {
+  color: var(--roster-text-muted);
+}
+.weight-queue-sort .action-panel-content {
+  display: grid;
+  align-content: start;
+  gap: var(--wu-space-2);
 }

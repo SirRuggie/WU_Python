@@ -50,3 +50,20 @@
     scroll-behavior: auto;
   }
 }
+
+@media (max-width: 480px) {
+  .roster-undo-toast {
+    gap: var(--wu-space-2);
+    padding: var(--wu-space-2);
+  }
+  .roster-undo-toast .roster-ui-status {
+    white-space: normal;
+    line-height: 1.3;
+  }
+  .roster-undo-toast.is-available {
+    gap: var(--wu-space-1);
+  }
+  .roster-undo-toast.is-available .roster-ui-status {
+    padding-inline: var(--wu-space-1);
+  }
+}

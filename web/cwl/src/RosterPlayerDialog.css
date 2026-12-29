@@ -85,7 +85,10 @@
   bottom: 0;
   margin-top: var(--wu-space-3);
   max-width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.details-frame .roster-undo-toast .roster-ui-status {
+  flex: 1 1 0;
 }
 .roster-player-dialog .player-card-meta {
   font-size: var(--wu-text-xs);

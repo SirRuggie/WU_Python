@@ -415,3 +415,20 @@ body:has(.roster-workspace)
     column-gap: 2px;
   }
 }
+
+.roster-finalize-cue {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}
+@media (max-width: 650px) {
+  .roster-tab-label > span,
+  .roster-tab-label > span * {
+    font-size: 0;
+  }
+  .roster-tab-label::after {
+    content: attr(data-short);
+    font-size: var(--wu-text-sm);
+  }
+}

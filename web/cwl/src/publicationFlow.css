@@ -433,3 +433,17 @@ body:has(.announcement-preview-dialog[open]) {
   letter-spacing: normal;
   text-wrap: balance;
 }
+
+/* Finalize and Announce use one controls row below the phone title when both fit. */
+@media (max-width: 480px) {
+  .shell
+    .publication-workspace:is(.finalize-review, .announce-step)
+    .cwl-page-header
+    > .roster-menu {
+    flex: 1 1 140px;
+    max-width: none;
+  }
+  .publication-workspace .publication-header-refresh {
+    flex: 0 0 auto;
+  }
+}

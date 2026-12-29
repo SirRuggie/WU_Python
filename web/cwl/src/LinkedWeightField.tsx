@@ -1,6 +1,11 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "./rosterUi/primitives";
-import { editDraft, validateDraft, type Draft } from "./weightTrial/model";
+import {
+  editDraft,
+  formatFull,
+  validateDraft,
+  type Draft,
+} from "./weightTrial/model";
 
 export default function LinkedWeightField({
   value,
@@ -20,6 +25,7 @@ export default function LinkedWeightField({
   onClear?: () => void;
 }) {
   const id = useId();
+  const [focused, setFocused] = useState<"loot" | "full" | null>(null);
   let error = "";
   try {
     validateDraft(value);
@@ -55,12 +61,25 @@ export default function LinkedWeightField({
               aria-describedby={id}
               inputMode="decimal"
               type="text"
-              value={value[field]}
-              disabled={disabled}
-              placeholder="Not Available"
-              onChange={(event) =>
-                onChange(editDraft(value, field, event.target.value))
+              value={
+                field === "full" &&
+                focused !== "full" &&
+                value.full.trim() &&
+                !error
+                  ? formatFull(value.full)
+                  : value[field]
               }
+              disabled={disabled}
+              onFocus={(event) => {
+                // Keep the displayed value stable so keyboard selection survives.
+                event.currentTarget.select();
+              }}
+              onBlur={() => setFocused(null)}
+              placeholder="Not Available"
+              onChange={(event) => {
+                setFocused(field);
+                onChange(editDraft(value, field, event.target.value));
+              }}
             />
           </label>
         ))}

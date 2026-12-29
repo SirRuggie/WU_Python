@@ -1,3 +1,4 @@
+import { fullWeight } from "./weightTrial/model";
 import { rosterCapacity } from "./rosterCapacity";
 import { outsideComparisonRange } from "./comparePresentation";
 import type { Pool } from "./api";
@@ -28,7 +29,7 @@ export function poolChangeReason(clan: RosterClan, pool: Pool) {
 }
 
 export function weightKeystroke(value: string) {
-  return /^\d*(?:\.\d*)?$/.test(value);
+  return /^\d*(?:,\d*)*(?:\.\d*)?[kK]?$/.test(value);
 }
 
 export function settingsWeight(value: string): {
@@ -39,26 +40,35 @@ export function settingsWeight(value: string): {
   if (!weightKeystroke(value) || !/\d/.test(value))
     return {
       value: null,
-      error: "Enter a weight using digits and one decimal point.",
+      error: "Enter a full weight or thousands, such as 155k.",
     };
-  if (Number(value) === 0)
+  if (Number(value.replace(/[kK,]/g, "")) === 0)
     return {
       value: null,
       error: "Enter a weight above 0, or leave blank for no limit.",
     };
-  const [whole, fraction = ""] = value.split(".");
-  const weight = Number(whole || "0") * 1000 + Number(fraction.padEnd(3, "0"));
-  if (
-    fraction.length > 3 ||
-    !Number.isSafeInteger(weight) ||
-    weight > 1_000_000_000
-  )
+  const fraction = value.match(/\.(\d*)/)?.[1] || "";
+  if (fraction.length > 3)
     return {
       value: null,
       error:
         "Use up to 3 decimal places and a weight no greater than 1000000k.",
     };
-  return { value: weight, error: "" };
+  try {
+    // Keep the existing editable .5 / 1. forms while sharing Full semantics.
+    const text = value.replace(/^\./, "0.").replace(/\.(?=[kK]?$)/, "");
+    return { value: fullWeight(text, 1_000_000_000), error: "" };
+  } catch {
+    return {
+      value: null,
+      error:
+        "Enter a full weight or thousands, such as 155k, no greater than 1000000k.",
+    };
+  }
+}
+
+function settingsWeightText(value: number | null) {
+  return value === null ? "" : `${weightInputText(value)}k`;
 }
 
 export function capacityState(
@@ -108,8 +118,8 @@ export function clanRulesDraft(
   return {
     pool: clan.pool || (hasClanRules(clan) ? "" : defaultPool),
     capacity: clan.capacity === null ? "" : String(clan.capacity),
-    min: weightInputText(clan.min_weight),
-    max: weightInputText(clan.max_weight),
+    min: settingsWeightText(clan.min_weight),
+    max: settingsWeightText(clan.max_weight),
   };
 }
 
@@ -129,4 +139,24 @@ export function validateClanRules(draft: ClanRulesDraft) {
     !["main", "lazy"].includes(draft.pool) ||
     !["15", "30"].includes(draft.capacity);
   return { min, max, rangeError, invalid };
+}
+
+/** Compare saved rules to an editable draft without mistaking input format for a conflict. */
+export function sameClanRulesDraft(
+  left: ClanRulesDraft,
+  right: ClanRulesDraft,
+) {
+  const sameWeight = (a: string, b: string) => {
+    const parsedA = settingsWeight(a),
+      parsedB = settingsWeight(b);
+    return parsedA.error || parsedB.error
+      ? a === b
+      : parsedA.value === parsedB.value;
+  };
+  return (
+    left.pool === right.pool &&
+    left.capacity === right.capacity &&
+    sameWeight(left.min, right.min) &&
+    sameWeight(left.max, right.max)
+  );
 }

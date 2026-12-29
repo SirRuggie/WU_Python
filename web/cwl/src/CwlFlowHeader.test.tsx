@@ -74,7 +74,7 @@ it("Build loads draft state; signup warning and Fix remain in the header on ever
       header.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(host.querySelector(".publication-awareness")?.textContent).toContain(
-      "Hidden from members · v1 Oct 15",
+      "Roster hidden · v1 Oct 15",
     );
     expect(api).toHaveBeenCalledWith("/seasons/1/publication");
     expect(
@@ -98,7 +98,7 @@ it("Build loads draft state; signup warning and Fix remain in the header on ever
       ).toContain("Signups open · not visible to members");
     }
     const fix = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "Fix ›",
+      (b) => b.textContent?.trim() === "Show signups to members",
     )!;
     await act(async () => fix.click());
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain(

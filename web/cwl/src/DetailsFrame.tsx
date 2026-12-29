@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { createPortal } from "react-dom";
 import ConfirmDialog from "./ConfirmDialog";
 import { Button } from "./rosterUi/primitives";
@@ -19,6 +26,8 @@ import "./DetailsFrame.css";
 
 export default function DetailsFrame({
   tag,
+  dialogRef,
+  returnFocus,
   name,
   dirty,
   busy,
@@ -31,6 +40,8 @@ export default function DetailsFrame({
   discardSubject = "weight",
   discardConfirmLabel = "Discard",
 }: {
+  dialogRef?: Ref<HTMLDialogElement>;
+  returnFocus?: () => HTMLElement | null;
   tag: string;
   name: string;
   dirty: boolean;
@@ -52,8 +63,11 @@ export default function DetailsFrame({
       document.body,
   );
   const dialog = useRef<HTMLDialogElement>(null);
+  useImperativeHandle(dialogRef, () => dialog.current!, []);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState<null | (() => void)>(null);
+  const focusReturn = useRef(returnFocus);
+  focusReturn.current = returnFocus;
   const current = useRef({ dirty, busy, onClose, tag });
   current.current = { dirty, busy, onClose, tag };
   const marker = useRef(
@@ -115,7 +129,9 @@ export default function DetailsFrame({
       unregister();
       backOutOfPanelEntry({ windowPort: window, historyPort: history, marker });
       requestAnimationFrame(() => {
-        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        const target = focusReturn.current?.() ?? trigger;
+        if (target?.isConnected && !target.closest("[hidden], [inert]"))
+          target.focus({ preventScroll: true });
       });
     };
   }, []);

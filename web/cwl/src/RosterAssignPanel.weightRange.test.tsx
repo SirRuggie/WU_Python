@@ -48,6 +48,7 @@ async function render(
   selected: RosterAccount[],
   hiddenTags: string[] = [],
   extra: Partial<RosterSnapshot> = {},
+  onKeepPool?: (pool: "main" | "lazy") => void,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement("div");
@@ -70,6 +71,7 @@ async function render(
         trigger={null}
         onClose={() => {}}
         onAssign={onAssign}
+        onKeepPool={onKeepPool}
       />,
     );
   });
@@ -259,4 +261,28 @@ it("retains selected assigned accounts and safe Unassign while unknown eligibili
   expect(unassign.disabled).toBe(false);
   await act(async () => unassign.click());
   expect(onAssign).toHaveBeenCalledWith(null);
+});
+
+it("lists the accounts leaving each mixed-pool selection before keeping one pool", async () => {
+  const main = account(150000, "#MAIN");
+  const lazy = { ...account(140000, "#LAZY"), pool: "lazy" as const };
+  const keep = vi.fn();
+  await render([main, lazy], ["#LAZY"], {}, keep);
+  const choices = [...host.querySelectorAll(".roster-assign-keep-pool")];
+  expect(choices).toHaveLength(2);
+  expect(choices[0].textContent).toContain("Keep Main only · 1 leave");
+  expect(choices[1].textContent).toContain("Keep Lazy only · 1 leave");
+  const names = host.querySelector(
+    ".roster-assign-leave-list",
+  ) as HTMLDetailsElement;
+  expect(names.open).toBe(false);
+  expect(names.textContent).toContain("Player #LAZY (#LAZY)");
+  expect(names.textContent).toContain("Player #MAIN (#MAIN)");
+  expect(
+    choices[1].compareDocumentPosition(names) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await act(async () => (choices[0] as HTMLButtonElement).click());
+  expect(keep).toHaveBeenCalledExactlyOnceWith("main");
+  expect(onAssign).not.toHaveBeenCalled();
 });

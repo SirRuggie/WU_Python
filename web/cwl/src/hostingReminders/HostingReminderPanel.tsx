@@ -95,6 +95,7 @@ export default function HostingReminderPanel({
     !review && (!setup || !target.missingFamily),
   );
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [typeConflict, setTypeConflict] = useState(false);
   const [latestSettings, setLatestSettings] = useState<ReminderData | null>(
@@ -110,6 +111,24 @@ export default function HostingReminderPanel({
   );
   const [, renderProgress] = useState(0);
   const errorElement = useRef<HTMLDivElement>(null);
+  const scheduleElement = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<HTMLElement | null>(null);
+  const focusSchedule = useRef(false);
+  useEffect(() => {
+    if (busy) return;
+    if (focusSchedule.current) {
+      focusSchedule.current = false;
+      scheduleElement.current
+        ?.querySelector<HTMLElement>(
+          '[role="switch"]:not(:disabled), button:not(:disabled), input:not(:disabled)',
+        )
+        ?.focus();
+    } else if (pendingFocus.current) {
+      const control = pendingFocus.current;
+      pendingFocus.current = null;
+      if (control.isConnected && !control.matches(":disabled")) control.focus();
+    }
+  });
   const operation = useRef(false);
   const loadedAllowed = useRef(allowed);
   loadedAllowed.current = allowed;
@@ -251,6 +270,8 @@ export default function HostingReminderPanel({
       return;
     if (toggle === undefined && (!draftChannelValid || (needsType && !type)))
       return;
+    if (toggle !== undefined && document.activeElement instanceof HTMLElement)
+      pendingFocus.current = document.activeElement;
     operation.current = true;
     setBusy(true);
     setTypeConflict(false);
@@ -363,28 +384,28 @@ export default function HostingReminderPanel({
         setType(cause.clan.type);
         setTypeConflict(true);
       }
-      setSwitchFailed(toggle !== undefined);
-      setError(
-        denied
-          ? "Your reminder access changed. Refresh after access is restored."
-          : conflict
-            ? "Reminders changed elsewhere."
-            : toggle !== undefined
-              ? "The switch did not save. Select it again."
-              : cause instanceof HostingSetupFailure ||
-                  cause instanceof RemovedHostingClan ||
-                  cause instanceof HostingClanTypeConflict
-                ? cause.message
-                : "Reminders did not save. Try again.",
-      );
-      // A fresh revision is needed after conflicts or a lost PUT response. Keep typed fields.
-      if (
+      const rechecking =
         (reminderAttempt ||
           conflict ||
           (cause instanceof HostingSetupFailure &&
             cause.step === "reminders")) &&
-        !denied
-      ) {
+        !denied;
+      setChecking(rechecking);
+      setSwitchFailed(toggle !== undefined && !rechecking);
+      const failureMessage = denied
+        ? "Your reminder access changed. Refresh after access is restored."
+        : conflict
+          ? "Reminders changed elsewhere."
+          : toggle !== undefined
+            ? "The switch did not save. Select it again."
+            : cause instanceof HostingSetupFailure ||
+                cause instanceof RemovedHostingClan ||
+                cause instanceof HostingClanTypeConflict
+              ? cause.message
+              : "Reminders did not save. Try again.";
+      setError(rechecking ? "Checking…" : failureMessage);
+      // A fresh revision is needed after conflicts or a lost PUT response. Keep typed fields.
+      if (rechecking) {
         try {
           const fresh =
             cause instanceof HostingReminderSettingsConflict
@@ -422,6 +443,10 @@ export default function HostingReminderPanel({
               setConflictPending(true);
               setLatestSettings(latest);
               setError("Reminders changed elsewhere.");
+              setSwitchFailed(toggle !== undefined);
+            } else {
+              setError(failureMessage);
+              setSwitchFailed(toggle !== undefined);
             }
             setDraft((current) => ({ ...current, enabled: settings.enabled }));
             initial.current = JSON.stringify({
@@ -440,12 +465,24 @@ export default function HostingReminderPanel({
               "Your reminder access changed. Refresh after access is restored.",
             );
           }
+          const readDenied =
+            readError instanceof ApiError &&
+            (readError.status === 401 || readError.status === 403);
+          if (mounted.current && !denied && !readDenied && !accessLost) {
+            onUpdated?.();
+            setError(
+              "The reminder change could not be confirmed. Refresh the roster before trying again.",
+            );
+          }
           /* Keep the draft and retry the read explicitly after a conflict. */
         }
       }
     } finally {
       operation.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setChecking(false);
+        setBusy(false);
+      }
     }
   }
   async function retryConflictRead() {
@@ -514,7 +551,9 @@ export default function HostingReminderPanel({
             onClick={() => void (!saved && !setup ? load() : save())}
           >
             {busy
-              ? "Saving…"
+              ? checking
+                ? "Checking…"
+                : "Saving…"
               : error && !typeConflict && !switchFailed && !conflictPending
                 ? "Try again"
                 : setup
@@ -562,8 +601,8 @@ export default function HostingReminderPanel({
         <>
           {error && (
             <div
-              className="notice error"
-              role="alert"
+              className={checking ? "notice" : "notice error"}
+              role={checking ? "status" : "alert"}
               ref={errorElement}
               tabIndex={-1}
             >
@@ -588,6 +627,7 @@ export default function HostingReminderPanel({
                   type="button"
                   disabled={busy}
                   onClick={() => {
+                    focusSchedule.current = true;
                     setDraft(latestSettings.settings);
                     initial.current = JSON.stringify(latestSettings.settings);
                     setLatestSettings(null);
@@ -677,7 +717,10 @@ export default function HostingReminderPanel({
                   </p>
                 )}
               {!(channelPanel && channelsLoading) && (setup || saved) && (
-                <div className={setup ? "hosting-reminder-setup-schedule" : ""}>
+                <div
+                  ref={scheduleElement}
+                  className={setup ? "hosting-reminder-setup-schedule" : ""}
+                >
                   <ScheduleEditor
                     settings={editorDraft}
                     channels={channels}

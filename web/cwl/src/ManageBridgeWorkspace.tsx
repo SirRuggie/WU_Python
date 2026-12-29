@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
@@ -12,7 +13,7 @@ import AnnouncementEditor from "./AnnouncementEditor";
 import { Button } from "./rosterUi/primitives";
 import { ArrowUpRight, Send } from "lucide-react";
 import AnnouncementMonth from "./AnnouncementMonth";
-import { announcementMonth } from "./announcementMonth";
+import { announcementMonth, announcementMonthLabel } from "./announcementMonth";
 import ConfirmDialog from "./ConfirmDialog";
 import "./announcementWorkspace.css";
 import AnnouncementSendReview from "./AnnouncementSendReview";
@@ -43,6 +44,7 @@ import {
 } from "./manageBridge";
 
 type Props = {
+  refreshTarget?: HTMLElement | null;
   publication?: Pick<PublicationDraft, "published" | "last_publication">;
   onFinalize?: () => void;
   seasonLabel?: string;
@@ -80,6 +82,7 @@ const safeMessageUrl = (url: string | null | undefined) =>
   !!url && /^https:\/\/(discord\.com|ptb\.discord\.com)\/channels\//.test(url);
 
 export default function ManageBridgeWorkspace({
+  refreshTarget,
   seasonId,
   seasonLabel = "",
   publication,
@@ -333,7 +336,7 @@ export default function ManageBridgeWorkspace({
         await load(true);
         setNotice({
           kind: "success",
-          text: `This season now uses the Manage CWL settings for ${cycleInput}. Review both messages before you send.`,
+          text: `This season now uses the Manage CWL settings for ${announcementMonthLabel(cycleInput)}. Review both messages before you send.`,
         });
       }
     } catch (error) {
@@ -586,6 +589,15 @@ export default function ManageBridgeWorkspace({
         ]}
       />
     ) : null;
+  const refreshControl = (
+    <RefreshControl
+      updatedAt={updatedAt}
+      busy={loading}
+      disabled={busy}
+      onRefresh={reviewRefresh}
+      showRefresh={!bridgeError}
+    />
+  );
   return (
     <section
       className="manage-bridge-workspace announcement-workspace"
@@ -609,13 +621,9 @@ export default function ManageBridgeWorkspace({
             </>
           )}
         </span>
-        <RefreshControl
-          updatedAt={updatedAt}
-          busy={loading}
-          disabled={busy}
-          onRefresh={reviewRefresh}
-          showRefresh={!bridgeError}
-        />
+        {refreshTarget
+          ? createPortal(refreshControl, refreshTarget)
+          : refreshControl}
       </header>
       {notice && (
         <div
@@ -1079,7 +1087,7 @@ export default function ManageBridgeWorkspace({
       )}
       {confirmMonth && (
         <ConfirmDialog
-          text={`Change this season's Manage CWL settings from ${bridge?.cycle || "no month"} to ${cycleInput}? Review both pool templates before sending.${pools.some(unsaved) ? " Unsaved message edits will be discarded." : ""}`}
+          text={`Change this season's Manage CWL settings from ${bridge?.cycle ? announcementMonthLabel(bridge.cycle) : "no month"} to ${announcementMonthLabel(cycleInput)}? Review both pool templates before sending.${pools.some(unsaved) ? " Unsaved message edits will be discarded." : ""}`}
           onCancel={() => setConfirmMonth(false)}
           onConfirm={() => void bindCycle()}
           disabled={busy || loading}

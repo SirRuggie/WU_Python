@@ -324,6 +324,11 @@ it("Change clan immediately sends the exact manual placement body", async () => 
 
 it("keeps Save disabled for an equivalent full-weight value", async () => {
   await render();
+  expect(
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="Full weight for Amber"]',
+    )?.value,
+  ).toBe("125k");
   const input = document.querySelector<HTMLInputElement>(
     'input[aria-label="Full weight for Amber"]',
   )!;
@@ -357,7 +362,7 @@ it("routes an FWA member without a saved weight to Clan weights consistently", a
   expect(save).not.toHaveBeenCalled();
 });
 
-it.each(["179000", "179,000", "179k"])(
+it.each(["179", "179000", "179,000", "179k"])(
   "FWA popup saves %s through the linked revision",
   async (text) => {
     await render({
@@ -451,4 +456,139 @@ it("allows clearing a historical fractional-thousand value only after explicit S
     weight_revision: 4,
     weight_storages: 5,
   });
+});
+
+it.each(["Loot", "Full weight"])(
+  "keyboard replacement in Details %s keeps selection and requires explicit Save",
+  async (field) => {
+    await render({
+      manual_weight: 173000,
+      effective_weight: 173000,
+      weight_revision: 8,
+    });
+    const input = document.querySelector<HTMLInputElement>(
+      `input[aria-label="${field} for Amber"]`,
+    )!;
+    const displayed = input.value;
+    if (field === "Full weight") expect(displayed).toBe("173k");
+    await act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+      );
+      input.focus();
+    });
+    expect(input.value).toBe(displayed);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(displayed.length);
+    // Model keyboard replacement using the selection the real field exposes.
+    await act(async () => {
+      const next =
+        input.value.slice(0, input.selectionStart!) +
+        "155" +
+        input.value.slice(input.selectionEnd!);
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, next);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(input.value).toBe("155");
+    expect(save).not.toHaveBeenCalled();
+    const saveButton = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Save",
+    )!;
+    if (field === "Full weight") {
+      expect(saveButton.disabled).toBe(false);
+      await click("Save");
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          manual_weight: 155000,
+          weight_revision: 8,
+          weight_storages: 5,
+        }),
+      );
+    } else {
+      // Loot remains literal: 155 × 5 is not a whole thousand.
+      expect(saveButton.disabled).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+      await act(async () => {
+        input.blur();
+        input.focus();
+      });
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(3);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "31000");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(save).not.toHaveBeenCalled();
+      await click("Save");
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          manual_weight: 155000,
+          weight_revision: 8,
+          weight_storages: 5,
+        }),
+      );
+    }
+  },
+);
+
+it.each(["Loot", "Full weight"])(
+  "keyboard zero and empty in %s never save without an action",
+  async (field) => {
+    await render({
+      manual_weight: 173000,
+      effective_weight: 173000,
+      weight_revision: 8,
+    });
+    const input = document.querySelector<HTMLInputElement>(
+      `input[aria-label="${field} for Amber"]`,
+    )!;
+    await act(async () => input.focus());
+    for (const text of ["0", ""]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, text);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(save).not.toHaveBeenCalled();
+      const saveButton = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent === "Save",
+      )!;
+      expect(saveButton.disabled).toBe(text === "0");
+    }
+    await click("Save");
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ manual_weight: null, weight_revision: 8 }),
+    );
+  },
+);
+
+it("shows the 155k example for invalid Full weight in real Details without saving", async () => {
+  await render();
+  const input = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Full weight for Amber"]',
+  )!;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "invalid");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const feedback = document.getElementById(
+    input.getAttribute("aria-describedby")!,
+  )!;
+  expect(feedback.textContent).toBe(
+    "Enter a whole number from 1 to 999,999, such as 155k.",
+  );
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(save).not.toHaveBeenCalled();
 });

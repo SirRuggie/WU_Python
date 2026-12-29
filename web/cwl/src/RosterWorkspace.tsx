@@ -161,11 +161,16 @@ export default function RosterWorkspace({
   const [barHeight, setBarHeight] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const detailsDialog = useRef<HTMLDialogElement>(null);
   const sortTrigger = useRef<HTMLButtonElement>(null);
   const [sortPanelTrigger, setSortPanelTrigger] = useState<HTMLElement | null>(
     null,
   );
   const [undoToast, setUndoToast] = useState<RosterUndoState | null>(null);
+  const announcedUndoToast = useRef<RosterUndoState | null>(null);
+  useEffect(() => {
+    announcedUndoToast.current = undoToast;
+  }, [undoToast]);
   const undoReceipt = useRef<{
     id: number;
     revision: number;
@@ -305,8 +310,7 @@ export default function RosterWorkspace({
     weightsDirty ||
     playerDirty ||
     signupDirty ||
-    signupReviewOpen ||
-    selectedTags.length > 0;
+    signupReviewOpen;
   const onlyWeightsDirty =
     weightsDirtyCount > 0 &&
     !rulesDirty &&
@@ -347,10 +351,7 @@ export default function RosterWorkspace({
   };
   const requestSignupNavigation = (action: () => void) => {
     requestDetailsNavigation(() =>
-      requestLeave(
-        action,
-        rulesDirty || weightsDirty || signupDirty || selectedTags.length > 0,
-      ),
+      requestLeave(action, rulesDirty || weightsDirty || signupDirty),
     );
   };
   const mayLeaveEditor = (action: () => void, requiresDiscard = dirty) =>
@@ -394,7 +395,10 @@ export default function RosterWorkspace({
       mayLeaveEditor(
         () => {
           const applyView = () => {
+            applySelection([]);
+            setSelectionNotice("");
             extra?.();
+            setHostingNotice(null);
             setMode(next);
             if (focusTab)
               requestAnimationFrame(() =>
@@ -446,8 +450,7 @@ export default function RosterWorkspace({
           rulesDirty ||
           weightsDirty ||
           signupDirty ||
-          signupReviewOpen ||
-          selectedTags.length > 0,
+          signupReviewOpen,
       ),
     );
   };
@@ -665,13 +668,18 @@ export default function RosterWorkspace({
     success: string,
     placement = false,
     resultMessage?: string,
+    allowUndo = true,
   ) => {
     if (placement) success = placementMessage(success, hasPublication);
     if (resultMessage)
       resultMessage = placementMessage(resultMessage, hasPublication);
     try {
       const latest = await refresh();
-      if (latest?.undo && latest.undo.revision === latest.revision) {
+      if (
+        allowUndo &&
+        latest?.undo &&
+        latest.undo.revision === latest.revision
+      ) {
         undoReceipt.current = latest.undo;
         setUndoToast({
           status: "available",
@@ -714,9 +722,7 @@ export default function RosterWorkspace({
       closePanel();
       setFeedback({
         kind: "error",
-        text: hadAccountEditor
-          ? `${error.message} The account editor closed. Reopen it to review the latest saved values.`
-          : `${error.message} The roster was refreshed; review it and try again.`,
+        text: `${error.message} The roster was refreshed; review it and try again.${hadAccountEditor ? " The account editor closed. Reopen it to review the latest saved values." : ""}`,
       });
     } else setFeedback({ kind: "error", text: errorText(error) });
   };
@@ -731,9 +737,14 @@ export default function RosterWorkspace({
     tag: string,
     body: Record<string, unknown>,
     success: string,
+    onFailure?: (message: string) => void,
   ): Promise<boolean> => {
     if (!canRoster || !roster || !seasonId || working || archived) return false;
     const sid = seasonId;
+    if ("assigned_clan_tag" in body) {
+      undoReceipt.current = null;
+      setUndoToast(null);
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -755,6 +766,11 @@ export default function RosterWorkspace({
       }
       return true;
     } catch (error) {
+      onFailure?.(
+        error instanceof ApiError && error.status === 409
+          ? "Changed by someone else. Refresh and try again."
+          : errorText(error),
+      );
       if (activeSeason.current === sid) {
         if (
           "manual_weight" in body &&
@@ -814,6 +830,7 @@ export default function RosterWorkspace({
       return true;
     } catch (error) {
       if (activeSeason.current === sid) await fail(error);
+      if (error instanceof ApiError && error.status === 409) throw error;
       throw new Error(errorText(error));
     } finally {
       setBusy(false);
@@ -936,6 +953,8 @@ export default function RosterWorkspace({
       return false;
     const sid = seasonId;
     const requestedTags = [...panelTags];
+    undoReceipt.current = null;
+    setUndoToast(null);
     mutationPending.current = true;
     setBusy(true);
     setFeedback(null);
@@ -1033,6 +1052,8 @@ export default function RosterWorkspace({
     )
       return;
     const sid = seasonId;
+    const detailsTag = editingTag;
+    const undoFocus = document.activeElement as HTMLElement | null;
     mutationPending.current = true;
     setUndoToast({
       status: "pending",
@@ -1048,7 +1069,12 @@ export default function RosterWorkspace({
       if (activeSeason.current === sid) {
         undoReceipt.current = null;
         setUndoToast(null);
-        await afterWrite("Last placement change undone.", true);
+        await afterWrite(
+          "Last placement change undone.",
+          true,
+          "Last placement change undone.",
+          false,
+        );
         if (!editingTag)
           setListFocusRequest({ seasonId: sid, mode, allowSelection: true });
       }
@@ -1073,6 +1099,17 @@ export default function RosterWorkspace({
     } finally {
       mutationPending.current = false;
       setBusy(false);
+      if (detailsTag && activeSeason.current === sid)
+        requestAnimationFrame(() => {
+          if (assignmentView.current.editingTag !== detailsTag) return;
+          const dialog = detailsDialog.current;
+          if (!dialog?.isConnected || !dialog.open) return;
+          const target =
+            undoFocus?.isConnected && dialog?.contains(undoFocus)
+              ? undoFocus
+              : dialog?.querySelector<HTMLElement>("button:not(:disabled)");
+          target?.focus({ preventScroll: true });
+        });
     }
   };
   const missingWeightByPool = releaseResult?.globalMissingWeightByPool ?? {
@@ -1142,6 +1179,16 @@ export default function RosterWorkspace({
   const signupToolbarTarget = (
     <div className="roster-toolbar-signup" ref={setSignupActionTarget} />
   );
+  const globalUndoResult =
+    undoToast && !panel && !editingTag && canRoster ? (
+      <RosterUndoToast
+        state={undoToast}
+        announce={announcedUndoToast.current !== undoToast}
+        bottomOffset={selectedTags.length ? barHeight + 24 : 16}
+        onDismiss={() => setUndoToast(null)}
+        onUndo={() => void undoPlacement()}
+      />
+    ) : null;
   return (
     <div
       className={`roster-workspace roster-ui page-wide${mode === "assign" ? " roster-workspace-assign" : ""}`}
@@ -1164,6 +1211,14 @@ export default function RosterWorkspace({
           trigger={panelTrigger}
           onClose={closePanel}
           onAssign={assignSelected}
+          onKeepPool={(pool) => {
+            const kept = panelAccounts
+              .filter((account) => account.pool === pool)
+              .map((account) => account.tag);
+            applySelection(kept);
+            setPanelTagsOverride(kept);
+            setSelectionNotice("");
+          }}
         />
       )}
       {roster && panel === "signup" && (
@@ -1207,14 +1262,7 @@ export default function RosterWorkspace({
           }}
         />
       )}
-      {undoToast && !panel && !editingTag && canRoster && (
-        <RosterUndoToast
-          state={undoToast}
-          bottomOffset={selectedTags.length ? barHeight + 24 : 16}
-          onDismiss={() => setUndoToast(null)}
-          onUndo={() => void undoPlacement()}
-        />
-      )}
+      {mode !== "assign" && globalUndoResult}
       {mode === "assign" && !archived && (
         <RosterSelectionBar
           selectedCount={selectedTags.length}
@@ -1308,7 +1356,11 @@ export default function RosterWorkspace({
         refreshKey={refreshEpoch}
         activeStatuses={mode === "assign" ? releasePreferences.statuses : []}
         onSeasonChange={(value) => {
-          mayLeaveEditor(() => onSeasonChange(value));
+          mayLeaveEditor(() => {
+            applySelection([]);
+            setSelectionNotice("");
+            onSeasonChange(value);
+          });
         }}
         onRefresh={refreshRoster}
         onAutoPlace={(trigger) => {
@@ -1503,7 +1555,30 @@ export default function RosterWorkspace({
                     },
                   ] as const
                 ).map((item) => {
-                  return { id: item.id, label: <>{item.label}</> };
+                  return {
+                    id: item.id,
+                    label: (
+                      <span
+                        className="roster-tab-label"
+                        style={{ fontVariantNumeric: "tabular-nums" }}
+                        aria-label={
+                          item.id === "weights"
+                            ? missingWeightName
+                            : String(item.label)
+                        }
+                        data-short={
+                          {
+                            assign: "Accounts",
+                            compare: "Compare",
+                            rules: "Hosting",
+                            weights: "Weights",
+                          }[item.id]
+                        }
+                      >
+                        <span aria-hidden="true">{item.label}</span>
+                      </span>
+                    ),
+                  };
                 })}
                 value={mode}
                 onChange={(next) => {
@@ -1538,8 +1613,9 @@ export default function RosterWorkspace({
                 busy={busy}
                 onRefresh={() => void refreshWeights()}
                 archived={!!archived}
-                onSave={(tag, weight) =>
-                  edit(
+                onSave={async (tag, weight) => {
+                  let failure = "";
+                  const saved = await edit(
                     tag,
                     {
                       manual_weight: weight,
@@ -1548,8 +1624,12 @@ export default function RosterWorkspace({
                           ?.weight_revision ?? 0,
                     },
                     "Manual weight saved. Existing placement preserved.",
-                  )
-                }
+                    (message) => {
+                      failure = message;
+                    },
+                  );
+                  return saved || failure || false;
+                }}
               />
             )}
             {canRoster && mode === "rules" && (
@@ -1598,6 +1678,12 @@ export default function RosterWorkspace({
             {editingTag &&
               roster.accounts.some((a) => a.tag === editingTag) && (
                 <RosterPlayerDialog
+                  dialogRef={detailsDialog}
+                  returnFocus={() =>
+                    selectionRef.current.length > 0
+                      ? document.getElementById(`roster-account-${editingTag}`)
+                      : null
+                  }
                   declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
                   onFillerChanged={async (saved) => {
@@ -1645,6 +1731,7 @@ export default function RosterWorkspace({
                     undoToast && (
                       <RosterUndoToast
                         state={undoToast}
+                        announce={announcedUndoToast.current !== undoToast}
                         onUndo={() => void undoPlacement()}
                         onDismiss={() => setUndoToast(null)}
                       />
@@ -1892,6 +1979,7 @@ export default function RosterWorkspace({
                     )}
                   </span>
                 </div>
+                {globalUndoResult}
                 {selectionNotice && (
                   <p className="roster-selection-hint" role="status">
                     {selectionNotice}
@@ -1991,35 +2079,25 @@ export default function RosterWorkspace({
           </SectionTabPanel>
         </>
       )}
-      {canPublish &&
-        mode === "assign" &&
-        roster &&
-        (roster.accounts.some((account) => !account.assigned_clan_tag) ? (
-          <p className="inline-reason">
-            {
-              roster.accounts.filter((account) => !account.assigned_clan_tag)
-                .length
-            }{" "}
-            account
-            {roster.accounts.filter((account) => !account.assigned_clan_tag)
-              .length === 1
-              ? ""
-              : "s"}{" "}
-            unplaced. Place{" "}
-            {roster.accounts.filter((account) => !account.assigned_clan_tag)
-              .length === 1
-              ? "it"
-              : "them"}{" "}
-            before Finalize roster.
-          </p>
-        ) : (
+      {canPublish && mode === "assign" && roster && (
+        <div className="roster-finalize-cue">
           <CwlNextLink
             label="Finalize roster"
             route={{ view: "publication", season: seasonId, step: "review" }}
             disabled={uiLocked}
             onNext={onReviewPublication}
           />
-        ))}
+          {roster.accounts.some((account) => !account.assigned_clan_tag) && (
+            <span>
+              {
+                roster.accounts.filter((account) => !account.assigned_clan_tag)
+                  .length
+              }{" "}
+              unplaced
+            </span>
+          )}
+        </div>
+      )}
       <div
         className="roster-selection-spacer"
         style={{
@@ -2036,7 +2114,8 @@ export default function RosterWorkspace({
             sortOpen ||
             signupOpen ||
             signupReviewOpen ||
-            !!pendingLeave
+            !!pendingLeave ||
+            !!undoToast
           }
           selectionBarHeight={!archived && selectedTags.length ? barHeight : 0}
         />

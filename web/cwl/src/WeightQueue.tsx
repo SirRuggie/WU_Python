@@ -27,7 +27,7 @@ type Props = {
   archived?: boolean;
   metadataUpdating?: boolean;
   onEdit: (tag: string) => void;
-  onSave: (tag: string, weight: number) => Promise<boolean>;
+  onSave: (tag: string, weight: number) => Promise<boolean | string>;
   onRefresh: () => void;
 };
 const emptyDraft: ManualWeightDraft = { unit: "loot", text: "" };
@@ -66,7 +66,13 @@ export default function WeightQueue({
   };
   const [now] = useLocationNow();
   const [focusedWeight, setFocusedWeight] = useState(false);
-  const [refreshOrder, setRefreshOrder] = useState(0);
+  const [sortVersion, setSortVersion] = useState(0);
+  const [interactionActive, setInteractionActive] = useState(false);
+  const interaction = useRef(false);
+  const clearedWeightInput = useRef<HTMLInputElement | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const [clanOrder, setClanOrder] = useState<{
     key: string;
     tags: string[];
@@ -101,11 +107,22 @@ export default function WeightQueue({
       ? account.current_clan_name || account.current_clan_tag
       : "";
   const latestMatching = scoped
-    .filter((account) =>
-      `${account.player_name} ${account.tag} ${account.current_clan_name || ""} ${account.current_clan_tag || ""}`
+    .filter((account) => {
+      const knownNoClan =
+        Number.isFinite(Date.parse(account.current_clan_checked_at || "")) &&
+        !account.current_clan_tag &&
+        !account.current_clan_name;
+      return [
+        account.player_name,
+        account.tag,
+        account.current_clan_name || "",
+        account.current_clan_tag || "",
+        knownNoClan ? "no clan" : "",
+      ]
+        .join(" ")
         .toLocaleLowerCase()
-        .includes(query),
-    )
+        .includes(query);
+    })
     .sort(
       (a, b) =>
         Number(usesClanWeights(b)) - Number(usesClanWeights(a)) ||
@@ -121,36 +138,84 @@ export default function WeightQueue({
         a.player_name.localeCompare(b.player_name) ||
         a.tag.localeCompare(b.tag),
     );
-  const listKey = JSON.stringify([sort, scope, search, refreshOrder]);
-  const holdClanOrder = sort === "clan" && (dirty || focusedWeight);
+  const listKey = JSON.stringify([sort, scope, search, sortVersion]);
+  const holdClanOrder =
+    sort === "clan" && (dirty || focusedWeight || interactionActive);
   const retainedOrder = holdClanOrder && clanOrder.key === listKey;
-  const byTag = new Map(scoped.map((account) => [account.tag, account]));
-  const matching = retainedOrder
-    ? clanOrder.tags.flatMap((tag) => {
-        const account = byTag.get(tag);
-        return account ? [account] : [];
-      })
+  // Freeze membership through a press so its original target can activate.
+  // Otherwise retain relative order only: metadata can change search matches.
+  const byTag = new Map(
+    (interactionActive ? scoped : latestMatching).map((account) => [
+      account.tag,
+      account,
+    ]),
+  );
+  // Keep an actively edited row until blur; its draft must not disappear mid-entry.
+  if (focusedWeight) {
+    const focusedAccount = scoped.find(
+      (account) => inputs.current.get(account.tag) === document.activeElement,
+    );
+    if (focusedAccount) byTag.set(focusedAccount.tag, focusedAccount);
+  }
+  const retainedTags = new Set(clanOrder.tags);
+  const retainedMatching = retainedOrder
+    ? [
+        ...clanOrder.tags.flatMap((tag) => {
+          const account = byTag.get(tag);
+          return account ? [account] : [];
+        }),
+        ...(interactionActive
+          ? []
+          : latestMatching.filter((account) => !retainedTags.has(account.tag))),
+      ]
     : latestMatching;
   const fwaTags = retainedOrder
-    ? new Set(clanOrder.fwaTags)
-    : new Set(matching.filter(usesClanWeights).map((account) => account.tag));
+    ? new Set([
+        ...clanOrder.fwaTags,
+        ...retainedMatching
+          .filter(
+            (account) =>
+              !retainedTags.has(account.tag) && usesClanWeights(account),
+          )
+          .map((account) => account.tag),
+      ])
+    : new Set(
+        retainedMatching.filter(usesClanWeights).map((account) => account.tag),
+      );
+  const matching = [
+    ...retainedMatching.filter((account) => fwaTags.has(account.tag)),
+    ...retainedMatching.filter((account) => !fwaTags.has(account.tag)),
+  ];
   const latestOrderKey = latestMatching.map((account) => account.tag).join("|");
   const latestFwaKey = latestMatching
     .filter(usesClanWeights)
     .map((account) => account.tag)
     .join("|");
+  const heldOrderKey = matching.map((account) => account.tag).join("|");
+  const heldFwaKey = matching
+    .filter((account) => fwaTags.has(account.tag))
+    .map((account) => account.tag)
+    .join("|");
   useEffect(() => {
-    if (holdClanOrder && clanOrder.key === listKey) return;
+    const order = retainedOrder ? heldOrderKey : latestOrderKey;
+    const fwa = retainedOrder ? heldFwaKey : latestFwaKey;
     setClanOrder((current) => {
-      const tags = latestOrderKey ? latestOrderKey.split("|") : [];
-      const fwaTags = latestFwaKey ? latestFwaKey.split("|") : [];
+      const tags = order ? order.split("|") : [];
+      const fwaTags = fwa ? fwa.split("|") : [];
       return current.key === listKey &&
-        current.tags.join("|") === latestOrderKey &&
-        current.fwaTags.join("|") === latestFwaKey
+        current.tags.join("|") === order &&
+        current.fwaTags.join("|") === fwa
         ? current
         : { key: listKey, tags, fwaTags };
     });
-  }, [holdClanOrder, clanOrder.key, listKey, latestOrderKey, latestFwaKey]);
+  }, [
+    retainedOrder,
+    listKey,
+    heldOrderKey,
+    heldFwaKey,
+    latestOrderKey,
+    latestFwaKey,
+  ]);
   const shown = matching.slice(0, limit);
   const orderKey = matching.map((account) => account.tag).join("|");
   useEffect(() => {
@@ -158,6 +223,29 @@ export default function WeightQueue({
   }, [orderKey, onOrderChange]);
   const canWeight = useDashboardPermission("clan_weights");
   const disabled = busy || saving || archived;
+  useEffect(() => {
+    const finishInteraction = () => {
+      clearTimeout(settleTimer.current);
+      settleTimer.current = setTimeout(() => {
+        interaction.current = false;
+        setInteractionActive(false);
+        setFocusedWeight(
+          document.activeElement instanceof HTMLInputElement &&
+            document.activeElement !== clearedWeightInput.current &&
+            !!document.activeElement.closest(".compact-weight-field"),
+        );
+      }, 0);
+    };
+    document.addEventListener("pointerup", finishInteraction);
+    document.addEventListener("pointercancel", finishInteraction);
+    document.addEventListener("keyup", finishInteraction);
+    return () => {
+      document.removeEventListener("pointerup", finishInteraction);
+      document.removeEventListener("pointercancel", finishInteraction);
+      document.removeEventListener("keyup", finishInteraction);
+      clearTimeout(settleTimer.current);
+    };
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -202,21 +290,25 @@ export default function WeightQueue({
     try {
       const saved = await onSave(account.tag, state.weight);
       if (!mounted.current) return;
-      if (saved) {
+      if (saved === true) {
         setDrafts((current) => {
           const copy = { ...current };
           delete copy[account.tag];
           return copy;
         });
         setFocusTarget(next?.tag || "");
-      } else
+      } else {
         setErrors((current) => ({
           ...current,
           [account.tag]:
-            "Weight was not saved. Check the message above and try again.",
+            typeof saved === "string"
+              ? saved
+              : "Weight was not saved. Check the message above and try again.",
         }));
+        setFocusTarget(account.tag);
+      }
     } catch (error) {
-      if (mounted.current)
+      if (mounted.current) {
         setErrors((current) => ({
           ...current,
           [account.tag]:
@@ -224,6 +316,8 @@ export default function WeightQueue({
               ? error.message
               : "Weight could not be saved.",
         }));
+        setFocusTarget(account.tag);
+      }
     } finally {
       pending.current = false;
       if (mounted.current) setSaving(false);
@@ -238,18 +332,37 @@ export default function WeightQueue({
         if (
           event.target instanceof HTMLInputElement &&
           event.target.closest(".compact-weight-field")
-        )
+        ) {
+          clearedWeightInput.current = null;
           setFocusedWeight(true);
+        }
+      }}
+      onPointerDownCapture={(event) => {
+        if (event.target instanceof HTMLInputElement)
+          clearedWeightInput.current = null;
+        clearTimeout(settleTimer.current);
+        interaction.current = true;
+        setInteractionActive(true);
+      }}
+      onKeyDownCapture={() => {
+        clearTimeout(settleTimer.current);
+        interaction.current = true;
+        setInteractionActive(true);
       }}
       onBlurCapture={(event) => {
         if (
           event.target instanceof HTMLInputElement &&
-          event.target.closest(".compact-weight-field")
-        )
-          setFocusedWeight(
-            event.relatedTarget instanceof HTMLInputElement &&
-              !!event.relatedTarget.closest(".compact-weight-field"),
-          );
+          event.target.closest(".compact-weight-field") &&
+          !interaction.current
+        ) {
+          clearTimeout(settleTimer.current);
+          settleTimer.current = setTimeout(() => {
+            setFocusedWeight(
+              document.activeElement instanceof HTMLInputElement &&
+                !!document.activeElement.closest(".compact-weight-field"),
+            );
+          }, 0);
+        }
       }}
     >
       <div className="weight-queue-heading">
@@ -257,10 +370,7 @@ export default function WeightQueue({
         <RefreshButton
           busy={busy || saving}
           disabled={archived}
-          onRefresh={() => {
-            setRefreshOrder((current) => current + 1);
-            onRefresh();
-          }}
+          onRefresh={onRefresh}
           label="Refresh weights"
         />
       </div>
@@ -325,7 +435,7 @@ export default function WeightQueue({
         <ActionPanel
           title="Sort missing weights"
           trigger={sortTrigger.current}
-          className="roster-ui"
+          className="roster-ui weight-queue-sort"
           onClose={() => setSortOpen(false)}
         >
           {(Object.keys(sortLabels) as (keyof typeof sortLabels)[]).map(
@@ -335,7 +445,7 @@ export default function WeightQueue({
                 aria-pressed={sort === key}
                 onClick={() => {
                   setSort(key);
-                  setRefreshOrder((current) => current + 1);
+                  setSortVersion((current) => current + 1);
                   setLimit(50);
                   setSortOpen(false);
                 }}
@@ -404,6 +514,11 @@ export default function WeightQueue({
                     metadataUpdating={metadataUpdating}
                     value={{ ...(drafts[account.tag] || emptyDraft), unit }}
                     onChange={(value) => {
+                      if (!value.text.trim()) {
+                        clearedWeightInput.current =
+                          inputs.current.get(account.tag) || null;
+                        if (!interaction.current) setFocusedWeight(false);
+                      }
                       setDrafts((current) => ({
                         ...current,
                         [account.tag]: value,

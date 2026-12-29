@@ -41,7 +41,7 @@ type StructuralProps = {
   beforeBody?: ReactNode;
   body?: Pick<
     ButtonHTMLAttributes<HTMLButtonElement>,
-    "onClick" | "disabled" | "aria-label" | "aria-describedby"
+    "id" | "onClick" | "disabled" | "aria-label" | "aria-describedby"
   > & { type: "button"; className: string };
   top: {
     element: "span" | "div";

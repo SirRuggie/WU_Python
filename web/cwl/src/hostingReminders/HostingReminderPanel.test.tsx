@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { readFileSync } from "node:fs";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import HostingReminderPanel, {
@@ -926,5 +927,94 @@ it("shows one missing-channel prompt only after the channel editor loads", async
   ).toHaveLength(1);
   expect(host.querySelector(".hosting-reminder-help")?.textContent).not.toBe(
     "Select a channel",
+  );
+});
+
+it("refreshes the list when both the save reply and reconciliation read are lost", async () => {
+  const updated = vi.fn();
+  await render(target, true, { onUpdated: updated });
+  api
+    .mockRejectedValueOnce(new ApiError("Lost", 0))
+    .mockRejectedValueOnce(new ApiError("Lost check", 0));
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+  );
+  expect(updated).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain(
+    "The reminder change could not be confirmed.",
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("returns keyboard focus to the switch after its save and after adopting settings", async () => {
+  await render();
+  const toggle = host.querySelector<HTMLInputElement>('[role="switch"]')!;
+  toggle.focus();
+  api.mockResolvedValueOnce({
+    settings: { ...settings, enabled: false },
+    revision: "off",
+    history: [],
+  });
+  await act(async () => toggle.click());
+  expect(document.activeElement).toBe(toggle);
+  api
+    .mockRejectedValueOnce(new ApiError("Conflict", 409))
+    .mockResolvedValueOnce({
+      settings: { ...settings, minutes: [240] },
+      revision: "other",
+      history: [],
+    });
+  await act(async () => toggle.click());
+  const discard = button("Discard edits and use latest settings");
+  discard.focus();
+  await act(async () => discard.click());
+  expect(document.activeElement).toBe(toggle);
+});
+
+it("keeps switch reconciliation in Checking until the fresh read settles", async () => {
+  await render();
+  let finish!: (data: unknown) => void;
+  api
+    .mockRejectedValueOnce(new ApiError("Unavailable", 503))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  await act(async () =>
+    host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
+  );
+  expect(host.textContent).toContain("Checking…");
+  expect(host.textContent).not.toContain("The switch did not save");
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "Checking…",
+  );
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.disabled).toBe(
+    true,
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  await act(async () => finish({ settings, revision: "r1", history: [] }));
+  expect(host.textContent).not.toContain("Checking…");
+  expect(host.textContent).toContain(
+    "The switch did not save. Select it again.",
+  );
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.disabled).toBe(
+    false,
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+});
+
+it("keeps channel LoadError in its row layout while stacking compound reminder errors", () => {
+  const css = readFileSync(
+    "src/hostingReminders/HostingReminderPanel.css",
+    "utf8",
+  );
+  expect(css).toMatch(
+    /\.hosting-reminder-panel \.notice:not\(\.load-error\)\s*\{[^}]*flex-direction: column/,
+  );
+  expect(css).not.toMatch(
+    /\.hosting-reminder-panel \.notice\s*\{[^}]*flex-direction: column/,
   );
 });

@@ -41,10 +41,10 @@ it("keeps Auto-place help closed until selected, then returns focus to the ?", a
     );
     expect(dialog.textContent).toContain("Weight ranges are hard limits.");
     expect(dialog.textContent).toContain(
-      "Main: accounts with no weight go in last, highest Town Hall first.",
+      "Main: accounts with no weight go in last, highest Town Hall first, only in clans with no weight range.",
     );
     expect(dialog.textContent).toContain(
-      "Lazy: accounts with no weight stay unplaced.",
+      "Lazy: other accounts with no weight stay unplaced.",
     );
     expect(
       [...dialog.querySelectorAll("h3")].map((h) => h.textContent),

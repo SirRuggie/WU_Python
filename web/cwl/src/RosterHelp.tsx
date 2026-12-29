@@ -45,8 +45,9 @@ export default function RosterHelp() {
         open places.
       </p>
       <p>
-        Main: accounts with no weight go in last, highest Town Hall first. Lazy:
-        accounts with no weight stay unplaced.
+        Main: accounts with no weight go in last, highest Town Hall first, only
+        in clans with no weight range. Lazy: other accounts with no weight stay
+        unplaced.
       </p>
       <h3>Balance</h3>
       <p>

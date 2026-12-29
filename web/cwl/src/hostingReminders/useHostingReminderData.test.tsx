@@ -192,3 +192,33 @@ it("rejects a malformed Lazy row without exposing it to the hosting list", async
   expect(result.error).toBe("Reminder status unavailable");
   expect(result.lazy).toBeNull();
 });
+
+it("starts a fresh list read after save while notices can share the pending read", async () => {
+  let first: (value: unknown) => void = () => {};
+  const old = {
+    settings: { ...reminderDefaults, enabled: true },
+    clans: [],
+    season: { cycle: "2027-01" },
+  };
+  vi.mocked(api)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          first = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      ...old,
+      settings: { ...old.settings, enabled: false },
+    });
+  const render = await setup(["cwl_reminders"]);
+  await render();
+  const notice = result.readLazyForNotice!();
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => result.refresh());
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(result.lazy?.settings.enabled).toBe(false);
+  await act(async () => first(old));
+  await notice;
+  expect(result.lazy?.settings.enabled).toBe(false);
+});

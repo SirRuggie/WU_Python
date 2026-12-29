@@ -1,3 +1,4 @@
+import { announcementMonthLabel } from "./announcementMonth";
 import { Button } from "./rosterUi/primitives";
 import { Send } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
@@ -72,7 +73,7 @@ export default function AnnouncementSendReview({
             Review roster announcement{pools.length > 1 ? "s" : ""}
           </h2>
           <p>
-            {cycle} · Published version {version}
+            {announcementMonthLabel(cycle)} · Published version {version}
           </p>
         </div>
         <Button autoFocus onClick={onCancel}>
@@ -107,7 +108,8 @@ export default function AnnouncementSendReview({
             {pool.roleNames.length
               ? ` (pings ${pool.roleNames.map((name) => `@${name}`).join(", ")})`
               : " (no pings)"}
-            , then {pool.clans?.length || 0} clan images in order (no pings),
+            , then {pool.clans?.length || 0} clan{" "}
+            {pool.clans?.length === 1 ? "image" : "images"} in order (no pings),
             then a closing note (no pings).
           </p>
           {!!pool.clans?.length && (

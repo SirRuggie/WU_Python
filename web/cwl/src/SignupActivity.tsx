@@ -25,6 +25,7 @@ type Props = {
   canCompare: boolean;
   onFill: (item: SignupChange) => boolean;
   onDetails: (tag: string) => boolean;
+  onSummary?: (count: number, danger: boolean) => void;
 };
 export default function SignupActivity({
   seasonId,
@@ -34,6 +35,7 @@ export default function SignupActivity({
   canCompare,
   onFill,
   onDetails,
+  onSummary,
 }: Props) {
   const activity = useSignupActivity(seasonId);
   const [open, setOpen] = useState(false);
@@ -46,6 +48,13 @@ export default function SignupActivity({
       setConfirm(null);
     }
   }, [activity.items.length, activity.busy]);
+  const issueCount = activity.error
+    ? 1
+    : activity.items.length + (shortage ? 1 : 0);
+  const issueDanger = !!(activity.error || shortage);
+  useEffect(() => {
+    onSummary?.(issueCount, issueDanger);
+  }, [issueCount, issueDanger, onSummary]);
   const busy = activity.busy !== null;
   return (
     <div className="signup-activity" aria-live="polite">

@@ -939,3 +939,22 @@ it("isolates a malformed summary to its tag and protects identity omissions", ()
     ),
   ).toMatchObject({ label: "Reminder status unavailable", action: null });
 });
+
+it("counts unavailable statuses separately from delivery attention", () => {
+  expect(
+    mainHostingReminderSummary([
+      {
+        label: "Reminder status unavailable",
+        detail: "",
+        tone: "error",
+        action: null,
+      },
+      {
+        label: "Reminders need attention",
+        detail: "Check delivery",
+        tone: "error",
+        action: "review",
+      },
+    ]),
+  ).toBe("1 unavailable · 1 needs attention");
+});

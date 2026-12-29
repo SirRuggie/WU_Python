@@ -62,6 +62,7 @@ export function playerClanStatus(
     name,
     current,
     age,
+    spokenAge,
     suffix,
     description,
     assigned: !!assignedTag,
@@ -89,7 +90,7 @@ export default function PlayerClanStatus({
   const unknown = status.checking ? "Checking…" : "location not checked yet";
   const description = neutral
     ? status.currentClanKnown
-      ? `Current clan: ${currentName}. Location checked ${status.age}.`
+      ? `Current clan: ${currentName}. Location checked ${status.spokenAge}.`
       : unknown
     : status.description;
   return (
@@ -110,7 +111,16 @@ export default function PlayerClanStatus({
         <span className="roster-player-current" title={status.suffix}>
           {!status.currentClanKnown ? (
             neutral ? (
-              unknown
+              <>
+                <MapPin
+                  className="player-location-pin"
+                  size={14}
+                  aria-hidden="true"
+                />
+                <span className="player-current-clan is-location-unknown">
+                  {unknown}
+                </span>
+              </>
             ) : (
               status.suffix
             )

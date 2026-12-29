@@ -158,7 +158,7 @@ it("orders unranked cards and weighted moves for display while applying the orig
     ).toEqual([
       "Heavy · 188k",
       "Lighter · 181k",
-      "No weight leader · no weight",
+      "No weight leader · Town Hall unknown · no weight",
       "Ranked · 150k",
     ]);
     expect(plan.placements).toEqual(original);
@@ -459,9 +459,9 @@ it("shows retained unavailable weights in weight order before no-weight moves an
       ),
     ).toEqual([
       "Retained · 100k",
-      "TH 18 · no weight",
-      "TH 17 · no weight",
-      "Unknown TH · no weight",
+      "TH 18 · TH18 · no weight",
+      "TH 17 · TH17 · no weight",
+      "Unknown TH · Town Hall unknown · no weight",
     ]);
     const totals = host.querySelector(".roster-plan-totals")!;
     expect(totals.textContent).toContain("1 of 4 weighed");
@@ -472,6 +472,29 @@ it("shows retained unavailable weights in weight order before no-weight moves an
       "#C",
       "#W",
     ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("explains why Main skips a no-weight account without changing the preview", async () => {
+  const plan = {
+    ...preview(),
+    unassigned: [{ tag: "#C", reason: "missing_weight" }],
+  };
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : plan,
+  );
+  const { host, root, button } = await render();
+  try {
+    await act(async () => button("Preview placements").click());
+    expect(host.textContent).toContain(
+      "No weight leader · No weight · Main clans have a weight range",
+    );
+    expect(plan.unassigned).toEqual([{ tag: "#C", reason: "missing_weight" }]);
+    expect(
+      apiMock.mock.calls.some(([path]) => String(path).endsWith("auto-apply")),
+    ).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }

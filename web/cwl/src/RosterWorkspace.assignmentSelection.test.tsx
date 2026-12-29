@@ -12,7 +12,16 @@ vi.mock("./api", async (original) => ({
   api: state.api,
 }));
 vi.mock("./RosterHeader", () => ({
-  default: () => <h1 tabIndex={-1}>Roster heading</h1>,
+  default: ({
+    onSeasonChange,
+  }: {
+    onSeasonChange: (season: string) => void;
+  }) => (
+    <>
+      <h1 tabIndex={-1}>Roster heading</h1>
+      <button onClick={() => onSeasonChange("2")}>Next fixture season</button>
+    </>
+  ),
 }));
 vi.mock("./SignupActivity", () => ({ default: () => null }));
 vi.mock("./RosterAccountCard", () => ({
@@ -205,11 +214,16 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-async function mount() {
+async function mount(extra: Record<string, unknown> = {}) {
   await act(async () =>
     root.render(
       <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
-        <RosterWorkspace seasonId="1" seasons={[]} onSeasonChange={() => {}} />
+        <RosterWorkspace
+          seasonId="1"
+          seasons={[]}
+          onSeasonChange={() => {}}
+          {...extra}
+        />
       </DashboardPermissions.Provider>,
     ),
   );
@@ -293,13 +307,24 @@ it.each([409, 500, 0])(
     const original = state.api.getMockImplementation()!;
     state.api.mockImplementation((path, method, body) =>
       method === "PATCH"
-        ? Promise.reject(new ApiError("Write failed", status))
+        ? Promise.reject(
+            new ApiError(
+              status === 409
+                ? "This hosting clan is unavailable."
+                : "Write failed",
+              status,
+            ),
+          )
         : original(path, method, body),
     );
     await assign();
     expect(selected("#P00")).toBe(true);
     expect(selected("#P01")).toBe(true);
-    expect(host.textContent).toContain("Write failed");
+    expect(host.textContent).toContain(
+      status === 409
+        ? "This hosting clan is unavailable. The roster was refreshed; review it and try again."
+        : "Write failed",
+    );
   },
 );
 it("clears confirmed tags when reload fails and preserves the existing error", async () => {
@@ -546,4 +571,71 @@ it("returns focus without scroll after Undo from the global result", async () =>
     host.querySelector(".roster-list-heading"),
   );
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+it("keeps Finalize reachable and names unplaced accounts", async () => {
+  const next = vi.fn();
+  await mount({ onReviewPublication: next });
+  const link = host.querySelector<HTMLAnchorElement>(
+    ".roster-finalize-cue .cwl-next-cue",
+  );
+  expect(link?.textContent).toContain("Finalize roster");
+  expect(link?.parentElement?.textContent).toContain("55 unplaced");
+  await act(async () => link!.click());
+  expect(next).toHaveBeenCalledOnce();
+});
+
+it("clears selection on a tab change without marking it as unsaved work", async () => {
+  const dirty = vi.fn();
+  await mount({ onDirty: dirty });
+  await select("#P00");
+  expect(dirty).toHaveBeenLastCalledWith(false);
+  const unload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(false);
+  await click("Hosting clans");
+  expect(host.querySelector(".confirm-dialog")).toBeNull();
+  await click("Accounts & signups");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+});
+
+it("removes the previous result and Undo when a later assignment starts and fails", async () => {
+  await mount();
+  await select("#P00");
+  await assign();
+  expect(button("Undo")).toBeDefined();
+  await select("#P01");
+  const original = state.api.getMockImplementation()!;
+  state.api.mockImplementation((path, method, body) =>
+    method === "PATCH"
+      ? Promise.reject(new ApiError("Second assign failed", 500))
+      : original(path, method, body),
+  );
+  await assign();
+  expect(host.textContent).toContain("Second assign failed");
+  expect(host.querySelector(".roster-undo-toast")).toBeNull();
+  expect(snapshot.accounts[0].assigned_clan_tag).toBe("#CLAN");
+});
+
+it("keeps the result immediately after the list heading in keyboard order", async () => {
+  await mount();
+  await select("#P00");
+  await assign();
+  const heading = host.querySelector(".roster-list-heading")!;
+  expect(
+    heading.nextElementSibling?.classList.contains("roster-undo-toast"),
+  ).toBe(true);
+  expect(heading.nextElementSibling?.querySelector("button")?.textContent).toBe(
+    "Undo",
+  );
+});
+
+it("changes season without a discard prompt for selected accounts alone", async () => {
+  const changeSeason = vi.fn();
+  await mount({ onSeasonChange: changeSeason });
+  await select("#P00");
+  await click("Next fixture season");
+  expect(changeSeason).toHaveBeenCalledExactlyOnceWith("2");
+  expect(host.querySelector(".confirm-dialog")).toBeNull();
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
 });

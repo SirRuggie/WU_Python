@@ -17,7 +17,7 @@ const terms: [string, RegExp][] = [
   ["MemberAssignments.tsx", /<h2>Waiting for a clan<\/h2>/],
   ["RosterFilters.tsx", /unassigned: "Unplaced"/],
   ["RosterPlayerDialog.tsx", /account\.assigned_clan_tag \|\| "Unplaced"/],
-  ["ClanRulesFields.tsx", /label="Clan size"/],
+  ["ClanRulesFields.tsx", /label="Clan size \(required\)"/],
   ["PublicationWorkspace.tsx", /heading="Hide roster from members\?"/],
   ["PublicationWorkspace.tsx", /confirmLabel="Hide roster"/],
   [

@@ -1,7 +1,7 @@
 import { rosterEligibilityUnavailable } from "./roster";
 import { countLabel } from "./countLabel";
 import { rosterCapacity } from "./rosterCapacity";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Input, ProgressBar, StatusPill } from "./rosterUi/primitives";
 import { ChevronRight, Search, Unlink } from "lucide-react";
 import ActionPanel from "./ActionPanel";
@@ -22,6 +22,7 @@ type Props = {
   trigger: HTMLElement | null;
   onClose: () => void;
   onAssign: (destination: string | null) => Promise<boolean>;
+  onKeepPool?: (pool: "main" | "lazy") => void;
 };
 
 type Destination = {
@@ -75,8 +76,12 @@ export default function RosterAssignPanel({
   trigger,
   onClose,
   onAssign,
+  onKeepPool,
 }: Props) {
   const pending = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const focusAfterKeep = useRef(false);
+  const [selectionAnnouncement, setSelectionAnnouncement] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
@@ -87,6 +92,16 @@ export default function RosterAssignPanel({
   );
   const pools = new Set(selectedAccounts.map((account) => account.pool));
   const pool = pools.size === 1 ? selectedAccounts[0]?.pool : null;
+  useLayoutEffect(() => {
+    if (!focusAfterKeep.current || pool === null) return;
+    focusAfterKeep.current = false;
+    panel.current
+      ?.querySelector<HTMLInputElement>(".roster-assign-search input")
+      ?.focus({ preventScroll: true });
+    setSelectionAnnouncement(
+      `${countLabel(selectedAccounts.length, "account")} selected.`,
+    );
+  }, [pool, selectedAccounts.length]);
   const eligibilityUnavailable = rosterEligibilityUnavailable(roster);
   const destinations = useMemo(
     () =>
@@ -172,7 +187,10 @@ export default function RosterAssignPanel({
         if (!pending.current) onClose();
       }}
     >
-      <div className="roster-assign-panel">
+      <div ref={panel} className="roster-assign-panel">
+        <span className="sr-only" role="status" aria-live="polite">
+          {selectionAnnouncement}
+        </span>
         <p className="roster-assign-intro">
           Assign{" "}
           {selectedAccounts.length === 1
@@ -206,10 +224,58 @@ export default function RosterAssignPanel({
           </p>
         )}
         {pool === null && selectedAccounts.length > 0 && (
-          <p className="roster-assign-warning">
-            Main and Lazy accounts are selected together. Unassign is available;
-            select one pool to assign a clan.
-          </p>
+          <div className="roster-assign-warning">
+            <p>
+              Main and Lazy accounts are selected together. Keep one pool to
+              assign a clan.
+            </p>
+            {onKeepPool && (
+              <>
+                <div className="roster-assign-keep-actions">
+                  {(["main", "lazy"] as const).map((keepPool) => {
+                    const leaving = selectedAccounts.filter(
+                      (account) => account.pool !== keepPool,
+                    ).length;
+                    return (
+                      <button
+                        key={keepPool}
+                        type="button"
+                        className="roster-ui-button roster-assign-keep-pool"
+                        disabled={busy || submitting}
+                        onClick={() => {
+                          focusAfterKeep.current = true;
+                          onKeepPool(keepPool);
+                        }}
+                      >
+                        Keep {keepPool === "main" ? "Main" : "Lazy"} only ·{" "}
+                        {leaving} leave
+                      </button>
+                    );
+                  })}
+                </div>
+                <details className="roster-assign-leave-list">
+                  <summary>Review accounts leaving the selection</summary>
+                  {(["main", "lazy"] as const).map((keepPool) => (
+                    <div key={keepPool}>
+                      <p>
+                        If keeping {keepPool === "main" ? "Main" : "Lazy"} only,
+                        these accounts leave:
+                      </p>
+                      <ul>
+                        {selectedAccounts
+                          .filter((account) => account.pool !== keepPool)
+                          .map((account) => (
+                            <li key={account.tag}>
+                              {account.player_name} ({account.tag})
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
+              </>
+            )}
+          </div>
         )}
         {eligibilityUnavailable && (
           <p role="status">

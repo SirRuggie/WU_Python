@@ -17,12 +17,14 @@ export default function ClanRulesFields({
   draft,
   onChange: setDraft,
   busy,
+  saving = busy,
 }: {
   clan: RosterClan;
   clans: RosterClan[];
   draft: ClanRulesDraft;
   onChange: (draft: ClanRulesDraft) => void;
   busy: boolean;
+  saving?: boolean;
 }) {
   const unitId = useId();
   const { min, max, rangeError } = validateClanRules(draft);
@@ -52,6 +54,7 @@ export default function ClanRulesFields({
       : min.value;
   return (
     <>
+      {saving && <p role="status">Saving…</p>}
       <RosterMenu
         label="Pool"
         value={draft.pool}
@@ -65,7 +68,8 @@ export default function ClanRulesFields({
         }))}
       />
       <RosterMenu
-        label="Clan size"
+        label="Clan size (required)"
+        aria-label="Clan size, required"
         value={draft.capacity}
         disabled={busy}
         onValueChange={(capacity) => setDraft({ ...draft, capacity })}
@@ -75,11 +79,11 @@ export default function ClanRulesFields({
         ]}
       />
       <span id={unitId} className="sr-only">
-        Weights in thousands (k)
+        Enter full weight or thousands, for example 155k.
       </span>
       <div className="clan-settings-weights">
         <Input
-          className="clan-settings-k-input"
+          className="clan-settings-weight-input"
           inputMode="decimal"
           aria-invalid={!!min.error}
           label="Minimum weight"
@@ -92,7 +96,7 @@ export default function ClanRulesFields({
           }
         />
         <Input
-          className="clan-settings-k-input"
+          className="clan-settings-weight-input"
           inputMode="decimal"
           aria-invalid={!!maxError}
           label="Maximum weight"
@@ -132,12 +136,6 @@ export default function ClanRulesFields({
               max_weight: max.value,
             }) || "Any weight"}
           </p>
-          {min.value !== null && max.value !== null && (
-            <small>
-              Includes {compactRosterWeight(min.value)} to{" "}
-              {compactRosterWeight(max.value)}.
-            </small>
-          )}
           {sharedBoundary && sharedWeight !== null && (
             <small>
               {" "}

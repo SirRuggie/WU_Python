@@ -30,3 +30,41 @@ it("gives the spoken Now in clan description one named, accessible note", () => 
     host.querySelector('.player-location-pin[aria-label="Now in"]'),
   ).toBeNull();
 });
+
+it("uses full words for neutral location age and keeps the pin while checking", () => {
+  const checked = playerClanStatus(
+    null,
+    "",
+    {
+      current_clan_name: "Family",
+      current_clan_tag: "#FAMILY",
+      current_clan_checked_at: "2026-10-28T12:00:00Z",
+    },
+    Date.parse("2026-10-28T13:04:00Z"),
+  );
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(
+    <PlayerClanStatus
+      status={checked}
+      neutral
+      currentOnly
+      showAssigned={false}
+    />,
+  );
+  expect(
+    host.querySelector('[role="note"]')?.getAttribute("aria-label"),
+  ).toContain("1 hour 4 minutes ago");
+  const unknown = playerClanStatus(null, "", {}, Date.now(), true);
+  host.innerHTML = renderToStaticMarkup(
+    <PlayerClanStatus
+      status={unknown}
+      neutral
+      currentOnly
+      showAssigned={false}
+    />,
+  );
+  expect(host.querySelector(".player-location-pin")).not.toBeNull();
+  expect(host.querySelector(".is-location-unknown")?.textContent).toBe(
+    "Checking…",
+  );
+});

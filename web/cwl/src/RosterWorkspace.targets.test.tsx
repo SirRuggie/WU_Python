@@ -109,7 +109,7 @@ it("Build Next cue calls Finalize and is hidden without publish permission", asy
 });
 
 it.each(["assign", "compare", "rules"])(
-  "Build Next only appears in Accounts & signups with no unplaced accounts: %s",
+  "Build Next stays in Accounts & signups and shows the unplaced count: %s",
   async (mode) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     sessionStorage.clear();
@@ -149,15 +149,15 @@ it.each(["assign", "compare", "rules"])(
           </DashboardPermissions.Provider>,
         ),
       );
-      expect(host.textContent).not.toContain("Next: Finalize roster");
-      if (mode === "assign")
-        expect(host.textContent).toContain(
-          "1 account unplaced. Place it before Finalize roster.",
-        );
-      else
-        expect(host.textContent).not.toContain(
-          "Place them before Finalize roster.",
-        );
+      if (mode === "assign") {
+        expect(host.textContent).toContain("Next: Finalize roster");
+        expect(
+          host.querySelector(".roster-finalize-cue")?.textContent,
+        ).toContain("1 unplaced");
+      } else {
+        expect(host.textContent).not.toContain("Next: Finalize roster");
+        expect(host.querySelector(".roster-finalize-cue")).toBeNull();
+      }
     } finally {
       await act(async () => root.unmount());
       host.remove();

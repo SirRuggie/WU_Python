@@ -108,6 +108,8 @@ export default function PublicationWorkspace({
   const [editDirty, setEditDirty] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [announcementRefreshTarget, setAnnouncementRefreshTarget] =
+    useState<HTMLDivElement | null>(null);
   const [announcementDirty, setAnnouncementDirty] = useState(false);
   const [announcementBusy, setAnnouncementBusy] = useState(false);
   const requestId = useRef(0);
@@ -216,15 +218,15 @@ export default function PublicationWorkspace({
   const hasWarnings = checks.some((check) => check.accounts.length > 0);
   const canPublish = Boolean(
     draft &&
-    canManage &&
-    !locked &&
-    !loading &&
-    !error &&
-    !archived &&
-    instructions.length <= 2000 &&
-    changesReady &&
-    draft.preview.accounts.length &&
-    (draft.preview.unassigned_count === 0 || acknowledged),
+      canManage &&
+      !locked &&
+      !loading &&
+      !error &&
+      !archived &&
+      instructions.length <= 2000 &&
+      changesReady &&
+      draft.preview.accounts.length &&
+      (draft.preview.unassigned_count === 0 || acknowledged),
   );
 
   const publishReason = publicationBlockingReason({
@@ -436,7 +438,7 @@ export default function PublicationWorkspace({
   const refreshUpdatedAt = useRefreshTime(loading, !!draft, error);
   return (
     <div
-      className={`publication-workspace roster-ui${step === "review" ? " finalize-review" : ""}`}
+      className={`publication-workspace roster-ui${step === "review" ? " finalize-review" : " announce-step"}`}
     >
       {confirmRevision !== null && draft && (
         <ConfirmDialog
@@ -467,7 +469,13 @@ export default function PublicationWorkspace({
 
       <CwlPageHeader
         help={
-          <HelpButton title="About Finalize roster">
+          <HelpButton
+            title={
+              step === "announce"
+                ? "About Announcements"
+                : "About Finalize roster"
+            }
+          >
             <p>
               <strong>Review</strong> Check assignments and blocking issues.
             </p>
@@ -487,6 +495,21 @@ export default function PublicationWorkspace({
           </h1>
         }
       >
+        <RosterMenu
+          label="Season"
+          value={seasonId}
+          disabled={locked || loading}
+          aria-label="Season"
+          onValueChange={onSeasonChange}
+          options={
+            monthSeasons(seasons).length
+              ? monthSeasons(seasons).map((season) => ({
+                  value: String(season.id),
+                  label: seasonMonthLabel(season),
+                }))
+              : [{ value: "", label: "Select a season" }]
+          }
+        />
         {step === "review" && (
           <RefreshControl
             updatedAt={refreshUpdatedAt}
@@ -496,20 +519,12 @@ export default function PublicationWorkspace({
             showRefresh={!error}
           />
         )}
-        <RosterMenu
-          label="Season"
-          value={seasonId}
-          disabled={locked || loading}
-          aria-label="Season"
-          onValueChange={onSeasonChange}
-          options={[
-            { value: "", label: "Select a season" },
-            ...monthSeasons(seasons).map((season) => ({
-              value: String(season.id),
-              label: seasonMonthLabel(season),
-            })),
-          ]}
-        />
+        {step === "announce" && (
+          <div
+            className="publication-header-refresh"
+            ref={setAnnouncementRefreshTarget}
+          />
+        )}
       </CwlPageHeader>
       {steps}
       {!seasonId && (
@@ -759,6 +774,7 @@ export default function PublicationWorkspace({
       {seasonId && step === "announce" && (
         <div>
           <ManageBridgeWorkspace
+            refreshTarget={announcementRefreshTarget}
             onImageRecovery={(pool) => {
               setImageRecoveryPool(pool);
               setImagesOpen(true);

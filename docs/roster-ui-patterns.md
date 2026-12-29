@@ -1299,3 +1299,47 @@ edited in one place. Main clans are set up once in a side panel.
 The line is a sibling of the clan button, has a 44px target, and uses the saved status.
 Reads follow the open season and permission scope. Failure replaces the summary with
 “Reminder status unavailable” and hides the reminder lines until a successful retry.
+
+## Build roster small fixes (390)
+
+The Build roster header shows publication state once with distinct signup and
+roster labels. On desktop, counts and the two statuses share the first line.
+Header actions occupy the next line. Review stays beside the roster status when it fits. On phones,
+Show signups to members and signup settings share a line, as do Roster tools and
+Needs attention. The disclosure buttons use the same text size and stay in
+place while their content opens below them. Needs attention shows a count, warning
+icon and disclosure arrow, uses the error state when any issue is red and is
+hidden when there are no issues. Its live count changes only when the issue
+count changes. Missing clan size uses “Not set up.” The signup visibility action reads “Show
+signups to members.”
+
+Build, Finalize and Announce show title, help, season and Refresh in that order.
+Finalize and Announce share a phone line for season and Refresh when space allows.
+Details keeps the Next action within 320 px and 360 px layouts. Phone tabs use
+Accounts, Compare, Hosting and Weights visually while preserving their full
+accessible names. Add signup has one Close control, with the existing discard
+confirmation for an unfinished form.
+
+Selection-only changes clear on navigation. Unsaved edits keep their leave
+confirmation. Mixed-pool selection buttons state how many accounts leave, with
+names available in a closed disclosure below. Keeping one pool focuses clan
+search and announces the new selection count. Closing Details with other
+selected accounts restores focus to the account row.
+Keep Next to Finalize available with the unplaced count beside it. The assignment
+result bar follows the list heading in keyboard order. It clears at the start of
+a new assignment. A confirmed Undo leaves a display-only result and keeps focus
+in open Details.
+While the bar is visible on phones, it takes the place of Back to top.
+
+Full weight accepts 155, 155k and 155000 as equivalent inputs, saves an integer
+and shows 155k after saving. This applies to Hosting clan weight ranges as well
+as player weights. Full-weight help and errors use 155k. Loot follows its own existing rules. Focus selects the
+displayed weight for replacement without changing its display to raw units.
+Wait for the
+active pointer or keyboard interaction to finish before reordering a sorted
+weight queue, and keep typed values through refresh and refusal. Keep saved,
+unconfirmed and failed hosting outcomes distinct. Failed lookups use an alert and
+return focus to the Clan tag input. An uncertain reminder switch shows Checking…
+until its fresh read resolves. Keep the settings-specific conflict message in the
+clan editor. Other roster conflicts preserve the server reason. Use the shared normal, full
+and over-capacity colors from 385 across the roster surfaces.

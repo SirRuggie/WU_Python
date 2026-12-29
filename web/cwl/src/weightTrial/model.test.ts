@@ -367,3 +367,48 @@ it("keeps exact verified war labeling through a weight-only save without refresh
     ).toBe(true);
   }
 });
+
+it("accepts bare thousands only for the Full field and preserves integer payloads", () => {
+  const blank = { storages: "5", loot: "", full: "" };
+  for (const text of ["155", "155k", "155000"]) {
+    expect(validateDraft(editDraft(blank, "full", text))).toEqual({
+      storages: 5,
+      weight: 155000,
+    });
+  }
+  expect(validateDraft(editDraft(blank, "loot", "155000"))).toEqual({
+    storages: 5,
+    weight: 775000,
+  });
+  for (const text of ["0", "1555555"])
+    expect(() => validateDraft(editDraft(blank, "full", text))).toThrow();
+  expect(validateDraft(editDraft(blank, "full", ""))).toEqual({
+    storages: 5,
+    weight: null,
+  });
+});
+
+it("does not reinterpret an older saved sub-thousand weight as thousands", () => {
+  const draft = draftFor({
+    tag: "#OLD",
+    name: "Old",
+    town_hall: 16,
+    weight: 155,
+    revision: 1,
+  });
+  expect(draft.full).toBe("0.155k");
+  expect(() => validateDraft(draft)).toThrow("Full weight must end in 000");
+});
+
+it("uses the standard Full weight example while preserving Loot and storage guidance", () => {
+  const draft = { storages: "5", loot: "31000", full: "155k" };
+  expect(() => validateDraft({ ...draft, full: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 999,999, such as 155k.",
+  );
+  expect(() => validateDraft({ ...draft, loot: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 999,999, such as 35,800 or 35.8k.",
+  );
+  expect(() => validateDraft({ ...draft, storages: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 5, such as 35,800 or 35.8k.",
+  );
+});

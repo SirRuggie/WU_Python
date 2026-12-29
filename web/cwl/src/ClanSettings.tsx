@@ -20,7 +20,7 @@ import {
 } from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { Bell, BellOff, Check, Clock, TriangleAlert } from "lucide-react";
-import { api, type Pool, type Season } from "./api";
+import { api, ApiError, type Pool, type Season } from "./api";
 import type { AnnouncementChannel } from "./announcements";
 import LoadError from "./LoadError";
 import { useHostingReminderData } from "./hostingReminders/useHostingReminderData";
@@ -170,6 +170,16 @@ export default function ClanSettings(props: Props) {
       publish(text);
     }
   };
+  const previousNoticeScope = useRef(`${props.seasonId}:${props.pool}`);
+  useEffect(() => {
+    const scope = `${props.seasonId}:${props.pool}`;
+    if (previousNoticeScope.current === scope) return;
+    previousNoticeScope.current = scope;
+    noticeTurn.current++;
+    added.current = null;
+    setHostingNotice(null);
+    props.onNotice?.(null);
+  }, [props.pool, props.seasonId, props.onNotice]);
   const visibleNotice =
     props.notice === undefined ? hostingNotice : props.notice;
   const loadChannels = useCallback(() => {
@@ -592,7 +602,9 @@ export default function ClanSettings(props: Props) {
                     >
                       <span className="roster-clan-chip-content">
                         <span className="roster-clan-chip-top">
-                          <strong>{item.name}</strong>
+                          <strong>
+                            <bdi>{item.name}</bdi>
+                          </strong>
                           <span className="roster-clan-chip-count">
                             {item.assigned_count} / {item.capacity ?? "—"}
                             {rosterCapacity(
@@ -901,7 +913,11 @@ export function ClanSettingsEditor({
         setBase(draft);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Settings could not be saved.",
+        err instanceof ApiError && err.status === 409
+          ? "Another person changed the roster. Check your settings and save again."
+          : err instanceof Error
+            ? err.message
+            : "Settings could not be saved.",
       );
     } finally {
       submitting.current = false;
@@ -996,13 +1012,22 @@ export function ClanSettingsEditor({
               </ul>
             </details>
           )}
-          {poolError && <p role="alert">{poolError}</p>}
-          {error && <p role="alert">{error}</p>}
+          {poolError && (
+            <p className="notice error" role="alert">
+              {poolError}
+            </p>
+          )}
+          {error && (
+            <p className="notice error" role="alert">
+              {error}
+            </p>
+          )}
           {stale && changed && (
-            <p role="alert">
-              Hosting clans changed elsewhere. Your edits are preserved.{" "}
+            <p className="notice error" role="alert">
+              Hosting clans changed elsewhere. Select Use latest settings to
+              replace your edits.{" "}
               <Button disabled={busy} onClick={latest}>
-                Discard edits and use latest settings
+                Use latest settings
               </Button>
             </p>
           )}
@@ -1012,6 +1037,11 @@ export function ClanSettingsEditor({
         <ArchiveHostingClan
           clan={clan}
           disabled={busy || changed}
+          disabledReason={
+            changed
+              ? "Save or discard your clan settings before archiving."
+              : ""
+          }
           onChanged={onArchiveChanged}
           onStart={onArchiveStart}
           onBusy={onArchiveBusy}
