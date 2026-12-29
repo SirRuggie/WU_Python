@@ -147,7 +147,11 @@ export function draftFor(row: Member): Draft {
         : String(row.weight / storages),
   };
 }
-export function whole(text: string, max: number): number {
+export function whole(
+  text: string,
+  max: number,
+  example = "35,800 or 35.8k",
+): number {
   const clean = text.trim();
   const match = clean.match(/^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?([kK])?$/);
   // Scale the digit string, never a binary floating-point fraction.
@@ -160,14 +164,14 @@ export function whole(text: string, max: number): number {
   const value = exact ? Number(digits) : NaN;
   if (!Number.isSafeInteger(value) || value < 1 || value > max)
     throw new Error(
-      `Enter a whole number from 1 to ${formatNumber(max)}, such as 35,800 or 35.8k.`,
+      `Enter a whole number from 1 to ${formatNumber(max)}, such as ${example}.`,
     );
   return value;
 }
 export function fullWeight(value: string, maximum = 999999): number {
   const text = value.trim();
   const bareThousands = /^\d+(?:\.\d+)?$/.test(text) && Number(text) < 1000;
-  return whole(bareThousands ? `${text}k` : text, maximum);
+  return whole(bareThousands ? `${text}k` : text, maximum, "155k");
 }
 export function formatFull(value: string) {
   try {

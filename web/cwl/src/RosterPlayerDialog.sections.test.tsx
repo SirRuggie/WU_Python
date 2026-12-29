@@ -569,3 +569,26 @@ it.each(["Loot", "Full weight"])(
     );
   },
 );
+
+it("shows the 155k example for invalid Full weight in real Details without saving", async () => {
+  await render();
+  const input = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Full weight for Amber"]',
+  )!;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "invalid");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const feedback = document.getElementById(
+    input.getAttribute("aria-describedby")!,
+  )!;
+  expect(feedback.textContent).toBe(
+    "Enter a whole number from 1 to 999,999, such as 155k.",
+  );
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(save).not.toHaveBeenCalled();
+});

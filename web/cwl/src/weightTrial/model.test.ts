@@ -399,3 +399,16 @@ it("does not reinterpret an older saved sub-thousand weight as thousands", () =>
   expect(draft.full).toBe("0.155k");
   expect(() => validateDraft(draft)).toThrow("Full weight must end in 000");
 });
+
+it("uses the standard Full weight example while preserving Loot and storage guidance", () => {
+  const draft = { storages: "5", loot: "31000", full: "155k" };
+  expect(() => validateDraft({ ...draft, full: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 999,999, such as 155k.",
+  );
+  expect(() => validateDraft({ ...draft, loot: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 999,999, such as 35,800 or 35.8k.",
+  );
+  expect(() => validateDraft({ ...draft, storages: "invalid" })).toThrow(
+    "Enter a whole number from 1 to 5, such as 35,800 or 35.8k.",
+  );
+});

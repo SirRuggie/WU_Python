@@ -203,6 +203,13 @@ export default function RosterHeader({
 
   return (
     <header className="roster-header roster-ui" aria-label="Roster overview">
+      <span role="status" className="sr-only" aria-atomic="true">
+        {attentionCount === 0
+          ? "No roster items need attention."
+          : attentionCount === 1
+            ? "1 roster item needs attention."
+            : `${attentionCount} roster items need attention.`}
+      </span>
       <CwlPageHeader
         className="roster-header-title-row"
         help={<RosterHelp />}
@@ -452,9 +459,8 @@ export default function RosterHeader({
                     <span>
                       ⚠{" "}
                       {missingCapacityClans.length === 1
-                        ? `${missingCapacityClans[0].name} has`
-                        : `${countLabel(missingCapacityClans.length, "clan")} have`}{" "}
-                      no clan size set
+                        ? `${missingCapacityClans[0].name} is not set up`
+                        : `${countLabel(missingCapacityClans.length, "clan")} are not set up`}
                     </span>
                     {onCapacitySettings && (
                       <button

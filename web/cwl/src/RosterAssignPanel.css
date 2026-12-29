@@ -213,16 +213,20 @@
   background: var(--wu-brand-red);
 }
 
-.roster-assign-keep-pool {
-  display: grid;
-  gap: var(--wu-space-1);
+.roster-assign-keep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
   margin-block: var(--wu-space-3);
 }
-.roster-assign-keep-pool > button {
-  justify-self: start;
+.roster-assign-keep-pool {
+  min-height: 44px;
 }
-.roster-assign-keep-pool > p {
-  margin: 0;
-  color: var(--wu-text-muted);
+.roster-assign-leave-list summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+.roster-assign-leave-list li {
   overflow-wrap: anywhere;
 }

@@ -79,7 +79,7 @@ export default function ClanRulesFields({
         ]}
       />
       <span id={unitId} className="sr-only">
-        Enter full weight or thousands: 155000, 155,000, 155 or 155k.
+        Enter full weight or thousands, for example 155k.
       </span>
       <div className="clan-settings-weights">
         <Input

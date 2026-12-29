@@ -95,6 +95,7 @@ export default function HostingReminderPanel({
     !review && (!setup || !target.missingFamily),
   );
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [typeConflict, setTypeConflict] = useState(false);
   const [latestSettings, setLatestSettings] = useState<ReminderData | null>(
@@ -383,28 +384,28 @@ export default function HostingReminderPanel({
         setType(cause.clan.type);
         setTypeConflict(true);
       }
-      setSwitchFailed(toggle !== undefined);
-      setError(
-        denied
-          ? "Your reminder access changed. Refresh after access is restored."
-          : conflict
-            ? "Reminders changed elsewhere."
-            : toggle !== undefined
-              ? "The switch did not save. Select it again."
-              : cause instanceof HostingSetupFailure ||
-                  cause instanceof RemovedHostingClan ||
-                  cause instanceof HostingClanTypeConflict
-                ? cause.message
-                : "Reminders did not save. Try again.",
-      );
-      // A fresh revision is needed after conflicts or a lost PUT response. Keep typed fields.
-      if (
+      const rechecking =
         (reminderAttempt ||
           conflict ||
           (cause instanceof HostingSetupFailure &&
             cause.step === "reminders")) &&
-        !denied
-      ) {
+        !denied;
+      setChecking(rechecking);
+      setSwitchFailed(toggle !== undefined && !rechecking);
+      const failureMessage = denied
+        ? "Your reminder access changed. Refresh after access is restored."
+        : conflict
+          ? "Reminders changed elsewhere."
+          : toggle !== undefined
+            ? "The switch did not save. Select it again."
+            : cause instanceof HostingSetupFailure ||
+                cause instanceof RemovedHostingClan ||
+                cause instanceof HostingClanTypeConflict
+              ? cause.message
+              : "Reminders did not save. Try again.";
+      setError(rechecking ? "Checking…" : failureMessage);
+      // A fresh revision is needed after conflicts or a lost PUT response. Keep typed fields.
+      if (rechecking) {
         try {
           const fresh =
             cause instanceof HostingReminderSettingsConflict
@@ -442,6 +443,10 @@ export default function HostingReminderPanel({
               setConflictPending(true);
               setLatestSettings(latest);
               setError("Reminders changed elsewhere.");
+              setSwitchFailed(toggle !== undefined);
+            } else {
+              setError(failureMessage);
+              setSwitchFailed(toggle !== undefined);
             }
             setDraft((current) => ({ ...current, enabled: settings.enabled }));
             initial.current = JSON.stringify({
@@ -474,7 +479,10 @@ export default function HostingReminderPanel({
       }
     } finally {
       operation.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setChecking(false);
+        setBusy(false);
+      }
     }
   }
   async function retryConflictRead() {
@@ -543,7 +551,9 @@ export default function HostingReminderPanel({
             onClick={() => void (!saved && !setup ? load() : save())}
           >
             {busy
-              ? "Saving…"
+              ? checking
+                ? "Checking…"
+                : "Saving…"
               : error && !typeConflict && !switchFailed && !conflictPending
                 ? "Try again"
                 : setup
@@ -591,8 +601,8 @@ export default function HostingReminderPanel({
         <>
           {error && (
             <div
-              className="notice error"
-              role="alert"
+              className={checking ? "notice" : "notice error"}
+              role={checking ? "status" : "alert"}
               ref={errorElement}
               tabIndex={-1}
             >

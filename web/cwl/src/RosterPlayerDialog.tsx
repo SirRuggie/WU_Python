@@ -33,6 +33,7 @@ import "./RosterPlayerDialog.css";
 
 type Props = {
   dialogRef?: Ref<HTMLDialogElement>;
+  returnFocus?: () => HTMLElement | null;
   declarationMisses?: DeclarationSummary;
   fillerQueue?: FillerMarkQueue;
   absenceQueue?: FillerMarkQueue;
@@ -88,6 +89,7 @@ export const detailsDate = (value?: string | null) =>
 
 export default function RosterPlayerDialog({
   dialogRef,
+  returnFocus,
   declarationMisses,
   fillerQueue,
   absenceQueue,
@@ -247,6 +249,7 @@ export default function RosterPlayerDialog({
   return (
     <DetailsFrame
       dialogRef={dialogRef}
+      returnFocus={returnFocus}
       tag={account.tag}
       name={account.player_name}
       dirty={dirty}

@@ -270,11 +270,19 @@ it("lists the accounts leaving each mixed-pool selection before keeping one pool
   await render([main, lazy], ["#LAZY"], {}, keep);
   const choices = [...host.querySelectorAll(".roster-assign-keep-pool")];
   expect(choices).toHaveLength(2);
-  expect(choices[0].textContent).toContain("Player #LAZY (#LAZY)");
-  expect(choices[1].textContent).toContain("Player #MAIN (#MAIN)");
-  await act(async () =>
-    choices[0].querySelector<HTMLButtonElement>("button")!.click(),
-  );
+  expect(choices[0].textContent).toContain("Keep Main only · 1 leave");
+  expect(choices[1].textContent).toContain("Keep Lazy only · 1 leave");
+  const names = host.querySelector(
+    ".roster-assign-leave-list",
+  ) as HTMLDetailsElement;
+  expect(names.open).toBe(false);
+  expect(names.textContent).toContain("Player #LAZY (#LAZY)");
+  expect(names.textContent).toContain("Player #MAIN (#MAIN)");
+  expect(
+    choices[1].compareDocumentPosition(names) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await act(async () => (choices[0] as HTMLButtonElement).click());
   expect(keep).toHaveBeenCalledExactlyOnceWith("main");
   expect(onAssign).not.toHaveBeenCalled();
 });

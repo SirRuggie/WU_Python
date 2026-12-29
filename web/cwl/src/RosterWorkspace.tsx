@@ -722,9 +722,7 @@ export default function RosterWorkspace({
       closePanel();
       setFeedback({
         kind: "error",
-        text: hadAccountEditor
-          ? `${error.message} The account editor closed. Reopen it to review the latest saved values.`
-          : "Another person changed the roster. Check your settings and save again.",
+        text: `${error.message} The roster was refreshed; review it and try again.${hadAccountEditor ? " The account editor closed. Reopen it to review the latest saved values." : ""}`,
       });
     } else setFeedback({ kind: "error", text: errorText(error) });
   };
@@ -1681,6 +1679,11 @@ export default function RosterWorkspace({
               roster.accounts.some((a) => a.tag === editingTag) && (
                 <RosterPlayerDialog
                   dialogRef={detailsDialog}
+                  returnFocus={() =>
+                    selectionRef.current.length > 0
+                      ? document.getElementById(`roster-account-${editingTag}`)
+                      : null
+                  }
                   declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
                   onFillerChanged={async (saved) => {

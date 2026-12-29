@@ -503,7 +503,7 @@ it("hides the weight-unit description using always-imported roster CSS, without 
   );
   const unit = document.querySelector(".clan-settings-panel .sr-only")!;
   expect(unit.textContent).toBe(
-    "Enter full weight or thousands: 155000, 155,000, 155 or 155k.",
+    "Enter full weight or thousands, for example 155k.",
   );
   const css = readFileSync("src/rosterUi/primitives.css", "utf8");
   const rule = css.match(/\.roster-ui \.sr-only\s*\{([^}]+)\}/)?.[1];

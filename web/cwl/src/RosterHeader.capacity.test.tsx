@@ -78,34 +78,37 @@ async function renderHeader(
   const root = createRoot(host);
   const onCapacitySettings = vi.fn();
 
-  await act(async () =>
-    root.render(
-      <RosterHeader
-        seasonId="1"
-        seasons={[]}
-        roster={roster}
-        pool="all"
-        canRoster
-        canSignups={false}
-        canPublish={false}
-        uiLocked={uiLocked}
-        navigationDisabled={navigationDisabled}
-        archived={false}
-        onSeasonChange={() => {}}
-        onRefresh={() => {}}
-        onAutoPlace={() => {}}
-        onStatusFilter={() => {}}
-        onAccessError={() => {}}
-        onFillSignupSpot={() => false}
-        onSignupDetails={() => false}
-        onCapacitySettings={onCapacitySettings}
-        {...extra}
-      />,
-    ),
-  );
+  const render = (nextRoster: RosterSnapshot) =>
+    act(async () =>
+      root.render(
+        <RosterHeader
+          seasonId="1"
+          seasons={[]}
+          roster={nextRoster}
+          pool="all"
+          canRoster
+          canSignups={false}
+          canPublish={false}
+          uiLocked={uiLocked}
+          navigationDisabled={navigationDisabled}
+          archived={false}
+          onSeasonChange={() => {}}
+          onRefresh={() => {}}
+          onAutoPlace={() => {}}
+          onStatusFilter={() => {}}
+          onAccessError={() => {}}
+          onFillSignupSpot={() => false}
+          onSignupDetails={() => false}
+          onCapacitySettings={onCapacitySettings}
+          {...extra}
+        />,
+      ),
+    );
+  await render(roster);
 
   return {
     host,
+    render,
     onCapacitySettings,
     cleanup: () => {
       act(() => root.unmount());
@@ -127,7 +130,7 @@ it("names the one hosting clan with missing capacity and opens its settings", as
   const alerts = view.host.querySelectorAll(".roster-capacity-alert");
   expect(alerts).toHaveLength(1);
   expect(alerts[0].textContent).toBe(
-    "⚠ Clan 17 has no clan size setSet in Hosting clans ›",
+    "⚠ Clan 17 is not set upSet in Hosting clans ›",
   );
   const link = alerts[0].querySelector("button");
   await act(async () => link!.click());
@@ -140,7 +143,7 @@ it("shows one warning for two assigned clans among 23 empty clans and opens the 
   const alerts = view.host.querySelectorAll(".roster-capacity-alert");
   expect(alerts).toHaveLength(1);
   expect(alerts[0].textContent).toBe(
-    "⚠ 2 clans have no clan size setSet in Hosting clans ›",
+    "⚠ 2 clans are not set upSet in Hosting clans ›",
   );
   const link = alerts[0].querySelector("button");
   await act(async () => link!.click());
@@ -363,4 +366,34 @@ it("toggles independently labeled panels and returns Escape focus to the matchin
   expect(document.activeElement).toBe(attention);
   expect(toolsPanel.hidden).toBe(false);
   view.cleanup();
+});
+
+it("announces attention count changes without repeating the same count on refresh", async () => {
+  const view = await renderHeader(rosterWithAssignments(["#17"]));
+  try {
+    const status = view.host.querySelector('[role="status"].sr-only');
+    expect(status?.textContent).toBe("1 roster item needs attention.");
+
+    await view.render(rosterWithAssignments(["#17", "#04"]));
+    expect(status?.textContent).toBe("2 roster items need attention.");
+
+    const mutations: MutationRecord[] = [];
+    const observer = new MutationObserver((records) =>
+      mutations.push(...records),
+    );
+    observer.observe(status!, {
+      subtree: true,
+      characterData: true,
+      childList: true,
+    });
+    await view.render(rosterWithAssignments(["#17", "#04"]));
+    expect([...mutations, ...observer.takeRecords()]).toHaveLength(0);
+    observer.disconnect();
+    expect(view.host.querySelector('[role="status"].sr-only')).toBe(status);
+
+    await view.render(rosterWithAssignments([]));
+    expect(status?.textContent).toBe("No roster items need attention.");
+  } finally {
+    view.cleanup();
+  }
 });

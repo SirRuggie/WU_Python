@@ -2802,4 +2802,18 @@ if the roster still needs to refresh.
 Focusing Loot or Full weight selects the displayed text without switching to
 raw units before typing. Confirmed Undo keeps focus in native Details, where
 Escape closes Details and the result dismissal shares its row on phones.
-Keeping one pool moves focus into the updated Assign panel.
+The Main and Lazy buttons show how many accounts each choice removes. A
+collapsed disclosure lists their names. Keeping one pool focuses clan search
+and announces the remaining selection count.
+
+In the December 29 follow-up, the clan editor keeps its settings-specific
+conflict message. Other roster conflicts keep the server reason and explain
+that the roster refreshed. A failed clan lookup announces the error and returns
+focus to the Clan tag field. After an uncertain reminder switch, Checking…
+stays visible until the fresh read resolves. Closing Details returns focus to
+the account row when other accounts remain selected.
+
+Full-weight guidance uses 155k. A missing clan size reads “Not set up”,
+including in Needs attention. That count is announced only when it changes.
+Finalize and Announcements put the season and Refresh on the same phone line
+when they fit.

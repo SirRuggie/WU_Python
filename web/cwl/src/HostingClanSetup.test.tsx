@@ -1635,6 +1635,13 @@ it("Enter looks up the clan and an invalid lookup uses the input error", async (
   expect(host.querySelector(".roster-ui-input-error")?.textContent).toBe(
     "Enter a valid clan tag.",
   );
+  expect(
+    host.querySelector(".roster-ui-input-error")?.getAttribute("role"),
+  ).toBe("alert");
+  expect(document.activeElement).toBe(field);
+  expect(field.getAttribute("aria-describedby")).toBe(
+    host.querySelector(".roster-ui-input-error")!.id,
+  );
   await click("Close");
   expect(host.textContent).not.toContain("Enter a valid clan tag.");
 });

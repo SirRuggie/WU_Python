@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { readFileSync } from "node:fs";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import HostingReminderPanel, {
@@ -969,4 +970,51 @@ it("returns keyboard focus to the switch after its save and after adopting setti
   discard.focus();
   await act(async () => discard.click());
   expect(document.activeElement).toBe(toggle);
+});
+
+it("keeps switch reconciliation in Checking until the fresh read settles", async () => {
+  await render();
+  let finish!: (data: unknown) => void;
+  api
+    .mockRejectedValueOnce(new ApiError("Unavailable", 503))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  await act(async () =>
+    host.querySelector<HTMLInputElement>("[role=switch]")!.click(),
+  );
+  expect(host.textContent).toContain("Checking…");
+  expect(host.textContent).not.toContain("The switch did not save");
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "Checking…",
+  );
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.disabled).toBe(
+    true,
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+  await act(async () => finish({ settings, revision: "r1", history: [] }));
+  expect(host.textContent).not.toContain("Checking…");
+  expect(host.textContent).toContain(
+    "The switch did not save. Select it again.",
+  );
+  expect(host.querySelector<HTMLInputElement>("[role=switch]")!.disabled).toBe(
+    false,
+  );
+  expect(api.mock.calls.filter((call) => call[1] === "PUT")).toHaveLength(1);
+});
+
+it("keeps channel LoadError in its row layout while stacking compound reminder errors", () => {
+  const css = readFileSync(
+    "src/hostingReminders/HostingReminderPanel.css",
+    "utf8",
+  );
+  expect(css).toMatch(
+    /\.hosting-reminder-panel \.notice:not\(\.load-error\)\s*\{[^}]*flex-direction: column/,
+  );
+  expect(css).not.toMatch(
+    /\.hosting-reminder-panel \.notice\s*\{[^}]*flex-direction: column/,
+  );
 });

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import RosterAssignPanel from "./RosterAssignPanel";
 import type { RosterAccount, RosterSnapshot } from "./roster";
 it.each(["main", "lazy"] as const)(
-  "moves focus to the real panel heading after keeping %s",
+  "focuses clan search and announces the new count after keeping %s",
   async (pool) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     HTMLDialogElement.prototype.showModal = function () {
@@ -51,13 +51,15 @@ it.each(["main", "lazy"] as const)(
       const button = [...document.querySelectorAll("button")].find(
         (button) =>
           button.textContent ===
-          `Keep ${pool === "main" ? "Main" : "Lazy"} only`,
+          `Keep ${pool === "main" ? "Main" : "Lazy"} only · 1 leave`,
       )!;
       button.focus();
       await act(async () => button.click());
-      const heading = document.querySelector("dialog h2")!;
-      expect(document.activeElement).toBe(heading);
-      expect(heading.textContent).toBe("Assign selected accounts");
+      const search = document.querySelector(".roster-assign-search input")!;
+      expect(document.activeElement).toBe(search);
+      expect(document.querySelector('[role="status"]')?.textContent).toBe(
+        "1 account selected.",
+      );
       expect(
         document.querySelectorAll(".roster-assign-keep-pool"),
       ).toHaveLength(0);

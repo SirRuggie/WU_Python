@@ -434,13 +434,16 @@ body:has(.announcement-preview-dialog[open]) {
   text-wrap: balance;
 }
 
-/* Announce keeps the season and its existing refresh together when both fit. */
+/* Finalize and Announce use one controls row below the phone title when both fit. */
 @media (max-width: 480px) {
-  .shell .publication-workspace.announce-step .cwl-page-header > .roster-menu {
-    flex: 1 1 152px;
+  .shell
+    .publication-workspace:is(.finalize-review, .announce-step)
+    .cwl-page-header
+    > .roster-menu {
+    flex: 1 1 140px;
     max-width: none;
   }
-  .publication-workspace.announce-step .publication-header-refresh {
+  .publication-workspace .publication-header-refresh {
     flex: 0 0 auto;
   }
 }

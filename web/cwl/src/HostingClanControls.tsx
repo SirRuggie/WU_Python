@@ -119,6 +119,7 @@ export default function HostingClanControls({
   const [familyLoading, setFamilyLoading] = useState(false);
   const [familyError, setFamilyError] = useState("");
   const [lookupError, setLookupError] = useState("");
+  const lookupErrorId = useId();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pendingSelection, setPendingSelection] = useState<(() => void) | null>(
@@ -370,10 +371,12 @@ export default function HostingClanControls({
         throw new Error("This clan is already hosting.");
       select(result);
     } catch (cause) {
-      if (id === generation.current && mounted.current)
+      if (id === generation.current && mounted.current) {
         setLookupError(
           cause instanceof Error ? cause.message : "Could not find clan.",
         );
+        tagInput.current?.focus();
+      }
     } finally {
       if (id === generation.current && mounted.current) setLoading(false);
     }
@@ -818,7 +821,9 @@ export default function HostingClanControls({
                     ref={tagInput}
                     label="Clan tag"
                     value={tag}
-                    error={lookupError}
+                    className={lookupError ? "has-error" : ""}
+                    aria-invalid={!!lookupError}
+                    aria-describedby={lookupError ? lookupErrorId : undefined}
                     disabled={busy}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !loading && tag.trim()) {
@@ -840,6 +845,15 @@ export default function HostingClanControls({
                     autoComplete="off"
                     inputMode="text"
                   />
+                  {lookupError && (
+                    <p
+                      id={lookupErrorId}
+                      className="roster-ui-input-error"
+                      role="alert"
+                    >
+                      {lookupError}
+                    </p>
+                  )}
                   <Button
                     icon={Search}
                     disabled={!tag.trim() || busy || loading}

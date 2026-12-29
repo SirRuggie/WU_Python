@@ -307,7 +307,14 @@ it.each([409, 500, 0])(
     const original = state.api.getMockImplementation()!;
     state.api.mockImplementation((path, method, body) =>
       method === "PATCH"
-        ? Promise.reject(new ApiError("Write failed", status))
+        ? Promise.reject(
+            new ApiError(
+              status === 409
+                ? "This hosting clan is unavailable."
+                : "Write failed",
+              status,
+            ),
+          )
         : original(path, method, body),
     );
     await assign();
@@ -315,7 +322,7 @@ it.each([409, 500, 0])(
     expect(selected("#P01")).toBe(true);
     expect(host.textContent).toContain(
       status === 409
-        ? "Another person changed the roster. Check your settings and save again."
+        ? "This hosting clan is unavailable. The roster was refreshed; review it and try again."
         : "Write failed",
     );
   },

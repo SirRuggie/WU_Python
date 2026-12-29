@@ -109,10 +109,10 @@ describe("roster header counts", () => {
       ],
     } as RosterSnapshot;
     const html = render("all", "1", "June", [], testRoster, () => {});
-    expect(html).toContain("Funnies has no clan size set");
+    expect(html).toContain("Funnies is not set up");
     expect(html).toContain("Set in Hosting clans ›");
-    expect(html).not.toContain("Ready has no clan size set");
-    expect(html).not.toContain("Old has no clan size set");
+    expect(html).not.toContain("Ready is not set up");
+    expect(html).not.toContain("Old is not set up");
     expect(html.indexOf("signup-activity")).toBeLessThan(
       html.indexOf("roster-capacity-alert"),
     );

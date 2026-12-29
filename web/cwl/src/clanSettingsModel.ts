@@ -40,7 +40,7 @@ export function settingsWeight(value: string): {
   if (!weightKeystroke(value) || !/\d/.test(value))
     return {
       value: null,
-      error: "Enter a full weight or thousands, such as 155,000 or 155k.",
+      error: "Enter a full weight or thousands, such as 155k.",
     };
   if (Number(value.replace(/[kK,]/g, "")) === 0)
     return {
@@ -62,7 +62,7 @@ export function settingsWeight(value: string): {
     return {
       value: null,
       error:
-        "Enter a full weight or thousands, such as 155,000 or 155k, no greater than 1000000k.",
+        "Enter a full weight or thousands, such as 155k, no greater than 1000000k.",
     };
   }
 }

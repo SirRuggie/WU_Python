@@ -72,6 +72,7 @@ export default function RosterAccountCard({
         </label>
       }
       body={{
+        id: `roster-account-${account.tag}`,
         type: "button",
         className: "player-card-body roster-player-body",
         "aria-describedby": descriptionId,

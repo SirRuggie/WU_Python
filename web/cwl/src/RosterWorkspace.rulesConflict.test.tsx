@@ -123,6 +123,9 @@ it("keeps the typed 409 through the actual Workspace and Hosting settings editor
       "Another person changed the roster. Check your settings and save again.",
     );
     expect(dialog.textContent).not.toContain("Refresh before you edit");
+    expect(host.textContent).toContain(
+      "The roster changed. Refresh before you edit. The roster was refreshed; review it and try again.",
+    );
     expect(input.value).toBe("155000");
     expect(snapshot.clans[0].min_weight).toBe(150000);
     const writes = () =>

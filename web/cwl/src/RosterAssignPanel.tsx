@@ -81,6 +81,7 @@ export default function RosterAssignPanel({
   const pending = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const focusAfterKeep = useRef(false);
+  const [selectionAnnouncement, setSelectionAnnouncement] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
@@ -94,12 +95,13 @@ export default function RosterAssignPanel({
   useLayoutEffect(() => {
     if (!focusAfterKeep.current || pool === null) return;
     focusAfterKeep.current = false;
-    const heading = panel.current
-      ?.closest("dialog")
-      ?.querySelector<HTMLHeadingElement>("h2");
-    heading?.setAttribute("tabindex", "-1");
-    heading?.focus({ preventScroll: true });
-  }, [pool]);
+    panel.current
+      ?.querySelector<HTMLInputElement>(".roster-assign-search input")
+      ?.focus({ preventScroll: true });
+    setSelectionAnnouncement(
+      `${countLabel(selectedAccounts.length, "account")} selected.`,
+    );
+  }, [pool, selectedAccounts.length]);
   const eligibilityUnavailable = rosterEligibilityUnavailable(roster);
   const destinations = useMemo(
     () =>
@@ -186,6 +188,9 @@ export default function RosterAssignPanel({
       }}
     >
       <div ref={panel} className="roster-assign-panel">
+        <span className="sr-only" role="status" aria-live="polite">
+          {selectionAnnouncement}
+        </span>
         <p className="roster-assign-intro">
           Assign{" "}
           {selectedAccounts.length === 1
@@ -224,37 +229,52 @@ export default function RosterAssignPanel({
               Main and Lazy accounts are selected together. Keep one pool to
               assign a clan.
             </p>
-            {onKeepPool &&
-              (["main", "lazy"] as const).map((keepPool) => {
-                const removed = selectedAccounts.filter(
-                  (account) => account.pool !== keepPool,
-                );
-                return (
-                  <div className="roster-assign-keep-pool" key={keepPool}>
-                    <button
-                      type="button"
-                      className="roster-ui-button"
-                      disabled={busy || submitting}
-                      onClick={() => {
-                        focusAfterKeep.current = true;
-                        onKeepPool(keepPool);
-                      }}
-                    >
-                      Keep {keepPool === "main" ? "Main" : "Lazy"} only
-                    </button>
-                    <p>
-                      Leaves the selection:{" "}
-                      {removed
-                        .map(
-                          (account) =>
-                            `${account.player_name} (${account.tag})`,
-                        )
-                        .join(", ")}
-                      .
-                    </p>
-                  </div>
-                );
-              })}
+            {onKeepPool && (
+              <>
+                <div className="roster-assign-keep-actions">
+                  {(["main", "lazy"] as const).map((keepPool) => {
+                    const leaving = selectedAccounts.filter(
+                      (account) => account.pool !== keepPool,
+                    ).length;
+                    return (
+                      <button
+                        key={keepPool}
+                        type="button"
+                        className="roster-ui-button roster-assign-keep-pool"
+                        disabled={busy || submitting}
+                        onClick={() => {
+                          focusAfterKeep.current = true;
+                          onKeepPool(keepPool);
+                        }}
+                      >
+                        Keep {keepPool === "main" ? "Main" : "Lazy"} only ·{" "}
+                        {leaving} leave
+                      </button>
+                    );
+                  })}
+                </div>
+                <details className="roster-assign-leave-list">
+                  <summary>Review accounts leaving the selection</summary>
+                  {(["main", "lazy"] as const).map((keepPool) => (
+                    <div key={keepPool}>
+                      <p>
+                        If keeping {keepPool === "main" ? "Main" : "Lazy"} only,
+                        these accounts leave:
+                      </p>
+                      <ul>
+                        {selectedAccounts
+                          .filter((account) => account.pool !== keepPool)
+                          .map((account) => (
+                            <li key={account.tag}>
+                              {account.player_name} ({account.tag})
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
+              </>
+            )}
           </div>
         )}
         {eligibilityUnavailable && (
