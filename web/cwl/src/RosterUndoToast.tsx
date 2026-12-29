@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Undo2, X } from "lucide-react";
+import { TriangleAlert, Undo2, X } from "lucide-react";
 import { Button, StatusPill } from "./rosterUi/primitives";
 import { undoPresentation, type RosterUndoState } from "./rosterUndoModel";
 import "./RosterUndoToast.css";
@@ -48,17 +48,16 @@ export default function RosterUndoToast({
         } as React.CSSProperties
       }
     >
-      <StatusPill
-        tone={
-          state.status === "error"
-            ? "danger"
-            : state.status === "available"
-              ? "warning"
-              : "neutral"
-        }
-      >
-        {presentation.message}
-      </StatusPill>
+      {state.status === "error" ? (
+        <span className="roster-undo-error">
+          <TriangleAlert aria-hidden="true" />
+          <span>{presentation.message}</span>
+        </span>
+      ) : (
+        <StatusPill tone={state.status === "available" ? "warning" : "neutral"}>
+          {presentation.message}
+        </StatusPill>
+      )}
       {allowUndo && presentation.canUndo && (
         <Button
           icon={Undo2}

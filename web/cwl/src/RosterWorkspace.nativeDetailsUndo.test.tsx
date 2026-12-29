@@ -37,7 +37,7 @@ vi.mock("./RosterAccountCard", () => ({
     onAssign: (trigger: HTMLElement) => void;
     onDetails: () => void;
   }) => (
-    <div>
+    <div id={`roster-account-${account.tag}`}>
       <button aria-pressed={selected} onClick={onToggle}>
         Select {account.tag}
       </button>
@@ -265,3 +265,112 @@ it.each([false, true])(
     expect(result.getAttribute("aria-live")).toBe("off");
   },
 );
+
+it.each(["unassign", "remove"] as const)(
+  "395 restores useful focus after a successful Details %s retry",
+  async (action) => {
+    HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal =
+      function () {
+        this.open = true;
+      };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    snapshot.accounts = snapshot.accounts.slice(0, 3);
+    snapshot.accounts[0] = {
+      ...snapshot.accounts[0],
+      assigned_clan_tag: "#CLAN",
+      kept: true,
+    };
+    const original = state.api.getMockImplementation()!;
+    let refused = false;
+    state.api.mockImplementation(async (path, method, body) => {
+      if (
+        (action === "unassign" && method === "PATCH") ||
+        (action === "remove" && method === "DELETE")
+      ) {
+        if (!refused) {
+          refused = true;
+          throw new Error("Save refused");
+        }
+        if (action === "remove") {
+          snapshot = {
+            ...snapshot,
+            revision: snapshot.revision + 1,
+            accounts: snapshot.accounts.filter(
+              (account) => account.tag !== "#P00",
+            ),
+          };
+          return {};
+        }
+      }
+      return original(path, method, body);
+    });
+    await mount();
+    await act(async () => button("Details #P00").focus());
+    await click("Details #P00");
+    await click(action === "unassign" ? "Unassign from clan" : "Remove signup");
+    const confirm = () =>
+      document.querySelector<HTMLButtonElement>(
+        "dialog.confirm-dialog .primary, dialog.confirm-dialog .confirm-danger",
+      )!;
+    await act(async () => confirm().click());
+    expect(
+      document.querySelector("dialog.confirm-dialog [role=alert]")?.textContent,
+    ).toContain("Save refused");
+    await act(async () => confirm().click());
+    await act(async () => {
+      while (frames.length) frames.shift()!(0);
+    });
+    if (action === "unassign") {
+      const details = document.querySelector("dialog.details-frame")!;
+      expect(details.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toBe("Change clan");
+    } else {
+      expect(document.querySelector("dialog.details-frame")).toBeNull();
+      expect(document.activeElement).toBe(
+        host.querySelector(".roster-list-heading"),
+      );
+    }
+  },
+);
+
+it("395 preserves a connected Details opener on an ordinary close", async () => {
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal =
+    function () {
+      this.open = true;
+    };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  await mount();
+  const opener = button("Details #P00");
+  await act(async () => opener.focus());
+  await click("Details #P00");
+  const close =
+    document.querySelector<HTMLButtonElement>(
+      "dialog.details-frame .details-close",
+    ) ||
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        "dialog.details-frame button",
+      ),
+    ].find((button) => button.textContent?.includes("Accounts & signups"))!;
+  expect(close).toBeTruthy();
+  await act(async () => close.click());
+  await act(async () => {
+    while (frames.length) frames.shift()!(0);
+  });
+  expect(document.activeElement).toBe(opener);
+});
