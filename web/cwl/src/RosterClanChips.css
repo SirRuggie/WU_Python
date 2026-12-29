@@ -258,6 +258,10 @@
 }
 
 @media (min-width: 651px) {
+  .roster-clan-chips .roster-clan-chip-meta {
+    row-gap: 8px;
+  }
+
   .roster-clan-chips-frame {
     display: block;
     min-width: 0;
