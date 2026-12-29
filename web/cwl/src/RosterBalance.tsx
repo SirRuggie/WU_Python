@@ -26,7 +26,7 @@ type Props = {
   automatic?: boolean;
   pool?: Pool | "all";
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (actedOnTags: string[]) => Promise<void>;
   onBusy: (busy: boolean) => void;
   onPermissionError?: (error: ApiError) => void;
 };
@@ -235,12 +235,15 @@ export default function RosterBalance({
     onBusy(true);
     setError("");
     setRetryPreview(false);
+    const requestedTags = [...tags];
+    const requestedPlacements =
+      preview?.placements.map((placement) => ({ ...placement })) ?? [];
     const body = automatic
       ? { revision: preview?.revision ?? roster.revision, pool: chosenPool }
       : {
           mode: "balance",
           revision: preview?.revision ?? roster.revision,
-          tags,
+          tags: requestedTags,
           clan_tags: hosts,
           include_locked: lockedOverride ?? includeLocked,
         };
@@ -251,14 +254,18 @@ export default function RosterBalance({
           "POST",
           {
             ...body,
-            placements: preview.placements,
+            placements: requestedPlacements,
             ...(automatic && preview.league_revision
               ? { league_revision: preview.league_revision }
               : {}),
           },
         );
         if (alive.current) {
-          await onSaved();
+          await onSaved(
+            automatic
+              ? requestedPlacements.map((placement) => placement.tag)
+              : requestedTags,
+          );
           onClose();
         }
       } else {

@@ -173,12 +173,16 @@ it.each([false, true])(
     ).toBe(false);
     await click("Test signup");
     await click("Test apply signup");
-    expect(host.querySelector(".notice.success")?.textContent).toContain(
-      "signup changed to Lazy CWL",
+    expect(host.querySelector(".notice.success")).toBeNull();
+    expect(host.querySelectorAll(".roster-undo-toast")).toHaveLength(1);
+    expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
+      "1 switched to Lazy · Draft only, not published",
     );
-    expect(host.querySelector(".notice.success")?.textContent).not.toContain(
-      "Draft only",
-    );
+    expect(
+      [...host.querySelectorAll(".roster-undo-toast button")].some(
+        (button) => button.textContent === "Undo",
+      ),
+    ).toBe(false);
     published = { ...published, draft_changed: false };
     await click("Test assign");
     await click("Test apply assignment");

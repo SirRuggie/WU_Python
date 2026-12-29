@@ -14,12 +14,17 @@ vi.mock("./api", async (original) => ({
 vi.mock("./RosterHeader", () => ({
   default: ({
     onSeasonChange,
+    onAutoPlace,
   }: {
     onSeasonChange: (season: string) => void;
+    onAutoPlace: (trigger: HTMLElement) => void;
   }) => (
     <>
       <h1 tabIndex={-1}>Roster heading</h1>
       <button onClick={() => onSeasonChange("2")}>Next fixture season</button>
+      <button onClick={(event) => onAutoPlace(event.currentTarget)}>
+        Auto-place
+      </button>
     </>
   ),
 }));
@@ -31,12 +36,14 @@ vi.mock("./RosterAccountCard", () => ({
     onToggle,
     onAssign,
     onDetails,
+    onSignup,
   }: {
     account: RosterAccount;
     selected: boolean;
     onToggle: () => void;
     onAssign: (trigger: HTMLElement) => void;
     onDetails: () => void;
+    onSignup: (trigger: HTMLElement) => void;
   }) => (
     <div>
       <button aria-pressed={selected} onClick={onToggle}>
@@ -46,6 +53,9 @@ vi.mock("./RosterAccountCard", () => ({
         Row {account.tag}
       </button>
       <button onClick={onDetails}>Details {account.tag}</button>
+      <button onClick={(event) => onSignup(event.currentTarget)}>
+        Signup {account.tag}
+      </button>
     </div>
   ),
 }));
@@ -86,10 +96,12 @@ vi.mock("./RosterAssignPanel", () => ({
 vi.mock("./RosterPlayerDialog", () => ({
   default: ({
     onSave,
+    onPoolChange,
     undo,
     onClose,
   }: {
     onSave: (body: Record<string, unknown>) => Promise<boolean>;
+    onPoolChange: (pool: "main" | "lazy") => Promise<boolean>;
     undo: ReactNode;
     onClose: () => void;
   }) => (
@@ -104,9 +116,24 @@ vi.mock("./RosterPlayerDialog", () => ({
       >
         Details unassign
       </button>
+      <button onClick={() => void onPoolChange("lazy")}>Details switch</button>
       <button onClick={onClose}>Close Details</button>
       {undo}
     </div>
+  ),
+}));
+vi.mock("./ActionPanel", () => ({
+  default: ({
+    children,
+    footer,
+  }: {
+    children: ReactNode;
+    footer?: ReactNode;
+  }) => (
+    <section>
+      {children}
+      {footer}
+    </section>
   ),
 }));
 const accounts = Array.from({ length: 55 }, (_, index) => ({
@@ -161,6 +188,57 @@ beforeEach(() => {
   undoAvailable = true;
   state.api.mockImplementation(
     async (path: string, method = "GET", body?: Record<string, unknown>) => {
+      if (method === "POST" && path.endsWith("/staff-signup-changes")) {
+        const tags = body?.tags as string[];
+        const count = snapshot.accounts.filter(
+          (account) =>
+            tags.includes(account.tag) &&
+            (body?.action === "remove" || account.pool !== body?.action),
+        ).length;
+        snapshot = {
+          ...snapshot,
+          revision: snapshot.revision + 1,
+          accounts: snapshot.accounts.flatMap((account) =>
+            !tags.includes(account.tag)
+              ? [account]
+              : body?.action === "remove"
+                ? []
+                : [
+                    {
+                      ...account,
+                      pool: body?.action as "main" | "lazy",
+                      assigned_clan_tag: null,
+                      kept: false,
+                    },
+                  ],
+          ),
+        };
+        return { count };
+      }
+      if (method === "POST" && path.endsWith("/auto-preview")) {
+        return {
+          revision: snapshot.revision,
+          placements: [{ tag: "#P00", assigned_clan_tag: "#CLAN" }],
+          unassigned: [{ tag: "#P01", reason: "missing_weight" }],
+        };
+      }
+      if (method === "POST" && path.endsWith("/auto-apply")) {
+        snapshot = {
+          ...snapshot,
+          revision: snapshot.revision + 1,
+          accounts: snapshot.accounts.map((account) =>
+            account.tag === "#P00"
+              ? { ...account, assigned_clan_tag: "#CLAN" }
+              : account,
+          ),
+          undo: {
+            id: 2,
+            revision: snapshot.revision + 1,
+            label: "Placements applied",
+          },
+        };
+        return { applied: 1 };
+      }
       if (method === "PATCH") {
         const tags = (body?.tags as string[] | undefined) ?? [
           decodeURIComponent(path.split("/").at(-1)!),
@@ -639,3 +717,325 @@ it("changes season without a discard prompt for selected accounts alone", async 
   expect(host.querySelector(".confirm-dialog")).toBeNull();
   expect(host.querySelector(".roster-selection-dock")).toBeNull();
 });
+
+async function switchSignup(pool: "main" | "lazy", rowTag?: string) {
+  await click(rowTag ? `Signup ${rowTag}` : "Signup");
+  const action = [
+    ...document.querySelectorAll<HTMLButtonElement>("button"),
+  ].find((node) =>
+    node.textContent?.startsWith(
+      `Switch to ${pool === "main" ? "Main" : "Lazy"} CWL ·`,
+    ),
+  )!;
+  await act(async () => action.click());
+  await click(`Confirm switch to ${pool === "main" ? "main" : "lazy"} cwl`);
+}
+function signupWrites() {
+  return state.api.mock.calls.filter(
+    ([path, method]) =>
+      method === "POST" && path.endsWith("/staff-signup-changes"),
+  );
+}
+it("clears both signup switch directions and submits only the next selection", async () => {
+  snapshot.accounts = snapshot.accounts.slice(0, 6);
+  await mount();
+  await select("#P00", "#P01");
+  await switchSignup("lazy");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(host.querySelectorAll(".roster-undo-toast")).toHaveLength(1);
+  expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
+    "2 switched to Lazy · Draft only",
+  );
+  expect(host.querySelector(".notice.success")).toBeNull();
+  expect(
+    [...host.querySelectorAll("button")].some((b) => b.textContent === "Undo"),
+  ).toBe(false);
+  expect(document.activeElement).toBe(
+    host.querySelector(".roster-list-heading"),
+  );
+  await select("#P00", "#P01");
+  await switchSignup("main");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
+    "2 switched to Main",
+  );
+  await select("#P02");
+  await switchSignup("lazy");
+  expect(signupWrites().map(([, , body]) => body.tags)).toEqual([
+    ["#P00", "#P01"],
+    ["#P00", "#P01"],
+    ["#P02"],
+  ]);
+});
+it("clears switched accounts even when the Main view removes their rows", async () => {
+  sessionStorage.setItem(
+    "wu-roster-1-release-v1",
+    JSON.stringify({ pool: "main" }),
+  );
+  await mount();
+  await select("#P00", "#P01");
+  await switchSignup("lazy");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(host.textContent).not.toContain("Select #P00");
+  expect(host.textContent).not.toContain("Select #P01");
+  await select("#P02");
+  await switchSignup("lazy");
+  expect(signupWrites()[1][2].tags).toEqual(["#P02"]);
+});
+it("clears unchanged and hidden request accounts", async () => {
+  snapshot.accounts[1].pool = "lazy";
+  await mount();
+  await select("#P00", "#P01");
+
+  const input = host.querySelector<HTMLInputElement>(
+    'input[placeholder="Name, player tag or Discord ID"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "Player 54");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).toContain("2 hidden by filters");
+  await switchSignup("lazy");
+  expect(signupWrites()[0][2].tags).toEqual(["#P00", "#P01"]);
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
+    "1 switched to Lazy · Draft only",
+  );
+});
+it("clears a confirmed zero-change request and reports its actual count", async () => {
+  snapshot.accounts[0].pool = "lazy";
+  await mount();
+  await select("#P00");
+  await click("Details #P00");
+  await click("Details switch");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(
+    host.querySelector('[role="dialog"] .roster-undo-toast')?.textContent,
+  ).toContain("0 switched to Lazy · Draft only");
+  expect(host.querySelector(".notice.success")).toBeNull();
+});
+it.each(["row", "details"])(
+  "%s signup switch clears only its account and keeps other selected tags",
+  async (path) => {
+    await mount();
+    await select("#P00", "#P01", "#P02");
+    if (path === "row") await switchSignup("lazy", "#P00");
+    else {
+      await click("Details #P00");
+      await click("Details switch");
+    }
+    expect(selected("#P00")).toBe(false);
+    expect(selected("#P01")).toBe(true);
+    expect(selected("#P02")).toBe(true);
+    expect(host.textContent).toContain("2 selected");
+    expect(signupWrites()[0][2].tags).toEqual(["#P00"]);
+  },
+);
+it("keeps focus in Details when its switch clears the final selection", async () => {
+  await mount();
+  await select("#P00");
+  await click("Details #P00");
+  await act(async () => button("Details switch").focus());
+  await click("Details switch");
+  expect(
+    host.querySelector('[role="dialog"]')?.contains(document.activeElement),
+  ).toBe(true);
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  await click("Close Details");
+  expect(document.activeElement).toBe(
+    host.querySelector(".roster-list-heading"),
+  );
+});
+it.each([409, 500, 0])(
+  "keeps signup switch selections on failed status %s",
+  async (status) => {
+    await mount();
+    await select("#P00", "#P01");
+    const original = state.api.getMockImplementation()!;
+    state.api.mockImplementation((path, method, body) =>
+      path.endsWith("/staff-signup-changes")
+        ? Promise.reject(new ApiError("Switch failed", status))
+        : original(path, method, body),
+    );
+    await switchSignup("lazy");
+    expect(selected("#P00")).toBe(true);
+    expect(selected("#P01")).toBe(true);
+    expect(host.textContent).toContain("Switch failed");
+    expect(host.querySelector(".roster-undo-toast")).toBeNull();
+  },
+);
+it("clears confirmed switch tags when reload fails and keeps its error text", async () => {
+  await mount();
+  await select("#P00", "#P01");
+  reloadFailure = new Error("Offline");
+  await switchSignup("lazy");
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+  expect(host.textContent).toContain(
+    "2 signups changed to Lazy CWL. Publish again to update the published roster. The latest roster could not be loaded: Offline",
+  );
+  expect(host.querySelector(".roster-undo-toast")).toBeNull();
+});
+it("clears only captured switch tags if a new selection arrives during the save", async () => {
+  await mount();
+  await select("#P00");
+  const original = state.api.getMockImplementation()!;
+  let complete!: () => void;
+  state.api.mockImplementation((path, method, body) =>
+    path.endsWith("/staff-signup-changes")
+      ? new Promise((resolve) => {
+          complete = () => {
+            void original(path, method, body).then(resolve);
+          };
+        })
+      : original(path, method, body),
+  );
+  await switchSignup("lazy");
+  await select("#P01");
+  await act(async () => complete());
+  expect(selected("#P01")).toBe(true);
+  expect(selected("#P00")).toBe(false);
+  expect(signupWrites()[0][2].tags).toEqual(["#P00"]);
+});
+it("removes an earlier placement result when a new signup switch starts and fails", async () => {
+  await mount();
+  await select("#P00");
+  await assign();
+  expect(button("Undo")).toBeDefined();
+  await select("#P01");
+  const original = state.api.getMockImplementation()!;
+  state.api.mockImplementation((path, method, body) =>
+    path.endsWith("/staff-signup-changes")
+      ? Promise.reject(new ApiError("Switch failed", 500))
+      : original(path, method, body),
+  );
+  await switchSignup("lazy");
+  expect(host.querySelector(".roster-undo-toast")).toBeNull();
+  expect(selected("#P01")).toBe(true);
+});
+function addBalanceClans() {
+  snapshot.clans = ["#CLAN", "#OTHER"].map((tag) => ({
+    tag,
+    name: tag,
+    pool: "main",
+    capacity: 15,
+    effective_capacity: 15,
+    archived: false,
+    min_weight: null,
+    max_weight: null,
+    assigned_count: 0,
+  }));
+}
+async function preparePlan(automatic: boolean) {
+  await click(automatic ? "Auto-place" : "Balance");
+  if (automatic) await click("Main CWL");
+  if (!automatic) {
+    for (const box of document.querySelectorAll<HTMLInputElement>(
+      ".roster-plan-clan input",
+    ))
+      await act(async () => box.click());
+  }
+  await click("Preview placements");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1010)));
+}
+it.each([false, true])(
+  "%s automatic Apply clears its actual scope and keeps Undo",
+  async (automatic) => {
+    snapshot.accounts = snapshot.accounts.slice(0, 3);
+    addBalanceClans();
+    await mount();
+    await select("#P00", "#P01");
+    await preparePlan(automatic);
+    await click("Apply 1 move");
+    expect(selected("#P00")).toBe(false);
+    expect(selected("#P01")).toBe(automatic);
+    expect(host.querySelector(".roster-selection-dock") === null).toBe(
+      !automatic,
+    );
+    expect(button("Undo")).toBeDefined();
+    const request = state.api.mock.calls.find(([path]) =>
+      path.endsWith("/auto-apply"),
+    )![2];
+    expect(request.placements).toEqual([
+      { tag: "#P00", assigned_clan_tag: "#CLAN" },
+    ]);
+    if (!automatic) expect(request.tags).toEqual(["#P00", "#P01"]);
+    else expect(request).not.toHaveProperty("tags");
+  },
+);
+it.each(
+  [false, true].flatMap((automatic) =>
+    [409, 500, 0].map((status) => ({ automatic, status })),
+  ),
+)(
+  "$automatic automatic failed Apply status $status preserves selection",
+  async ({ automatic, status }) => {
+    addBalanceClans();
+    await mount();
+    await select("#P00", "#P01");
+    await preparePlan(automatic);
+    const original = state.api.getMockImplementation()!;
+    state.api.mockImplementation((path, method, body) =>
+      path.endsWith("/auto-apply")
+        ? Promise.reject(new ApiError("Apply failed", status))
+        : original(path, method, body),
+    );
+    await click("Apply 1 move");
+    expect(selected("#P00")).toBe(true);
+    expect(selected("#P01")).toBe(true);
+    expect(document.body.textContent).toContain("Apply failed");
+  },
+);
+
+async function searchFor(value: string) {
+  const input = host.querySelector<HTMLInputElement>(
+    'input[placeholder="Name, player tag or Discord ID"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+it("clears a signup switch request tag outside the loaded portion of the list", async () => {
+  await mount();
+  await searchFor("Player 54");
+  await select("#P54");
+  await searchFor("");
+  expect(host.textContent).toContain("1 not shown yet");
+  await switchSignup("lazy");
+  expect(signupWrites()[0][2].tags).toEqual(["#P54"]);
+  expect(host.querySelector(".roster-selection-dock")).toBeNull();
+});
+it("keeps the selection through All, Main and Lazy view filters without a write", async () => {
+  await mount();
+  await select("#P00", "#P01");
+  await click("Main CWL");
+  expect(selected("#P00")).toBe(true);
+  await click("Lazy CWL");
+  expect(host.textContent).toContain("2 selected");
+  await click("All accounts");
+  expect(selected("#P00")).toBe(true);
+  expect(selected("#P01")).toBe(true);
+  expect(signupWrites()).toHaveLength(0);
+});
+it.each([false, true])(
+  "%s automatic confirmed Apply clears its scope even when the reload fails",
+  async (automatic) => {
+    addBalanceClans();
+    await mount();
+    await select("#P00", "#P01");
+    await preparePlan(automatic);
+    reloadFailure = new Error("Offline");
+    await click("Apply 1 move");
+    expect(selected("#P00")).toBe(false);
+    expect(selected("#P01")).toBe(automatic);
+    expect(host.textContent).toContain(
+      "Placements applied. Signups unchanged. · Draft only The latest roster could not be loaded: Offline",
+    );
+  },
+);
