@@ -7,6 +7,7 @@ import { useDashboardPermission } from "./DashboardPermissions";
 import { Button } from "./rosterUi/primitives";
 import "./CwlPoolRoles.css";
 import { countLabel } from "./countLabel";
+import type { RoleWorkState, RoleWorkStatus } from "./CwlRoleWorkWarning";
 
 type Pool = "main" | "lazy";
 type Setting = {
@@ -25,6 +26,10 @@ type State = {
   saved_roles?: Partial<Record<Pool, { name: string; allowed: boolean }>>;
   roles_error?: string;
   worker_warning?: string;
+  work_state?: RoleWorkState;
+  waiting?: number;
+  unverified?: Partial<Record<Pool, number>>;
+  unverified_count?: number;
 };
 function validState(value: State) {
   return (
@@ -67,7 +72,9 @@ function validState(value: State) {
     (value.roles_error === undefined ||
       typeof value.roles_error === "string") &&
     (value.worker_warning === undefined ||
-      typeof value.worker_warning === "string")
+      typeof value.worker_warning === "string") &&
+    (value.work_state === undefined ||
+      ["ok", "paused", "unavailable"].includes(value.work_state))
   );
 }
 const title = (pool: Pool) => (pool === "main" ? "Main" : "Lazy");
@@ -76,9 +83,13 @@ const nothing = () => {};
 export default function CwlPoolRoles({
   onBusy = nothing,
   onDirty = nothing,
+  onWorkStatus = nothing,
+  onRestarted = nothing,
 }: {
   onBusy?: (value: boolean) => void;
   onDirty?: (value: boolean) => void;
+  onWorkStatus?: (value: RoleWorkStatus | null) => void;
+  onRestarted?: (opener: HTMLElement | null) => void;
 }) {
   const allowed = useDashboardPermission("cwl_settings");
   const [data, setData] = useState<State>();
@@ -87,6 +98,8 @@ export default function CwlPoolRoles({
     row: Setting;
     role: string;
   }>();
+  const [restartReview, setRestartReview] = useState<State>();
+  const [restartNeedsRead, setRestartNeedsRead] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -105,6 +118,30 @@ export default function CwlPoolRoles({
       drafts[row.pool] !== (row.role_id || ""),
   );
   useEffect(() => {
+    if (!allowed || !data?.work_state) {
+      onWorkStatus(null);
+      return;
+    }
+    onWorkStatus({
+      state: data.work_state,
+      waiting:
+        Number.isSafeInteger(data.waiting) && data.waiting! >= 0
+          ? data.waiting!
+          : null,
+      restart: () => {
+        if (pending.current || restartNeedsRead) return;
+        opener.current =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        setRestartReview(data);
+      },
+      restarting: loading || saving || restartNeedsRead,
+      notice: notice.startsWith("Role work restarted.") ? notice : undefined,
+    });
+  }, [allowed, data, loading, saving, restartNeedsRead, notice, onWorkStatus]);
+  useEffect(() => () => onWorkStatus(null), [onWorkStatus]);
+  useEffect(() => {
     onBusy(saving);
     return () => onBusy(false);
   }, [saving, onBusy]);
@@ -118,6 +155,7 @@ export default function CwlPoolRoles({
       setData(undefined);
       setDrafts({});
       setConfirmation(undefined);
+      setRestartReview(undefined);
       setChoicesLoaded(false);
       choicesRequested.current = false;
     }
@@ -168,6 +206,7 @@ export default function CwlPoolRoles({
     setLoading(true);
     try {
       await read(false, choicesRequested.current);
+      setRestartNeedsRead(false);
       setError("");
     } catch (cause) {
       if (mounted.current) failure(cause);
@@ -190,13 +229,15 @@ export default function CwlPoolRoles({
       sequence.current++;
     };
   }, [allowed]);
-  const active = data?.pools.some(
-    (row) =>
-      row.scanning ||
-      (row.progress.pending || 0) + (row.progress.leased || 0) > 0,
-  );
+  const active =
+    (data?.work_state && data.work_state !== "ok") ||
+    data?.pools.some(
+      (row) =>
+        row.scanning ||
+        (row.progress.pending || 0) + (row.progress.leased || 0) > 0,
+    );
   useEffect(() => {
-    if (!allowed || !active || saving || confirmation) return;
+    if (!allowed || !active || saving || confirmation || restartReview) return;
     let stopped = false,
       running = false;
     const timer = window.setInterval(async () => {
@@ -221,7 +262,75 @@ export default function CwlPoolRoles({
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [allowed, active, saving, confirmation]);
+  }, [allowed, active, saving, confirmation, restartReview]);
+
+  async function restart() {
+    if (pending.current || !allowed || !restartReview) return;
+    pending.current = true;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    setRestartReview(undefined);
+    const reviewed = restartReview;
+    const generation = ++sequence.current;
+    try {
+      const result = await api<State>("/pool-roles/restart", "POST", {
+        pools: reviewed.pools.map(({ pool, revision, member_basis }) => ({
+          pool,
+          revision,
+          member_basis,
+        })),
+      });
+      if (!mounted.current || generation !== sequence.current) return;
+      if (
+        !validState(result) ||
+        !result.unverified ||
+        Object.keys(result.unverified).length !== 2 ||
+        !Number.isSafeInteger(result.unverified_count) ||
+        result.unverified_count! < 0 ||
+        (["main", "lazy"] as const).some(
+          (pool) =>
+            !Number.isSafeInteger(result.unverified![pool]) ||
+            result.unverified![pool]! < 0,
+        )
+      )
+        throw new Error(
+          "Restart could not be confirmed. Refresh roles before trying again.",
+        );
+      const count = result.unverified_count!;
+      setData((previous) => ({
+        ...result,
+        roles: previous?.roles,
+        saved_roles: previous?.saved_roles,
+        roles_error: previous?.roles_error,
+      }));
+      setNotice(
+        "Role work restarted." +
+          (count === 1
+            ? " 1 member was not checked. Check their role in Discord."
+            : count > 1
+              ? ` ${count} members were not checked. Check their roles in Discord.`
+              : ""),
+      );
+      setRestartNeedsRead(false);
+      onRestarted(opener.current);
+    } catch (cause) {
+      if (!mounted.current) return;
+      failure(cause);
+      if (!(cause instanceof ApiError && [401, 403].includes(cause.status))) {
+        setRestartNeedsRead(true);
+        try {
+          const latest = await read(true);
+          if (latest) setRestartNeedsRead(false);
+        } catch {
+          // A confirmed read must precede another restart attempt.
+        }
+      }
+    } finally {
+      pending.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
 
   async function review(pool: Pool, trigger: HTMLElement) {
     opener.current = trigger;
@@ -307,9 +416,16 @@ export default function CwlPoolRoles({
       </p>
       {loading && <p role="status">Loading roles…</p>}
       {error && <p role="alert">{error}</p>}
-      {data?.worker_warning && <p role="status">{data.worker_warning}</p>}
+      {data?.worker_warning &&
+        (!data.work_state || data.work_state === "ok") && (
+          <p role="status">{data.worker_warning}</p>
+        )}
       {data?.roles_error && <p role="status">{data.roles_error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice &&
+        (onWorkStatus === nothing ||
+          !notice.startsWith("Role work restarted.")) && (
+          <p role="status">{notice}</p>
+        )}
       {data?.pools
         .slice()
         .sort((a, b) => Number(a.pool !== "main") - Number(b.pool !== "main"))
@@ -367,6 +483,21 @@ export default function CwlPoolRoles({
             </fieldset>
           );
         })}
+      {restartReview && (
+        <ConfirmDialog
+          returnFocus={() =>
+            opener.current?.isConnected
+              ? opener.current
+              : document.querySelector<HTMLElement>(".seasons-page h1")
+          }
+          heading="Restart role work?"
+          text="Checks the CWL roles of signed-up members again."
+          confirmLabel="Restart role work"
+          disabled={saving}
+          onCancel={() => setRestartReview(undefined)}
+          onConfirm={() => void restart()}
+        />
+      )}
       {confirmation && (
         <ConfirmDialog
           returnFocus={() => opener.current}

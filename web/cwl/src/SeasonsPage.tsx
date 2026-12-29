@@ -22,7 +22,7 @@ import {
   type LifecycleReadiness,
 } from "./seasonLifecycle";
 import { signupGateWarning, type CampaignState } from "./reminderCampaign";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import LoadError from "./LoadError";
 import { Plus } from "lucide-react";
 import "./SeasonsPage.css";
@@ -30,6 +30,7 @@ import { api, type Season } from "./api";
 import { Button, Input } from "./rosterUi/primitives";
 import ConfirmDialog from "./ConfirmDialog";
 import CwlPoolRoles from "./CwlPoolRoles";
+import CwlRoleWorkWarning, { type RoleWorkStatus } from "./CwlRoleWorkWarning";
 import {
   createSeasonConfirmation,
   createdSeasonMessage,
@@ -65,6 +66,20 @@ export default function SeasonsPage({
 }: Props) {
   const allowed = useDashboardPermission("cwl_settings");
   const season = lifecycleSeason(seasons, memberSeason.season_id);
+  const [roleWork, setRoleWork] = useState<RoleWorkStatus | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [restartFocus, setRestartFocus] = useState<{
+    opener: HTMLElement | null;
+  } | null>(null);
+  const focusAfterRestart = useCallback((opener: HTMLElement | null) => {
+    setRestartFocus({ opener });
+  }, []);
+  useEffect(() => {
+    if (!restartFocus) return;
+    const active = document.activeElement;
+    if (active === document.body || active === restartFocus.opener)
+      heading.current?.focus({ preventScroll: true });
+  }, [restartFocus]);
   const [label, setLabel] = useState("");
   const [createLabel, setCreateLabel] = useState<string | null>(null);
   const [startReview, setStartReview] = useState<StartOperation | null>(null);
@@ -305,7 +320,11 @@ export default function SeasonsPage({
             </p>
           </HelpButton>
         }
-        title={<h1>Seasons</h1>}
+        title={
+          <h1 ref={heading} tabIndex={-1}>
+            Seasons
+          </h1>
+        }
       >
         <RefreshControl
           updatedAt={updatedAt}
@@ -313,6 +332,7 @@ export default function SeasonsPage({
           onRefresh={retryRefresh}
         />
       </CwlPageHeader>
+      {allowed && <CwlRoleWorkWarning status={roleWork} />}
       <LoadError
         message={error || readError}
         disabled={working}
@@ -560,7 +580,12 @@ export default function SeasonsPage({
         </ConfirmDialog>
       )}
       {signup.dialog}
-      <CwlPoolRoles onBusy={setRoleBusy} onDirty={setRoleDirty} />
+      <CwlPoolRoles
+        onBusy={setRoleBusy}
+        onDirty={setRoleDirty}
+        onWorkStatus={setRoleWork}
+        onRestarted={focusAfterRestart}
+      />
       <CwlNextLink
         label="Build roster"
         route={{ view: "roster", season: seasonId }}

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import calendar
 import re
 import time
 from datetime import datetime, timezone
@@ -221,6 +223,17 @@ def recovery_paused(db):
     )
 
 
+
+def work_state(db, *, recovery_error=None, last_contact, now):
+    """Read configured role health without changing progress or queue state."""
+    if not any(configured_role_ids(db).values()):
+        return "ok"
+    if recovery_error or recovery_paused(db):
+        return "paused"
+    if now - last_contact > 120:
+        return "unavailable"
+    return "ok"
+
 def clear_pause_if_off(db):
     if db.execute(
         "SELECT 1 FROM cwl_pool_role_settings WHERE role_id IS NOT NULL"
@@ -318,7 +331,15 @@ def snapshot(db):
             failure=failure[0] if failure else None,
         )
         result.append(setting)
-    return {"pools": result, "season_id": active_season(db)}
+    waiting = db.execute(
+        "SELECT COUNT(*) FROM cwl_pool_role_jobs j "
+        "JOIN cwl_pool_role_settings s ON s.pool=j.pool AND s.role_id=j.role_id "
+        "AND s.revision=j.setting_revision "
+        "WHERE j.state IN ('pending','leased') "
+        "AND (j.season_id IS NULL OR j.season_id=?)",
+        (active_season(db),),
+    ).fetchone()[0]
+    return {"pools": result, "season_id": active_season(db), "waiting": waiting}
 
 
 def _insert(db, key, setting, kind, uid=None):
@@ -395,6 +416,207 @@ def save(db, pool, role_id, revision, basis, actor, *, now=None):
         actor_id=actor,
     )
     return snapshot(db)
+
+
+
+def _timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+        return parsed.timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _restart_cutoff(setting, now):
+    due = datetime.fromisoformat(setting["next_expiry"])
+    if due.tzinfo is None:
+        raise Conflict("Role work settings are invalid. Refresh before restarting.")
+    if due <= now:
+        following = expires_at_for(
+            due, section="MAIN" if setting["pool"] == "main" else "FWA"
+        )
+        while following <= now:
+            due, following = following, expires_at_for(
+                following, section="MAIN" if setting["pool"] == "main" else "FWA"
+            )
+        return due.timestamp()
+    month = due.month - 1 or 12
+    year = due.year if due.month > 1 else due.year - 1
+    return due.replace(
+        year=year, month=month, day=min(due.day, calendar.monthrange(year, month)[1])
+    ).timestamp()
+
+
+def _restart_inputs(db):
+    settings = [dict(row) for row in db.execute("SELECT * FROM cwl_pool_role_settings")]
+    jobs = [dict(row) for row in db.execute("SELECT * FROM cwl_pool_role_jobs")]
+    if len(settings) != 2 or {row["pool"] for row in settings} != set(POOLS):
+        raise Conflict("Role work settings are invalid. Refresh before restarting.")
+    for row in settings:
+        if (
+            type(row["revision"]) is not int
+            or row["revision"] < 0
+            or (row["role_id"] is not None and (
+                not isinstance(row["role_id"], str) or not ID.fullmatch(row["role_id"])
+            ))
+            or (row["role_id"] and _timestamp(row["next_expiry"]) is None)
+        ):
+            raise Conflict("Role work settings are invalid. Refresh before restarting.")
+    for job in jobs:
+        numeric = ("requested_at", "cycle_cutoff", "next_at", "created_at")
+        if (
+            job["pool"] not in POOLS
+            or not isinstance(job["role_id"], str)
+            or not ID.fullmatch(job["role_id"])
+            or type(job["setting_revision"]) is not int
+            or job["setting_revision"] < 0
+            or job["kind"] not in ("sync", "remove", "scan")
+            or job["intent"] not in ("add", "cancel")
+            or job["state"] not in ("pending", "leased", "done", "failed", "superseded")
+            or type(job["generation"]) is not int
+            or job["generation"] < 1
+            or type(job["attempts"]) is not int
+            or job["attempts"] < 0
+            or not isinstance(job["cursor"], str)
+            or not job["cursor"].isdigit()
+            or any(type(job[key]) not in (int, float) or not math.isfinite(job[key]) for key in numeric)
+            or (job["kind"] != "scan" and (
+                not isinstance(job["user_id"], str) or not ID.fullmatch(job["user_id"])
+            ))
+            or (job["season_id"] is not None and (
+                type(job["season_id"]) is not int or job["season_id"] < 1
+            ))
+            or (job["state"] == "leased" and (
+                not isinstance(job["lease_token"], str)
+                or not job["lease_token"]
+                or type(job["lease_until"]) not in (int, float)
+                or not math.isfinite(job["lease_until"])
+            ))
+        ):
+            raise Conflict("Stored role work is invalid. Refresh before restarting.")
+    return settings, jobs
+
+
+def _audit_signup_proof(db, signup):
+    transitions = {
+        "member_signup", "staff_signup", "member_pool_change", "staff_pool_change",
+        "member_withdrawal", "staff_remove_signup",
+    }
+    for event in db.execute(
+        "SELECT action,before_json,after_json,created_at FROM roster_audit "
+        "WHERE season_id=? AND tag=? ORDER BY id DESC",
+        (signup["season_id"], signup["tag"]),
+    ):
+        if event["action"] not in transitions:
+            continue
+        try:
+            before = json.loads(event["before_json"]) if event["before_json"] else None
+            after = json.loads(event["after_json"]) if event["after_json"] else None
+        except (ValueError, TypeError):
+            return None
+        if event["action"] in ("member_signup", "staff_signup") and before is not None:
+            continue  # An ordinary edit is not a new registration.
+        if (
+            not isinstance(after, dict)
+            or after.get("user_id") != signup["user_id"]
+            or after.get("pool") != signup["pool"]
+            or after.get("season_id") != signup["season_id"]
+            or after.get("tag") != signup["tag"]
+        ):
+            return None  # A prior registration cannot prove the current one.
+        return _timestamp(event["created_at"])
+    return None
+
+
+def restart(db, expectations, actor, *, recovery_error=None, now=None):
+    """Resume role work atomically while retaining expiry and unfinished intents."""
+    now = now or datetime.now(timezone.utc)
+    settings, jobs = _restart_inputs(db)
+    if not any(setting["role_id"] for setting in settings) or (
+        not recovery_error and not recovery_paused(db)
+    ):
+        raise Conflict("Role work is not paused. Refresh the current state.")
+    for setting in settings:
+        expected = expectations[setting["pool"]]
+        if setting["revision"] != expected["revision"] or member_basis(db, setting["pool"]) != expected["member_basis"]:
+            raise Conflict("Signups or settings changed. Review the count again.")
+    season = active_season(db)
+    unverified = {pool: 0 for pool in POOLS}
+    unverified_members = set()
+    queued = {pool: 0 for pool in POOLS}
+    for setting in settings:
+        if not setting["role_id"] or season is None:
+            continue
+        cutoff = _restart_cutoff(setting, now)
+        for uid in members(db, setting["pool"], season):
+            existing = [
+                job for job in jobs
+                if job["pool"] == setting["pool"]
+                and job["role_id"] == setting["role_id"]
+                and job["setting_revision"] == setting["revision"]
+                and job["season_id"] == season
+                and job["kind"] == "sync"
+                and job["intent"] == "add"
+                and job["user_id"] == uid
+            ]
+            proven = [job for job in existing if job["requested_at"] >= cutoff]
+            if proven:
+                job = max(proven, key=lambda row: (row["requested_at"], row["created_at"]))
+                db.execute(
+                    "UPDATE cwl_pool_role_jobs SET generation=generation+1,state='pending',"
+                    "attempts=0,next_at=0,lease_token=NULL,lease_until=NULL,message=NULL WHERE id=?",
+                    (job["id"],),
+                )
+                queued[setting["pool"]] += 1
+                continue
+            signups = [dict(row) for row in db.execute(
+                "SELECT * FROM signups WHERE season_id=? AND pool=? AND user_id=?",
+                (season, setting["pool"], uid),
+            )]
+            times = [_audit_signup_proof(db, row) for row in signups]
+            recent = [stamp for stamp in times if stamp is not None and stamp >= cutoff]
+            if recent:
+                stamp = max(recent)
+                key = f"sync:{setting['pool']}:{season}:{uid}:{setting['revision']}"
+                # Preserve a cancellation receipt while keeping the new add on
+                # the canonical key that a later withdrawal supersedes.
+                db.execute(
+                    "UPDATE cwl_pool_role_jobs SET job_key='retained:'||id "
+                    "WHERE job_key=?",
+                    (key,),
+                )
+                db.execute(
+                    "INSERT INTO cwl_pool_role_jobs "
+                    "(id,job_key,pool,role_id,setting_revision,kind,intent,season_id,user_id,requested_at) "
+                    "VALUES (?,?,?,?,?,'sync','add',?,?,?)",
+                    (uuid4().hex, key, setting["pool"], setting["role_id"],
+                     setting["revision"], season, uid, stamp),
+                )
+                queued[setting["pool"]] += 1
+            elif not all(
+                (proof is not None and proof < cutoff)
+                or (
+                    (updated := _timestamp(signup["updated_at"])) is not None
+                    and updated < cutoff
+                )
+                for signup, proof in zip(signups, times)
+            ):
+                unverified[setting["pool"]] += 1
+                unverified_members.add(uid)
+    # Preserve the pending operation's meaning and cursor while fencing every old lease.
+    db.execute(
+        "UPDATE cwl_pool_role_jobs SET state='pending',generation=generation+1,"
+        "attempts=0,next_at=0,lease_token=NULL,lease_until=NULL WHERE state='leased'"
+    )
+    db.execute(
+        "UPDATE cwl_pool_role_clock SET recovery_paused=0,progress_version=progress_version+1 WHERE id=1"
+    )
+    counts = {"unverified": unverified, "unverified_count": len(unverified_members)}
+    audit(db, "all", "work_restarted", {"queued": queued} | counts, actor_id=actor)
+    return snapshot(db) | counts
 
 
 def _due(db, now):

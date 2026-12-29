@@ -1399,8 +1399,10 @@ load their saved names on the initial read. Progress polls remain local. A busy
 shared management lane sends only authenticated liveness, without claiming work.
 
 Recovery pause is a durable SQLite flag, included in the independent role image;
-restarting does not clear it. Staff must turn both roles off before configuring
-again. Restore retains an unconsumed `.before-mongo` proof across an interrupted
+restarting the process does not clear it. Staff use Restart role work on Seasons
+after reviewing the existing pool settings. The restart keeps saved role IDs,
+revisions, expiry dates and unfinished cancel/removal work. Turning both roles off
+and configuring them again remains a second manual option. Restore retains an unconsumed `.before-mongo` proof across an interrupted
 startup and saves the interrupted working copy separately. A hash receipt is
 fsynced only after the role merge commits. Ambiguous/older/incomplete progress
 pauses role work; core signups/settings keep their existing protection. Legacy
@@ -2830,3 +2832,48 @@ switch or Balance clears the accounts in its request. Auto-place clears the
 accounts it placed. Other selections stay. A failed or unconfirmed write keeps
 the selection. A signup switch uses the assignment result bar without Undo.
 Changing the All, Main or Lazy view keeps the selection.
+
+
+## January warnings (approved 2026-12-29)
+
+### Part A — Role work
+
+Seasons shows role-work health directly under its header to staff with Seasons
+access. A paused recovery reads “CWL role updates are stopped” and offers Restart
+role work. Missing contact for more than 120 seconds reads “CWL role updates are
+not running”. Both explain that new signups do not get their role and that signups
+are safe. The warning stays until a healthy read. Known waiting work counts the complete current queue across expiry and signup
+stages, and is shown only above zero. A backup warning remains separate from a stopped worker.
+
+Restart requires the revisions and member bases shown for both pools and the
+normal settings permission and CSRF guards. One confirmed request clears the
+pause, queues eligible add checks and records one audit row in the durable
+transaction. The local recovery error clears in the writer's after-commit callback, including
+when the HTTP request was cancelled after commit. A queued request cancelled
+before its transaction starts keeps the pause. Saved roles, setting
+revisions and next expiry stay. Existing cancel, removal and scan intents keep
+their cursor, cutoff and request time; old leases return to pending with a new
+generation. The existing overdue expiry scan still runs before add work.
+
+Each member and pool needs a current add intent or a matching original creation
+or pool-move audit event after the applicable removal cutoff. An ordinary edit
+does not establish signup age. Restart preserves an existing job's requested time
+and gives a new job its proof time. New audit-proven add checks use the canonical
+signup job key, so a later cancellation supersedes them. An occupied canonical
+receipt is retained separately with its intent, cursor, cutoff and request time. An overdue next expiry uses the latest due
+time. Old signups receive no new add check. Missing evidence leaves out only the
+extra check and returns counts by pool plus a distinct member total without member
+IDs, while existing pending work remains. A member in both pools counts once in
+the result sentence. The count-only result says “1 member was not checked. Check their
+role in Discord.” or “2 members were not checked. Check their roles in Discord.”
+The current Seasons role view has no member-name display.
+
+Staff overview reads the same role-work state without a writer transaction,
+returns it only to owners and staff with cwl_settings, and places a red warning
+with Open Seasons at the top. Its existing refresh updates the warning. The
+restart dialog guards a double selection, preserves role drafts, and reconciles
+with a read after a conflict or unconfirmed reply before another attempt.
+
+Part A implementation is for isolated review. It requires a dashboard backend
+release and restart after the owner's release instruction. No live role change
+is part of development validation.

@@ -85,6 +85,112 @@ class PoolRolesHTTP(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("roles_error", result)
         self.discord.assert_not_awaited()
 
+    async def test_work_state_reports_pause_before_staleness_and_ignores_backup_warning(self):
+        store = self.app["store"]
+        for path in ("/pool-roles", "/pool-roles?status=1"):
+            with self.subTest(path=path):
+                store.role_last_contact = 1
+                store.role_recovery_error = "Fixture recovery pause"
+                response = await self.call("GET", path, self.owner)
+                self.assertEqual((await response.json())["work_state"], "ok")
+        store.role_recovery_error = None
+        self.assertEqual((await self.configure()).status, 200)
+        store.role_last_contact = 1
+        for path in ("/pool-roles", "/pool-roles?status=1"):
+            response = await self.call("GET", path, self.owner)
+            self.assertEqual((await response.json())["work_state"], "unavailable")
+        with store.role_tx() as db:
+            service.pause_recovery(db)
+        response = await self.call("GET", "/pool-roles?status=1", self.owner)
+        self.assertEqual((await response.json())["work_state"], "paused")
+        with store.role_tx() as db:
+            db.execute("UPDATE cwl_pool_role_clock SET recovery_paused=0 WHERE id=1")
+        store.role_recovery_error = "Fixture recovery pause"
+        response = await self.call("GET", "/pool-roles?status=1", self.owner)
+        self.assertEqual((await response.json())["work_state"], "paused")
+        store.role_recovery_error = None
+        store.role_backup_error = "Fixture backup warning"
+        with patch("cwl_web.cwl_pool_roles.time.time", return_value=121):
+            store.role_last_contact = 1
+            response = await self.call("GET", "/pool-roles?status=1", self.owner)
+            body = await response.json()
+        self.assertEqual(body["work_state"], "ok")
+        self.assertEqual(body["worker_warning"], "Fixture backup warning")
+        with patch("cwl_web.cwl_pool_roles.time.time", return_value=122):
+            response = await self.call("GET", "/pool-roles?status=1", self.owner)
+            body = await response.json()
+        self.assertEqual(body["work_state"], "unavailable")
+        self.assertEqual(body["worker_warning"], "Fixture backup warning")
+
+    async def restart_body(self):
+        state = await self.state()
+        return {"pools": [
+            {key: row[key] for key in ("pool", "revision", "member_basis")}
+            for row in state["pools"]
+        ]}
+
+    async def pause_roles(self):
+        self.assertEqual((await self.configure()).status, 200)
+        store = self.app["store"]
+        with store.role_tx() as db:
+            service.pause_recovery(db)
+        store.role_recovery_error = "Fixture recovery pause"
+        return store
+
+    async def test_restart_is_guarded_strict_and_makes_no_discord_call(self):
+        store = await self.pause_roles()
+        body = await self.restart_body()
+        for headers, expected in ((None,401),(self.member,403),({"Cookie":self.owner["Cookie"]},403)):
+            response = await self.call("POST", "/pool-roles/restart", headers, json=body)
+            self.assertEqual(response.status, expected, await response.text())
+        for invalid in ({}, {"pools":[]}, {"pools":body["pools"],"extra":True},
+                        {"pools":[body["pools"][0],body["pools"][0]]},
+                        {"pools":[body["pools"][0],dict(body["pools"][1],extra=True)]},
+                        {"pools":[body["pools"][0],dict(body["pools"][1],revision=True)]}):
+            response = await self.call("POST", "/pool-roles/restart", self.owner, json=invalid)
+            self.assertEqual(response.status,400,await response.text())
+        self.discord.reset_mock()
+        response = await self.call("POST", "/pool-roles/restart", self.owner, json=body)
+        self.assertEqual(response.status,200,await response.text())
+        self.assertIn("unverified",await response.json())
+        self.discord.assert_not_awaited()
+        self.assertIsNone(store.role_recovery_error)
+
+    async def test_restart_rejects_stale_both_pool_guards_and_concurrent_restart(self):
+        import asyncio
+        store = await self.pause_roles()
+        body = await self.restart_body()
+        for field,value in (("revision",999),("member_basis","stale")):
+            invalid={"pools":[dict(body["pools"][0]),dict(body["pools"][1])]}
+            invalid["pools"][1][field]=value
+            response=await self.call("POST","/pool-roles/restart",self.owner,json=invalid)
+            self.assertEqual(response.status,409,await response.text())
+            self.assertIsNotNone(store.role_recovery_error)
+        results=await asyncio.gather(*(
+            self.call("POST","/pool-roles/restart",self.owner,json=body)
+            for _ in range(2)
+        ))
+        self.assertEqual(sorted(response.status for response in results),[200,409])
+        with store.read() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM cwl_pool_role_audit WHERE action='work_restarted'").fetchone()[0],1)
+
+    async def test_failed_restart_commit_keeps_durable_and_local_pause(self):
+        store = await self.pause_roles()
+        body = await self.restart_body()
+        original=store.run_tx
+        async def failed(callback, **kwargs):
+            def fail_before_commit(db):
+                callback(db)
+                raise RuntimeError("Fixture commit failed")
+            return await original(fail_before_commit, **kwargs)
+        with patch.object(store,"run_tx",failed):
+            response=await self.call("POST","/pool-roles/restart",self.owner,json=body)
+        self.assertGreaterEqual(response.status,500)
+        self.assertEqual(store.role_recovery_error,"Fixture recovery pause")
+        with store.read() as db:
+            self.assertTrue(service.recovery_paused(db))
+            self.assertFalse(db.execute("SELECT 1 FROM cwl_pool_role_audit WHERE action='work_restarted'").fetchone())
+
     async def test_dashboard_grant_role_is_not_an_automatic_role_even_for_owner(self):
         from utils.dashboard_access import DOCUMENT_ID
 

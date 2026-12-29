@@ -305,6 +305,7 @@ class Store:
         self.role_backup_error = None
         self.role_next_backup = 0
         self.role_recovery_error = None
+        self.role_restart_lock = asyncio.Lock()
         import time
 
         self.role_started_at = time.time()
@@ -566,7 +567,7 @@ class Store:
             db.commit()
             self.role_dirty = clock[0] > clock[1]
             self.role_recovery_error = (
-                "Role work is paused after recovery. Check roles, turn both settings off, then save them again. Signups are unchanged."
+                "Role work is paused after recovery. Use Restart role work on Seasons. Signups are unchanged."
                 if paused
                 else None
             )
@@ -640,11 +641,14 @@ class Store:
         finally:
             self._member_season_lock.release()
 
-    async def run_tx(self, operation):
+    async def run_tx(self, operation, *, after_commit=None):
         """Execute body, durable publish and commit together off the event loop."""
         def write():
             with self.tx() as db:
-                return operation(db)
+                result = operation(db)
+            if after_commit is not None:
+                after_commit()
+            return result
         return await self.run_writer(write)
 
     async def run_role_tx(self, operation, *, track=True):
@@ -800,7 +804,7 @@ class Store:
                 ):
                     roles.pause_recovery(db)
                 if roles.recovery_paused(db):
-                    self.role_recovery_error = "Role work is paused after recovery. Check roles, turn both settings off, then save them again. Signups are unchanged."
+                    self.role_recovery_error = "Role work is paused after recovery. Use Restart role work on Seasons. Signups are unchanged."
                 clock = db.execute(
                     "SELECT progress_version,last_backup_version FROM cwl_pool_role_clock WHERE id=1"
                 ).fetchone()
@@ -814,7 +818,7 @@ class Store:
                     "SELECT progress_version,last_backup_version FROM cwl_pool_role_clock WHERE id=1"
                 ).fetchone()
                 self.role_dirty = clock[0] > clock[1]
-            self.role_recovery_error = "Role work did not finish. 1. Check the roles. 2. Turn both settings off. 3. Save the settings again. Signups do not change."
+            self.role_recovery_error = "Role work did not finish. Use Restart role work on Seasons. Signups do not change."
             logging.getLogger(__name__).warning(
                 "Role progress recovery unavailable; role work paused"
             )

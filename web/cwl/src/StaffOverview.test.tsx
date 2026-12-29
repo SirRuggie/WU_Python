@@ -366,3 +366,46 @@ it("keeps log health reads on open and manual Refresh while the staff snapshot t
     vi.useRealTimers();
   }
 });
+
+it.each(["paused", "unavailable"])(
+  "puts %s role work at the top with a Seasons action",
+  async (role_work) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    vi.mocked(api).mockResolvedValue({
+      checked_at: 1,
+      seasons: [],
+      tickets: null,
+      failures_count: 0,
+      failures: [],
+      warnings: [],
+      areas: ["roster"],
+      role_work,
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const onNavigate = vi.fn();
+    try {
+      await act(async () =>
+        root.render(<StaffOverview onNavigate={onNavigate} />),
+      );
+      const alert = host.querySelector('[role="alert"]')!;
+      expect(alert.className).toContain("is-danger");
+      expect(alert.textContent).toContain("CWL role updates are stopped");
+      const open = alert.querySelector<HTMLAnchorElement>("a")!;
+      expect(open.textContent).toBe("Open Seasons");
+      await act(async () => open.click());
+      expect(onNavigate).toHaveBeenCalledWith("staff");
+      expect(alert.querySelectorAll("button")).toHaveLength(0);
+      expect(alert.querySelectorAll("a")).toHaveLength(1);
+      expect(
+        host
+          .querySelector(".staff-overview-cards")!
+          .compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_PRECEDING,
+      ).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);

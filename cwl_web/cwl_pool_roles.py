@@ -1,5 +1,8 @@
 """HTTP authorization/adaptation for the shared CWL role outbox."""
 
+import time
+import sqlite3
+
 from aiohttp import web
 from utils import cwl_pool_roles as service
 from utils.role_permissions import role_is_safe_for_pool
@@ -45,19 +48,20 @@ async def get(request):
     from .app import _store
 
     require_settings(request)
+    store = _store(request)
     result: object
     def _get_transaction_1(db):
         nonlocal result
         result = service.snapshot(db)
-    await _store(request).run_tx(_get_transaction_1)
-    store = _store(request)
+        result["work_state"] = service.work_state(
+            db,
+            recovery_error=store.role_recovery_error,
+            last_contact=store.role_last_contact or store.role_started_at,
+            now=time.time(),
+        )
+    await store.run_tx(_get_transaction_1)
     warning = store.role_recovery_error or store.role_backup_error
-    import time
-
-    if (
-        not warning
-        and time.time() - (store.role_last_contact or store.role_started_at) > 120
-    ):
+    if not warning and result["work_state"] == "unavailable":
         warning = "Role worker is unavailable. Signups are unchanged."
     if warning and any(row["role_id"] for row in result["pools"]):
         result["worker_warning"] = warning
@@ -130,6 +134,13 @@ async def save(request):
                 actor["user_id"],
             )
             paused = service.recovery_paused(db)
+            store = _store(request)
+            result["work_state"] = service.work_state(
+                db,
+                recovery_error=store.role_recovery_error if paused else None,
+                last_contact=store.role_last_contact or store.role_started_at,
+                now=time.time(),
+            )
         await _store(request).run_tx(_save_transaction_1)
     except service.Conflict as exc:
         _fail(409, str(exc))
@@ -152,6 +163,53 @@ async def save(request):
             },
         }
     return web.json_response(result | metadata)
+
+
+
+async def restart(request):
+    from .app import _store, _json, _fail
+
+    actor = require_settings(request)
+    body = await _json(request)
+    if set(body) != {"pools"} or not isinstance(body["pools"], list) or len(body["pools"]) != 2:
+        _fail(400, "Review both pool roles before restarting.")
+    expectations = {}
+    for pool in body["pools"]:
+        if (
+            not isinstance(pool, dict)
+            or set(pool) != {"pool", "revision", "member_basis"}
+            or not isinstance(pool["pool"], str)
+            or pool["pool"] not in service.POOLS
+            or pool["pool"] in expectations
+            or type(pool["revision"]) is not int
+            or pool["revision"] < 0
+            or not isinstance(pool["member_basis"], str)
+        ):
+            _fail(400, "Review both pool roles before restarting.")
+        expectations[pool["pool"]] = pool
+    store = _store(request)
+    result = None
+    def resume(db):
+        nonlocal result
+        result = service.restart(
+            db, expectations, actor["user_id"], recovery_error=store.role_recovery_error
+        )
+        result["work_state"] = service.work_state(
+            db,
+            last_contact=store.role_last_contact or store.role_started_at,
+            now=time.time(),
+        )
+    async with store.role_restart_lock:
+        try:
+            await store.run_tx(
+                resume,
+                after_commit=lambda: setattr(store, "role_recovery_error", None),
+            )
+        except service.Conflict as exc:
+            _fail(409, str(exc))
+        except (ValueError, TypeError, KeyError, sqlite3.DatabaseError):
+            _fail(409, "Stored role work is invalid. Refresh before restarting.")
+    return web.json_response(result)
 
 
 def schedule_progress_backup(request):
@@ -299,5 +357,6 @@ async def bridge(request):
 routes = [
     web.get("/api/cwl/pool-roles", get),
     web.post("/api/cwl/pool-roles", save),
+    web.post("/api/cwl/pool-roles/restart", restart),
     web.post("/api/cwl/discord/pool-roles", bridge),
 ]

@@ -1,11 +1,17 @@
 import { useId } from "react";
 import { TriangleAlert } from "lucide-react";
 import "./AttentionSummary.css";
+import DashboardLink from "./DashboardLink";
 
 export type AttentionItem = {
   title: string;
   detail?: string;
-  action?: { label: string; onClick: () => void; disabled?: boolean };
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    href?: string;
+  };
   technicalDetail?: string;
   detailsLabel?: string;
 };
@@ -14,16 +20,20 @@ export type AttentionItem = {
 export default function AttentionSummary({
   items,
   urgent = false,
+  tone = "warning",
 }: {
   items: AttentionItem[];
   urgent?: boolean;
+  tone?: "warning" | "danger";
 }) {
   const headingId = useId();
   if (!items.length) return null;
 
   return (
     <section
-      className="attention-summary"
+      className={
+        tone === "danger" ? "attention-summary is-danger" : "attention-summary"
+      }
       role={urgent ? "alert" : "status"}
       aria-labelledby={headingId}
     >
@@ -44,15 +54,24 @@ export default function AttentionSummary({
                 </details>
               )}
             </div>
-            {item.action && (
-              <button
-                type="button"
-                disabled={item.action.disabled}
-                onClick={item.action.onClick}
-              >
-                {item.action.label}
-              </button>
-            )}
+            {item.action &&
+              (item.action.href ? (
+                <DashboardLink
+                  href={item.action.href}
+                  onNavigate={item.action.onClick}
+                  className="button"
+                >
+                  {item.action.label}
+                </DashboardLink>
+              ) : (
+                <button
+                  type="button"
+                  disabled={item.action.disabled}
+                  onClick={item.action.onClick}
+                >
+                  {item.action.label}
+                </button>
+              ))}
           </li>
         ))}
       </ul>

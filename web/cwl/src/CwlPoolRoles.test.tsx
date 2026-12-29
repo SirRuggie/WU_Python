@@ -343,3 +343,147 @@ it("shows Main before Lazy without mutating the server response", async () => {
   ).toEqual(["Main", "Lazy"]);
   expect(reversed.pools.map((x) => x.pool)).toEqual(["lazy", "main"]);
 });
+
+it("reports role health to the header and leaves only backup warnings beside settings", async () => {
+  const state = {
+    ...data(),
+    work_state: "paused",
+    waiting: 3,
+    worker_warning: "Recovery paused",
+  };
+  state.pools[0].role_id = ROLE;
+  state.pools[0].progress = { pending: 2, leased: 1 };
+  vi.mocked(api).mockResolvedValue(state);
+  const onWorkStatus = vi.fn();
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <CwlPoolRoles onWorkStatus={onWorkStatus} />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  expect(onWorkStatus).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      state: "paused",
+      waiting: 3,
+    }),
+  );
+  expect(host.textContent).not.toContain("Recovery paused");
+  vi.mocked(api).mockResolvedValue({
+    ...state,
+    work_state: "ok",
+    worker_warning: "Backup warning",
+  });
+  await act(async () => button("Refresh roles").click());
+  expect(onWorkStatus).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "ok", waiting: 3 }),
+  );
+  expect(host.textContent).toContain("Backup warning");
+});
+
+it.each([0, 1, 2])(
+  "restarts once and reports %i unknown members without discarding role edits",
+  async (count) => {
+    const state = { ...data(), work_state: "paused" };
+    state.pools[0].role_id = ROLE;
+    let resolve!: (value: unknown) => void;
+    vi.mocked(api).mockImplementation(async (_path, method) =>
+      method === "POST"
+        ? ((await new Promise<unknown>((done) => (resolve = done))) as never)
+        : (state as never),
+    );
+    const onWorkStatus = vi.fn();
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <CwlPoolRoles onWorkStatus={onWorkStatus} />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    await choose("");
+    await act(async () => onWorkStatus.mock.lastCall![0].restart());
+    expect(document.querySelector("dialog")?.textContent).toContain(
+      "Checks the CWL roles of signed-up members again.",
+    );
+    await act(async () => {
+      button("Restart role work").click();
+      button("Restart role work")?.click();
+    });
+    expect(
+      vi.mocked(api).mock.calls.filter((call) => call[1] === "POST"),
+    ).toEqual([
+      [
+        "/pool-roles/restart",
+        "POST",
+        {
+          pools: state.pools.map(({ pool, revision, member_basis }) => ({
+            pool,
+            revision,
+            member_basis,
+          })),
+        },
+      ],
+    ]);
+    await act(async () =>
+      resolve({
+        ...state,
+        work_state: "ok",
+        unverified: { main: count, lazy: count === 1 ? 1 : 0 },
+        unverified_count: count,
+      }),
+    );
+    expect(onWorkStatus.mock.lastCall![0].notice).toContain(
+      "Role work restarted.",
+    );
+    if (count === 1)
+      expect(onWorkStatus.mock.lastCall![0].notice).toContain(
+        "1 member was not checked. Check their role in Discord.",
+      );
+    else if (count > 1)
+      expect(onWorkStatus.mock.lastCall![0].notice).toContain(
+        "2 members were not checked. Check their roles in Discord.",
+      );
+    else
+      expect(onWorkStatus.mock.lastCall![0].notice).not.toContain(
+        "were not checked",
+      );
+    expect(pickerValue(allPickers(host)[0])).toBe("Select a role");
+  },
+);
+
+it.each([409, 0])(
+  "reads status before allowing another restart after %i",
+  async (status) => {
+    const state = { ...data(), work_state: "paused" };
+    const onWorkStatus = vi.fn();
+    let resolveRead!: (value: unknown) => void;
+    let posted = false;
+    vi.mocked(api).mockImplementation(async (_path, method) => {
+      if (method === "POST") {
+        posted = true;
+        throw new ApiError("Fixture restart not confirmed", status);
+      }
+      return (
+        posted
+          ? await new Promise<unknown>((resolve) => (resolveRead = resolve))
+          : state
+      ) as never;
+    });
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <CwlPoolRoles onWorkStatus={onWorkStatus} />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    await act(async () => onWorkStatus.mock.lastCall![0].restart());
+    await act(async () => button("Restart role work").click());
+    expect(vi.mocked(api).mock.lastCall![0]).toBe("/pool-roles?status=1");
+    expect(onWorkStatus.mock.lastCall![0].restarting).toBe(true);
+    await act(async () => resolveRead({ ...state, work_state: "ok" }));
+    expect(onWorkStatus.mock.lastCall![0].state).toBe("ok");
+    expect(
+      vi.mocked(api).mock.calls.filter((call) => call[1] === "POST"),
+    ).toHaveLength(1);
+  },
+);
