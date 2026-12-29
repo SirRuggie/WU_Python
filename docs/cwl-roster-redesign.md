@@ -2969,7 +2969,9 @@ The Start next month review shows each clan on its own line with the readiness
 reason. During the read, it shows only “Checking results and bonuses…”. Results
 and failed reads still block starting. Bonuses remain warnings. Each list
 shows five entries before offering to expand, and titles stay above their
-details on phone and desktop. Older seasons sit in a separate read-only card.
+details on phone and desktop. An eight-pixel gap separates the result list’s
+expansion control from the bonus warning. An empty review has no readiness
+lists. Older seasons sit in a separate read-only card.
 The next-month summary names which month members will see and which remains
 saved. The alternate month entry is “Create a different month” with an example
 derived from the newest month.
@@ -2986,19 +2988,26 @@ message list follows the current month’s delivery order and keeps the signup
 post first. Sent rows show the actual recorded time, or just Sent when history
 does not supply one. Main and Lazy use one line only when their states and
 minutes match. Held, failed, skipped, waiting and Check Discord retain their
-own states. Unused clean rows sit in a closed group. Errors and unsaved rows
-stay visible. Name sort and pool filters remain available. Desktop selection
+own states. Manual rows say Not scheduled and sit with unused clean rows in
+a closed group. Elapsed rows stay visible and say No send recorded. The Next
+marker follows the selected pool before filters are applied. Returning from
+the phone editor opens the group if needed and restores focus to the selected
+row. Errors and per-message edits stay visible. Schedule plan edits leave
+unused messages grouped. Name sort and pool filters remain available. Desktop selection
 starts on the next message when one exists.
 
 The schedule and its preview flag planned sends from midnight through 6:59 AM
 in America/New_York, using its seasonal clock rules. The warning does not alter
-a schedule or apply to sent occurrences. Discard changes restores last loaded
-settings locally through confirmation, clears errors and preview, and focuses
-the active tab. It is unavailable during a save. Delivery history defaults to
+a schedule or apply to sent occurrences. The schedule’s first night list
+combines Main and Lazy at the same time while preview markers stay on each
+applicable row. Discard changes restores last loaded settings locally through
+confirmation, clears errors and preview, and focuses the active tab. Cancel
+and Escape restore focus to the Discard changes button. It is unavailable during a save. Delivery history defaults to
 this month’s signup and reminder results. Matching Main and Lazy outcomes in
 the same minute combine. Show all includes roster posts, settings edits and
 unknown events with their original text.
 
 Part E owns the replacement Build roster header and roster tools wording.
 Part F owns the Finalize and smaller follow-up interaction changes. Release
-approval remains separate.
+approval remains separate. Later: reconcile the Schedule tab’s paused status
+with its night marks.

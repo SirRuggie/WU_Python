@@ -114,7 +114,7 @@ it("formats one target month and never exposes raw schedule statuses", () => {
     "Skipped",
     "Paused",
     "Not scheduled",
-    "Check History",
+    "Check Discord",
     "Check History",
   ]);
 });

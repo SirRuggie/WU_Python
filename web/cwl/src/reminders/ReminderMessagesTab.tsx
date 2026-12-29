@@ -84,7 +84,7 @@ export default function ReminderMessagesTab({
     saved,
   );
   const visible = visibleReminderRows(rows, filters, sort);
-  const nextId = visible
+  const nextId = rows
     .filter((row) => row.next)
     .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!))[0]?.id;
   const grouped = (row: (typeof visible)[number]) =>
@@ -94,7 +94,7 @@ export default function ReminderMessagesTab({
     selected && draft.messages[selected]
       ? selected
       : !compact
-        ? nextId || visible[0]?.id
+        ? visible.find((row) => row.id === nextId)?.id || visible[0]?.id
         : undefined;
   const errorCount = rows.filter((row) => row.hasError).length;
   const filterCount = Number(filters.hasError) + Number(filters.off);
@@ -110,11 +110,20 @@ export default function ReminderMessagesTab({
   };
   const selectionRef = useRef(selectedId);
   selectionRef.current = selectedId;
+  const returnToRow = (id: string | null | undefined) => {
+    if (!id) return;
+    const row = rowButtons.current.get(id);
+    const disclosure = row?.closest<HTMLDetailsElement>(
+      "details.reminder-unused-messages",
+    );
+    if (disclosure) disclosure.open = true;
+    row?.focus({ preventScroll: true });
+  };
   const closeEditor = () => {
     if (busyRef.current) return;
     setEditorOpen(false);
     window.requestAnimationFrame(() => {
-      if (selectedId) rowButtons.current.get(selectedId)?.focus();
+      returnToRow(selectedId);
     });
   };
   useEffect(() => {
@@ -133,8 +142,7 @@ export default function ReminderMessagesTab({
       close: () => {
         setEditorOpen(false);
         window.requestAnimationFrame(() => {
-          if (selectionRef.current)
-            rowButtons.current.get(selectionRef.current)?.focus();
+          returnToRow(selectionRef.current);
         });
       },
     });
@@ -267,7 +275,10 @@ export default function ReminderMessagesTab({
           {visible.filter((row) => !grouped(row)).map(renderRow)}
           {unusedRows.length > 0 && (
             <details className="reminder-unused-messages">
-              <summary>{unusedRows.length} messages not used</summary>
+              <summary>
+                {unusedRows.length}{" "}
+                {unusedRows.length === 1 ? "message" : "messages"} not used
+              </summary>
               <div className="reminder-message-list">
                 {unusedRows.map(renderRow)}
               </div>

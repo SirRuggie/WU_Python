@@ -46,8 +46,21 @@ export function reminderStatusLabel(status?: string) {
       return "Skipped";
     case "paused":
       return "Paused";
+    case "manual":
     case "inactive":
       return "Not scheduled";
+    case "elapsed":
+      return "No send recorded";
+    case "failed":
+      return "Failed";
+    case "uncertain":
+      return "Check Discord";
+    case "cancelled":
+      return "Cancelled";
+    case "ledger_pending":
+      return "Delivery check pending";
+    case "sending":
+      return "Sending…";
     default:
       return "Check History";
   }

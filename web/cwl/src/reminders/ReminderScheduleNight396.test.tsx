@@ -169,3 +169,106 @@ it("omits night markers from elapsed and refused results in both schedule surfac
   );
   expect(host.querySelectorAll(".reminder-night-notice")).toHaveLength(0);
 });
+
+it.each([
+  {
+    name: "the same send instant",
+    secondTime: "2027-01-02T04:00:00-05:00",
+    secondMessage: "reminder:1",
+    sent: [],
+    skipped: [],
+    count: 1,
+    joined: true,
+  },
+  {
+    name: "different send times",
+    secondTime: "2027-01-02T10:00:00Z",
+    secondMessage: "reminder:1",
+    sent: [],
+    skipped: [],
+    count: 2,
+    joined: false,
+  },
+  {
+    name: "different messages",
+    secondTime: "2027-01-02T09:00:00Z",
+    secondMessage: "reminder:2",
+    sent: [],
+    skipped: [],
+    count: 2,
+    joined: false,
+  },
+  {
+    name: "an already sent Lazy occurrence",
+    secondTime: "2027-01-02T09:00:00Z",
+    secondMessage: "reminder:1",
+    sent: ["lazy-pair"],
+    skipped: [],
+    count: 1,
+    joined: false,
+  },
+  {
+    name: "a skipped Lazy occurrence",
+    secondTime: "2027-01-02T09:00:00Z",
+    secondMessage: "reminder:1",
+    sent: [],
+    skipped: ["lazy-pair"],
+    count: 1,
+    joined: false,
+  },
+])(
+  "groups only eligible Main and Lazy night notices: $name",
+  async ({ secondTime, secondMessage, sent, skipped, count, joined }) => {
+    const pair: Occurrence[] = [
+      schedule[0],
+      {
+        ...schedule[0],
+        id: "lazy-pair",
+        variant: "lazy",
+        message_id: secondMessage,
+        run_at: secondTime,
+      },
+    ];
+    const original = JSON.stringify(pair);
+    const edit = vi.fn();
+    await act(async () =>
+      root.render(
+        <ReminderScheduleTab
+          draft={campaign()}
+          cycle="2027-01"
+          signupOpen
+          disabled={false}
+          edit={edit}
+          schedule={pair}
+          sentOccurrences={sent}
+          skipped={skipped}
+          onInvalidChange={() => {}}
+        />,
+      ),
+    );
+    const summary = host.querySelector(".reminder-night-summary")!;
+    expect(summary.children).toHaveLength(count);
+    expect(summary.querySelectorAll(".reminder-night-notice")).toHaveLength(
+      count,
+    );
+    expect(summary.textContent?.includes("Main and Lazy")).toBe(joined);
+    expect(edit).not.toHaveBeenCalled();
+    expect(JSON.stringify(pair)).toBe(original);
+    if (joined) {
+      await act(async () =>
+        root.render(
+          <ReminderSchedulePanel
+            draft={campaign()}
+            preview={{} as never}
+            schedule={pair}
+            sentOccurrences={[]}
+            skipped={[]}
+          />,
+        ),
+      );
+      expect(host.querySelectorAll(".reminder-night-notice")).toHaveLength(2);
+      expect(host.textContent).toContain("Main");
+      expect(host.textContent).toContain("Lazy");
+    }
+  },
+);

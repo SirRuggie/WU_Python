@@ -463,8 +463,20 @@ it("discards unsaved reminder edits locally after confirmation and returns focus
     "Your unsaved reminder changes are removed.",
   );
   await press("Cancel", dialog);
+  expect(document.activeElement).toBe(button("Discard changes"));
   expect(input("Title").value).toBe("An unsaved title");
   expect(host.textContent).toContain("Review schedule changes");
+  await press("Discard changes");
+  await act(async () => {
+    document
+      .querySelector("dialog")!
+      .dispatchEvent(new Event("cancel", { bubbles: true, cancelable: true }));
+  });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button("Discard changes"));
+  expect(input("Title").value).toBe("An unsaved title");
+  expect(host.textContent).toContain("Review schedule changes");
+  expect(vi.mocked(api).mock.calls).toHaveLength(requests);
   await press("Discard changes");
   await press("Discard changes", document.querySelector("dialog")!);
   expect(input("Title").value).toBe(saved);

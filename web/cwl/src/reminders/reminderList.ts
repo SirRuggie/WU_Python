@@ -4,7 +4,7 @@ import {
   type Campaign,
   type Occurrence,
 } from "../reminderCampaign";
-import { shortReminderTime } from "./reminderFormat";
+import { reminderStatusLabel, shortReminderTime } from "./reminderFormat";
 import { variantErrors, type ReminderLookups } from "./reminderErrors";
 
 export type ReminderPoolScope = "all" | Pool;
@@ -100,19 +100,6 @@ export function messageTimings(
           text: receipt ? `Sent ${shortReminderTime(receipt)}` : "Sent",
         };
       }
-      const labels: Record<string, string> = {
-        failed: "Failed",
-        held: "Held: signups closed",
-        skipped: "Skipped",
-        cancelled: "Cancelled",
-        waiting_state: "Waiting: season status unavailable",
-        waiting_member: "Waiting: member month",
-        uncertain: "Check Discord",
-        ledger_pending: "Delivery check pending",
-        sending: "Sending…",
-        paused: "Paused",
-        inactive: "Not scheduled",
-      };
       const upcoming = state === "scheduled" || state === "pending";
       return {
         pool,
@@ -122,7 +109,7 @@ export function messageTimings(
           ? row.run_at
             ? shortReminderTime(row.run_at)
             : "Time unavailable"
-          : labels[state] || "Check History",
+          : reminderStatusLabel(state),
       };
     });
   });
@@ -210,12 +197,12 @@ export function reminderRows(
         message,
         timings,
         sent,
-        unused: timings.length === 0,
+        unused:
+          timings.length === 0 ||
+          timings.every((item) => ["manual", "inactive"].includes(item.state)),
         unsaved:
           !!saved &&
-          (JSON.stringify(message) !== JSON.stringify(saved.messages[id]) ||
-            JSON.stringify({ ...campaign, messages: null }) !==
-              JSON.stringify({ ...saved, messages: null })),
+          JSON.stringify(message) !== JSON.stringify(saved.messages[id]),
         orderTime: next
           ? Date.parse(next)
           : times.length

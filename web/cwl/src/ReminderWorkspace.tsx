@@ -261,20 +261,24 @@ export default function ReminderWorkspace({
         action: () => void act(load),
       });
   };
-  const discard = () => {
+  const discard = (opener: HTMLButtonElement) => {
     if (acting.current || busy || archived || !state?.campaign || !dirty)
       return;
     const saved = state.campaign;
+    let discarded = false;
     setConfirmation({
       heading: "Discard changes?",
       confirmLabel: "Discard changes",
       text: "Your unsaved reminder changes are removed.",
       returnFocus: () =>
-        workspace.current?.querySelector<HTMLElement>(
-          `[id="${sectionTabId("reminder-sections", tab)}"]`,
-        ) || null,
+        discarded
+          ? workspace.current?.querySelector<HTMLElement>(
+              `[id="${sectionTabId("reminder-sections", tab)}"]`,
+            ) || null
+          : opener,
       action: () => {
         if (acting.current) return;
+        discarded = true;
         setDraft(clone(saved));
         setPreview(null);
         setInvalidFields(new Set());

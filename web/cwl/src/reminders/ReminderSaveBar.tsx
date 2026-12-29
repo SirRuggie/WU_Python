@@ -20,7 +20,7 @@ export default function ReminderSaveBar({
   onDiscard,
   discardDisabled,
 }: {
-  onDiscard: () => void;
+  onDiscard: (opener: HTMLButtonElement) => void;
   discardDisabled: boolean;
   base: string;
   state: CampaignState;
@@ -62,7 +62,7 @@ export default function ReminderSaveBar({
         <button
           type="button"
           disabled={discardDisabled || !dirty}
-          onClick={onDiscard}
+          onClick={(event) => onDiscard(event.currentTarget)}
         >
           Discard changes
         </button>
