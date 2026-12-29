@@ -51,6 +51,7 @@ it("counts over-full clans and excess players across both pools, not all their p
   expect(capacityWarnings({ ...draft, preview })).toEqual({
     clans: 2,
     players: 3,
+    notSetUp: [],
   });
 });
 

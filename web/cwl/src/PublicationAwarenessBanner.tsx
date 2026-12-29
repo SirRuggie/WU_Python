@@ -12,6 +12,7 @@ export default function PublicationAwarenessBanner({
   onReview,
   disabled = false,
   hiddenLabel = "Hidden from members",
+  compactHeader = false,
 }: {
   published: PublicationMeta | null;
   lastPublication?: PublicationDraft["last_publication"];
@@ -20,6 +21,7 @@ export default function PublicationAwarenessBanner({
   onReview?: () => void;
   disabled?: boolean;
   hiddenLabel?: string;
+  compactHeader?: boolean;
 }) {
   const label = publicationReviewLabel(canPublish, !!onReview);
   const status = published
@@ -34,7 +36,18 @@ export default function PublicationAwarenessBanner({
       className="publication-awareness"
       aria-label="Placement publication status"
     >
-      <span className="publication-awareness-status">{status}</span>
+      <span className="publication-awareness-status">
+        {compactHeader && status === "Draft · not published yet" ? (
+          <>
+            <span className="roster-status-full">{status}</span>
+            <span className="roster-status-short" aria-hidden="true">
+              Draft
+            </span>
+          </>
+        ) : (
+          status
+        )}
+      </span>
       {changed || !published ? (
         label ? (
           <button

@@ -47,8 +47,12 @@ export default function ClanDestinationOptions({
                   clan.tag !== current
                 }
               >
-                {clan.name} · {clan.assigned_count}/{clan.effective_capacity}
-                {clan.assigned_count >= clan.effective_capacity
+                {clan.name} · {clan.assigned_count}
+                {clan.capacity === null
+                  ? " · Not set up"
+                  : `/${clan.effective_capacity}`}
+                {clan.capacity !== null &&
+                clan.assigned_count >= clan.effective_capacity
                   ? " · Full"
                   : ""}
               </option>
@@ -86,7 +90,7 @@ export function rosterDestinationMenuOptions(
     for (const clan of eligible.filter((item) => item.pool === groupPool)) {
       options.push({
         value: clan.tag,
-        label: `${clan.name} · ${clan.assigned_count}/${clan.effective_capacity}${clan.assigned_count >= clan.effective_capacity ? " · Full" : ""}`,
+        label: `${clan.name} · ${clan.assigned_count}${clan.capacity === null ? " · Not set up" : `/${clan.effective_capacity}`}${clan.capacity !== null && clan.assigned_count >= clan.effective_capacity ? " · Full" : ""}`,
         disabled:
           clan.assigned_count >= clan.effective_capacity &&
           clan.tag !== current,

@@ -61,6 +61,7 @@ function rosterWithAssignments(assignedClanTags: string[]): RosterSnapshot {
         tag: "#CONFIGURED",
         name: "Configured",
         capacity: 15,
+        effective_capacity: 15,
       },
     ],
   };
@@ -272,7 +273,7 @@ it("counts attention issues, exposes both disclosure icons and hides an empty di
     summary
       .closest(".roster-header-disclosures")
       ?.querySelector(".roster-header-summary"),
-  ).not.toBeNull();
+  ).toBeNull();
   await act(async () =>
     (
       disclosure.querySelector(
@@ -321,25 +322,15 @@ it("distinguishes a hidden roster from signup visibility", async () => {
 
 it("toggles independently labeled panels and returns Escape focus to the matching control", async () => {
   const view = await renderHeader(rosterWithAssignments(["#04"]));
-  const tools = view.host.querySelector(
-    ".roster-header-summary > button",
-  ) as HTMLButtonElement;
   const attention = view.host.querySelector(
     ".roster-header-attention > button",
   ) as HTMLButtonElement;
-  const toolsPanel = document.getElementById(
-    tools.getAttribute("aria-controls")!,
-  )!;
   const attentionPanel = document.getElementById(
     attention.getAttribute("aria-controls")!,
   )!;
-  expect(toolsPanel.hidden).toBe(true);
   expect(attentionPanel.hidden).toBe(true);
-  await act(async () => tools.click());
   await act(async () => attention.click());
-  expect(tools.getAttribute("aria-expanded")).toBe("true");
   expect(attention.getAttribute("aria-expanded")).toBe("true");
-  expect(toolsPanel.hidden).toBe(false);
   expect(attentionPanel.hidden).toBe(false);
   const settings = attentionPanel.querySelector("button")!;
   settings.focus();
@@ -364,7 +355,6 @@ it("toggles independently labeled panels and returns Escape focus to the matchin
   );
   expect(attentionPanel.hidden).toBe(true);
   expect(document.activeElement).toBe(attention);
-  expect(toolsPanel.hidden).toBe(false);
   view.cleanup();
 });
 
@@ -375,7 +365,7 @@ it("announces attention count changes without repeating the same count on refres
     expect(status?.textContent).toBe("1 roster item needs attention.");
 
     await view.render(rosterWithAssignments(["#17", "#04"]));
-    expect(status?.textContent).toBe("2 roster items need attention.");
+    expect(status?.textContent).toBe("1 roster item needs attention.");
 
     const mutations: MutationRecord[] = [];
     const observer = new MutationObserver((records) =>
@@ -393,6 +383,99 @@ it("announces attention count changes without repeating the same count on refres
 
     await view.render(rosterWithAssignments([]));
     expect(status?.textContent).toBe("No roster items need attention.");
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("396E shows one over-size row, omits unset/under clans and opens Compare in the affected pool", async () => {
+  const roster = rosterWithAssignments([]);
+  roster.clans = [
+    {
+      ...roster.clans[0],
+      tag: "#OVER",
+      name: "Over",
+      pool: "lazy",
+      capacity: 15,
+      effective_capacity: 15,
+    },
+    {
+      ...roster.clans[0],
+      tag: "#UNSET",
+      capacity: null,
+      effective_capacity: 50,
+    },
+    { ...roster.clans[0], tag: "#UNDER", capacity: 30, effective_capacity: 30 },
+  ];
+  roster.accounts = [
+    ...Array.from({ length: 17 }, (_, index) => ({
+      tag: `#P${index}`,
+      pool: "lazy",
+      assigned_clan_tag: "#OVER",
+      effective_weight: 150000,
+    })),
+    {
+      tag: "#U",
+      pool: "main",
+      assigned_clan_tag: "#UNSET",
+      effective_weight: 150000,
+    },
+  ] as RosterSnapshot["accounts"];
+  const compare = vi.fn();
+  const view = await renderHeader(roster, false, undefined, {
+    onComparePool: compare,
+  });
+  try {
+    expect(
+      view.host.querySelector(".roster-header-disclosure-toggle")?.textContent,
+    ).toBe("Needs attention (2)");
+    const row = [...view.host.querySelectorAll(".roster-capacity-alert")].find(
+      (node) => node.textContent?.includes("over clan size"),
+    )!;
+    expect(row.textContent).toBe(
+      "⚠ 1 clan over clan size · 2 playersCompare clans ›",
+    );
+    await act(async () =>
+      row.querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(compare).toHaveBeenCalledExactlyOnceWith("lazy");
+    expect(view.host.textContent).not.toContain("under clan size");
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("396E Auto-place follows unplaced counts and returns focus to the heading when it disappears", async () => {
+  const roster = rosterWithAssignments([]);
+  roster.clans = [{ ...roster.clans[0], capacity: 15, effective_capacity: 15 }];
+  roster.accounts = [
+    {
+      tag: "#P",
+      pool: "main",
+      assigned_clan_tag: null,
+      effective_weight: 150000,
+    },
+  ] as RosterSnapshot["accounts"];
+  const action = vi.fn();
+  const view = await renderHeader(roster, false, undefined, {
+    onAutoPlace: action,
+  });
+  try {
+    const auto = view.host.querySelector<HTMLButtonElement>(
+      ".roster-header-auto",
+    )!;
+    expect(auto.textContent).toBe("Auto-place (1)");
+    await act(async () => auto.click());
+    expect(action).toHaveBeenCalledExactlyOnceWith(auto);
+    await act(async () => auto.focus());
+    await view.render({
+      ...roster,
+      accounts: [
+        { ...roster.accounts[0], assigned_clan_tag: roster.clans[0].tag },
+      ],
+    });
+    expect(view.host.querySelector(".roster-header-auto")).toBeNull();
+    expect(document.activeElement).toBe(view.host.querySelector("h1"));
   } finally {
     view.cleanup();
   }

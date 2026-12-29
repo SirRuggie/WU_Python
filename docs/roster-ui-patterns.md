@@ -1138,6 +1138,8 @@ not establish a real phone touch result.
 
 ## B5 â€” Build roster header and account toolbar (251)
 
+The header and Roster tools layout below is superseded by Part E of batch 396.
+
 Keep the Build roster title and season/Refresh actions together, followed by the existing B2 workflow steps. The visible summary carries signup counts, signup status, publication state and the existing hidden-signup Fix action. Keep Draft/Review immediately below that summary; publication errors, Retry and signup-visibility errors remain visible when Roster tools is closed. Occasional count-filter and Auto-place actions stay in that disclosure.
 
 There is one page-tab row: Accounts & signups, Compare clans, Hosting clans and Missing weights. Follow it with search, the All/Main/Lazy segmented account filter, Filters, sort and the gold Add signup action. Then show the hosting-clan rail, matching/selected counts with Select, and account rows. Retain the Main/Lazy grouping labels and the existing empty-clan reveal. Page tabs and clan chips use the shared horizontal edge-fade behavior.
@@ -1303,6 +1305,9 @@ Reads follow the open season and permission scope. Failure replaces the summary 
 
 ## Build roster small fixes (390)
 
+The phone header and Roster tools arrangement in this section is historical.
+See the current Build roster pattern below.
+
 The Build roster header shows publication state once with distinct signup and
 roster labels. On desktop, counts and the two statuses share the first line.
 Header actions occupy the next line. Review stays beside the roster status when it fits. On phones,
@@ -1344,3 +1349,29 @@ return focus to the Clan tag input. An uncertain reminder switch shows Checkingâ
 until its fresh read resolves. Keep the settings-specific conflict message in the
 clan editor. Other roster conflicts preserve the server reason. Use the shared normal, full
 and over-capacity colors from 385 across the roster surfaces.
+
+## Build roster header, attention and capacity (396E)
+
+Keep signup status, roster status and Review together on phones when space
+permits. Use short visible status text with the full accessible wording.
+Keep the signup action beside settings, followed by Auto-place and Needs
+attention. On desktop retain the counts and full statuses above the actions.
+Publication Retry and signup errors remain available above the account controls.
+
+Use one matching, sort and Select line on phones. Show a selected count only
+when it is positive. Auto-place replaces Roster tools and displays the same
+unplaced count as the header. It uses the existing eligibility and preview
+flow. If the focused action disappears at zero, focus the page title.
+Unplaced and missing weight remain in Filters.
+
+Needs attention counts visible issue rows. Use a common text size and 8 px
+between rows. Configure a missing size from its own row. A single over-size
+row counts configured clans and excess players and links to their pool in
+Compare clans. Under-size rows stay on Finalize. Preserve the warning icon,
+error treatment, loading closure and zero-row hiding.
+
+For a null capacity, show Not set up in place of a denominator, bar or default
+size label. Keep the assigned count, before/after count and weight information
+where the view already shows them. A missing size is separate from the
+configured over/full/under states. This is a presentation rule. The existing
+planner still uses its limit of 50.

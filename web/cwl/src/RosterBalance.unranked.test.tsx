@@ -499,3 +499,21 @@ it("explains why Main skips a no-weight account without changing the preview", a
     await act(async () => root.unmount());
   }
 });
+
+it.each([true, false])(
+  "shows Not set up in the %s automatic placement chooser",
+  async (automatic) => {
+    apiMock.mockResolvedValue({ published: null });
+    const snapshot = roster();
+    snapshot.clans[0].capacity = null;
+    snapshot.clans[0].effective_capacity = 50;
+    const { host, root } = await render(automatic, "main", snapshot);
+    try {
+      expect(host.textContent).toContain("Not set up");
+      expect(host.textContent).not.toContain("Unconfigured");
+      expect(host.textContent).not.toContain("/50");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

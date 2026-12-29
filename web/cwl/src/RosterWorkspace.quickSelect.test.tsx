@@ -194,7 +194,8 @@ it("hides All above 50, keeps quick picks in filtered order, and shows All at 50
     await search("Player 00");
     expect(host.textContent).toContain("1 hidden by filters");
     await select("Clear selection");
-    expect(host.textContent).toContain("1 matching · 0 selected");
+    expect(host.textContent).toContain("1 matching");
+    expect(host.textContent).not.toContain("0 selected");
     await openMenu();
     expect(menuItem("Clear selection")).toBeUndefined();
     await dismissMenu();

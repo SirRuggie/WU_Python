@@ -237,7 +237,7 @@ export default function RosterClanChips({
                   const { full, over } = capacity;
                   const countLabel =
                     summary.capacity === null
-                      ? `${summary.assignedCount} assigned`
+                      ? `${summary.assignedCount} assigned, Not set up`
                       : `${summary.assignedCount} of ${summary.capacity} assigned`;
                   const totalLabel =
                     summary.totalWeight === null
@@ -275,7 +275,7 @@ export default function RosterClanChips({
                           <span className="roster-clan-chip-count">
                             {summary.assignedCount}
                             {summary.capacity === null
-                              ? ""
+                              ? " · Not set up"
                               : ` / ${summary.capacity}`}
                             {capacity.fillerLabel && (
                               <small> · {capacity.fillerLabel}</small>

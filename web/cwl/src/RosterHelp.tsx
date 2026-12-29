@@ -5,6 +5,10 @@ export default function RosterHelp() {
     <HelpButton title="How Auto-place works">
       <h3>Auto-place</h3>
       <p>
+        Use Auto-place beside Needs attention when accounts are unplaced.
+        Unplaced and no weight filters are in Filters.
+      </p>
+      <p>
         Auto-place puts unassigned accounts in a hosting clan. It does not move
         assigned accounts.
       </p>

@@ -483,8 +483,11 @@ export default function RosterBalance({
                           <strong>{c.name}</strong>
                           <small>
                             {c.pool === "main" ? "Main CWL" : "Lazy CWL"} ·{" "}
-                            {stats.count}/{c.capacity ?? "Unconfigured"} ·{" "}
-                            {totalText(stats.total)}
+                            {stats.count}
+                            {c.capacity === null
+                              ? " · Not set up"
+                              : `/${c.capacity}`}{" "}
+                            · {totalText(stats.total)}
                           </small>
                           {stats.weighed < stats.count && (
                             <small>
@@ -603,8 +606,10 @@ export default function RosterBalance({
                       <StatusPill tone="neutral">Unranked</StatusPill>
                     )}
                     <span>
-                      {before.count} → {after.count}/{clan.effective_capacity}{" "}
-                      accounts
+                      {before.count} → {after.count}
+                      {clan.capacity === null
+                        ? " · Not set up"
+                        : `/${clan.effective_capacity} accounts`}
                     </span>
                     <span>
                       {totalText(before.total)} →{" "}

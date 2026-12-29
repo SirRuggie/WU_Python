@@ -120,12 +120,8 @@ describe("roster header counts", () => {
   it("does not duplicate the workflow Finalize action", () => {
     expect(render("all")).not.toContain("Finalize →");
   });
-  it("reflects active status filters in the stat chip pressed state", () => {
-    const active = render("all", "1", "June", ["unassigned"]);
-    expect(active).toMatch(
-      /aria-pressed="true"[^>]*><span><strong>2<\/strong> unplaced/,
-    );
-    expect(render("all")).not.toContain('aria-pressed="true"');
+  it("does not repeat filter chips in a tools disclosure", () => {
+    expect(render("all")).not.toContain("Roster tools");
   });
   it("keeps the season selector available before a season is selected", () => {
     expect(render("all", "")).toContain("Select a season");
@@ -142,19 +138,15 @@ describe("roster header counts", () => {
     );
   });
   it("scopes signed and unplaced to the chosen pool but keeps missing weight global", () => {
-    expect(render("main")).toContain("<strong>2</strong> signups");
-    expect(render("main")).toContain("<strong>1</strong> unplaced");
-    expect(render("main")).toContain(
-      "<strong>2</strong> no weight (all pools)",
-    );
-    expect(render("lazy")).toContain("<strong>1</strong> signup");
-    expect(render("lazy")).toContain("<strong>1</strong> unplaced");
-    expect(render("lazy")).toContain(
-      "<strong>2</strong> no weight (all pools)",
-    );
-    expect(render("all")).toContain("<strong>3</strong> signups");
-    expect(render("all")).toContain("<strong>2</strong> unplaced");
-    expect(render("all")).toContain("<strong>2</strong> no weight");
+    expect(render("main")).toContain("2 Main signups");
+    expect(render("main")).toContain("1 unplaced");
+    expect(render("main")).toContain("2 no weight (all pools)");
+    expect(render("lazy")).toContain("1 Lazy signups");
+    expect(render("lazy")).toContain("1 unplaced");
+    expect(render("lazy")).toContain("2 no weight (all pools)");
+    expect(render("all")).toContain("3 signups");
+    expect(render("all")).toContain("2 unplaced");
+    expect(render("all")).toContain("2 no weight");
     expect(render("all")).not.toContain("(all pools)");
   });
 });
@@ -168,13 +160,13 @@ it("always names global missing-weight scope even when counts match", () => {
     ],
   };
   expect(render("main", "1", "November 2026", [], samePool)).toContain(
-    "<strong>1</strong> no weight",
+    "1 no weight",
   );
   expect(render("main", "1", "November 2026", [], samePool)).toContain(
     "(all pools)",
   );
   expect(render("lazy", "1", "November 2026", [], samePool)).toContain(
-    "<strong>1</strong> no weight (all pools)",
+    "1 no weight (all pools)",
   );
 });
 
@@ -182,13 +174,9 @@ it("combines season, visible counts and status without an eyebrow or duplicate m
   const html = render("all", "1", "November 2026");
   expect(html).not.toContain('class="eyebrow"');
   expect(html).toMatch(/class="[^"]*roster-header-title-row/);
-  expect(html).toContain(
-    'class="roster-header-summary roster-header-disclosure"',
-  );
-  expect(html.replace(/<[^>]*>/g, "")).toContain("Roster tools");
+  expect(html).not.toContain("Roster tools");
   expect(html).toContain("3 signups · 2 unplaced · 2 no weight");
   expect(html).toContain("Signups open");
-  expect(html).toContain('aria-label="Working roster counts"');
   expect(html).toContain('aria-label="Refresh"');
   expect(html).not.toContain("More roster actions");
 });
@@ -203,7 +191,7 @@ it("names the selected pool while keeping global missing-weight counts explicit"
   expect(render("all")).toContain("3 signups · 2 unplaced · 2 no weight");
 });
 
-it("keeps Auto-place reachable for a nonempty fully assigned pool so leader notes can be reviewed", () => {
+it("hides Auto-place when there are no unplaced accounts", () => {
   const assignedRoster = {
     ...roster,
     accounts: [account("#A", "main", "#OTHER", 170000)],
@@ -217,8 +205,8 @@ it("keeps Auto-place reachable for a nonempty fully assigned pool so leader note
       },
     ],
   } as RosterSnapshot;
-  expect(render("main", "1", "June", [], assignedRoster)).toContain(
-    "Auto-place",
+  expect(render("main", "1", "June", [], assignedRoster)).not.toContain(
+    "roster-header-auto",
   );
   expect(
     render("main", "1", "June", [], { ...assignedRoster, accounts: [] }),
@@ -242,13 +230,11 @@ it("hides auto-place during unknown host eligibility without hiding saved accoun
       },
     ],
   } as RosterSnapshot;
-  expect(render("all", "1", "June", [], known)).toContain(
-    "<span>Auto-place</span>",
-  );
+  expect(render("all", "1", "June", [], known)).toContain("Auto-place (2)");
   const html = render("all", "1", "June", [], {
     ...known,
     clan_eligibility_unavailable: true,
   });
-  expect(html).not.toContain("<span>Auto-place</span>");
-  expect(html).toContain("<strong>3</strong> signups");
+  expect(html).not.toContain("Auto-place (2)");
+  expect(html).toContain("3 signups");
 });

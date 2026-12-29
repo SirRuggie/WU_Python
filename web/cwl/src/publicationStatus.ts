@@ -32,10 +32,16 @@ export function finalizeStatus(draft: PublicationDraft): string {
 export function capacityWarnings(draft: PublicationDraft) {
   const excess = draft.preview.clans.map(
     (c) =>
-      clanCapacity(draft.preview.accounts, c.tag, c.effective_capacity)
-        .regularOverflow,
+      clanCapacity(
+        draft.preview.accounts,
+        c.tag,
+        c.capacity === null ? null : c.effective_capacity,
+      ).regularOverflow,
   );
   return {
+    notSetUp: draft.preview.clans
+      .filter((clan) => clan.capacity === null)
+      .map(({ tag, name, pool }) => ({ tag, name, pool })),
     clans: excess.filter((count) => count > 0).length,
     players: excess.reduce((sum, count) => sum + count, 0),
   };

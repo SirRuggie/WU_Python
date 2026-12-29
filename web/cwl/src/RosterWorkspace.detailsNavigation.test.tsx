@@ -20,13 +20,11 @@ vi.mock("./StaffSignupControls", () => ({ default: () => null }));
 vi.mock("./SignupActivity", () => ({ default: () => null }));
 vi.mock("./RosterHeader", () => ({
   default: ({
-    onStatusFilter,
     onAutoPlace,
     onCapacitySettings,
     onSignupDetails,
     onFillSignupSpot,
   }: {
-    onStatusFilter: (status: "all") => void;
     onAutoPlace: (trigger: HTMLElement) => void;
     onCapacitySettings: (tag: string) => void;
     onSignupDetails: (tag: string) => void;
@@ -36,7 +34,6 @@ vi.mock("./RosterHeader", () => ({
     }) => void;
   }) => (
     <>
-      <button onClick={() => onStatusFilter("all")}>All status</button>
       <button onClick={(event) => onAutoPlace(event.currentTarget)}>
         Auto-place action
       </button>
@@ -341,7 +338,7 @@ it("keeps both drafts unchanged if the page prompt is cancelled after Details di
   expect(details()).toBeNull();
   expect(tab("Accounts & signups").getAttribute("aria-selected")).toBe("true");
 });
-it.each(["All status", "Auto-place action", "Capacity action", "Compare jump"])(
+it.each(["Auto-place action", "Capacity action", "Compare jump"])(
   "closes Details through %s navigation",
   async (label) => {
     await render();
@@ -431,4 +428,22 @@ it("names the readiness opener when Details registers before readiness restorati
   } finally {
     window.removeEventListener(staffDetailsPageEvent, openInitial);
   }
+});
+
+it("closes Details when returning to Accounts and keeps the real Filters route available", async () => {
+  await render();
+  await click(button("Queue Details"));
+  await click(tab("Accounts & signups"));
+  await flushFrames();
+  expect(details()).toBeNull();
+  expect(new URLSearchParams(location.search).has("account")).toBe(false);
+  const filter = document.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Filters"]',
+  )!;
+  expect(filter).not.toBeNull();
+  await click(filter);
+  expect(document.body.textContent).toContain("Filter roster");
+  await click(button("Reset"));
+  await click(button("Show 1 account"));
+  expect(details()).toBeNull();
 });

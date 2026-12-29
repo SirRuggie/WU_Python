@@ -308,9 +308,7 @@ body:has(.roster-workspace)
   .roster-list-count {
     gap: 0;
   }
-  .roster-list-count-text {
-    width: 100%;
-  }
+
   .roster-list-updating {
     max-width: 100%;
     font-size: var(--wu-text-xs);
@@ -330,7 +328,8 @@ body:has(.roster-workspace)
 }
 @media (max-width: 650px) {
   .roster-list-count-text {
-    white-space: normal;
+    white-space: nowrap;
+    font-size: var(--wu-text-xs);
   }
   .roster-count-sort {
     display: inline;

@@ -110,7 +110,9 @@ describe("clan filter summaries", () => {
     expect(html).toContain("1 of 2 weighed");
     expect(html).not.toContain("1 of 1 weighed");
     const unconfigured = html.slice(html.indexOf("#ALL"));
-    expect(unconfigured).toContain(">1</span>");
+    expect(unconfigured).toContain(">1 · Not set up</span>");
+    expect(unconfigured).not.toMatch(/1\s*(?:of|\/)\s*50/);
+    expect(unconfigured).not.toContain('role="progressbar"');
     expect(unconfigured).toContain("Total 190k");
     expect(unconfigured).not.toContain("capacity");
   });

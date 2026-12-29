@@ -359,7 +359,7 @@ export default function RosterAssignPanel({
                   const projectedCapacity = rosterCapacity(
                     projectedCount,
                     projectedFillerCount,
-                    clan.effective_capacity,
+                    clan.capacity === null ? null : clan.effective_capacity,
                   );
                   const range = comparisonWeightRange(clan);
                   const outsideCount = selectedAccounts.filter(
@@ -389,8 +389,10 @@ export default function RosterAssignPanel({
                           <span
                             className={`roster-assign-clan-count${projectedCapacity.over ? " is-over" : ""}`}
                           >
-                            {currentCount} → {projectedCount} /{" "}
-                            {clan.effective_capacity}
+                            {currentCount} → {projectedCount}
+                            {clan.capacity === null
+                              ? " · Not set up"
+                              : ` / ${clan.effective_capacity}`}
                             {projectedCapacity.regularOverflow > 0 && (
                               <>
                                 <span aria-hidden="true">
@@ -429,14 +431,6 @@ export default function RosterAssignPanel({
                               </span>
                             </>
                           )}
-                          {clan.capacity === null && (
-                            <>
-                              <span className="roster-assign-visually-hidden">
-                                ,{" "}
-                              </span>
-                              <span>Default clan size</span>
-                            </>
-                          )}
                           {reason && (
                             <>
                               <span className="roster-assign-visually-hidden">
@@ -460,13 +454,15 @@ export default function RosterAssignPanel({
                             </>
                           )}
                         </span>
-                        <ProgressBar
-                          className={projectedCapacity.barClass}
-                          value={projectedCount}
-                          max={clan.effective_capacity}
-                          label={`${clan.name} projected clan size`}
-                          valueText={`${projectedCount} of ${clan.effective_capacity}`}
-                        />
+                        {clan.capacity !== null && (
+                          <ProgressBar
+                            className={projectedCapacity.barClass}
+                            value={projectedCount}
+                            max={clan.effective_capacity}
+                            label={`${clan.name} projected clan size`}
+                            valueText={`${projectedCount} of ${clan.effective_capacity}`}
+                          />
+                        )}
                         <ChevronRight
                           className="roster-assign-chevron"
                           aria-hidden="true"

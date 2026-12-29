@@ -427,32 +427,31 @@ export default function PublicationWorkspace({
   }
   const query = rosterSearch.trim().toLowerCase();
   const visibleGroups = [...rosterGroups]
-    .map(([tag, group]) => ({
-      tag,
-      name: group.name,
-      total: group.accounts.length,
-      fillerCount: group.accounts.filter((account) => account.roster_filler)
-        .length,
-      occupancy: clanCapacity(
-        group.accounts,
+    .map(([tag, group]) => {
+      const clan = draft?.preview.clans.find((clan) => clan.tag === tag);
+      const capacity =
+        clan?.capacity === null ? null : clan?.effective_capacity;
+      return {
         tag,
-        draft?.preview.clans.find((clan) => clan.tag === tag)
-          ?.effective_capacity ?? null,
-      ),
-      capacity: draft?.preview.clans.find((clan) => clan.tag === tag)
-        ?.effective_capacity,
-      accounts: query
-        ? group.accounts.filter((account) =>
-            [
-              account.player_name,
-              account.tag,
-              account.pool,
-              group.name,
-              tag,
-            ].some((value) => value.toLowerCase().includes(query)),
-          )
-        : group.accounts,
-    }))
+        name: group.name,
+        total: group.accounts.length,
+        fillerCount: group.accounts.filter((account) => account.roster_filler)
+          .length,
+        occupancy: clanCapacity(group.accounts, tag, capacity ?? null),
+        capacity,
+        accounts: query
+          ? group.accounts.filter((account) =>
+              [
+                account.player_name,
+                account.tag,
+                account.pool,
+                group.name,
+                tag,
+              ].some((value) => value.toLowerCase().includes(query)),
+            )
+          : group.accounts,
+      };
+    })
     .filter((group) => group.accounts.length)
     .sort((left, right) => {
       if (left.tag === "unassigned") return 1;
@@ -779,7 +778,7 @@ export default function PublicationWorkspace({
                         >
                           {group.tag === "unassigned"
                             ? `${countLabel(group.total, "account")}`
-                            : `${group.tag} · ${formatNumber(group.total)} / ${group.capacity == null ? "—" : formatNumber(group.capacity)}`}
+                            : `${group.tag} · ${formatNumber(group.total)}${group.capacity == null ? " · Not set up" : ` / ${formatNumber(group.capacity)}`}`}
                           {group.fillerCount > 0 && (
                             <small>{` · +${countLabel(group.fillerCount, "filler")}`}</small>
                           )}

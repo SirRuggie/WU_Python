@@ -2779,7 +2779,9 @@ after Undo, including when Details has focus. A completed Undo leaves a
 display-only outcome. Save conflicts explain that the roster
 refreshed and invite a fresh review before saving.
 
-Ruggie approved the revised Build header on December 29, 2026 at 00:40 UTC.
+Ruggie approved this Build header on December 29, 2026 at 00:40 UTC.
+Part E of the second CWL-pages batch replaces the phone header and Roster tools
+arrangement described here.
 Needs attention shows the issue count, warning icon and open or closed arrow.
 It is red when any issue is red and is hidden at zero. On phones it shares a row
 and text size with Roster tools. The first account should start within the
@@ -2794,6 +2796,8 @@ help and result copy describe the existing no-weight rules. Planner, provider an
 storage behavior are outside this frontend batch.
 
 ### Shaka rework of the Build roster refinements (December 29, 2026)
+
+The earlier Roster tools arrangement below is superseded by Part E.
 
 The first status line keeps Review beside roster visibility when they fit.
 Show signups to members and signup settings share the next phone line. Opening
@@ -3007,7 +3011,36 @@ this month’s signup and reminder results. Matching Main and Lazy outcomes in
 the same minute combine. Show all includes roster posts, settings edits and
 unknown events with their original text.
 
-Part E owns the replacement Build roster header and roster tools wording.
+### Part E — Build roster
+
+The phone keeps signup visibility, roster status and Review on one line when
+space permits. Short visible labels retain their full accessible wording.
+The signup action and settings share the first action row. Auto-place and
+Needs attention share the second row. The account list bar keeps the
+matching count, sort and Select together and shows the selected count only
+when it is positive. At 360 × 800, the first account moves up at least 40 px
+against the same 125-account fixture with no development banner.
+
+Auto-place is a direct action with the same unplaced count as the header.
+It remains subject to the existing permission and eligibility rules, uses
+the same preview and Apply flow, and disappears at zero. If it had keyboard
+focus when it disappears, focus returns to the page title. The former
+Roster tools disclosure is removed. Unplaced and missing-weight filters
+remain in Filters.
+
+Needs attention counts the rows inside its disclosure. Multiple signup
+changes contribute one row. Configured clans above capacity contribute an
+aggregate row with the number of clans and excess players. Compare clans
+opens the affected pool. Under-capacity clans still appear on Finalize.
+Needs attention stays closed while reading, and keeps the error treatment
+and zero-row hiding. Its rows use the same text size and 8 px spacing.
+
+Missing clan size reads “Not set up” in Assign, Balance, Auto-place,
+Compare, clan cards, destination options and the Finalize preview. These
+locations omit the capacity denominator and progress bar. A missing size
+has its own warning row and never contributes to configured over, full or
+under counts. The planner keeps its existing limit of 50.
+
 Part F owns the Finalize and smaller follow-up interaction changes. Release
 approval remains separate. Later: reconcile the Schedule tab’s paused status
 with its night marks.

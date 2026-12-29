@@ -505,3 +505,24 @@ it("post-publish Next cue names Announcements and selects its step", async () =>
   await act(async () => button("Next: Announcements ›").click());
   expect(change).toHaveBeenCalledWith("announce");
 });
+
+it("shows Not set up without capacity warnings for a null-capacity preview with 51 players", async () => {
+  const data = base();
+  Object.assign(data.preview.clans[0], {
+    capacity: null,
+    effective_capacity: 50,
+  });
+  data.preview.accounts = Array.from({ length: 51 }, (_, i) => ({
+    ...data.preview.accounts[0],
+    tag: `#P${i}`,
+  }));
+  api.mockResolvedValue(data);
+  await render();
+  const group = host.querySelector(".publication-group")!;
+  expect(group.textContent).toContain("51 · Not set up");
+  expect(group.textContent).not.toContain("/ 50");
+  expect(
+    group.querySelector(".publication-over, .publication-full"),
+  ).toBeNull();
+  expect(host.textContent).not.toContain("over clan size");
+});

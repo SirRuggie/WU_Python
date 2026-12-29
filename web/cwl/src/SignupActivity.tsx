@@ -50,7 +50,7 @@ export default function SignupActivity({
   }, [activity.items.length, activity.busy]);
   const issueCount = activity.error
     ? 1
-    : activity.items.length + (shortage ? 1 : 0);
+    : Number(activity.items.length > 0) + (shortage ? 1 : 0);
   const issueDanger = !!(activity.error || shortage);
   useEffect(() => {
     onSummary?.(issueCount, issueDanger);
