@@ -168,9 +168,6 @@ export default function RosterWorkspace({
   );
   const [undoToast, setUndoToast] = useState<RosterUndoState | null>(null);
   const announcedUndoToast = useRef<RosterUndoState | null>(null);
-  useEffect(() => {
-    announcedUndoToast.current = undoToast;
-  }, [undoToast]);
   const undoReceipt = useRef<{
     id: number;
     revision: number;
@@ -669,9 +666,10 @@ export default function RosterWorkspace({
     placement = false,
     resultMessage?: string,
     allowUndo = true,
+    placementResult = true,
   ) => {
     if (placement) success = placementMessage(success, hasPublication);
-    if (resultMessage)
+    if (resultMessage && placementResult)
       resultMessage = placementMessage(resultMessage, hasPublication);
     try {
       const latest = await refresh();
@@ -726,10 +724,10 @@ export default function RosterWorkspace({
       });
     } else setFeedback({ kind: "error", text: errorText(error) });
   };
-  const removeAssignedSelection = (tags: string[]) => {
+  const removeActedOnSelection = (tags: string[]) => {
     const previous = selectionRef.current;
-    const assigned = new Set(tags);
-    const remaining = previous.filter((tag) => !assigned.has(tag));
+    const actedOn = new Set(tags);
+    const remaining = previous.filter((tag) => !actedOn.has(tag));
     applySelection(remaining);
     return previous.length > 0 && remaining.length === 0;
   };
@@ -754,7 +752,7 @@ export default function RosterWorkspace({
       });
       if (activeSeason.current === sid) {
         const assignment = "assigned_clan_tag" in body;
-        const selectionClosed = assignment && removeAssignedSelection([tag]);
+        const selectionClosed = assignment && removeActedOnSelection([tag]);
         await afterWrite(
           success,
           assignment || "kept" in body,
@@ -966,7 +964,7 @@ export default function RosterWorkspace({
         include_locked: true,
       });
       if (activeSeason.current === sid) {
-        const selectionClosed = removeAssignedSelection(requestedTags);
+        const selectionClosed = removeActedOnSelection(requestedTags);
         await afterWrite(
           destination
             ? "Accounts assigned. Placements locked."
@@ -1008,20 +1006,34 @@ export default function RosterWorkspace({
       return false;
     }
     const sid = seasonId;
+    const requestedTags = [...tags];
+    if (action !== "remove") {
+      undoReceipt.current = null;
+      setUndoToast(null);
+    }
     setBusy(true);
     setFeedback(null);
     try {
       const result = await api<{ count: number }>(
         `/seasons/${encoded(sid)}/staff-signup-changes`,
         "POST",
-        { revision: roster.revision, tags, action },
+        { revision: roster.revision, tags: requestedTags, action },
       );
       if (activeSeason.current === sid) {
         const fromBulk = selectedTags.length > 0;
+        const selectionClosed =
+          action !== "remove" && removeActedOnSelection(requestedTags);
         await afterWrite(
           `${countLabel(result.count, "signup")} ${action === "remove" ? "removed" : `changed to ${action === "main" ? "Main" : "Lazy"} CWL`}. Publish again to update the published roster.`,
+          false,
+          action === "remove"
+            ? undefined
+            : `${result.count} switched to ${action === "main" ? "Main" : "Lazy"}${hasPublication ? " · Publish again" : ""}`,
+          action === "remove",
+          false,
         );
-        if (fromBulk) focusListHeading();
+        if (selectionClosed) setListFocusRequest({ seasonId: sid, mode });
+        else if (action === "remove" && fromBulk) focusListHeading();
       }
       return true;
     } catch (error) {
@@ -1180,12 +1192,19 @@ export default function RosterWorkspace({
     <div className="roster-toolbar-signup" ref={setSignupActionTarget} />
   );
   const globalUndoResult =
-    undoToast && !panel && !editingTag && canRoster ? (
+    undoToast && !panel && !editingTag && (canRoster || canSignups) ? (
       <RosterUndoToast
         state={undoToast}
         announce={announcedUndoToast.current !== undoToast}
+        onAnnounced={() => {
+          announcedUndoToast.current = undoToast;
+        }}
+        allowUndo={canRoster}
         bottomOffset={selectedTags.length ? barHeight + 24 : 16}
-        onDismiss={() => setUndoToast(null)}
+        onDismiss={() => {
+          setUndoToast(null);
+          focusListHeading();
+        }}
         onUndo={() => void undoPlacement()}
       />
     ) : null;
@@ -1257,8 +1276,10 @@ export default function RosterWorkspace({
           onClose={closePanel}
           onBusy={setBusy}
           onPermissionError={(error) => void fail(error)}
-          onSaved={async () => {
+          onSaved={async (actedOnTags) => {
+            const selectionClosed = removeActedOnSelection(actedOnTags);
             await afterWrite("Placements applied. Signups unchanged.", true);
+            if (selectionClosed) setListFocusRequest({ seasonId, mode });
           }}
         />
       )}
@@ -1732,6 +1753,10 @@ export default function RosterWorkspace({
                       <RosterUndoToast
                         state={undoToast}
                         announce={announcedUndoToast.current !== undoToast}
+                        onAnnounced={() => {
+                          announcedUndoToast.current = undoToast;
+                        }}
+                        allowUndo={canRoster}
                         onUndo={() => void undoPlacement()}
                         onDismiss={() => setUndoToast(null)}
                       />

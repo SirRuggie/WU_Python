@@ -52,6 +52,10 @@ export function RosterSignupReview({
   hiddenTags = [],
   footerTarget,
 }: ReviewProps) {
+  const errorElement = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorElement.current?.focus({ preventScroll: true });
+  }, [error]);
   const changed = accounts.filter(
     (account) => action === "remove" || account.pool !== action,
   );
@@ -70,7 +74,9 @@ export function RosterSignupReview({
         disabled={busy}
         onClick={onConfirm}
       >
-        {busy ? "Saving…" : `Confirm ${actionLabel[action].toLowerCase()}`}
+        {busy
+          ? "Saving…"
+          : `Confirm ${action === "remove" ? "remove signups" : `switch to ${action === "main" ? "Main" : "Lazy"} CWL`}`}
       </Button>
     </div>
   );
@@ -118,7 +124,12 @@ export function RosterSignupReview({
         ))}
       </ul>
       {error && (
-        <p role="alert" className="roster-signup-error">
+        <p
+          ref={errorElement}
+          tabIndex={-1}
+          role="alert"
+          className="roster-signup-error"
+        >
           <StatusPill tone="danger">{error}</StatusPill>
         </p>
       )}

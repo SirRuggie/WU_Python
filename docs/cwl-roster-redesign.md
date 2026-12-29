@@ -2821,3 +2821,12 @@ Full-weight guidance uses 155k. A missing clan size reads “Not set up”,
 including in Needs attention. That count is announced only when it changes.
 Finalize and Announcements put the season and Refresh on the same phone line
 when they fit.
+
+## Clear selection after a roster move (393, requested December 29, 2026)
+
+Ruggie asked Main and Lazy switches to clear the accounts they move, matching
+Assign. The batch applies the same rule to Balance and Auto-place. A successful
+switch or Balance clears the accounts in its request. Auto-place clears the
+accounts it placed. Other selections stay. A failed or unconfirmed write keeps
+the selection. A signup switch uses the assignment result bar without Undo.
+Changing the All, Main or Lazy view keeps the selection.

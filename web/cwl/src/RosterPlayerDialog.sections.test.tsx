@@ -40,7 +40,8 @@ const roster = {
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const save = vi.fn(async () => true),
   remove = vi.fn(async () => true),
-  close = vi.fn();
+  close = vi.fn(),
+  poolChange = vi.fn(async () => true);
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   history.replaceState({}, "", "/cwl/roster?season=1");
@@ -58,6 +59,7 @@ beforeEach(() => {
   save.mockClear();
   remove.mockClear();
   close.mockClear();
+  poolChange.mockClear();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -82,7 +84,7 @@ async function render(
           onClose={close}
           onSave={save}
           onRemove={remove}
-          onPoolChange={vi.fn()}
+          onPoolChange={poolChange}
         />
       </DashboardPermissions.Provider>,
     ),
@@ -591,4 +593,26 @@ it("shows the 155k example for invalid Full weight in real Details without savin
   );
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(save).not.toHaveBeenCalled();
+});
+
+it("restores focus to the real Details switch after confirmation and lets Escape close Details", async () => {
+  await render();
+  const opener = [
+    ...document.querySelectorAll<HTMLButtonElement>("button"),
+  ].find((node) => node.textContent?.trim() === "Switch to Lazy CWL")!;
+  await act(async () => opener.focus());
+  await click("Switch to Lazy CWL");
+  const confirm = [
+    ...document.querySelectorAll<HTMLButtonElement>("button"),
+  ].find((node) => node.textContent?.trim() === "Confirm signup change")!;
+  await act(async () => confirm.focus());
+  await click("Confirm signup change");
+  expect(poolChange).toHaveBeenCalledExactlyOnceWith("lazy");
+  expect(document.activeElement).toBe(opener);
+  expect(document.querySelector(".confirm-dialog")).toBeNull();
+  const dialog = opener.closest("dialog")!;
+  await act(async () =>
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true })),
+  );
+  expect(close).toHaveBeenCalledOnce();
 });
