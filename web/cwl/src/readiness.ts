@@ -1,7 +1,11 @@
 import type { RosterAccount, RosterClan } from "./roster";
 import { clanCapacity } from "./rosterCapacity";
 export type ReadinessFilter =
-  "all" | "unassigned" | "missing_weight" | "over_capacity";
+  | "all"
+  | "unassigned"
+  | "missing_weight"
+  | "over_capacity"
+  | "under_capacity";
 export function readinessAccounts(
   accounts: RosterAccount[],
   clans: RosterClan[],
@@ -12,6 +16,15 @@ export function readinessAccounts(
       .filter((c) => clanCapacity(accounts, c.tag, c.effective_capacity).over)
       .map((c) => c.tag),
   );
+  const under = new Set(
+    clans
+      .filter((clan) => {
+        if (!clan.pool || clan.capacity == null) return false;
+        const count = clanCapacity(accounts, clan.tag, clan.capacity).count;
+        return count > 0 && count < clan.capacity;
+      })
+      .map((clan) => clan.tag),
+  );
   return accounts.filter(
     (a) =>
       filter === "all" ||
@@ -19,6 +32,9 @@ export function readinessAccounts(
         ? !a.assigned_clan_tag
         : filter === "missing_weight"
           ? a.effective_weight == null
-          : !!a.assigned_clan_tag && over.has(a.assigned_clan_tag)),
+          : !!a.assigned_clan_tag &&
+            (filter === "under_capacity" ? under : over).has(
+              a.assigned_clan_tag,
+            )),
   );
 }

@@ -14,13 +14,14 @@ vi.mock("./seasonLifecycle", async (load) => ({
     warnings: [],
   }),
 }));
-it("puts real role-work status above the season card", async () => {
+it("keeps role-work status above the season card alongside the deadline warning", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const season = {
     id: 1,
     label: "2027-01",
     status: "draft",
     signup_open: true,
+    signup_deadline: "2020-01-01T12:00:00Z",
   };
   api.mockImplementation(async (path: string) =>
     path.startsWith("/pool-roles")
@@ -64,6 +65,16 @@ it("puts real role-work status above the season card", async () => {
       "CWL role updates are stopped",
     );
     expect(host.textContent).toContain("4 updates wait");
+    expect(host.textContent).toContain("Signup deadline passed");
+    expect(host.querySelectorAll("h1")).toHaveLength(1);
+    expect(host.querySelector(".card")?.textContent).toContain(
+      "Signup deadline passed",
+    );
+    expect(
+      [...host.querySelectorAll("button")].filter(
+        (button) => button.textContent === "Close signups",
+      ),
+    ).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

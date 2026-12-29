@@ -27,9 +27,23 @@ export type LifecycleReadiness = {
 /** Existing publication and bonus readers only; missing/error is never completion. */
 export async function loadLifecycleReadiness(
   id: number,
+  onPublication?: (published: boolean | "unavailable") => void,
 ): Promise<LifecycleReadiness> {
   const [publication, bonus] = await Promise.all([
-    api<PublicationDraft>(`/seasons/${id}/publication?images=0`),
+    api<PublicationDraft>(`/seasons/${id}/publication?images=0`)
+      .then((publication) => {
+        if (!publication || !Array.isArray(publication.preview?.accounts))
+          throw new Error("Publication unavailable");
+        onPublication?.(
+          typeof publication.published?.version === "number" &&
+            publication.published.version > 0,
+        );
+        return publication;
+      })
+      .catch((error: unknown) => {
+        onPublication?.("unavailable");
+        throw error;
+      }),
     loadBonusStatus(String(id)),
   ]);
   if (
@@ -65,44 +79,29 @@ export async function loadLifecycleReadiness(
   return { published, blockers, warnings };
 }
 
-/** Current flags cannot reconstruct old signup transitions. Never invent history. */
-export function lifecycleStepStates(
+/** Each fact describes its own saved flag, without reconstructing history. */
+export function lifecycleFacts(
   season: Season,
   shown: boolean,
-  published: boolean,
+  published: boolean | "checking" | "unavailable",
 ) {
-  const current =
-    season.status === "archived"
-      ? 4
-      : !shown
-        ? 0
-        : published
-          ? 3
-          : season.signup_open
-            ? 1
-            : 2;
-  const known = [
-    shown,
-    shown && season.signup_open,
-    !season.signup_open || season.status === "archived",
-    published,
-    season.status === "archived",
-  ];
   return [
-    "Shown to members",
-    "Signups open",
-    "Signups closed",
-    "Published",
-    "Locked",
-  ].map((label, index) => ({
-    label,
-    state:
-      index === current
-        ? "Current"
-        : known[index]
-          ? "Done"
-          : index < current
-            ? "Not recorded"
-            : "Not reached",
-  }));
+    { term: "Members", value: shown ? "Shown" : "Hidden" },
+    { term: "Signups", value: season.signup_open ? "Open" : "Closed" },
+    {
+      term: "Roster",
+      value:
+        published === "checking"
+          ? "Checking…"
+          : published === "unavailable"
+            ? "Unavailable"
+            : published
+              ? "Published"
+              : "Not published",
+    },
+    {
+      term: "Season",
+      value: season.status === "archived" ? "Locked" : "Not locked",
+    },
+  ];
 }

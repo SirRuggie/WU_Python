@@ -12,10 +12,13 @@ import { clanCapacity } from "./rosterCapacity";
 import useStaffDetailsPage from "./useStaffDetailsPage";
 import RosterMenu from "./rosterUi/Menu";
 import TownHallIcon from "./TownHallIcon";
-import { Send, EyeOff } from "lucide-react";
+import { Send, EyeOff, TriangleAlert } from "lucide-react";
 import { Button } from "./rosterUi/primitives";
 import JoiningInstructionsEditor from "./JoiningInstructionsEditor";
-import { capacityWarnings, finalizeStatus } from "./publicationStatus";
+import { publicationWarnings, finalizeStatus } from "./publicationStatus";
+import type { SeasonState } from "./seasonFlow";
+import DashboardLink from "./DashboardLink";
+import { dashboardPath } from "./dashboardHistory";
 import PublicationChanges, {
   type ComparisonStatus,
 } from "./PublicationChanges";
@@ -33,7 +36,7 @@ import ClanRosterImages from "./ClanRosterImages";
 import { useDashboardPermission } from "./DashboardPermissions";
 import ManageBridgeWorkspace from "./ManageBridgeWorkspace";
 import { type PublicationDraft, type PublicationMeta } from "./publication";
-import { readinessAccounts, type ReadinessFilter } from "./readiness";
+import { type ReadinessFilter } from "./readiness";
 import StaffPlayerButton from "./StaffPlayerButton";
 import "./publicationFlow.css";
 
@@ -45,7 +48,8 @@ type Props = {
   seasonId: string;
   seasons: Season[];
   onSeasonChange: (id: string) => void;
-  onFix: (filter: ReadinessFilter) => void;
+  onFix: (filter: ReadinessFilter, pool?: Pool) => void;
+  onSeasons?: () => void;
   step: Step;
   onStepChange: (step: Step) => void;
   onNavigateStep?: (step: Step) => void;
@@ -64,6 +68,7 @@ export default function PublicationWorkspace({
   seasons,
   onSeasonChange,
   onFix,
+  onSeasons,
   step,
   onStepChange,
   onNavigateStep,
@@ -73,6 +78,7 @@ export default function PublicationWorkspace({
   onDeclaration,
 }: Props) {
   const canManage = useDashboardPermission("cwl_publish");
+  const canSettings = useDashboardPermission("cwl_settings");
   const canAnnounce = useDashboardPermission("cwl_send");
   const canAnnounceNow = useRef(canAnnounce);
   canAnnounceNow.current = canAnnounce;
@@ -102,6 +108,10 @@ export default function PublicationWorkspace({
   const instructionsDirtyRef = useRef(false);
   instructionsDirtyRef.current = instructionsDirty;
   const [loading, setLoading] = useState(false);
+  const [signupOpen, setSignupOpen] = useState<boolean | null>(null);
+  const [checkingSignups, setCheckingSignups] = useState(true);
+  const [checkingPublish, setCheckingPublish] = useState(false);
+  const seasonReadId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -114,6 +124,7 @@ export default function PublicationWorkspace({
   const [announcementBusy, setAnnouncementBusy] = useState(false);
   const requestId = useRef(0);
   const pageHeading = useRef<HTMLHeadingElement>(null);
+  const publishOpener = useRef<HTMLElement | null>(null);
   const previousStep = useRef(step);
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -150,6 +161,43 @@ export default function PublicationWorkspace({
     return () => onBusy?.(false);
   }, [busy, editBusy, editOpen, announcementBusy, onBusy]);
 
+  const readSignupState = useCallback(async () => {
+    const sid = seasonId;
+    const id = ++seasonReadId.current;
+    setCheckingSignups(true);
+    try {
+      const state = await api<SeasonState>("/seasons");
+      const selected = state.seasons?.find(
+        (season) => String(season.id) === sid,
+      );
+      if (id === seasonReadId.current && currentSeason.current === sid)
+        setSignupOpen(
+          typeof selected?.signup_open === "boolean"
+            ? selected.signup_open
+            : null,
+        );
+    } catch {
+      if (id === seasonReadId.current && currentSeason.current === sid)
+        setSignupOpen(null);
+    } finally {
+      if (id === seasonReadId.current && currentSeason.current === sid)
+        setCheckingSignups(false);
+    }
+  }, [seasonId]);
+  async function reviewPublish(opener: HTMLElement) {
+    if (!draft || !canPublish || checkingPublish) return;
+    publishOpener.current = opener;
+    setCheckingPublish(true);
+    const sid = seasonId;
+    try {
+      await readSignupState();
+      if (currentSeason.current === sid)
+        setConfirmRevision(draft.draft_revision);
+    } finally {
+      if (currentSeason.current === sid) setCheckingPublish(false);
+    }
+  }
+
   const load = useCallback(async () => {
     if (!seasonId) return;
     const sid = seasonId;
@@ -157,9 +205,11 @@ export default function PublicationWorkspace({
     setLoading(true);
     setError("");
     try {
-      const result = await api<PublicationDraft>(
+      const publication = api<PublicationDraft>(
         `/seasons/${encodeURIComponent(sid)}/publication`,
       );
+      void readSignupState();
+      const result = await publication;
       if (id !== requestId.current || currentSeason.current !== sid) return;
       setDraft(result);
       const savedInstructions =
@@ -179,10 +229,14 @@ export default function PublicationWorkspace({
       if (id === requestId.current && currentSeason.current === sid)
         setLoading(false);
     }
-  }, [seasonId]);
+  }, [seasonId, readSignupState]);
 
   useEffect(() => {
     requestId.current += 1;
+    seasonReadId.current += 1;
+    setSignupOpen(null);
+    setCheckingSignups(true);
+    setCheckingPublish(false);
     setDraft(null);
     setInstructions("");
     setInstructionsBaseline("");
@@ -204,18 +258,9 @@ export default function PublicationWorkspace({
     seasons
       .find((season) => String(season.id) === seasonId)
       ?.status.toLowerCase() === "archived";
-  const overCapacity = draft
-    ? capacityWarnings(draft)
-    : { clans: 0, players: 0 };
-  const checks = (
-    ["unassigned", "missing_weight", "over_capacity"] as const
-  ).map((filter) => ({
-    filter,
-    accounts: draft
-      ? readinessAccounts(draft.preview.accounts, draft.preview.clans, filter)
-      : [],
-  }));
-  const hasWarnings = checks.some((check) => check.accounts.length > 0);
+  const warnings = draft
+    ? publicationWarnings(draft, signupOpen, checkingSignups)
+    : [];
   const canPublish = Boolean(
     draft &&
       canManage &&
@@ -442,6 +487,13 @@ export default function PublicationWorkspace({
     >
       {confirmRevision !== null && draft && (
         <ConfirmDialog
+          describeChildren
+          returnFocus={() =>
+            publishOpener.current?.isConnected &&
+            !publishOpener.current.matches(":disabled")
+              ? publishOpener.current
+              : pageHeading.current
+          }
           heading={
             draft.next_version == null
               ? "Publish roster?"
@@ -452,7 +504,15 @@ export default function PublicationWorkspace({
           onCancel={() => setConfirmRevision(null)}
           onConfirm={() => void publish()}
           disabled={!canPublish}
-        />
+        >
+          {warnings.length > 0 && (
+            <ul className="publication-confirm-warnings">
+              {warnings.map((warning) => (
+                <li key={warning.id}>{warning.text}</li>
+              ))}
+            </ul>
+          )}
+        </ConfirmDialog>
       )}
 
       {hideTarget && draft?.published && (
@@ -575,35 +635,53 @@ export default function PublicationWorkspace({
             >
               <h2 id="publication-readiness-title">Before you publish</h2>
               <div className="publication-check-chips">
-                {checks
-                  .filter(
-                    (check) =>
-                      check.filter !== "over_capacity" &&
-                      check.accounts.length > 0,
-                  )
-                  .map((check) => (
+                {warnings.map((warning) =>
+                  warning.id === "signup" ? (
+                    signupOpen && canSettings ? (
+                      <DashboardLink
+                        key={warning.id}
+                        className="button roster-ui-button is-secondary publication-capacity-warning"
+                        href={dashboardPath({
+                          view: "staff",
+                          season: seasonId,
+                        })}
+                        onNavigate={onSeasons ?? (() => {})}
+                      >
+                        <span className="publication-warning-content">
+                          <TriangleAlert size={16} aria-hidden="true" />
+                          <span>{warning.text} ›</span>
+                        </span>
+                      </DashboardLink>
+                    ) : (
+                      <span
+                        key={warning.id}
+                        className="publication-capacity-warning publication-static-warning"
+                      >
+                        <span className="publication-warning-content">
+                          <TriangleAlert size={16} aria-hidden="true" />
+                          <span>{warning.text}</span>
+                        </span>
+                      </span>
+                    )
+                  ) : (
                     <Button
-                      key={check.filter}
+                      key={warning.id}
+                      className="publication-capacity-warning"
                       disabled={locked || loading}
-                      onClick={() => onFix(check.filter)}
+                      onClick={() => {
+                        if ("pool" in warning && warning.pool)
+                          onFix(warning.id as ReadinessFilter, warning.pool);
+                        else onFix(warning.id as ReadinessFilter);
+                      }}
                     >
-                      {check.filter === "missing_weight"
-                        ? countLabel(check.accounts.length, "missing weight")
-                        : `${countLabel(check.accounts.length, "account")} unplaced`}{" "}
-                      ›
+                      <span className="publication-warning-content">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>{warning.text} ›</span>
+                      </span>
                     </Button>
-                  ))}
-                {overCapacity.clans > 0 && (
-                  <Button
-                    className="publication-capacity-warning"
-                    disabled={locked || loading}
-                    onClick={() => onFix("over_capacity")}
-                  >
-                    {countLabel(overCapacity.clans, "clan")} over clan size · +
-                    {formatNumber(overCapacity.players)} ›
-                  </Button>
+                  ),
                 )}
-                {!hasWarnings && <span>Checks clear</span>}
+                {!warnings.length && <span>Checks clear</span>}
               </div>
             </section>
 
@@ -644,17 +722,19 @@ export default function PublicationWorkspace({
               <Button
                 variant="primary"
                 icon={Send}
-                disabled={!canPublish}
+                disabled={!canPublish || checkingPublish}
                 aria-describedby={
                   publishReason ? "publish-blocked-reason" : undefined
                 }
-                onClick={() => setConfirmRevision(draft.draft_revision)}
+                onClick={(event) => void reviewPublish(event.currentTarget)}
               >
-                {busy
-                  ? "Publishing…"
-                  : draft.published
-                    ? "Publish updated roster"
-                    : "Publish roster"}
+                {checkingPublish
+                  ? "Checking…"
+                  : busy
+                    ? "Publishing…"
+                    : draft.published
+                      ? "Publish updated roster"
+                      : "Publish roster"}
               </Button>
             </section>
             <details className="publication-preview">

@@ -1,8 +1,13 @@
+import {
+  clearStartOperation,
+  readStartOperation,
+  saveStartOperation,
+} from "./seasonStartRecovery";
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   lifecycleSeason,
-  lifecycleStepStates,
+  lifecycleFacts,
   loadLifecycleReadiness,
 } from "./seasonLifecycle";
 import { sortSignupAccounts } from "./signup";
@@ -132,32 +137,36 @@ it("no published version keeps Start secondary even with complete bonus results"
   expect((await loadLifecycleReadiness(2)).published).toBe(false);
 });
 
-it("lifecycle keeps unknown prior transitions Not recorded without inventing an opened history", () => {
-  const closed = lifecycleStepStates(dec, true, false);
-  expect(closed.find((s) => s.label === "Signups open")?.state).toBe(
-    "Not recorded",
-  );
-  expect(closed.find((s) => s.label === "Signups closed")?.state).toBe(
-    "Current",
-  );
-  const published = lifecycleStepStates(dec, true, true);
-  expect(published.find((s) => s.label === "Published")?.state).toBe("Current");
-  const locked = lifecycleStepStates(
-    { ...dec, status: "archived" },
-    true,
-    true,
-  );
-  expect(locked.find((s) => s.label === "Locked")?.state).toBe("Current");
-  expect(locked.find((s) => s.label === "Signups open")?.state).toBe(
-    "Not recorded",
-  );
+it.each(
+  [false, true].flatMap((shown) =>
+    [false, true].flatMap((open) =>
+      [false, true].flatMap((published) =>
+        [false, true].map((locked) => ({ shown, open, published, locked })),
+      ),
+    ),
+  ),
+)(
+  "reports each independent season fact %#",
+  ({ shown, open, published, locked }) => {
+    expect(
+      lifecycleFacts(
+        { ...dec, signup_open: open, status: locked ? "archived" : "draft" },
+        shown,
+        published,
+      ),
+    ).toEqual([
+      { term: "Members", value: shown ? "Shown" : "Hidden" },
+      { term: "Signups", value: open ? "Open" : "Closed" },
+      { term: "Roster", value: published ? "Published" : "Not published" },
+      { term: "Season", value: locked ? "Locked" : "Not locked" },
+    ]);
+  },
+);
+it("does not turn unavailable or pending publication into an unpublished fact", () => {
+  expect(lifecycleFacts(dec, true, "checking")[2].value).toBe("Checking…");
+  expect(lifecycleFacts(dec, true, "unavailable")[2].value).toBe("Unavailable");
 });
 
-import {
-  readStartOperation,
-  saveStartOperation,
-  clearStartOperation,
-} from "./seasonStartRecovery";
 it("Start recovery is actor-bound, validated, cleared on identity/permission reset, and never performs requests", () => {
   const context = {
     actor: "staff-a",

@@ -17,10 +17,11 @@ it.each([true, false])(
       status: "draft",
       signup_open: false,
     };
-    api.mockResolvedValue({
-      seasons: [season],
-      member_season: { season_id: 1, revision: 4 },
-    });
+    api.mockImplementation(async (path: string) =>
+      path.endsWith("/publication?images=0")
+        ? { preview: { accounts: [] }, published: null }
+        : { seasons: [season], member_season: { season_id: 1, revision: 4 } },
+    );
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);

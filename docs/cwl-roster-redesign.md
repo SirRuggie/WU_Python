@@ -2376,7 +2376,7 @@ fill remains for later cleanup; moderation source is protected in this batch.
 
 Status: Season lifecycle 274 implementation for review; not released.
 
-**D1 — Seasons page layout.** One main card for the member season (the season in `member_season`), always,
+**D1 — Seasons page layout (step list replaced by January warnings, approved 2026-12-29).** One main card for the member season (the season in `member_season`), always,
 whatever any menu selects. It shows the lifecycle steps in order: Shown to members → Signups open →
 Signups closed → Published → Locked. Mark done / current / not reached. One gold primary button for the next
 step. No season menu at the top of this page.
@@ -2877,3 +2877,48 @@ with a read after a conflict or unconfirmed reply before another attempt.
 Part A implementation is for isolated review. It requires a dashboard backend
 release and restart after the owner's release instruction. No live role change
 is part of development validation.
+
+### Part B — Seasons and Finalize
+
+Part B replaces the Seasons historical step list with four independent facts.
+Members uses the member-season pointer, Signups uses its open flag, Roster uses
+the current publication, and Season uses its lock status. The publication fact
+shows Checking… during its read and Unavailable after a failed read. It does not
+infer past transitions. A hidden month whose signups are already open offers
+Show to members through the existing visibility confirmation. If its deadline
+has passed or its roster is published, it also retains one Close signups action.
+Opening signups requires a confirmed publication fact. A shown published
+season has no Open action; a hidden season retains Show and open signups even
+when published. Pending publication remains Checking… when a separate bonus
+readiness read fails. Signup actions have an 8px gap. When a hidden unpublished
+season is overdue, Close signups keeps gold and Show to members is secondary.
+
+Seasons retains Close signups after publication while signups are open. It
+becomes secondary beside the gold Start next month action. An unlocked season
+whose signup deadline has passed shows the local date and time beside Signup
+deadline passed. The existing Close signups action appears once. Staff overview
+shows the same deadline for the member season to staff with season settings
+permission, using the existing guarded signup confirmation. The deadline action
+rechecks that this is still the member season before opening confirmation and
+before applying the confirmed close. Deadline warnings
+appear as time passes, without closing signups automatically.
+
+Finalize rereads signup state on Refresh and before opening the publish window.
+Open signups are the first warning, with a Seasons destination for settings
+staff. Known signup state stays visible while Refresh or the pre-publish read
+runs. Without a known state, the row reads Checking signups… until completion.
+A failed read shows Signup state unavailable and suppresses Checks clear.
+Warning chips share dimensions and an 8px icon-to-copy gap. Wrapped text stays
+beside the icon. The confirmation includes its warning list in the accessible
+description through a shared-dialog opt-in. After closing signups, one status
+notice persists on Seasons and outside the removed Staff overview warning.
+The shared warning list continues with unplaced accounts, missing weights,
+clans over their size and occupied clans under their size. Fillers occupy seats
+for the under-size count. Empty and unset clans are excluded. Under-size warnings
+open Compare in an affected pool. These warnings do not add a publication block.
+
+The publish window repeats the same applicable warning values in the same
+order. Its existing unplaced acknowledgement and draft revision guard still
+apply. Part B uses existing read and confirmation paths for all mutations.
+Implementation checks and isolated phone and desktop review are in progress;
+this decision records the approved behavior, with release tracked separately.
