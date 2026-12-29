@@ -1644,15 +1644,6 @@ export default function RosterWorkspace({
         refreshError={
           feedback?.kind === "error" && !roster ? feedback.text : ""
         }
-        viewLabel={
-          mode === "compare"
-            ? "Compare clans"
-            : mode === "rules"
-              ? "Hosting clans"
-              : mode === "weights"
-                ? missingWeightName
-                : "Accounts & signups"
-        }
         seasonId={seasonId}
         seasons={seasons}
         roster={roster}
@@ -1668,7 +1659,6 @@ export default function RosterWorkspace({
         navigationDisabled={uiLocked && !working}
         archived={!!archived}
         refreshKey={refreshEpoch}
-        activeStatuses={mode === "assign" ? releasePreferences.statuses : []}
         onSeasonChange={(value) => {
           mayLeaveEditor(() => {
             applySelection([]);

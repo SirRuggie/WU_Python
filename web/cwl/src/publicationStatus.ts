@@ -87,6 +87,17 @@ export function publicationWarnings(
       : signupOpen
         ? [{ id: "signup", text: "Signups are still open" }]
         : []),
+    ...(over.notSetUp.length
+      ? [
+          {
+            id: "not_set_up",
+            text:
+              over.notSetUp.length === 1
+                ? `${over.notSetUp[0].name} is not set up`
+                : `${over.notSetUp.length.toLocaleString("en-US")} clans are not set up`,
+          },
+        ]
+      : []),
     ...(unplaced
       ? [
           {

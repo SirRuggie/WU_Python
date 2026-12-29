@@ -526,3 +526,43 @@ it("shows Not set up without capacity warnings for a null-capacity preview with 
   ).toBeNull();
   expect(host.textContent).not.toContain("over clan size");
 });
+
+it.each([0, 1, 2])(
+  "shows a separate setup warning for %s known unset clans",
+  async (count) => {
+    const data = base();
+    data.preview.clans = Array.from({ length: count }, (_, i) => ({
+      tag: `#A${i}`,
+      name: i ? "Other host" : "Funnies",
+      effective_capacity: 50,
+      capacity: null,
+    }));
+    api.mockResolvedValue(data);
+    await render();
+    const readiness = host.querySelector(".publication-readiness")!;
+    if (count === 1)
+      expect(readiness.textContent).toContain("Funnies is not set up");
+    else if (count === 2)
+      expect(readiness.textContent).toContain("2 clans are not set up");
+    else expect(readiness.textContent).not.toContain("not set up");
+    expect(readiness.textContent).not.toContain("over clan size");
+    expect(
+      [...readiness.querySelectorAll("button")].some((button) =>
+        button.textContent?.includes("not set up"),
+      ),
+    ).toBe(false);
+  },
+);
+
+it("restores the dash for an assignment whose clan was removed", async () => {
+  const data = base();
+  data.preview.clans = [];
+  api.mockResolvedValue(data);
+  await render();
+  const group = host.querySelector(".publication-group")!;
+  expect(group.textContent).toContain("1 / —");
+  expect(group.textContent).not.toContain("Not set up");
+  expect(
+    host.querySelector(".publication-readiness")!.textContent,
+  ).not.toContain("not set up");
+});

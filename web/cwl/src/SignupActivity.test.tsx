@@ -305,7 +305,6 @@ it("the header neither fetches nor exposes signup changes without cwl_signups", 
         onSeasonChange={() => {}}
         onRefresh={() => {}}
         onAutoPlace={() => {}}
-        onStatusFilter={() => {}}
         onAccessError={() => {}}
         onFillSignupSpot={() => true}
         onSignupDetails={() => true}

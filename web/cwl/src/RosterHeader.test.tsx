@@ -41,7 +41,6 @@ function render(
   pool: "main" | "lazy" | "all",
   seasonId = "1",
   seasonLabel = "June",
-  activeStatuses: string[] = [],
   testRoster = roster,
   onCapacitySettings?: (tag: string) => void,
 ) {
@@ -55,7 +54,6 @@ function render(
       ]}
       roster={testRoster}
       onCapacitySettings={onCapacitySettings}
-      activeStatuses={activeStatuses}
       pool={pool}
       canRoster
       canSignups
@@ -66,7 +64,6 @@ function render(
       onSeasonChange={() => {}}
       onRefresh={() => {}}
       onAutoPlace={() => {}}
-      onStatusFilter={() => {}}
       onAccessError={() => {}}
     />,
   );
@@ -108,7 +105,7 @@ describe("roster header counts", () => {
         },
       ],
     } as RosterSnapshot;
-    const html = render("all", "1", "June", [], testRoster, () => {});
+    const html = render("all", "1", "June", testRoster, () => {});
     expect(html).toContain("Funnies is not set up");
     expect(html).toContain("Set in Hosting clans ›");
     expect(html).not.toContain("Ready is not set up");
@@ -159,13 +156,13 @@ it("always names global missing-weight scope even when counts match", () => {
       account("#B", "lazy", null, 100000),
     ],
   };
-  expect(render("main", "1", "November 2026", [], samePool)).toContain(
+  expect(render("main", "1", "November 2026", samePool)).toContain(
     "1 no weight",
   );
-  expect(render("main", "1", "November 2026", [], samePool)).toContain(
+  expect(render("main", "1", "November 2026", samePool)).toContain(
     "(all pools)",
   );
-  expect(render("lazy", "1", "November 2026", [], samePool)).toContain(
+  expect(render("lazy", "1", "November 2026", samePool)).toContain(
     "1 no weight (all pools)",
   );
 });
@@ -205,11 +202,11 @@ it("hides Auto-place when there are no unplaced accounts", () => {
       },
     ],
   } as RosterSnapshot;
-  expect(render("main", "1", "June", [], assignedRoster)).not.toContain(
+  expect(render("main", "1", "June", assignedRoster)).not.toContain(
     "roster-header-auto",
   );
   expect(
-    render("main", "1", "June", [], { ...assignedRoster, accounts: [] }),
+    render("main", "1", "June", { ...assignedRoster, accounts: [] }),
   ).not.toContain(">Auto-place</span>");
 });
 
@@ -230,8 +227,8 @@ it("hides auto-place during unknown host eligibility without hiding saved accoun
       },
     ],
   } as RosterSnapshot;
-  expect(render("all", "1", "June", [], known)).toContain("Auto-place (2)");
-  const html = render("all", "1", "June", [], {
+  expect(render("all", "1", "June", known)).toContain("Auto-place (2)");
+  const html = render("all", "1", "June", {
     ...known,
     clan_eligibility_unavailable: true,
   });

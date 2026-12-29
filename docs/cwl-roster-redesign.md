@@ -3015,6 +3015,7 @@ unknown events with their original text.
 
 The phone keeps signup visibility, roster status and Review on one line when
 space permits. Short visible labels retain their full accessible wording.
+Long roster and retry states use a full-width row.
 The signup action and settings share the first action row. Auto-place and
 Needs attention share the second row. The account list bar keeps the
 matching count, sort and Select together and shows the selected count only
@@ -3030,16 +3031,19 @@ remain in Filters.
 
 Needs attention counts the rows inside its disclosure. Multiple signup
 changes contribute one row. Configured clans above capacity contribute an
-aggregate row with the number of clans and excess players. Compare clans
-opens the affected pool. Under-capacity clans still appear on Finalize.
-Needs attention stays closed while reading, and keeps the error treatment
-and zero-row hiding. Its rows use the same text size and 8 px spacing.
+aggregate row with the number of clans and excess players across all pools.
+Compare clans keeps the current pool when it has an over-size clan and
+otherwise opens an affected pool. Under-capacity clans still appear on
+Finalize. A signup read error or shortage uses the red treatment. Needs
+attention stays closed while reading and hides at zero rows. Its text and
+actions use 14 px with 8 px between rows.
 
 Missing clan size reads “Not set up” in Assign, Balance, Auto-place,
 Compare, clan cards, destination options and the Finalize preview. These
 locations omit the capacity denominator and progress bar. A missing size
-has its own warning row and never contributes to configured over, full or
-under counts. The planner keeps its existing limit of 50.
+has its own warning row on Build and Finalize and never contributes to
+configured over, full or under counts. The Finalize preview shows a dash for
+a missing clan. The planner keeps its existing limit of 50.
 
 Part F owns the Finalize and smaller follow-up interaction changes. Release
 approval remains separate. Later: reconcile the Schedule tab’s paused status

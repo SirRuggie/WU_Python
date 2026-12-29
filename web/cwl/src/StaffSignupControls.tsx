@@ -255,26 +255,26 @@ export default function StaffSignupControls({
                   : "warning"
           }
         >
-          {archived
-            ? "Archived season"
-            : season.signup_open
-              ? "Signups open"
-              : "Signups closed"}
-          {signup.hiddenOpen &&
-            (compactHeader ? (
-              <>
-                <span className="roster-status-full">
-                  {" "}
-                  · not visible to members
-                </span>
-                <span className="roster-status-short" aria-hidden="true">
-                  {" "}
-                  · hidden
-                </span>
-              </>
-            ) : (
-              " · not visible to members"
-            ))}
+          <span>
+            {archived
+              ? "Archived season"
+              : season.signup_open
+                ? "Signups open"
+                : "Signups closed"}
+            {signup.hiddenOpen &&
+              (compactHeader ? (
+                <>
+                  <span className="roster-status-full">
+                    {" · not visible to members"}
+                  </span>
+                  <span className="roster-status-short" aria-hidden="true">
+                    {" · hidden"}
+                  </span>
+                </>
+              ) : (
+                " · not visible to members"
+              ))}
+          </span>
         </StatusPill>
         {signup.hiddenOpen && canSettings && !archived && (
           <Button

@@ -66,9 +66,6 @@
   min-height: 44px;
   cursor: pointer;
 }
-.roster-header-attention .signup-activity:not(:empty) + .roster-capacity-alert {
-  margin-top: var(--wu-space-1);
-}
 .roster-header-signups,
 .roster-header-signups .staff-signup-controls,
 .roster-header-signups .staff-signup-bar {
@@ -336,4 +333,75 @@
 }
 .roster-header-attention-content .signup-activity-line {
   white-space: normal;
+}
+
+/* Attention is a list of equally spaced rows, including SignupActivity's rows. */
+.roster-header-attention-content .signup-activity {
+  display: contents;
+}
+.roster-header-attention-content .signup-activity:empty {
+  display: none;
+}
+.roster-header-attention-content .signup-activity-line,
+.roster-header-attention-content .roster-capacity-alert,
+.roster-header-attention-content .roster-capacity-alert button,
+.roster-header-attention-content .signup-activity-load-error,
+.roster-header-attention-content .signup-activity-load-error button {
+  font-size: var(--wu-text-sm);
+}
+.roster-header-attention-content .signup-activity-line span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.roster-header-attention-content {
+  row-gap: var(--wu-space-2);
+}
+@media (max-width: 650px) {
+  .roster-header-publication:has(
+    .publication-awareness[data-header-state="long"]
+  ),
+  .roster-header-publication:has(.publication-awareness[role="status"]) {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .roster-header-publication:has(
+      .publication-awareness[data-header-state="long"]
+    )
+    .publication-awareness,
+  .roster-header-publication:has(.publication-awareness[role="status"])
+    .publication-awareness {
+    flex-wrap: nowrap;
+  }
+  .roster-header-publication .publication-awareness-status {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .roster-header-publication .publication-awareness > button {
+    flex: none;
+  }
+  .roster-header-status-line > .roster-header-status {
+    flex: 0 0 100%;
+    max-width: none;
+  }
+}
+
+/* Keep both frequent action controls on their shared row at 320px. */
+@media (max-width: 340px) {
+  .roster-header-overview {
+    row-gap: 3px;
+  }
+  .roster-header .roster-header-auto {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 2px 4px;
+    gap: 3px;
+    font-size: var(--wu-text-xs);
+    white-space: nowrap;
+  }
+  .roster-header-status-line > .roster-header-status {
+    flex: 0 1 auto;
+    max-width: none;
+  }
 }

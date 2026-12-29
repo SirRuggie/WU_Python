@@ -1354,6 +1354,7 @@ and over-capacity colors from 385 across the roster surfaces.
 
 Keep signup status, roster status and Review together on phones when space
 permits. Use short visible status text with the full accessible wording.
+Long states and their Review or Retry action share a full-width status row.
 Keep the signup action beside settings, followed by Auto-place and Needs
 attention. On desktop retain the counts and full statuses above the actions.
 Publication Retry and signup errors remain available above the account controls.
@@ -1364,14 +1365,16 @@ unplaced count as the header. It uses the existing eligibility and preview
 flow. If the focused action disappears at zero, focus the page title.
 Unplaced and missing weight remain in Filters.
 
-Needs attention counts visible issue rows. Use a common text size and 8 px
+Needs attention counts visible issue rows. Use 14 px for text and links and 8 px
 between rows. Configure a missing size from its own row. A single over-size
-row counts configured clans and excess players and links to their pool in
-Compare clans. Under-size rows stay on Finalize. Preserve the warning icon,
-error treatment, loading closure and zero-row hiding.
+row counts configured clans and excess players across all pools and links to
+an affected pool in Compare clans. Prefer the current pool if it qualifies.
+Under-size rows stay on Finalize. Reserve red for a signup read error or
+shortage. Preserve the warning icon, loading closure and zero-row hiding.
 
 For a null capacity, show Not set up in place of a denominator, bar or default
 size label. Keep the assigned count, before/after count and weight information
 where the view already shows them. A missing size is separate from the
-configured over/full/under states. This is a presentation rule. The existing
+configured over/full/under states and has a separate Finalize warning. A removed
+clan shows a dash in the Finalize preview. The existing
 planner still uses its limit of 50.

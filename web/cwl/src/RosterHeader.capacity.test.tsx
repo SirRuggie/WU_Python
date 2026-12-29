@@ -96,7 +96,6 @@ async function renderHeader(
           onSeasonChange={() => {}}
           onRefresh={() => {}}
           onAutoPlace={() => {}}
-          onStatusFilter={() => {}}
           onAccessError={() => {}}
           onFillSignupSpot={() => false}
           onSignupDetails={() => false}
@@ -388,62 +387,123 @@ it("announces attention count changes without repeating the same count on refres
   }
 });
 
-it("396E shows one over-size row, omits unset/under clans and opens Compare in the affected pool", async () => {
-  const roster = rosterWithAssignments([]);
-  roster.clans = [
-    {
-      ...roster.clans[0],
-      tag: "#OVER",
-      name: "Over",
-      pool: "lazy",
-      capacity: 15,
-      effective_capacity: 15,
-    },
-    {
-      ...roster.clans[0],
-      tag: "#UNSET",
-      capacity: null,
-      effective_capacity: 50,
-    },
-    { ...roster.clans[0], tag: "#UNDER", capacity: 30, effective_capacity: 30 },
-  ];
-  roster.accounts = [
-    ...Array.from({ length: 17 }, (_, index) => ({
-      tag: `#P${index}`,
-      pool: "lazy",
-      assigned_clan_tag: "#OVER",
-      effective_weight: 150000,
-    })),
-    {
-      tag: "#U",
-      pool: "main",
-      assigned_clan_tag: "#UNSET",
-      effective_weight: 150000,
-    },
-  ] as RosterSnapshot["accounts"];
-  const compare = vi.fn();
-  const view = await renderHeader(roster, false, undefined, {
-    onComparePool: compare,
-  });
-  try {
-    expect(
-      view.host.querySelector(".roster-header-disclosure-toggle")?.textContent,
-    ).toBe("Needs attention (2)");
-    const row = [...view.host.querySelectorAll(".roster-capacity-alert")].find(
-      (node) => node.textContent?.includes("over clan size"),
-    )!;
-    expect(row.textContent).toBe(
-      "⚠ 1 clan over clan size · 2 playersCompare clans ›",
-    );
-    await act(async () =>
-      row.querySelector<HTMLButtonElement>("button")!.click(),
-    );
-    expect(compare).toHaveBeenCalledExactlyOnceWith("lazy");
-    expect(view.host.textContent).not.toContain("under clan size");
-  } finally {
-    view.cleanup();
-  }
-});
+it.each(["all", "main", "lazy"] as const)(
+  "396E over-size rows stay global in the %s filter and Compare opens the affected pool",
+  async (pool) => {
+    const roster = rosterWithAssignments([]);
+    roster.clans = [
+      {
+        ...roster.clans[0],
+        tag: "#OVER",
+        name: "Over",
+        pool: "lazy",
+        capacity: 15,
+        effective_capacity: 15,
+      },
+      {
+        ...roster.clans[0],
+        tag: "#UNSET",
+        capacity: null,
+        effective_capacity: 50,
+      },
+      {
+        ...roster.clans[0],
+        tag: "#UNDER",
+        capacity: 30,
+        effective_capacity: 30,
+      },
+    ];
+    roster.accounts = [
+      ...Array.from({ length: 17 }, (_, index) => ({
+        tag: `#P${index}`,
+        pool: "lazy",
+        assigned_clan_tag: "#OVER",
+        effective_weight: 150000,
+      })),
+      {
+        tag: "#U",
+        pool: "main",
+        assigned_clan_tag: "#UNSET",
+        effective_weight: 150000,
+      },
+    ] as RosterSnapshot["accounts"];
+    const compare = vi.fn();
+    const view = await renderHeader(roster, false, undefined, {
+      pool,
+      onComparePool: compare,
+    });
+    try {
+      expect(
+        view.host.querySelector(".roster-header-disclosure-toggle")
+          ?.textContent,
+      ).toBe("Needs attention (2)");
+      const row = [
+        ...view.host.querySelectorAll(".roster-capacity-alert"),
+      ].find((node) => node.textContent?.includes("over clan size"))!;
+      expect(row.textContent).toBe(
+        "⚠ 1 clan over clan size · 2 playersCompare clans ›",
+      );
+      await act(async () =>
+        row.querySelector<HTMLButtonElement>("button")!.click(),
+      );
+      expect(compare).toHaveBeenCalledExactlyOnceWith("lazy");
+      expect(view.host.textContent).not.toContain("under clan size");
+      expect(
+        (view.host.querySelector(".roster-header-attention") as HTMLElement)
+          .dataset.danger,
+      ).toBe("false");
+    } finally {
+      view.cleanup();
+    }
+  },
+);
+
+it.each(["main", "lazy"] as const)(
+  "396E Compare keeps the %s pool when both pools contain an over-size clan",
+  async (pool) => {
+    const roster = rosterWithAssignments([]);
+    roster.clans = [
+      {
+        ...roster.clans[0],
+        tag: "#MAIN",
+        pool: "main",
+        capacity: 15,
+        effective_capacity: 15,
+      },
+      {
+        ...roster.clans[0],
+        tag: "#LAZY",
+        pool: "lazy",
+        capacity: 15,
+        effective_capacity: 15,
+      },
+    ];
+    roster.accounts = (["main", "lazy"] as const).flatMap((assignedPool) =>
+      Array.from({ length: 16 }, (_, index) => ({
+        tag: `#${assignedPool}${index}`,
+        pool: assignedPool,
+        assigned_clan_tag: assignedPool === "main" ? "#MAIN" : "#LAZY",
+      })),
+    ) as RosterSnapshot["accounts"];
+    const compare = vi.fn();
+    const view = await renderHeader(roster, false, undefined, {
+      pool,
+      onComparePool: compare,
+    });
+    try {
+      const row = [
+        ...view.host.querySelectorAll(".roster-capacity-alert"),
+      ].find((node) => node.textContent?.includes("over clan size"))!;
+      expect(row.textContent).toContain("2 clans over clan size · 2 players");
+      await act(async () =>
+        row.querySelector<HTMLButtonElement>("button")!.click(),
+      );
+      expect(compare).toHaveBeenCalledExactlyOnceWith(pool);
+    } finally {
+      view.cleanup();
+    }
+  },
+);
 
 it("396E Auto-place follows unplaced counts and returns focus to the heading when it disappears", async () => {
   const roster = rosterWithAssignments([]);
@@ -476,6 +536,38 @@ it("396E Auto-place follows unplaced counts and returns focus to the heading whe
     });
     expect(view.host.querySelector(".roster-header-auto")).toBeNull();
     expect(document.activeElement).toBe(view.host.querySelector("h1"));
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("396E signup-only staff retain signup attention without roster destinations", async () => {
+  const roster = rosterWithAssignments(["#04"]);
+  const compare = vi.fn();
+  const view = await renderHeader(roster, false, undefined, {
+    canRoster: false,
+    canSignups: true,
+    onComparePool: compare,
+  });
+  try {
+    expect(view.host.querySelectorAll(".roster-capacity-alert")).toHaveLength(
+      0,
+    );
+    expect(view.host.querySelector(".roster-header-auto")).toBeNull();
+    const load = [...view.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Load attention fixture",
+    )!;
+    await act(async () => load.click());
+    expect(
+      view.host.querySelector(".roster-header-disclosure-toggle")?.textContent,
+    ).toBe("Needs attention (2)");
+    expect(
+      view.host
+        .querySelector(".roster-header-attention")
+        ?.getAttribute("data-danger"),
+    ).toBe("true");
+    expect(view.onCapacitySettings).not.toHaveBeenCalled();
+    expect(compare).not.toHaveBeenCalled();
   } finally {
     view.cleanup();
   }

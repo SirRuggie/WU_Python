@@ -35,6 +35,13 @@ export default function PublicationAwarenessBanner({
     <aside
       className="publication-awareness"
       aria-label="Placement publication status"
+      data-header-state={
+        compactHeader
+          ? published || lastPublication?.withdrawn_at
+            ? "long"
+            : "draft"
+          : undefined
+      }
     >
       <span className="publication-awareness-status">
         {compactHeader && status === "Draft · not published yet" ? (

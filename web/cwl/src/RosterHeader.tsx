@@ -17,8 +17,6 @@ import type { SignupChange } from "./signupActivityModel";
 import PublicationAwarenessBanner from "./PublicationAwarenessBanner";
 import { countLabel } from "./countLabel";
 
-type StatusFilter = "all" | "unassigned" | "missing_weight";
-
 type Props = {
   onFillSignupSpot: (item: SignupChange) => boolean;
   onSignupDetails: (tag: string) => boolean;
@@ -39,13 +37,10 @@ type Props = {
   refreshBusy?: boolean;
   refreshUpdatedAt?: number | null;
   refreshError?: string;
-  viewLabel?: string;
-  activeStatuses?: readonly string[];
   onSeasonChange: (id: string) => void;
   onRefresh: () => void;
   onAutoPlace: (trigger: HTMLElement) => void;
   onFinalize?: () => void;
-  onStatusFilter?: (status: StatusFilter) => void;
   onAccessError: (error: ApiError) => void;
   onPublication?: (draft: PublicationDraft) => void;
   onCapacitySettings?: (tag: string) => void;
@@ -203,9 +198,13 @@ export default function RosterHeader({
         ),
       },
     } as PublicationDraft);
-  const over = overForPool(pool);
+  const over = overForPool("all");
   const overPool: Pool =
-    pool !== "all" ? pool : overForPool("main").clans ? "main" : "lazy";
+    pool !== "all" && overForPool(pool).clans > 0
+      ? pool
+      : overForPool("main").clans > 0
+        ? "main"
+        : "lazy";
   const attentionCount =
     activitySummary.count +
     (canRoster
@@ -352,9 +351,7 @@ export default function RosterHeader({
               className="roster-header-attention roster-header-disclosure"
               data-open={attentionOpen}
               hidden={attentionCount === 0}
-              data-danger={
-                activitySummary.danger || (canRoster && over.clans > 0)
-              }
+              data-danger={activitySummary.danger}
             >
               <button
                 type="button"

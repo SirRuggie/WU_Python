@@ -167,3 +167,33 @@ it.each([
     ),
   ).toEqual([id]);
 });
+
+it.each([true, null])(
+  "keeps signup warnings before setup and roster warnings (%s)",
+  (signupOpen) => {
+    const preview = {
+      clans: [
+        {
+          tag: "#UNSET",
+          name: "Funnies",
+          pool: "main",
+          capacity: null,
+          effective_capacity: 50,
+        },
+      ],
+      accounts: [
+        { tag: "#P", assigned_clan_tag: null, effective_weight: null },
+      ],
+      unassigned_count: 1,
+      assigned_count: 0,
+    } as PublicationDraft["preview"];
+    const warnings = publicationWarnings({ ...draft, preview }, signupOpen);
+    expect(warnings.map((warning) => warning.id)).toEqual([
+      "signup",
+      "not_set_up",
+      "unassigned",
+      "missing_weight",
+    ]);
+    expect(warnings[1].text).toBe("Funnies is not set up");
+  },
+);

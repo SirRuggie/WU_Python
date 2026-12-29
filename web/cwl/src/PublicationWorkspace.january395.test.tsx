@@ -233,7 +233,7 @@ it.each([false, true])(
   },
 );
 
-it("excludes an unset-size clan with one player from both page and publish-window warnings", async () => {
+it("keeps an unset-size clan out of under-capacity warnings and shows static setup warnings", async () => {
   const data = {
     ...preview,
     preview: {
@@ -251,10 +251,20 @@ it("excludes an unset-size clan with one player from both page and publish-windo
       ? { seasons: [{ ...season, signup_open: false }] }
       : data,
   );
-  const { host } = await mount();
-  expect(host.querySelector(".publication-check-chips")?.textContent).toContain(
-    "Checks clear",
-  );
+  const { host, onFix } = await mount();
+  const checks = host.querySelector(".publication-check-chips")!;
+  expect(checks.textContent).toContain("C is not set up");
+  expect(checks.textContent).not.toContain("Checks clear");
+  const setup = checks.querySelector<HTMLElement>(
+    ".publication-static-warning",
+  )!;
+  expect(setup.textContent).toBe("C is not set up");
+  expect(setup.tagName).toBe("SPAN");
+  expect(setup.querySelector("button, a")).toBeNull();
+  const readsBeforeSetupClick = api.mock.calls.length;
+  await act(async () => setup.click());
+  expect(api.mock.calls).toHaveLength(readsBeforeSetupClick);
+  expect(onFix).not.toHaveBeenCalled();
   expect(
     host.querySelector(".publication-check-chips")?.textContent,
   ).not.toContain("under clan size");
@@ -266,7 +276,16 @@ it("excludes an unset-size clan with one player from both page and publish-windo
   expect(document.querySelector("dialog")?.textContent).not.toContain(
     "under clan size",
   );
-  expect(document.querySelector(".publication-confirm-warnings")).toBeNull();
+  const confirmation = document.querySelector(".publication-confirm-warnings")!;
+  expect(confirmation.textContent).toBe("C is not set up");
+  expect(confirmation.querySelector("li")?.textContent).toBe("C is not set up");
+  expect(confirmation.querySelector("button, a")).toBeNull();
+  const readsBeforeConfirmationClick = api.mock.calls.length;
+  await act(async () =>
+    (confirmation.querySelector("li") as HTMLElement).click(),
+  );
+  expect(api.mock.calls).toHaveLength(readsBeforeConfirmationClick);
+  expect(onFix).not.toHaveBeenCalled();
   expect(
     api.mock.calls.every(([, method]) => !method || method === "GET"),
   ).toBe(true);

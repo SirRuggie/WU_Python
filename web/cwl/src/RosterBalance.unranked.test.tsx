@@ -517,3 +517,73 @@ it.each([true, false])(
     }
   },
 );
+
+it("labels an unset clan in the Balance result without a fallback capacity", async () => {
+  const snapshot = roster();
+  snapshot.clans[0].capacity = null;
+  snapshot.clans[0].effective_capacity = 50;
+  snapshot.accounts[3].assigned_clan_tag = "#R";
+  const plan = preview();
+  plan.placements[0].assigned_clan_tag = "#U1";
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : plan,
+  );
+  const { host, root, button } = await render(true, "main", snapshot);
+  try {
+    await act(async () => button("Preview placements").click());
+    const card = [...host.querySelectorAll(".roster-plan-totals > div")].find(
+      (card) =>
+        card.querySelector("strong")?.textContent === "Ranked first in roster",
+    )!;
+    expect(card).toBeDefined();
+    expect(card.textContent).toContain("1 → 0 · Not set up");
+    expect(card.textContent).not.toContain("/50");
+    expect(
+      apiMock.mock.calls.some(([path]) => String(path).endsWith("auto-apply")),
+    ).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows the unset source clan in an actual manual Balance result", async () => {
+  const snapshot = roster();
+  snapshot.clans[0].capacity = null;
+  snapshot.clans[0].effective_capacity = 50;
+  snapshot.accounts[3].assigned_clan_tag = "#R";
+  const plan = preview();
+  plan.placements[0].assigned_clan_tag = "#U1";
+  apiMock.mockImplementation(async (path: string) =>
+    path.endsWith("/publication") ? { published: null } : plan,
+  );
+  const { host, root, button } = await render(false, "main", snapshot);
+  try {
+    const destinations = [
+      ...host.querySelectorAll<HTMLInputElement>(
+        ".roster-plan-clan input:not(:disabled)",
+      ),
+    ];
+    expect(destinations).toHaveLength(2);
+    for (const destination of destinations)
+      await act(async () => destination.click());
+    expect(button("Preview placements").disabled).toBe(false);
+    await act(async () => button("Preview placements").click());
+    const requests = apiMock.mock.calls.filter(([path]) =>
+      String(path).endsWith("auto-preview"),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0][2]).toMatchObject({ clan_tags: ["#U2", "#U1"] });
+    const card = [...host.querySelectorAll(".roster-plan-totals > div")].find(
+      (card) =>
+        card.querySelector("strong")?.textContent === "Ranked first in roster",
+    )!;
+    expect(card).toBeDefined();
+    expect(card.textContent).toContain("1 → 0 · Not set up");
+    expect(card.textContent).not.toContain("/50");
+    expect(
+      apiMock.mock.calls.some(([path]) => String(path).endsWith("auto-apply")),
+    ).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

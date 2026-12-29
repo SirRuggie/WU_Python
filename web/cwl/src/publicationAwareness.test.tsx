@@ -117,3 +117,42 @@ it("shows current published status and honest unpublished changes", () => {
   );
   expect(changed).toContain("Review ›");
 });
+
+it.each(["draft", "published", "changed", "hidden"])(
+  "Y5 compact header gives %s the matching line layout without losing its full text",
+  (state) => {
+    const published = {
+      version: 3,
+      published_at: "2026-12-28T12:00:00Z",
+    } as NonNullable<PublicationDraft["published"]>;
+    const html = renderToStaticMarkup(
+      <PublicationAwarenessBanner
+        compactHeader
+        published={
+          state === "published" || state === "changed" ? published : null
+        }
+        lastPublication={
+          state === "hidden"
+            ? { ...published, withdrawn_at: "2026-12-29T12:00:00Z" }
+            : null
+        }
+        changed={state === "changed"}
+        hiddenLabel="Roster hidden"
+        canPublish
+        onReview={() => {}}
+      />,
+    );
+    expect(html).toContain(
+      `data-header-state="${state === "draft" ? "draft" : "long"}"`,
+    );
+    if (state === "draft") {
+      expect(html).toContain("Draft · not published yet");
+      expect(html).toContain('aria-hidden="true">Draft</span>');
+    }
+    if (state === "changed")
+      expect(html).toContain(
+        "Members see v3 Dec 28 · Draft changes unpublished",
+      );
+    if (state === "hidden") expect(html).toContain("Roster hidden · v3 Dec 28");
+  },
+);

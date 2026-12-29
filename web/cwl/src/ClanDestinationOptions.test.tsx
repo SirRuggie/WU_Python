@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import ClanDestinationOptions from "./ClanDestinationOptions";
+import ClanDestinationOptions, {
+  rosterDestinationMenuOptions,
+} from "./ClanDestinationOptions";
 import type { RosterClan } from "./roster";
 const host = (
   tag: string,
@@ -83,4 +85,24 @@ it("labels null capacity without Full or the fallback while retaining the busine
   expect(html).not.toContain("/50");
   expect(html).not.toContain("Full");
   expect(html).toContain('disabled=""');
+});
+
+it("uses Not set up in the shared Details clan-menu data", () => {
+  const clan = {
+    ...host("Unset", "main"),
+    capacity: null,
+    effective_capacity: 50,
+    assigned_count: 1,
+  };
+  const options = rosterDestinationMenuOptions([clan], "main");
+  expect(options).toEqual([
+    { value: "Unset", label: "Unset · 1 · Not set up", disabled: false },
+  ]);
+  expect(
+    rosterDestinationMenuOptions([{ ...clan, assigned_count: 51 }], "main")[0],
+  ).toEqual({
+    value: "Unset",
+    label: "Unset · 51 · Not set up",
+    disabled: true,
+  });
 });

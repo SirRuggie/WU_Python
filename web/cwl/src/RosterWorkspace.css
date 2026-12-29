@@ -365,8 +365,9 @@ body:has(.roster-workspace)
     font-size: var(--wu-text-xs);
   }
   .roster-workspace .roster-count-sort > button {
-    max-width: 80px;
-    white-space: normal;
+    max-width: none;
+    width: auto;
+    white-space: nowrap;
   }
   .roster-workspace .roster-member-heading {
     display: flex;
@@ -429,5 +430,28 @@ body:has(.roster-workspace)
   .roster-tab-label::after {
     content: attr(data-short);
     font-size: var(--wu-text-sm);
+  }
+}
+
+@media (max-width: 650px) {
+  .roster-list-count-text {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .roster-count-sort {
+    display: inline-flex;
+    flex: none;
+    white-space: nowrap;
+  }
+  .roster-workspace .roster-count-sort > button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .roster-quick-select {
+    flex: none;
   }
 }

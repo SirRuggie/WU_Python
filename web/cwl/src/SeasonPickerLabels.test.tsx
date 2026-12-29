@@ -112,7 +112,6 @@ const variants: { name: string; render: () => ReactNode }[] = [
         onSignupDetails={() => false}
         onRefresh={noop}
         onAutoPlace={noop}
-        onStatusFilter={noop}
         onAccessError={noop}
       />
     ),
@@ -198,7 +197,6 @@ it("formats the roster's accessible selected label", async () => {
       onSignupDetails={() => false}
       onRefresh={noop}
       onAutoPlace={noop}
-      onStatusFilter={noop}
       onAccessError={noop}
     />,
   );

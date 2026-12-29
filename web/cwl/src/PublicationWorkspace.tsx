@@ -635,7 +635,17 @@ export default function PublicationWorkspace({
               <h2 id="publication-readiness-title">Before you publish</h2>
               <div className="publication-check-chips">
                 {warnings.map((warning) =>
-                  warning.id === "signup" ? (
+                  warning.id === "not_set_up" ? (
+                    <span
+                      key={warning.id}
+                      className="publication-capacity-warning publication-static-warning"
+                    >
+                      <span className="publication-warning-content">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>{warning.text}</span>
+                      </span>
+                    </span>
+                  ) : warning.id === "signup" ? (
                     signupOpen && canSettings ? (
                       <DashboardLink
                         key={warning.id}
@@ -778,7 +788,7 @@ export default function PublicationWorkspace({
                         >
                           {group.tag === "unassigned"
                             ? `${countLabel(group.total, "account")}`
-                            : `${group.tag} · ${formatNumber(group.total)}${group.capacity == null ? " · Not set up" : ` / ${formatNumber(group.capacity)}`}`}
+                            : `${group.tag} · ${formatNumber(group.total)}${group.capacity === null ? " · Not set up" : ` / ${group.capacity === undefined ? "—" : formatNumber(group.capacity)}`}`}
                           {group.fillerCount > 0 && (
                             <small>{` · +${countLabel(group.fillerCount, "filler")}`}</small>
                           )}
