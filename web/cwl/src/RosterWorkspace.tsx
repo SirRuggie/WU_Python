@@ -161,6 +161,7 @@ export default function RosterWorkspace({
   const [barHeight, setBarHeight] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const detailsDialog = useRef<HTMLDialogElement>(null);
   const sortTrigger = useRef<HTMLButtonElement>(null);
   const [sortPanelTrigger, setSortPanelTrigger] = useState<HTMLElement | null>(
     null,
@@ -831,6 +832,7 @@ export default function RosterWorkspace({
       return true;
     } catch (error) {
       if (activeSeason.current === sid) await fail(error);
+      if (error instanceof ApiError && error.status === 409) throw error;
       throw new Error(errorText(error));
     } finally {
       setBusy(false);
@@ -1102,9 +1104,8 @@ export default function RosterWorkspace({
       if (detailsTag && activeSeason.current === sid)
         requestAnimationFrame(() => {
           if (assignmentView.current.editingTag !== detailsTag) return;
-          const dialog = document.querySelector<HTMLElement>(
-            '[role="dialog"]:has(.roster-player-dialog), [role="dialog"][aria-label="Account details"]',
-          );
+          const dialog = detailsDialog.current;
+          if (!dialog?.isConnected || !dialog.open) return;
           const target =
             undoFocus?.isConnected && dialog?.contains(undoFocus)
               ? undoFocus
@@ -1679,6 +1680,7 @@ export default function RosterWorkspace({
             {editingTag &&
               roster.accounts.some((a) => a.tag === editingTag) && (
                 <RosterPlayerDialog
+                  dialogRef={detailsDialog}
                   declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
                   onFillerChanged={async (saved) => {

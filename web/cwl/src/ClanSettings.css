@@ -267,7 +267,7 @@
   opacity: 0.65;
 }
 
-.clan-settings-panel .notice {
+.clan-settings-panel .notice:not(.load-error) {
   flex-direction: column;
   align-items: stretch;
   gap: 12px;

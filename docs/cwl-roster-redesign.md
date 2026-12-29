@@ -2786,3 +2786,20 @@ workflow tabs, narrow Details navigation, wording and single Add signup close
 control. Capacity colors belong to 385 and are checked for parity. The Auto-place
 help and result copy describe the existing no-weight rules. Planner, provider and
 storage behavior are outside this frontend batch.
+
+### Shaka rework of the Build roster refinements (December 29, 2026)
+
+The first status line keeps Review beside roster visibility when they fit.
+Show signups to members and signup settings share the next phone line. Opening
+Roster tools or Needs attention leaves both controls in place, with content
+below. Announce places Refresh beside the season on phones when space permits.
+
+The open Hosting editor shows the approved conflict text after a 409 and keeps
+the typed settings for an explicit retry. The reminder-channel error keeps
+its compact message layout. Saving ends when the settings save finishes, even
+if the roster still needs to refresh.
+
+Focusing Loot or Full weight selects the displayed text without switching to
+raw units before typing. Confirmed Undo keeps focus in native Details, where
+Escape closes Details and the result dismissal shares its row on phones.
+Keeping one pool moves focus into the updated Assign panel.

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ClanSettings, { ClanSettingsEditor } from "./ClanSettings";
 import { poolChangeReason, settingsClans } from "./clanSettingsModel";
+import { ApiError } from "./api";
 import type { RosterClan } from "./roster";
 const clan: RosterClan = {
   tag: "#P2Y",
@@ -603,4 +604,51 @@ it("renders saved Hosting limits with k while keeping typed drafts editable and 
   root = createRoot(host);
   await act(async () => render(156000, 174001));
   expect(inputs()).toEqual(["156k", "174.001k"]);
+});
+
+it("shows the approved 409 text inside the open editor and retains typed settings for an explicit retry", async () => {
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError("The roster changed. Refresh before you edit.", 409),
+    )
+    .mockResolvedValueOnce(true);
+  await act(async () =>
+    root.render(
+      <ClanSettingsEditor
+        clan={clan}
+        archived={false}
+        busy={false}
+        trigger={null}
+        onClose={() => true}
+        onDirty={() => {}}
+        onSave={save}
+      />,
+    ),
+  );
+  await type("Minimum weight", "155000");
+  await act(async () => button("Save settings").click());
+  const panel = document.querySelector("dialog")!;
+  expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
+    "Another person changed the roster. Check your settings and save again.",
+  );
+  expect(panel.textContent).not.toContain("Refresh before you edit");
+  expect(
+    panel.querySelector<HTMLInputElement>(".clan-settings-weight-input input")
+      ?.value,
+  ).toBe("155000");
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => button("Save settings").click());
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1][0].min_weight).toBe(155000);
+});
+
+it("stacks compound panel notices without changing LoadError's row flex direction", () => {
+  const css = readFileSync("src/ClanSettings.css", "utf8");
+  expect(css).not.toMatch(/\.clan-settings-panel \.notice\s*\{/);
+  expect(css).toMatch(
+    /\.clan-settings-panel \.notice:not\(\.load-error\)\s*\{[^}]*flex-direction: column/,
+  );
+  const loadError = readFileSync("src/LoadError.css", "utf8");
+  expect(loadError).toContain("flex: 1 1 220px");
 });

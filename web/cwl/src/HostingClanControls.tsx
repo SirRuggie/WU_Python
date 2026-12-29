@@ -929,6 +929,7 @@ export default function HostingClanControls({
               clans={clans}
               draft={draft}
               onChange={setDraft}
+              saving={busy}
               busy={busy || rulesSaved.current}
             />
           )}

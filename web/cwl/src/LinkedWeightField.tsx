@@ -70,12 +70,16 @@ export default function LinkedWeightField({
                   : value[field]
               }
               disabled={disabled}
-              onFocus={() => setFocused(field)}
+              onFocus={(event) => {
+                // Keep the displayed value stable so keyboard selection survives.
+                event.currentTarget.select();
+              }}
               onBlur={() => setFocused(null)}
               placeholder="Not Available"
-              onChange={(event) =>
-                onChange(editDraft(value, field, event.target.value))
-              }
+              onChange={(event) => {
+                setFocused(field);
+                onChange(editDraft(value, field, event.target.value));
+              }}
             />
           </label>
         ))}

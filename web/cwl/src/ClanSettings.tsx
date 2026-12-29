@@ -20,7 +20,7 @@ import {
 } from "react";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { Bell, BellOff, Check, Clock, TriangleAlert } from "lucide-react";
-import { api, type Pool, type Season } from "./api";
+import { api, ApiError, type Pool, type Season } from "./api";
 import type { AnnouncementChannel } from "./announcements";
 import LoadError from "./LoadError";
 import { useHostingReminderData } from "./hostingReminders/useHostingReminderData";
@@ -913,7 +913,11 @@ export function ClanSettingsEditor({
         setBase(draft);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Settings could not be saved.",
+        err instanceof ApiError && err.status === 409
+          ? "Another person changed the roster. Check your settings and save again."
+          : err instanceof Error
+            ? err.message
+            : "Settings could not be saved.",
       );
     } finally {
       submitting.current = false;

@@ -438,7 +438,7 @@ export default function PublicationWorkspace({
   const refreshUpdatedAt = useRefreshTime(loading, !!draft, error);
   return (
     <div
-      className={`publication-workspace roster-ui${step === "review" ? " finalize-review" : ""}`}
+      className={`publication-workspace roster-ui${step === "review" ? " finalize-review" : " announce-step"}`}
     >
       {confirmRevision !== null && draft && (
         <ConfirmDialog
@@ -519,7 +519,12 @@ export default function PublicationWorkspace({
             showRefresh={!error}
           />
         )}
-        {step === "announce" && <div ref={setAnnouncementRefreshTarget} />}
+        {step === "announce" && (
+          <div
+            className="publication-header-refresh"
+            ref={setAnnouncementRefreshTarget}
+          />
+        )}
       </CwlPageHeader>
       {steps}
       {!seasonId && (

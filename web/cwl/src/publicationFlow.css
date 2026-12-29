@@ -433,3 +433,14 @@ body:has(.announcement-preview-dialog[open]) {
   letter-spacing: normal;
   text-wrap: balance;
 }
+
+/* Announce keeps the season and its existing refresh together when both fit. */
+@media (max-width: 480px) {
+  .shell .publication-workspace.announce-step .cwl-page-header > .roster-menu {
+    flex: 1 1 152px;
+    max-width: none;
+  }
+  .publication-workspace.announce-step .publication-header-refresh {
+    flex: 0 0 auto;
+  }
+}

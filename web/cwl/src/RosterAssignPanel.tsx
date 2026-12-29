@@ -1,7 +1,7 @@
 import { rosterEligibilityUnavailable } from "./roster";
 import { countLabel } from "./countLabel";
 import { rosterCapacity } from "./rosterCapacity";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Input, ProgressBar, StatusPill } from "./rosterUi/primitives";
 import { ChevronRight, Search, Unlink } from "lucide-react";
 import ActionPanel from "./ActionPanel";
@@ -79,6 +79,8 @@ export default function RosterAssignPanel({
   onKeepPool,
 }: Props) {
   const pending = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const focusAfterKeep = useRef(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
@@ -89,6 +91,15 @@ export default function RosterAssignPanel({
   );
   const pools = new Set(selectedAccounts.map((account) => account.pool));
   const pool = pools.size === 1 ? selectedAccounts[0]?.pool : null;
+  useLayoutEffect(() => {
+    if (!focusAfterKeep.current || pool === null) return;
+    focusAfterKeep.current = false;
+    const heading = panel.current
+      ?.closest("dialog")
+      ?.querySelector<HTMLHeadingElement>("h2");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus({ preventScroll: true });
+  }, [pool]);
   const eligibilityUnavailable = rosterEligibilityUnavailable(roster);
   const destinations = useMemo(
     () =>
@@ -174,7 +185,7 @@ export default function RosterAssignPanel({
         if (!pending.current) onClose();
       }}
     >
-      <div className="roster-assign-panel">
+      <div ref={panel} className="roster-assign-panel">
         <p className="roster-assign-intro">
           Assign{" "}
           {selectedAccounts.length === 1
@@ -224,7 +235,10 @@ export default function RosterAssignPanel({
                       type="button"
                       className="roster-ui-button"
                       disabled={busy || submitting}
-                      onClick={() => onKeepPool(keepPool)}
+                      onClick={() => {
+                        focusAfterKeep.current = true;
+                        onKeepPool(keepPool);
+                      }}
                     >
                       Keep {keepPool === "main" ? "Main" : "Lazy"} only
                     </button>

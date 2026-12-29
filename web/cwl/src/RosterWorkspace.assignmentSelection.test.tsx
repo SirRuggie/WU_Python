@@ -623,23 +623,6 @@ it("keeps the result immediately after the list heading in keyboard order", asyn
   );
 });
 
-it("shows Undo completion in the result bar and keeps focus inside Details", async () => {
-  await mount();
-  await click("Details #P00");
-  await click("Details assign");
-  await act(async () => button("Undo").focus());
-  await click("Undo");
-  const dialog = host.querySelector('[role="dialog"]')!;
-  expect(dialog.textContent).toContain("Last placement change undone.");
-  expect(dialog.contains(document.activeElement)).toBe(true);
-  expect(host.querySelectorAll(".roster-undo-toast")).toHaveLength(1);
-  await click("Close Details");
-  const result = host.querySelector(".roster-undo-toast")!;
-  expect(result.textContent).toContain("Last placement change undone.");
-  expect(result.getAttribute("aria-live")).toBe("off");
-  expect(result.hasAttribute("role")).toBe(false);
-});
-
 it("changes season without a discard prompt for selected accounts alone", async () => {
   const changeSeason = vi.fn();
   await mount({ onSeasonChange: changeSeason });

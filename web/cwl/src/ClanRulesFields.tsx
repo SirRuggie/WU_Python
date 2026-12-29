@@ -17,12 +17,14 @@ export default function ClanRulesFields({
   draft,
   onChange: setDraft,
   busy,
+  saving = busy,
 }: {
   clan: RosterClan;
   clans: RosterClan[];
   draft: ClanRulesDraft;
   onChange: (draft: ClanRulesDraft) => void;
   busy: boolean;
+  saving?: boolean;
 }) {
   const unitId = useId();
   const { min, max, rangeError } = validateClanRules(draft);
@@ -52,7 +54,7 @@ export default function ClanRulesFields({
       : min.value;
   return (
     <>
-      {busy && <p role="status">Saving…</p>}
+      {saving && <p role="status">Saving…</p>}
       <RosterMenu
         label="Pool"
         value={draft.pool}

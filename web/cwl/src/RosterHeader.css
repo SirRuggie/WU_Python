@@ -43,10 +43,10 @@
 .roster-header-publication {
   flex: 0 1 auto;
   min-width: 0;
-  order: 1;
+  order: 0;
 }
 .roster-header-publication .publication-awareness {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -65,9 +65,6 @@
   width: fit-content;
   min-height: 44px;
   cursor: pointer;
-}
-.roster-header-attention[data-open="true"] > .roster-header-disclosure-toggle {
-  margin-bottom: var(--wu-space-1);
 }
 .roster-header-attention .signup-activity:not(:empty) + .roster-capacity-alert {
   margin-top: var(--wu-space-1);
@@ -240,36 +237,22 @@
   }
 }
 
-/* Counts and both current statuses precede the action row at every width. */
+/* Keep Review with the roster status and keep expanded controls below the action row. */
 .roster-header-overview::after {
   content: "";
   flex-basis: 100%;
   order: 1;
 }
 .roster-header-status-line,
-.roster-header-publication,
-.roster-header-publication .publication-awareness {
+.roster-header-disclosures {
   display: contents;
 }
 .roster-header-status,
-.roster-header-season-status,
-.roster-header-publication .publication-awareness-status {
+.roster-header-season-status {
   order: 0;
 }
 .roster-header-publication .publication-awareness > button {
-  order: 2;
   min-height: 44px;
-}
-.roster-header-disclosures {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: start;
-  gap: 0 4px;
-  order: 4;
-  min-width: 0;
-}
-.roster-header-disclosures:has([data-open="true"]) {
-  flex-basis: 100%;
 }
 .roster-header-disclosures
   > .roster-header-disclosure
@@ -295,8 +278,10 @@
   flex: none;
 }
 @media (max-width: 650px) {
-  .roster-header-disclosures {
+  .roster-header-overview::before {
+    content: "";
     flex-basis: 100%;
+    order: 4;
   }
   .roster-header-disclosures
     > .roster-header-disclosure
@@ -307,7 +292,7 @@
   }
 }
 
-/* Both native toggle buttons stay in row one; open panels span the next rows. */
+/* Open panels take a full row below the disclosure buttons. */
 .roster-header-disclosures > .roster-header-disclosure {
   display: contents;
 }
@@ -317,25 +302,15 @@
   display: none;
 }
 .roster-header-disclosure-toggle {
-  grid-row: 1;
+  order: 4;
   width: fit-content;
-  margin-bottom: 0;
-}
-.roster-header-summary > .roster-header-disclosure-toggle {
-  grid-column: 1;
-}
-.roster-header-attention > .roster-header-disclosure-toggle {
-  grid-column: 2;
 }
 .roster-header-summary-content,
 .roster-header-attention-content {
-  grid-column: 1 / -1;
+  flex: 0 1 100%;
+  order: 5;
   min-width: 0;
 }
-.roster-header-summary-content {
-  grid-row: 2;
-}
 .roster-header-attention-content {
-  grid-row: 3;
   padding-block: 4px;
 }

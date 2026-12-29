@@ -5,7 +5,7 @@ import { formatNumber, formatDateTime } from "./format";
 import { useFillerQueueVersion } from "./useFillerMarkQueue";
 import type { FillerSaveResult } from "./RosterFillerCheckbox";
 import RosterFillerCheckbox from "./RosterFillerCheckbox";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import DetailsFrame from "./DetailsFrame";
 import ClanWeightSource from "./ClanWeightSource";
 import ConfirmDialog from "./ConfirmDialog";
@@ -32,6 +32,7 @@ import "./PlayerCard.css";
 import "./RosterPlayerDialog.css";
 
 type Props = {
+  dialogRef?: Ref<HTMLDialogElement>;
   declarationMisses?: DeclarationSummary;
   fillerQueue?: FillerMarkQueue;
   absenceQueue?: FillerMarkQueue;
@@ -86,6 +87,7 @@ export const detailsDate = (value?: string | null) =>
     : "Not recorded";
 
 export default function RosterPlayerDialog({
+  dialogRef,
   declarationMisses,
   fillerQueue,
   absenceQueue,
@@ -244,6 +246,7 @@ export default function RosterPlayerDialog({
       : "Imported";
   return (
     <DetailsFrame
+      dialogRef={dialogRef}
       tag={account.tag}
       name={account.player_name}
       dirty={dirty}

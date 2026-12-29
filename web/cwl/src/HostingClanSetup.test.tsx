@@ -1680,4 +1680,12 @@ it("a saved settings write with a failed final refresh uses status feedback", as
   expect(status?.classList.contains("error")).toBe(false);
   expect(button("Refresh roster")).toBeDefined();
   expect(host.textContent).toContain("Clan size (required)");
+  expect(host.textContent).not.toContain("Saving…");
+  expect(
+    [
+      ...host.querySelectorAll<HTMLInputElement>(
+        ".clan-settings-weight-input input",
+      ),
+    ].every((input) => input.disabled),
+  ).toBe(true);
 });

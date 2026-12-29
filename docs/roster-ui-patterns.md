@@ -1304,8 +1304,10 @@ Reads follow the open season and permission scope. Failure replaces the summary 
 
 The Build roster header shows publication state once with distinct signup and
 roster labels. On desktop, counts and the two statuses share the first line.
-Header actions occupy the next line. On phones, Roster tools and Needs attention
-share one line and the same text size. Needs attention shows a count, warning
+Header actions occupy the next line. Review stays beside the roster status when it fits. On phones,
+Show signups to members and signup settings share a line, as do Roster tools and
+Needs attention. The disclosure buttons use the same text size and stay in
+place while their content opens below them. Needs attention shows a count, warning
 icon and disclosure arrow, uses the error state when any issue is red and is
 hidden when there are no issues. The signup visibility action reads “Show
 signups to members.”
@@ -1326,7 +1328,9 @@ While the bar is visible on phones, it takes the place of Back to top.
 
 Full weight accepts 155, 155k and 155000 as equivalent inputs, saves an integer
 and shows 155k after saving. This applies to Hosting clan weight ranges as well
-as player weights. Loot follows its own existing rules. Wait for the
+as player weights. Loot follows its own existing rules. Focus selects the
+displayed weight for replacement without changing its display to raw units.
+Wait for the
 active pointer or keyboard interaction to finish before reordering a sorted
 weight queue, and keep typed values through refresh and refusal. Keep saved,
 unconfirmed and failed hosting outcomes distinct. Use the shared normal, full
