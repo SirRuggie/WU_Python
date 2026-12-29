@@ -18,24 +18,25 @@ export default function SignupDeadlineAttention({
     requireMemberSeason: true,
     focusFallback,
   });
-  if (!passedDeadline) return null;
   return (
     <>
-      <AttentionSummary
-        items={[
-          {
-            title: "Signup deadline passed",
-            detail: passedDeadline,
-            action: {
-              label: "Close signups",
-              disabled: signup.busy,
-              onClick: (event?: MouseEvent<HTMLButtonElement>) =>
-                void signup.begin("close", event?.currentTarget),
+      {passedDeadline && (
+        <AttentionSummary
+          items={[
+            {
+              title: "Signup deadline passed",
+              detail: passedDeadline,
+              action: {
+                label: "Close signups",
+                disabled: signup.busy,
+                onClick: (event?: MouseEvent<HTMLButtonElement>) =>
+                  void signup.begin("close", event?.currentTarget),
+              },
             },
-          },
-        ]}
-      />
-      {signup.visibilityCheck}
+          ]}
+        />
+      )}
+      {passedDeadline && signup.visibilityCheck}
       {signup.error && <p role="alert">{signup.error}</p>}
       {signup.notice && <p role="status">{signup.notice}</p>}
       {signup.dialog}

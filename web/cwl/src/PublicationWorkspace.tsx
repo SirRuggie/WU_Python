@@ -109,6 +109,7 @@ export default function PublicationWorkspace({
   instructionsDirtyRef.current = instructionsDirty;
   const [loading, setLoading] = useState(false);
   const [signupOpen, setSignupOpen] = useState<boolean | null>(null);
+  const [checkingSignups, setCheckingSignups] = useState(true);
   const [checkingPublish, setCheckingPublish] = useState(false);
   const seasonReadId = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -163,7 +164,7 @@ export default function PublicationWorkspace({
   const readSignupState = useCallback(async () => {
     const sid = seasonId;
     const id = ++seasonReadId.current;
-    setSignupOpen(null);
+    setCheckingSignups(true);
     try {
       const state = await api<SeasonState>("/seasons");
       const selected = state.seasons?.find(
@@ -178,6 +179,9 @@ export default function PublicationWorkspace({
     } catch {
       if (id === seasonReadId.current && currentSeason.current === sid)
         setSignupOpen(null);
+    } finally {
+      if (id === seasonReadId.current && currentSeason.current === sid)
+        setCheckingSignups(false);
     }
   }, [seasonId]);
   async function reviewPublish(opener: HTMLElement) {
@@ -201,12 +205,11 @@ export default function PublicationWorkspace({
     setLoading(true);
     setError("");
     try {
-      const [result] = await Promise.all([
-        api<PublicationDraft>(
-          `/seasons/${encodeURIComponent(sid)}/publication`,
-        ),
-        readSignupState(),
-      ]);
+      const publication = api<PublicationDraft>(
+        `/seasons/${encodeURIComponent(sid)}/publication`,
+      );
+      void readSignupState();
+      const result = await publication;
       if (id !== requestId.current || currentSeason.current !== sid) return;
       setDraft(result);
       const savedInstructions =
@@ -232,6 +235,7 @@ export default function PublicationWorkspace({
     requestId.current += 1;
     seasonReadId.current += 1;
     setSignupOpen(null);
+    setCheckingSignups(true);
     setCheckingPublish(false);
     setDraft(null);
     setInstructions("");
@@ -254,7 +258,9 @@ export default function PublicationWorkspace({
     seasons
       .find((season) => String(season.id) === seasonId)
       ?.status.toLowerCase() === "archived";
-  const warnings = draft ? publicationWarnings(draft, signupOpen) : [];
+  const warnings = draft
+    ? publicationWarnings(draft, signupOpen, checkingSignups)
+    : [];
   const canPublish = Boolean(
     draft &&
       canManage &&
@@ -481,6 +487,7 @@ export default function PublicationWorkspace({
     >
       {confirmRevision !== null && draft && (
         <ConfirmDialog
+          describeChildren
           returnFocus={() =>
             publishOpener.current?.isConnected &&
             !publishOpener.current.matches(":disabled")
@@ -633,20 +640,27 @@ export default function PublicationWorkspace({
                     signupOpen && canSettings ? (
                       <DashboardLink
                         key={warning.id}
-                        className="button publication-capacity-warning"
+                        className="button roster-ui-button is-secondary publication-capacity-warning"
                         href={dashboardPath({
                           view: "staff",
                           season: seasonId,
                         })}
                         onNavigate={onSeasons ?? (() => {})}
                       >
-                        <TriangleAlert size={16} aria-hidden="true" />
-                        {warning.text} ›
+                        <span className="publication-warning-content">
+                          <TriangleAlert size={16} aria-hidden="true" />
+                          <span>{warning.text} ›</span>
+                        </span>
                       </DashboardLink>
                     ) : (
-                      <span key={warning.id}>
-                        <TriangleAlert size={16} aria-hidden="true" />
-                        {warning.text}
+                      <span
+                        key={warning.id}
+                        className="publication-capacity-warning publication-static-warning"
+                      >
+                        <span className="publication-warning-content">
+                          <TriangleAlert size={16} aria-hidden="true" />
+                          <span>{warning.text}</span>
+                        </span>
                       </span>
                     )
                   ) : (
@@ -660,8 +674,10 @@ export default function PublicationWorkspace({
                         else onFix(warning.id as ReadinessFilter);
                       }}
                     >
-                      <TriangleAlert size={16} aria-hidden="true" />
-                      {warning.text} ›
+                      <span className="publication-warning-content">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>{warning.text} ›</span>
+                      </span>
                     </Button>
                   ),
                 )}

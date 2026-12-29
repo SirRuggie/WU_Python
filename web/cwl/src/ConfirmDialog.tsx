@@ -14,6 +14,7 @@ export default function ConfirmDialog({
   hideCancel = false,
   cancelOnBackdrop = false,
   returnFocus,
+  describeChildren = false,
   children,
 }: {
   text: string;
@@ -26,6 +27,7 @@ export default function ConfirmDialog({
   hideCancel?: boolean;
   cancelOnBackdrop?: boolean;
   returnFocus?: () => HTMLElement | null;
+  describeChildren?: boolean;
   children?: ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
@@ -33,7 +35,8 @@ export default function ConfirmDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const submitted = useRef(false);
   const title = useId(),
-    description = useId();
+    description = useId(),
+    supplementalDescription = useId();
   useLayoutEffect(() => {
     const opener = document.activeElement;
     const modal = dialog.current!;
@@ -75,7 +78,11 @@ export default function ConfirmDialog({
         }
       }}
       aria-labelledby={title}
-      aria-describedby={description}
+      aria-describedby={
+        describeChildren && children
+          ? `${description} ${supplementalDescription}`
+          : description
+      }
       onClick={(event) => {
         if (cancelOnBackdrop && event.target === dialog.current) onCancel();
       }}
@@ -91,7 +98,11 @@ export default function ConfirmDialog({
       >
         {text}
       </p>
-      {children}
+      {describeChildren ? (
+        <div id={supplementalDescription}>{children}</div>
+      ) : (
+        children
+      )}
       <div className="confirm-dialog-actions">
         {!hideCancel && (
           <button autoFocus onClick={onCancel}>

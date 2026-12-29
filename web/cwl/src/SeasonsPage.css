@@ -35,3 +35,9 @@
 .season-facts dd {
   margin: 0;
 }
+
+.season-signup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}

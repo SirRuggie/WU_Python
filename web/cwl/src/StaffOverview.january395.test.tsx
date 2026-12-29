@@ -99,6 +99,11 @@ it("closes the shown season through the shared confirmation and refreshes the wa
     api.mock.calls.filter(([, method]) => method === "PATCH"),
   ).toHaveLength(1);
   expect(host.textContent).not.toContain("Signup deadline passed");
+  expect(
+    [...host.querySelectorAll('[role="status"]')].filter(
+      (node) => node.textContent === "Signups closed.",
+    ),
+  ).toHaveLength(1);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   expect(document.activeElement).toBe(host.querySelector("h1"));
 });

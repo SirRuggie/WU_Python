@@ -495,3 +495,100 @@ it("returns Cancel focus to the Close opener after the season check disables it"
     await cleanup();
   }
 });
+
+it.each(
+  [false, true].flatMap((published) =>
+    [false, true].map((shown) => ({ published, shown })),
+  ),
+)(
+  "closed signup action respects shown/published flags %#",
+  async ({ published, shown }) => {
+    const { host, cleanup } = await mount({
+      id: shown ? 2 : (null as unknown as number),
+      published,
+    });
+    try {
+      expect(!!button("Open signups", host)).toBe(shown && !published);
+      expect(!!button("Show and open signups", host)).toBe(!shown);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+it.each(
+  [false, true].flatMap((published) =>
+    [false, true].flatMap((shown) =>
+      [false, true].map((due) => ({ published, shown, due })),
+    ),
+  ),
+)(
+  "keeps the intended gold signup priority %#",
+  async ({ published, shown, due }) => {
+    const { host, cleanup } = await mount({
+      id: shown ? 2 : (null as unknown as number),
+      published,
+      open: true,
+      deadline: due ? "2020-01-01T12:00:00Z" : null,
+    });
+    try {
+      const show = button("Show to members", host),
+        close = button("Close signups", host);
+      if (show)
+        expect(show.classList.contains("is-primary")).toBe(!published && !due);
+      if (close)
+        expect(close.classList.contains("is-primary")).toBe(!published);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+it("keeps one closed notice after Seasons refresh changes its open flag", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  let open = true;
+  readiness.mockImplementation(async (_id, callback) => {
+    callback?.(true);
+    return { published: true, blockers: [], warnings: [] };
+  });
+  api.mockImplementation(async (path: string, method?: string) => {
+    if (method === "PATCH") open = false;
+    return path === "/seasons"
+      ? {
+          seasons: [{ ...dec, signup_open: open }],
+          member_season: { season_id: 2, revision: 4 },
+        }
+      : {};
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  function Fixture() {
+    const [flag, setFlag] = useState(true);
+    return (
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <SeasonsPage
+          seasonId="2"
+          seasons={[{ ...dec, signup_open: flag }]}
+          memberSeason={{ season_id: 2, revision: 4 }}
+          onRefresh={async () => setFlag(open)}
+          onSeasonChange={() => {}}
+          onBusy={() => {}}
+        />
+      </DashboardPermissions.Provider>
+    );
+  }
+  try {
+    await act(async () => root.render(<Fixture />));
+    await act(async () => button("Close signups", host).click());
+    await act(async () =>
+      button("Close signups", document.querySelector("dialog")!).click(),
+    );
+    expect(
+      [...host.querySelectorAll('[role="status"]')].filter(
+        (node) => node.textContent === "Signups closed.",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

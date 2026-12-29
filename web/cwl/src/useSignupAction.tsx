@@ -54,13 +54,15 @@ export default function useSignupAction(
     return () => cancelAnimationFrame(frame);
   }, [review, busy, focusFallback]);
   const generation = useRef(0);
+  const noticeSeason = useRef(season?.id);
   useEffect(() => {
     const id = ++generation.current;
     setState(null);
     setCheckFailed(false);
     setReview(null);
     setError("");
-    setNotice("");
+    if (noticeSeason.current !== season?.id) setNotice("");
+    noticeSeason.current = season?.id;
     void api<SeasonState>("/seasons")
       .then((value) => {
         if (id === generation.current) setState(value);

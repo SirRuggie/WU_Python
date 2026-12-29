@@ -404,10 +404,14 @@ export default function SeasonsPage({
               </p>
             )}
             {allowed && season.status !== "archived" && (
-              <>
+              <div className="season-signup-actions">
                 {memberSeason.season_id !== season.id && season.signup_open && (
                   <Button
-                    variant={publicationFact === true ? "secondary" : "primary"}
+                    variant={
+                      publicationFact === true || passedDeadline
+                        ? "secondary"
+                        : "primary"
+                    }
                     disabled={working}
                     onClick={(event) =>
                       void signup.begin("fix", event.currentTarget)
@@ -432,20 +436,23 @@ export default function SeasonsPage({
                       Close signups
                     </Button>
                   )}
-                {!season.signup_open && publicationFact === false && (
-                  <Button
-                    variant="primary"
-                    disabled={working}
-                    onClick={(event) =>
-                      void signup.begin("open", event.currentTarget)
-                    }
-                  >
-                    {memberSeason.season_id !== season.id
-                      ? "Show and open signups"
-                      : "Open signups"}
-                  </Button>
-                )}
-              </>
+                {!season.signup_open &&
+                  (publicationFact === false ||
+                    (publicationFact === true &&
+                      memberSeason.season_id !== season.id)) && (
+                    <Button
+                      variant="primary"
+                      disabled={working}
+                      onClick={(event) =>
+                        void signup.begin("open", event.currentTarget)
+                      }
+                    >
+                      {memberSeason.season_id !== season.id
+                        ? "Show and open signups"
+                        : "Open signups"}
+                    </Button>
+                  )}
+              </div>
             )}
             {signup.visibilityCheck}
             {signup.error && <p role="alert">{signup.error}</p>}

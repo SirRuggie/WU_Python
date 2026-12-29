@@ -60,6 +60,7 @@ export function underCapacityWarnings(draft: PublicationDraft) {
 export function publicationWarnings(
   draft: PublicationDraft,
   signupOpen: boolean | null,
+  checkingSignups = false,
 ) {
   const over = capacityWarnings(draft);
   const under = underCapacityWarnings(draft);
@@ -69,7 +70,14 @@ export function publicationWarnings(
   ).length;
   return [
     ...(signupOpen === null
-      ? [{ id: "signup", text: "Signup state unavailable" }]
+      ? [
+          {
+            id: "signup",
+            text: checkingSignups
+              ? "Checking signups…"
+              : "Signup state unavailable",
+          },
+        ]
       : signupOpen
         ? [{ id: "signup", text: "Signups are still open" }]
         : []),

@@ -271,3 +271,98 @@ it("excludes an unset-size clan with one player from both page and publish-windo
     api.mock.calls.every(([, method]) => !method || method === "GET"),
   ).toBe(true);
 });
+
+it("shows Checking on the first signup read and keeps known warnings through slow Refresh and Publish", async () => {
+  let resolve!: (value: unknown) => void;
+  const state = { seasons: [{ ...season, signup_open: true }] };
+  const data = {
+    ...preview,
+    preview: { ...preview.preview, unassigned_count: 0 },
+  };
+  api.mockImplementation(async (path: string) =>
+    path === "/seasons"
+      ? new Promise((yes) => {
+          resolve = yes;
+        })
+      : data,
+  );
+  const { host } = await mount();
+  expect(host.textContent).toContain("Checking signups…");
+  expect(host.textContent).not.toContain("Signup state unavailable");
+  expect(host.textContent).not.toContain("Checks clear");
+  await act(async () => resolve(state));
+  for (const action of ["Refresh", "Publish roster"]) {
+    let finish!: (value: unknown) => void;
+    api.mockImplementation(async (path: string) =>
+      path === "/seasons"
+        ? new Promise((yes) => {
+            finish = yes;
+          })
+        : data,
+    );
+    await act(async () =>
+      action === "Refresh"
+        ? host
+            .querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!
+            .click()
+        : [...host.querySelectorAll("button")]
+            .find((b) => b.textContent === "Publish roster")!
+            .click(),
+    );
+    expect(host.textContent).toContain("Signups are still open");
+    expect(host.textContent).not.toContain("Signup state unavailable");
+    await act(async () => finish(state));
+  }
+  const dialog = document.querySelector("dialog")!;
+  const descriptions = dialog
+    .getAttribute("aria-describedby")!
+    .split(" ")
+    .map((id) => document.getElementById(id)!);
+  expect(
+    descriptions.some(
+      (element) => !!element.querySelector(".publication-confirm-warnings"),
+    ),
+  ).toBe(true);
+  expect(
+    host.querySelectorAll(".publication-warning-content").length,
+  ).toBeGreaterThan(0);
+});
+
+it("only replaces a known signup flag with Unavailable after failure and shows Checking on its retry", async () => {
+  const data = {
+    ...preview,
+    preview: { ...preview.preview, unassigned_count: 0 },
+  };
+  api.mockImplementation(async (path: string) =>
+    path === "/seasons"
+      ? { seasons: [{ ...season, signup_open: false }] }
+      : data,
+  );
+  const { host } = await mount();
+  let reject!: (error: Error) => void, resolve!: (value: unknown) => void;
+  api.mockImplementation(async (path: string) =>
+    path === "/seasons"
+      ? new Promise((yes, no) => {
+          resolve = yes;
+          reject = no;
+        })
+      : data,
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click(),
+  );
+  expect(host.textContent).not.toContain("Signup state unavailable");
+  await act(async () => reject(new Error("offline")));
+  expect(host.textContent).toContain("Signup state unavailable");
+  expect(host.textContent).not.toContain("Checks clear");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click(),
+  );
+  expect(host.textContent).toContain("Checking signups…");
+  expect(host.textContent).not.toContain("Signup state unavailable");
+  await act(async () =>
+    resolve({ seasons: [{ ...season, signup_open: false }] }),
+  );
+  expect(host.textContent).not.toContain("Checking signups…");
+  expect(host.textContent).not.toContain("Signup state unavailable");
+});

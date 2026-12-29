@@ -2887,9 +2887,11 @@ shows Checking… during its read and Unavailable after a failed read. It does n
 infer past transitions. A hidden month whose signups are already open offers
 Show to members through the existing visibility confirmation. If its deadline
 has passed or its roster is published, it also retains one Close signups action.
-Opening signups, including Show and open signups, requires a confirmed
-unpublished roster fact. Pending publication remains Checking… when a separate
-bonus readiness read fails.
+Opening signups requires a confirmed publication fact. A shown published
+season has no Open action; a hidden season retains Show and open signups even
+when published. Pending publication remains Checking… when a separate bonus
+readiness read fails. Signup actions have an 8px gap. When a hidden unpublished
+season is overdue, Close signups keeps gold and Show to members is secondary.
 
 Seasons retains Close signups after publication while signups are open. It
 becomes secondary beside the gold Start next month action. An unlocked season
@@ -2903,7 +2905,13 @@ appear as time passes, without closing signups automatically.
 
 Finalize rereads signup state on Refresh and before opening the publish window.
 Open signups are the first warning, with a Seasons destination for settings
-staff. A failed read shows Signup state unavailable and suppresses Checks clear.
+staff. Known signup state stays visible while Refresh or the pre-publish read
+runs. Without a known state, the row reads Checking signups… until completion.
+A failed read shows Signup state unavailable and suppresses Checks clear.
+Warning chips share dimensions and an 8px icon-to-copy gap. Wrapped text stays
+beside the icon. The confirmation includes its warning list in the accessible
+description through a shared-dialog opt-in. After closing signups, one status
+notice persists on Seasons and outside the removed Staff overview warning.
 The shared warning list continues with unplaced accounts, missing weights,
 clans over their size and occupied clans under their size. Fillers occupy seats
 for the under-size count. Empty and unset clans are excluded. Under-size warnings

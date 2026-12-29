@@ -447,3 +447,36 @@ body:has(.announcement-preview-dialog[open]) {
     flex: 0 0 auto;
   }
 }
+
+.finalize-review .publication-warning-content {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--wu-space-2);
+  text-align: left;
+}
+.finalize-review .publication-warning-content svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.finalize-review .publication-check-chips .publication-capacity-warning {
+  box-sizing: border-box;
+  min-height: 44px;
+  border-radius: var(--roster-radius-pill);
+  font-size: var(--wu-text-md);
+  padding: var(--wu-space-1) var(--wu-space-3);
+}
+@media (max-width: 480px) {
+  .finalize-review .publication-check-chips .publication-capacity-warning {
+    width: 100%;
+  }
+}
+
+.finalize-review .publication-static-warning {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--roster-warning);
+}
+.finalize-review .publication-capacity-warning > span {
+  min-width: 0;
+}
