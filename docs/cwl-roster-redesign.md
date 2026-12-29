@@ -2922,3 +2922,41 @@ order. Its existing unplaced acknowledgement and draft revision guard still
 apply. Part B uses existing read and confirmation paths for all mutations.
 Implementation checks and isolated phone and desktop review are in progress;
 this decision records the approved behavior, with release tracked separately.
+
+### Refused saves (395C)
+
+A refused Assign keeps its review, selected accounts and clan search. A conflict
+reads the roster again and removes only accounts that are no longer present.
+The reason and the request to review the changed roster appear in the panel
+footer. A failed or lost assignment reply reads the saved roster before another
+explicit attempt. A matching saved destination and lock close the review with
+“Assignment already saved.” A failed check keeps assignment disabled until
+“Check saved assignment” completes. This check performs a read only.
+Pending outcomes stay in the signed-in actor's in-memory session, scoped by
+season, through page and season changes and keyed roster remounts. Signing out
+or changing the signed-in account replaces that session. A superseded read
+retains the pending outcome. A rejected conflict stays rejected through failed
+reads and cannot become an already-saved result from a later matching state.
+A successful check in Details closes its nested Assign sheet to reveal the
+saved result. A pending network save retains its in-flight fence across a
+remount. The page waits for that request to settle before showing Check or
+accepting another assignment; settlement never automatically repeats the save.
+
+The Details confirm step for Main/Lazy switches, Remove signup and Unassign
+shows the failure in its own alert and accepts a fresh explicit confirmation.
+Its opt-in retry fence keeps double selection to one request and preserves the
+shared dialog's default one-submit behavior. Permission expiry still closes
+and clears; a Details conflict still refreshes and closes.
+
+Build mutation errors use the fixed result bar with Close, one announcement
+and selection-bar clearance. They replace earlier results and their Undo.
+After a successful Unassign retry, retained Details focuses Change clan.
+After Remove closes Details, an absent opener falls back to the roster list
+heading; an available opener keeps the ordinary return behavior.
+Initial and ordinary refresh load errors retain the page-level Retry flow.
+
+Development checks cover the real Assign panel's retained search and footer
+focus, revision conflicts, failed reconciliation reads, stored assignments with
+lost replies, permission expiry and Details confirmation retries. Isolated
+phone and desktop browser checks and the complete regression gates are
+recorded in the review artifact before READY. No release is recorded here.

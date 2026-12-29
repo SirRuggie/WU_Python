@@ -16,6 +16,8 @@ export default function ConfirmDialog({
   returnFocus,
   describeChildren = false,
   children,
+  retryOnFailure = false,
+  error,
 }: {
   text: string;
   heading?: string;
@@ -30,10 +32,16 @@ export default function ConfirmDialog({
   describeChildren?: boolean;
   children?: ReactNode;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<boolean | void>;
+  retryOnFailure?: boolean;
+  error?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitted = useRef(false);
+  const errorElement = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error) errorElement.current?.focus();
+  }, [error]);
   const title = useId(),
     description = useId(),
     supplementalDescription = useId();
@@ -103,6 +111,11 @@ export default function ConfirmDialog({
       ) : (
         children
       )}
+      {error && (
+        <p role="alert" tabIndex={-1} ref={errorElement}>
+          {error}
+        </p>
+      )}
       <div className="confirm-dialog-actions">
         {!hideCancel && (
           <button autoFocus onClick={onCancel}>
@@ -116,7 +129,16 @@ export default function ConfirmDialog({
           onClick={() => {
             if (disabled || submitted.current) return;
             submitted.current = true;
-            onConfirm();
+            const result = onConfirm();
+            if (retryOnFailure)
+              void Promise.resolve(result).then(
+                (saved) => {
+                  if (saved === false) submitted.current = false;
+                },
+                () => {
+                  submitted.current = false;
+                },
+              );
           }}
         >
           {confirmLabel}

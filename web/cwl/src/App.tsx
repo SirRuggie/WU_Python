@@ -1,3 +1,4 @@
+import type { AssignmentAttempt } from "./assignmentRecovery";
 import type { HostingClanAttempt } from "./HostingClanControls";
 import HelpButton from "./HelpButton";
 import { clearSnapshots } from "./snapshotCache";
@@ -149,6 +150,10 @@ const tagPath = (tag: string) => encodeURIComponent(tag);
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
+  const assignmentAttempts = useMemo(
+    () => new Map<string, AssignmentAttempt>(),
+    [session?.user.id],
+  );
   const hostingClanAttempts = useMemo(
     () => new Map<string, HostingClanAttempt>(),
     [session?.user.id],
@@ -2781,6 +2786,7 @@ function App() {
                   memberSeasonId={memberSeason.season_id}
                   remindersWritable={session.can_edit}
                   hostingAttempts={hostingClanAttempts}
+                  assignmentAttempts={assignmentAttempts}
                   steps={rosterSteps}
                   onPublication={(draft) =>
                     setFlowPublication({ season: seasonId, draft })

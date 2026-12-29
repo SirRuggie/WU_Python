@@ -1,3 +1,7 @@
+import {
+  beginAssignmentAttempt,
+  type AssignmentAttempt,
+} from "./assignmentRecovery";
 import { seasonMonth } from "./seasonLabels";
 import useDeclarationMisses from "./useDeclarationMisses";
 import { countLabel } from "./countLabel";
@@ -83,6 +87,7 @@ type Props = {
   remindersWritable?: boolean;
   steps?: ReactNode;
   hostingAttempts?: Map<string, HostingClanAttempt>;
+  assignmentAttempts?: Map<string, AssignmentAttempt>;
   onFamilyClans?: () => void;
   onPublication?: (draft: import("./publication").PublicationDraft) => void;
   onClanWeights?: (player?: string, clan?: string) => void;
@@ -106,7 +111,7 @@ type Props = {
   onSeasonRefresh?: () => Promise<void>;
   onBusy?: (busy: boolean) => void;
 };
-type Feedback = { kind: "success" | "error"; text: string };
+type Feedback = { kind: "success" | "error"; text: string; mutation?: boolean };
 const errorText = (error: unknown) =>
   error instanceof Error
     ? error.message
@@ -122,6 +127,7 @@ export default function RosterWorkspace({
   onClanWeights,
   onFamilyClans,
   onPublication,
+  assignmentAttempts: providedAssignmentAttempts,
   seasons,
   onSeasonChange,
   initialReadiness = "all",
@@ -161,6 +167,48 @@ export default function RosterWorkspace({
   const [compareJump, setCompareJump] = useState(0);
   const [hasPublication, setHasPublication] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [assignmentError, setAssignmentError] = useState(() =>
+    providedAssignmentAttempts?.has(seasonId)
+      ? "The save is not confirmed. Check the saved assignment before trying again."
+      : "",
+  );
+  const workspaceMounted = useRef(true);
+  useEffect(() => {
+    workspaceMounted.current = true;
+    return () => {
+      workspaceMounted.current = false;
+    };
+  }, []);
+  const localAssignmentAttempts = useRef(new Map<string, AssignmentAttempt>());
+  const assignmentAttempts =
+    providedAssignmentAttempts || localAssignmentAttempts.current;
+  const [assignmentRecovery, updateAssignmentRecovery] =
+    useState<AssignmentAttempt | null>(
+      () => assignmentAttempts.get(seasonId) || null,
+    );
+  const setAssignmentRecovery = (request: AssignmentAttempt | null) => {
+    if (request) assignmentAttempts.set(request.seasonId, request);
+    else assignmentAttempts.delete(seasonId);
+    if (!request || request.seasonId === activeSeason.current)
+      updateAssignmentRecovery(request);
+  };
+  useEffect(() => {
+    if (!assignmentRecovery?.pending) return;
+    let current = true;
+    setAssignmentError(
+      "Assignment save is still running. Wait before checking or trying again.",
+    );
+    void assignmentRecovery.settled.then(() => {
+      if (!current) return;
+      updateAssignmentRecovery({ ...assignmentRecovery });
+      setAssignmentError(
+        "The save is not confirmed. Check the saved assignment before trying again.",
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [assignmentRecovery]);
   const [panel, setPanel] = useState<
     "assign" | "signup" | "balance" | "auto" | null
   >(null);
@@ -186,6 +234,7 @@ export default function RosterWorkspace({
     trigger: HTMLElement,
     tags?: string[],
   ) => {
+    if (!assignmentRecovery) setAssignmentError("");
     setPanelTrigger(trigger);
     setPanelTagsOverride(tags ?? null);
     setFeedback(null);
@@ -712,6 +761,7 @@ export default function RosterWorkspace({
       }
       setFeedback({
         kind: "error",
+        mutation: true,
         text: `${success} The latest roster could not be loaded: ${errorText(error)}`,
       });
     }
@@ -722,6 +772,8 @@ export default function RosterWorkspace({
       setSelectedTags([]);
       setEditingTag(null);
       closePanel();
+      undoReceipt.current = null;
+      setUndoToast(null);
       setFeedback({ kind: "error", text: error.message });
       return;
     }
@@ -734,11 +786,18 @@ export default function RosterWorkspace({
         /* Original conflict remains the useful error. */
       }
       closePanel();
+      undoReceipt.current = null;
+      setUndoToast(null);
       setFeedback({
         kind: "error",
+        mutation: true,
         text: `${error.message} The roster was refreshed; review it and try again.${hadAccountEditor ? " The account editor closed. Reopen it to review the latest saved values." : ""}`,
       });
-    } else setFeedback({ kind: "error", text: errorText(error) });
+    } else {
+      undoReceipt.current = null;
+      setUndoToast(null);
+      setFeedback({ kind: "error", text: errorText(error), mutation: true });
+    }
   };
   const removeActedOnSelection = (tags: string[]) => {
     const previous = selectionRef.current;
@@ -747,15 +806,115 @@ export default function RosterWorkspace({
     applySelection(remaining);
     return previous.length > 0 && remaining.length === 0;
   };
+  const checkAssignment = async (
+    request: AssignmentAttempt,
+    cause?: unknown,
+  ): Promise<boolean> => {
+    if (cause instanceof ApiError && cause.status === 409)
+      request.rejected = true;
+    const conflict = !!request.rejected;
+    assignmentAttempts.set(request.seasonId, request);
+    if (!workspaceMounted.current || request.pending) return false;
+    try {
+      const latest = await refresh();
+      if (
+        !latest ||
+        !workspaceMounted.current ||
+        activeSeason.current !== request.seasonId
+      ) {
+        setAssignmentRecovery(request);
+        if (activeSeason.current === request.seasonId)
+          setAssignmentError(
+            "The save is not confirmed. Check the saved assignment before trying again.",
+          );
+        return false;
+      }
+      const present = new Set(latest.accounts.map((account) => account.tag));
+      setPanelTagsOverride(
+        (tags) => tags?.filter((tag) => present.has(tag)) ?? null,
+      );
+      setAssignmentRecovery(null);
+      const saved =
+        !conflict &&
+        request.tags.every((tag) => {
+          const account = latest.accounts.find((row) => row.tag === tag);
+          return (
+            account?.assigned_clan_tag === request.destination &&
+            account.kept === (request.destination !== null)
+          );
+        });
+      if (saved) {
+        removeActedOnSelection(request.tags);
+        setAssignmentError("");
+        setFeedback(null);
+        setUndoToast({
+          status: "unavailable",
+          message: "Assignment already saved.",
+        });
+        return true;
+      }
+      const message = conflict
+        ? `${errorText(cause)} The roster changed. Review the selected accounts and try again.`
+        : `The save is not confirmed. ${cause ? errorText(cause) + " " : ""}The roster was checked. Review it before trying again.`;
+      setAssignmentError(message);
+      setFeedback(null);
+      return false;
+    } catch (error) {
+      if (
+        !workspaceMounted.current ||
+        activeSeason.current !== request.seasonId
+      )
+        return false;
+      if (error instanceof ApiError && [401, 403].includes(error.status)) {
+        setAssignmentRecovery(request);
+        setAssignmentError(
+          "The save is not confirmed. Check the saved assignment before trying again.",
+        );
+        await fail(error);
+        return false;
+      }
+      setAssignmentRecovery(request);
+      setAssignmentError(
+        `The save is not confirmed. The roster could not be checked: ${errorText(error)} Check it before trying again.`,
+      );
+      setFeedback(null);
+      return false;
+    }
+  };
+  const retryAssignmentRead = async () => {
+    if (!assignmentRecovery || assignmentRecovery.pending || busy) return false;
+    setBusy(true);
+    try {
+      const saved = await checkAssignment(assignmentRecovery);
+      if (saved) closePanel();
+      return saved;
+    } finally {
+      setBusy(false);
+    }
+  };
   const edit = async (
     tag: string,
     body: Record<string, unknown>,
     success: string,
     onFailure?: (message: string) => void,
   ): Promise<boolean> => {
-    if (!canRoster || !roster || !seasonId || working || archived) return false;
+    if (
+      !canRoster ||
+      !roster ||
+      !seasonId ||
+      working ||
+      archived ||
+      ("assigned_clan_tag" in body && assignmentAttempts.has(seasonId))
+    )
+      return false;
     const sid = seasonId;
+    const assignmentRequest =
+      "assigned_clan_tag" in body && body.assigned_clan_tag !== null
+        ? beginAssignmentAttempt(sid, [tag], body.assigned_clan_tag as string)
+        : null;
+    if (assignmentRequest) assignmentAttempts.set(sid, assignmentRequest);
     if ("assigned_clan_tag" in body) {
+      setAssignmentError("");
       undoReceipt.current = null;
       setUndoToast(null);
     }
@@ -766,6 +925,13 @@ export default function RosterWorkspace({
         revision: roster.revision,
         ...body,
       });
+      assignmentRequest?.settle();
+      if (
+        assignmentRequest &&
+        workspaceMounted.current &&
+        activeSeason.current === sid
+      )
+        assignmentAttempts.delete(sid);
       if (activeSeason.current === sid) {
         const assignment = "assigned_clan_tag" in body;
         const selectionClosed = assignment && removeActedOnSelection([tag]);
@@ -780,6 +946,23 @@ export default function RosterWorkspace({
       }
       return true;
     } catch (error) {
+      assignmentRequest?.settle();
+      if (
+        assignmentRequest &&
+        error instanceof ApiError &&
+        [401, 403].includes(error.status) &&
+        assignmentAttempts.get(sid) === assignmentRequest
+      ) {
+        assignmentAttempts.delete(sid);
+        if (workspaceMounted.current && activeSeason.current === sid)
+          updateAssignmentRecovery(null);
+      }
+      if (
+        assignmentRequest &&
+        error instanceof ApiError &&
+        error.status === 409
+      )
+        assignmentRequest.rejected = true;
       onFailure?.(
         error instanceof ApiError && error.status === 409
           ? "Changed by someone else. Refresh and try again."
@@ -795,7 +978,14 @@ export default function RosterWorkspace({
             kind: "error",
             text: "Changed by someone else · Refresh",
           });
-        else await fail(error);
+        else if (
+          "assigned_clan_tag" in body &&
+          body.assigned_clan_tag !== null
+        ) {
+          if (error instanceof ApiError && [401, 403].includes(error.status))
+            await fail(error);
+          else return await checkAssignment(assignmentRequest!, error);
+        } else await fail(error);
       }
       return false;
     } finally {
@@ -951,6 +1141,19 @@ export default function RosterWorkspace({
       setSelectionNotice("");
     }
   };
+  useEffect(() => {
+    setAssignmentError(
+      assignmentAttempts.get(seasonId)?.pending
+        ? "Assignment save is still running. Wait before checking or trying again."
+        : assignmentAttempts.has(seasonId)
+          ? "The save is not confirmed. Check the saved assignment before trying again."
+          : "",
+    );
+    updateAssignmentRecovery(assignmentAttempts.get(seasonId) || null);
+  }, [seasonId, assignmentAttempts]);
+  useEffect(() => {
+    if (!assignmentAttempts.has(seasonId)) setAssignmentError("");
+  }, [editingTag]);
   const assignSelected = async (
     destination: string | null,
   ): Promise<boolean> => {
@@ -962,11 +1165,19 @@ export default function RosterWorkspace({
       archived ||
       mutationPending.current ||
       !panelTags.length ||
+      assignmentAttempts.has(seasonId) ||
       panelTags.length > 50
     )
       return false;
     const sid = seasonId;
     const requestedTags = [...panelTags];
+    const assignmentRequest = beginAssignmentAttempt(
+      sid,
+      requestedTags,
+      destination,
+    );
+    assignmentAttempts.set(sid, assignmentRequest);
+    setAssignmentError("");
     undoReceipt.current = null;
     setUndoToast(null);
     mutationPending.current = true;
@@ -979,6 +1190,9 @@ export default function RosterWorkspace({
         assigned_clan_tag: destination,
         include_locked: true,
       });
+      assignmentRequest.settle();
+      if (workspaceMounted.current && activeSeason.current === sid)
+        assignmentAttempts.delete(sid);
       if (activeSeason.current === sid) {
         const selectionClosed = removeActedOnSelection(requestedTags);
         await afterWrite(
@@ -992,8 +1206,24 @@ export default function RosterWorkspace({
       }
       return true;
     } catch (cause) {
-      if (activeSeason.current === sid) await fail(cause);
-      return false;
+      assignmentRequest.settle();
+      if (
+        cause instanceof ApiError &&
+        [401, 403].includes(cause.status) &&
+        assignmentAttempts.get(sid) === assignmentRequest
+      ) {
+        assignmentAttempts.delete(sid);
+        if (workspaceMounted.current && activeSeason.current === sid)
+          updateAssignmentRecovery(null);
+      }
+      if (cause instanceof ApiError && cause.status === 409)
+        assignmentRequest.rejected = true;
+      if (activeSeason.current !== sid) return false;
+      if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        await fail(cause);
+        return false;
+      }
+      return await checkAssignment(assignmentRequest, cause);
     } finally {
       mutationPending.current = false;
       setBusy(false);
@@ -1116,13 +1346,12 @@ export default function RosterWorkspace({
           }
         }
         await fail(error);
-        setUndoToast({
-          status: "unavailable",
-          message:
-            error instanceof ApiError && [404, 409].includes(error.status)
-              ? "Undo no longer available"
-              : "Undo could not be confirmed. Refresh the roster before trying again.",
-        });
+        const message =
+          error instanceof ApiError && [404, 409].includes(error.status)
+            ? "Undo no longer available"
+            : "Undo could not be confirmed. Refresh the roster before trying again.";
+        if (!(error instanceof ApiError && [401, 403].includes(error.status)))
+          setFeedback({ kind: "error", mutation: true, text: message });
       }
     } finally {
       mutationPending.current = false;
@@ -1207,18 +1436,27 @@ export default function RosterWorkspace({
   const signupToolbarTarget = (
     <div className="roster-toolbar-signup" ref={setSignupActionTarget} />
   );
+  const mutationError = feedback?.kind === "error" && feedback.mutation;
+  const visibleResult = useMemo(
+    () =>
+      feedback?.kind === "error" && feedback.mutation
+        ? { status: "error" as const, message: feedback.text }
+        : undoToast,
+    [feedback, undoToast],
+  );
   const globalUndoResult =
-    undoToast && !panel && !editingTag && (canRoster || canSignups) ? (
+    visibleResult && !panel && !editingTag && (canRoster || canSignups) ? (
       <RosterUndoToast
-        state={undoToast}
-        announce={announcedUndoToast.current !== undoToast}
+        state={visibleResult}
+        announce={announcedUndoToast.current !== visibleResult}
         onAnnounced={() => {
-          announcedUndoToast.current = undoToast;
+          announcedUndoToast.current = visibleResult;
         }}
-        allowUndo={canRoster}
+        allowUndo={canRoster && !mutationError}
         bottomOffset={selectedTags.length ? barHeight + 24 : 16}
         onDismiss={() => {
           setUndoToast(null);
+          if (mutationError) setFeedback(null);
           focusListHeading();
         }}
         onUndo={() => void undoPlacement()}
@@ -1244,6 +1482,15 @@ export default function RosterWorkspace({
           hiddenTags={panelHiddenTags}
           busy={working}
           trigger={panelTrigger}
+          error={assignmentError}
+          recoveryRequired={assignmentRecovery !== null}
+          onRefresh={
+            assignmentRecovery?.pending
+              ? undefined
+              : async () => {
+                  await retryAssignmentRead();
+                }
+          }
           onClose={closePanel}
           onAssign={assignSelected}
           onKeepPool={(pool) => {
@@ -1541,7 +1788,7 @@ export default function RosterWorkspace({
           </button>
         </p>
       )}
-      {feedback && (
+      {feedback && !panel && !editingTag && !mutationError && (
         <div
           className={`notice ${feedback.kind}`}
           role={feedback.kind === "error" ? "alert" : "status"}
@@ -1716,11 +1963,13 @@ export default function RosterWorkspace({
               roster.accounts.some((a) => a.tag === editingTag) && (
                 <RosterPlayerDialog
                   dialogRef={detailsDialog}
-                  returnFocus={() =>
-                    selectionRef.current.length > 0
-                      ? document.getElementById(`roster-account-${editingTag}`)
-                      : null
-                  }
+                  returnFocus={() => {
+                    const opener = document.getElementById(
+                      `roster-account-${editingTag}`,
+                    );
+                    if (!opener?.isConnected) return listHeading.current;
+                    return selectionRef.current.length > 0 ? opener : null;
+                  }}
                   declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
                   onFillerChanged={async (saved) => {
@@ -1779,7 +2028,16 @@ export default function RosterWorkspace({
                     )
                   }
                   busy={busy}
-                  error={feedback?.kind === "error" ? feedback.text : undefined}
+                  error={
+                    assignmentError ||
+                    (feedback?.kind === "error" ? feedback.text : undefined)
+                  }
+                  assignmentRecoveryRequired={assignmentRecovery !== null}
+                  onCheckAssignment={
+                    assignmentRecovery?.pending
+                      ? undefined
+                      : retryAssignmentRead
+                  }
                   onClose={() => {
                     if (!busy) setEditingTag(null);
                   }}

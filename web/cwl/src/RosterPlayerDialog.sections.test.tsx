@@ -616,3 +616,67 @@ it("restores focus to the real Details switch after confirmation and lets Escape
   );
   expect(close).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ["Switch to Lazy CWL", "Confirm signup change", "pool"],
+  ["Remove signup", "Remove signup", "remove"],
+  ["Unassign from clan", "Unassign from clan", "save"],
+])(
+  "395 keeps %s failure inside the confirm step and enables an explicit second try",
+  async (open, label, target) => {
+    const action =
+      target === "pool" ? poolChange : target === "remove" ? remove : save;
+    action
+      .mockRejectedValueOnce(
+        new Error("Service unavailable, save not confirmed"),
+      )
+      .mockResolvedValueOnce(true);
+    await render();
+    await click(open);
+    const confirm = () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "dialog.confirm-dialog button",
+        ),
+      ].find((button) => button.textContent?.trim() === label)!;
+    await act(async () => {
+      confirm().click();
+      confirm().click();
+    });
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector("dialog.confirm-dialog [role=alert]")?.textContent,
+    ).toBe("Service unavailable, save not confirmed");
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    await act(async () => confirm().click());
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("dialog.confirm-dialog")).toBeNull();
+  },
+);
+
+it("395 closes the nested Assign sheet after Check saved assignment confirms it", async () => {
+  const check = vi.fn(async () => true);
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <RosterPlayerDialog
+          account={account}
+          clans={roster.clans}
+          roster={roster}
+          busy={false}
+          error="The save is not confirmed."
+          assignmentRecoveryRequired
+          onCheckAssignment={check}
+          onClose={close}
+          onSave={save}
+          onRemove={remove}
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  await click("Change clan");
+  expect(document.querySelector(".roster-assign-panel")).not.toBeNull();
+  await click("Check saved assignment");
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(document.querySelector(".roster-assign-panel")).toBeNull();
+});

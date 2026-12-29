@@ -22,6 +22,9 @@ type Props = {
   trigger: HTMLElement | null;
   onClose: () => void;
   onAssign: (destination: string | null) => Promise<boolean>;
+  error?: string;
+  recoveryRequired?: boolean;
+  onRefresh?: () => Promise<void>;
   onKeepPool?: (pool: "main" | "lazy") => void;
 };
 
@@ -77,12 +80,23 @@ export default function RosterAssignPanel({
   onClose,
   onAssign,
   onKeepPool,
+  error: serverError,
+  recoveryRequired = false,
+  onRefresh,
 }: Props) {
   const pending = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const focusAfterKeep = useRef(false);
   const [selectionAnnouncement, setSelectionAnnouncement] = useState("");
-  const [error, setError] = useState("");
+  const [localError, setError] = useState("");
+  const error = serverError || localError;
+  const errorElement = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) {
+      errorElement.current?.focus();
+      errorElement.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [error]);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
   const hidden = new Set(hiddenTags);
@@ -143,6 +157,7 @@ export default function RosterAssignPanel({
       : "no weights";
   const unavailable =
     busy ||
+    recoveryRequired ||
     submitting ||
     selectedAccounts.length === 0 ||
     selectedAccounts.length > 50;
@@ -183,6 +198,27 @@ export default function RosterAssignPanel({
       trigger={trigger}
       busy={busy || submitting}
       expandOnSearchFocus
+      footer={
+        error ? (
+          <div
+            role="alert"
+            tabIndex={-1}
+            ref={errorElement}
+            className="roster-assign-error"
+          >
+            {error}
+            {recoveryRequired && onRefresh && (
+              <button
+                type="button"
+                disabled={busy || submitting}
+                onClick={() => void onRefresh()}
+              >
+                Check saved assignment
+              </button>
+            )}
+          </div>
+        ) : undefined
+      }
       onClose={() => {
         if (!pending.current) onClose();
       }}
@@ -505,11 +541,6 @@ export default function RosterAssignPanel({
             </details>
           )}
         </div>
-        {error && (
-          <p role="alert" className="roster-assign-error">
-            {error}
-          </p>
-        )}
       </div>
     </ActionPanel>
   );

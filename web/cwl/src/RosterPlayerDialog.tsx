@@ -51,6 +51,8 @@ type Props = {
   locations?: LocationRecords;
   busy: boolean;
   error?: string;
+  assignmentRecoveryRequired?: boolean;
+  onCheckAssignment?: () => Promise<boolean>;
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<boolean>;
   onReload?: () => Promise<void>;
@@ -106,6 +108,8 @@ export default function RosterPlayerDialog({
   locations,
   busy,
   error,
+  assignmentRecoveryRequired,
+  onCheckAssignment,
   onClose,
   onSave,
   onRemove,
@@ -187,7 +191,12 @@ export default function RosterPlayerDialog({
     pending.current = true;
     setLocalError("");
     try {
-      return await action();
+      const saved = await action();
+      if (!saved)
+        setLocalError(
+          "The save is not confirmed. Review the error and try again.",
+        );
+      return saved;
     } catch (cause) {
       setLocalError(
         cause instanceof Error ? cause.message : "Could not save changes.",
@@ -226,22 +235,35 @@ export default function RosterPlayerDialog({
   }
   const poolSwitchButton = useRef<HTMLButtonElement>(null);
   const restorePoolFocus = useRef(false);
+  const restorePlacementFocus = useRef(false);
+  const placementSection = useRef<HTMLElement>(null);
+  const detailsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!restorePoolFocus.current || review || busy) return;
+    if (
+      (!restorePoolFocus.current && !restorePlacementFocus.current) ||
+      review ||
+      busy
+    )
+      return;
     const frame = requestAnimationFrame(() => {
-      const button = poolSwitchButton.current;
-      if (button?.isConnected && !button.disabled) {
+      const target = restorePoolFocus.current
+        ? poolSwitchButton.current
+        : placementSection.current?.querySelector<HTMLButtonElement>(
+            "button:not(:disabled)",
+          ) || detailsHeading.current;
+      if (target?.isConnected && !target.matches(":disabled")) {
         restorePoolFocus.current = false;
-        button.focus({ preventScroll: true });
+        restorePlacementFocus.current = false;
+        target.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
   }, [review, busy]);
   const targetPool: Pool = account.pool === "main" ? "lazy" : "main";
   async function confirm() {
-    if (!review || dirty) return;
+    if (!review || dirty) return false;
     const action = review;
-    if (action === "unassign" ? !canRoster : !canSignups) return;
+    if (action === "unassign" ? !canRoster : !canSignups) return false;
     const success = await run(() =>
       action === "remove"
         ? onRemove()
@@ -251,9 +273,11 @@ export default function RosterPlayerDialog({
     );
     if (success) {
       if (action === "pool") restorePoolFocus.current = true;
+      if (action === "unassign") restorePlacementFocus.current = true;
       setReview(null);
       if (action === "remove") onClose();
     }
+    return success;
   }
   const source = account.clan_weight_managed
     ? "Clan weights"
@@ -275,7 +299,7 @@ export default function RosterPlayerDialog({
     >
       <section className="roster-player-dialog roster-ui" aria-busy={busy}>
         <header className="details-player-heading">
-          <h2>
+          <h2 ref={detailsHeading} tabIndex={-1}>
             <TownHallIcon level={account.town_hall} />
             {account.player_name}
           </h2>
@@ -361,7 +385,7 @@ export default function RosterPlayerDialog({
           </p>
         </section>
         {canRoster && !archived && (
-          <section aria-label="Placement">
+          <section aria-label="Placement" ref={placementSection}>
             <h3>Placement</h3>
             <Button
               disabled={busy || dirty || !roster}
@@ -486,8 +510,12 @@ export default function RosterPlayerDialog({
             </small>
           </section>
         )}
-        {(localError || error) && <p role="alert">{localError || error}</p>}
-        {(localError || error)?.includes("Changed by someone else") &&
+        {!review && !assignOpen && (localError || error) && (
+          <p role="alert">{localError || error}</p>
+        )}
+        {!review &&
+          !assignOpen &&
+          (localError || error)?.includes("Changed by someone else") &&
           onReload && (
             <Button
               disabled={busy || fillerQueue?.working}
@@ -512,6 +540,15 @@ export default function RosterPlayerDialog({
             hiddenTags={[]}
             busy={busy}
             trigger={assignTrigger.current}
+            error={error || localError}
+            recoveryRequired={assignmentRecoveryRequired}
+            onRefresh={
+              onCheckAssignment
+                ? async () => {
+                    if (await onCheckAssignment()) setAssignOpen(false);
+                  }
+                : undefined
+            }
             onClose={() => setAssignOpen(false)}
             onAssign={async (destination) => {
               if (destination === null) {
@@ -553,8 +590,10 @@ export default function RosterPlayerDialog({
                   : "Confirm signup change"
             }
             disabled={busy}
+            retryOnFailure
+            error={error || localError}
             onCancel={() => setReview(null)}
-            onConfirm={() => void confirm()}
+            onConfirm={confirm}
           />
         )}
       </section>
