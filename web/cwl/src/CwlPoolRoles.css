@@ -47,3 +47,7 @@
   font-weight: var(--wu-weight-bold);
   margin-bottom: var(--wu-space-2);
 }
+
+.cwl-pool-role > button {
+  margin-block-start: var(--wu-space-3);
+}

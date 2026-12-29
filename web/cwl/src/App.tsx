@@ -2448,18 +2448,6 @@ function App() {
                   ) : (
                     <p>Select a season to manage its reminders.</p>
                   )}
-                  {seasonId && (
-                    <CwlNextLink
-                      label="Build roster"
-                      route={{ view: "roster", season: seasonId }}
-                      onNext={
-                        allowedView("roster") === "roster"
-                          ? () => navigateSidebar("roster")
-                          : undefined
-                      }
-                      disabled={rosterBusy}
-                    />
-                  )}
                 </>
               )}
               {view === "search" && (

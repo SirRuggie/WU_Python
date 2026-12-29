@@ -26,6 +26,7 @@ vi.mock("./PublicationWorkspace", () => ({
     </>
   ),
 }));
+vi.mock("./ReminderWorkspace", () => ({ default: () => <p>Reminder body</p> }));
 vi.mock("./SeasonsPage", () => ({ default: () => <p>Seasons body</p> }));
 it("sidebar Build resets to Accounts and topbar names follow each CWL destination", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -99,6 +100,10 @@ it("sidebar Build resets to Accounts and topbar names follow each CWL destinatio
         (button) => button.textContent?.trim() === "Results",
       ),
     ).toBe(false);
+    await act(async () => nav("Signup reminders").click());
+    await settle();
+    expect(host.textContent).toContain("Reminder body");
+    expect(host.textContent).not.toContain("Next: Build roster");
     for (const label of ["Results & bonuses", "Exports & history"]) {
       const item = nav(label);
       expect(item).toBeDefined();

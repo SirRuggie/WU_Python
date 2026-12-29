@@ -55,6 +55,29 @@ export default function useSignupAction(
   }, [review, busy, focusFallback]);
   const generation = useRef(0);
   const noticeSeason = useRef(season?.id);
+  const noticeSignup = useRef<{ id: number; open: boolean } | null>(null);
+  function acceptState(value: SeasonState) {
+    setState(value);
+    const expected = noticeSignup.current;
+    if (
+      expected &&
+      value.seasons.find((row) => row.id === expected.id)?.signup_open !==
+        expected.open
+    ) {
+      setNotice("");
+      noticeSignup.current = null;
+    }
+  }
+  useEffect(() => {
+    const expected = noticeSignup.current;
+    if (
+      expected &&
+      (season?.id !== expected.id || season.signup_open !== expected.open)
+    ) {
+      setNotice("");
+      noticeSignup.current = null;
+    }
+  }, [season?.id, season?.signup_open]);
   useEffect(() => {
     const id = ++generation.current;
     setState(null);
@@ -65,7 +88,7 @@ export default function useSignupAction(
     noticeSeason.current = season?.id;
     void api<SeasonState>("/seasons")
       .then((value) => {
-        if (id === generation.current) setState(value);
+        if (id === generation.current) acceptState(value);
       })
       .catch(() => {
         if (id === generation.current) setCheckFailed(true);
@@ -146,6 +169,10 @@ export default function useSignupAction(
           );
       }
       await applySignupPlan(captured.season, captured.state, captured.action);
+      noticeSignup.current =
+        captured.action === "fix" && captured.season.signup_open
+          ? null
+          : { id: captured.season.id, open: captured.action !== "close" };
       setNotice(
         captured.action === "fix" && captured.season.signup_open
           ? "Season shown to members."
@@ -158,7 +185,7 @@ export default function useSignupAction(
     } finally {
       // Includes 409 and partial success: read only, never retry either write.
       try {
-        setState(await api<SeasonState>("/seasons"));
+        acceptState(await api<SeasonState>("/seasons"));
         await onChanged();
       } catch {
         setError(

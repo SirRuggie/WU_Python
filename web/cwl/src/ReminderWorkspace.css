@@ -398,3 +398,32 @@
     position: static;
   }
 }
+
+.reminder-night-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-2);
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+}
+.reminder-night-notice svg {
+  flex: none;
+}
+.reminder-night-summary {
+  display: grid;
+  gap: var(--wu-space-2);
+  margin-block: var(--wu-space-3);
+}
+.reminder-history-row .reminder-history-detail {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.reminder-history-extra {
+  margin-top: var(--wu-space-3);
+}
+
+.reminder-schedule-time {
+  display: grid;
+  gap: var(--wu-space-2);
+  align-content: start;
+}

@@ -11,7 +11,7 @@ const button = (label: string, scope: ParentNode = document) =>
   Array.from(scope.querySelectorAll("button")).find(
     (b) => b.textContent === label,
   )!;
-it("keeps Other name custom creation explicit and guards cancel and double confirmation", async () => {
+it("keeps Create a different month custom creation explicit and guards cancel and double confirmation", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const season = {
     id: 1,
@@ -46,7 +46,9 @@ it("keeps Other name custom creation explicit and guards cancel and double confi
     );
     expect(button("Create December 2026", host)).toBeUndefined();
     const disclosure = host.querySelector("details")!;
-    expect(disclosure.querySelector("summary")?.textContent).toBe("Other name");
+    expect(disclosure.querySelector("summary")?.textContent).toBe(
+      "Create a different month",
+    );
     expect(disclosure.open).toBe(false);
     await act(async () => disclosure.querySelector("summary")!.click());
     const input = disclosure.querySelector("input")!;

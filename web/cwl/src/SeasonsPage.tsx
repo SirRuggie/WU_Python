@@ -42,6 +42,45 @@ import useSignupDeadline from "./useSignupDeadline";
 import AttentionSummary from "./AttentionSummary";
 import HomeSnapshotStatus from "./clanManagement/HomeSnapshotStatus";
 
+function StartReadinessList({
+  title,
+  lines,
+  warning = false,
+}: {
+  title: string;
+  lines: string[];
+  warning?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div
+      className={`season-start-readiness${warning ? " notice warning" : ""}`}
+      role={warning ? "status" : "alert"}
+    >
+      <h3>{title}</h3>
+      <ul>
+        {(expanded ? lines : lines.slice(0, 5)).map((line, index) => (
+          <li key={index}>{line}</li>
+        ))}
+      </ul>
+      {lines.length > 5 && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={
+            expanded
+              ? `Show fewer ${title.toLowerCase()}`
+              : `Show all ${title.toLowerCase()} (${lines.length})`
+          }
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show fewer" : `Show all (${lines.length})`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   actorId?: string;
   seasonId: string;
@@ -322,15 +361,16 @@ export default function SeasonsPage({
         help={
           <HelpButton title="About Seasons">
             <p>
-              <strong>Member season</strong> Select the season shown to members.
+              <strong>Member season</strong> Review what members see and open or
+              close signups.
             </p>
             <p>
               <strong>Lifecycle</strong> Review readiness before opening or
               finishing a season.
             </p>
             <p>
-              <strong>Older seasons</strong> Select an earlier season to review
-              its saved state.
+              <strong>Older seasons</strong> Review saved months in the
+              read-only list.
             </p>
           </HelpButton>
         }
@@ -407,11 +447,7 @@ export default function SeasonsPage({
               <div className="season-signup-actions">
                 {memberSeason.season_id !== season.id && season.signup_open && (
                   <Button
-                    variant={
-                      publicationFact === true || passedDeadline
-                        ? "secondary"
-                        : "primary"
-                    }
+                    variant={passedDeadline ? "secondary" : "primary"}
                     disabled={working}
                     onClick={(event) =>
                       void signup.begin("fix", event.currentTarget)
@@ -426,7 +462,11 @@ export default function SeasonsPage({
                     publicationFact === true) && (
                     <Button
                       variant={
-                        publicationFact === true ? "secondary" : "primary"
+                        passedDeadline ||
+                        (memberSeason.season_id === season.id &&
+                          publicationFact !== true)
+                          ? "primary"
+                          : "secondary"
                       }
                       disabled={working}
                       onClick={(event) =>
@@ -465,7 +505,7 @@ export default function SeasonsPage({
           item.id !== season?.id &&
           (!season || seasonMonth(item) < seasonMonth(season)),
       ) && (
-        <section aria-label="Older seasons">
+        <section className="card" aria-label="Older seasons">
           <h2>Older seasons</h2>
           <ul>
             {monthSeasons(seasons)
@@ -508,10 +548,10 @@ export default function SeasonsPage({
             )}
           </div>
           {current && (
-            <p>{`Members see ${targetName}. ${seasonMonthLabel(current)} stays saved.`}</p>
+            <p>{`After you start, members see ${targetName}. ${seasonMonthLabel(current)} stays saved.`}</p>
           )}
           <details>
-            <summary>Other name</summary>
+            <summary>Create a different month</summary>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -532,7 +572,9 @@ export default function SeasonsPage({
                 label="New season label"
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
-                placeholder="November 2026"
+                placeholder={seasonMonthLabel({
+                  label: nextMonthCycle(seasons),
+                })}
                 maxLength={80}
               />
               <Button
@@ -587,27 +629,27 @@ export default function SeasonsPage({
             !!startReadError
           }
         >
-          {(!startReadiness ||
-            startReadError ||
-            startReadiness.blockers.length > 0) && (
-            <div role="alert">
-              <strong>Finish these first</strong>
-              <p>
-                {startReadError ||
-                  (!startReadiness
-                    ? "Checking results and bonuses…"
-                    : startReadiness.blockers.join(", "))}
-              </p>
-            </div>
+          {startReadError ? (
+            <p role="alert">{startReadError}</p>
+          ) : !startReadiness ? (
+            <p role="status">Checking results and bonuses…</p>
+          ) : (
+            <>
+              {startReadiness.blockers.length > 0 && (
+                <StartReadinessList
+                  title="Finish these first"
+                  lines={startReadiness.blockers}
+                />
+              )}
+              {startReadiness.warnings.length > 0 && (
+                <StartReadinessList
+                  title="Bonuses not recorded"
+                  lines={startReadiness.warnings}
+                  warning
+                />
+              )}
+            </>
           )}
-          {startReadiness &&
-            !startReadError &&
-            startReadiness.warnings.length > 0 && (
-              <div className="notice warning" role="status">
-                <strong>Bonuses not recorded</strong>
-                <p>{startReadiness.warnings.join(", ")}</p>
-              </div>
-            )}
           <label>
             <input
               type="checkbox"

@@ -41,8 +41,22 @@ vi.mock("./ArrivalCheck", () => ({
   }) => (
     <>
       <h1>Declaration fixture</h1>
-      <button onClick={() => { onWorking?.(true); onDirty?.(true); }}>Hold filler queue</button>
-      <button onClick={() => { onWorking?.(false); onDirty?.(false); }}>Finish filler queue</button>
+      <button
+        onClick={() => {
+          onWorking?.(true);
+          onDirty?.(true);
+        }}
+      >
+        Hold filler queue
+      </button>
+      <button
+        onClick={() => {
+          onWorking?.(false);
+          onDirty?.(false);
+        }}
+      >
+        Finish filler queue
+      </button>
       {onFinalize && <button onClick={onFinalize}>Finalize fixture</button>}
       {onResults && <button onClick={onResults}>Results fixture</button>}
     </>
@@ -216,7 +230,7 @@ it.each([
     "/cwl/reminders/signup?season=1",
     ["cwl_reminders", "cwl_roster"],
     "Next: Build roster ›",
-    true,
+    false,
   ],
 ] as const)(
   "destination grants govern %s %s %s",
@@ -225,12 +239,12 @@ it.each([
     expect(!!button(label)).toBe(visible);
   },
 );
-it("Reminders Next opens Accounts even when the last Build tab was Compare", async () => {
-  const { button, settle, host } = await mount(
-    "/cwl/reminders/signup?season=1",
-    ["cwl_reminders", "cwl_roster"],
-  );
-  await act(async () => button("Next: Build roster ›")!.click());
+it("Seasons Next opens Accounts even when the last Build tab was Compare", async () => {
+  const { button, settle, host } = await mount("/cwl/settings?season=1", [
+    "cwl_settings",
+    "cwl_roster",
+  ]);
+  await act(async () => button("Next fixture Build")!.click());
   await settle();
   expect(location.pathname).toBe("/cwl/roster");
   expect(host.querySelector('[data-testid="roster-mode"]')?.textContent).toBe(
@@ -238,9 +252,11 @@ it("Reminders Next opens Accounts even when the last Build tab was Compare", asy
   );
 });
 
-
 it("parent Results Next cannot leave Declaration while filler queue is held", async () => {
-  const { button, settle } = await mount("/cwl/readiness?season=1", ["cwl_roster", "cwl_results"]);
+  const { button, settle } = await mount("/cwl/readiness?season=1", [
+    "cwl_roster",
+    "cwl_results",
+  ]);
   expect(button("Results fixture")).toBeDefined();
   await act(async () => button("Hold filler queue")!.click());
   await act(async () => button("Results fixture")!.click());

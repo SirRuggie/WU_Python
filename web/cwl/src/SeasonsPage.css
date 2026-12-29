@@ -41,3 +41,17 @@
   flex-wrap: wrap;
   gap: var(--wu-space-2);
 }
+
+.confirm-dialog .season-start-readiness {
+  display: block;
+}
+.season-start-readiness h3 {
+  margin: 0 0 var(--wu-space-2);
+}
+.season-start-readiness ul {
+  margin-block: 0 var(--wu-space-2);
+  padding-inline-start: var(--wu-space-5);
+}
+.season-start-readiness li {
+  overflow-wrap: anywhere;
+}

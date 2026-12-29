@@ -1,3 +1,4 @@
+import ReminderNightNotice from "./ReminderNightNotice";
 import type { Campaign, CampaignState, Occurrence } from "../reminderCampaign";
 import { shortReminderTime, reminderStatusLabel } from "./reminderFormat";
 
@@ -37,7 +38,16 @@ export default function ReminderSchedulePanel({
                 {draft.messages[item.message_id]?.label || item.message_id}
               </strong>
               <span>{item.variant === "main" ? "Main" : "Lazy"}</span>
-              <time>{shortReminderTime(item.run_at, timeZone)}</time>
+              <div className="reminder-schedule-time">
+                <time>{shortReminderTime(item.run_at, timeZone)}</time>
+                <ReminderNightNotice
+                  occurrence={item}
+                  alreadySent={
+                    sentOccurrences?.includes(item.id) ||
+                    skipped?.includes(item.id)
+                  }
+                />
+              </div>
               <small>
                 {reminderStatusLabel(
                   item.status ||

@@ -1,3 +1,5 @@
+import ReminderNightNotice from "./ReminderNightNotice";
+import { reminderNightLabel } from "./reminderNight";
 import ReminderNumberField from "./ReminderNumberField";
 import { shortReminderTime } from "./reminderFormat";
 import { reminderNextSend } from "./reminderList";
@@ -13,6 +15,8 @@ export default function ReminderScheduleTab({
   disabled,
   edit,
   schedule,
+  sentOccurrences,
+  skipped,
   onInvalidChange,
 }: {
   draft: Campaign;
@@ -21,6 +25,8 @@ export default function ReminderScheduleTab({
   disabled: boolean;
   edit: (next: Campaign) => void;
   schedule: Occurrence[];
+  sentOccurrences?: string[];
+  skipped?: string[];
   onInvalidChange: (field: string, invalid: boolean) => void;
 }) {
   return (
@@ -153,6 +159,28 @@ export default function ReminderScheduleTab({
               </details>
             ))
         )}
+        <div className="reminder-night-summary">
+          {schedule
+            .filter(
+              (item) =>
+                item.message_id !== "roster" &&
+                reminderNightLabel(
+                  item,
+                  sentOccurrences?.includes(item.id) ||
+                    skipped?.includes(item.id),
+                ),
+            )
+            .map((item) => (
+              <div key={item.id}>
+                <strong>
+                  {draft.messages[item.message_id]?.label || item.message_id}
+                  {" · "}
+                  {item.variant === "main" ? "Main" : "Lazy"}
+                </strong>
+                <ReminderNightNotice occurrence={item} />
+              </div>
+            ))}
+        </div>
         <details>
           <summary>Advanced</summary>
           <label>

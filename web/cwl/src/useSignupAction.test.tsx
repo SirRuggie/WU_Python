@@ -281,3 +281,71 @@ it("a lost open response displays uncertainty and refreshes without repeating th
     host.remove();
   }
 });
+
+it.each(["open", "close"] as const)(
+  "396D clears the %s notice when a later refresh reverses that state",
+  async (action) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    let open = action === "close";
+    const current = () =>
+      ({
+        id: 2,
+        label: "2027-01",
+        status: "draft",
+        signup_open: open,
+      }) as Season;
+    api.mockReset().mockImplementation(async (_path, method) => {
+      if (method === "PATCH") {
+        open = action === "open";
+        return {};
+      }
+      return {
+        seasons: [current()],
+        member_season: { season_id: 2, revision: 4 },
+      };
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    let rerender!: () => void;
+    function Harness({ season }: { season: Season }) {
+      const control = useSignupAction(season, async () => rerender());
+      return (
+        <>
+          <button onClick={() => void control.begin(action)}>Begin</button>
+          <p role="status">{control.notice}</p>
+          {control.dialog}
+        </>
+      );
+    }
+    rerender = () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <Harness season={current()} />
+        </DashboardPermissions.Provider>,
+      );
+    try {
+      await act(async () => rerender());
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>("button")!.click(),
+      );
+      await act(async () =>
+        [...host.querySelectorAll("button")]
+          .find((b) => b.textContent === "Confirm")!
+          .click(),
+      );
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        `Signups ${action === "open" ? "opened" : "closed"}.`,
+      );
+      open = !open;
+      await act(async () => rerender());
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+      expect(
+        api.mock.calls.filter(([, method]) => method === "PATCH"),
+      ).toHaveLength(1);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);

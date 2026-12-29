@@ -17,7 +17,11 @@ export default function ReminderSaveBar({
   setPreview,
   setNotice,
   setConfirmation,
+  onDiscard,
+  discardDisabled,
 }: {
+  onDiscard: () => void;
+  discardDisabled: boolean;
   base: string;
   state: CampaignState;
   patch: Partial<Campaign>;
@@ -55,6 +59,13 @@ export default function ReminderSaveBar({
         role="group"
         aria-label="Review and save"
       >
+        <button
+          type="button"
+          disabled={discardDisabled || !dirty}
+          onClick={onDiscard}
+        >
+          Discard changes
+        </button>
         <button
           disabled={disabled || !dirty}
           onClick={() =>

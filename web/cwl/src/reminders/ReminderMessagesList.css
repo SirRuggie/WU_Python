@@ -1,0 +1,23 @@
+.reminder-message-times {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-xs);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reminder-unused-messages > summary {
+  cursor: pointer;
+  padding: var(--wu-space-2);
+  min-height: 44px;
+}
+@media (max-width: 480px) {
+  .reminder-message-row-top {
+    flex-wrap: wrap;
+  }
+  .reminder-message-times {
+    align-items: flex-start;
+  }
+}
