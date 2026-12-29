@@ -64,3 +64,39 @@ def test_roster_counts_include_missing_entries_and_exclude_archived(tmp_path):
             db.execute("INSERT INTO signups(season_id,tag,user_id,pool,prefer_crystal_1_or_lower,player_name,town_hall) VALUES(?,?,'1','main',0,'Example',16)",(sid,tag))
         db.execute("INSERT INTO roster_entries(season_id,tag,assigned_clan_tag) VALUES(1,'#AAA','#HOST')")
     assert api.cwl_summary(store)==[{'id':1,'label':'Active','signed_up':2,'unplaced':1}]
+
+
+@pytest.mark.parametrize("permission", ["cwl_settings", "cwl_roster", None])
+def test_role_work_is_a_plain_read_for_settings_staff_only(setup, monkeypatch, tmp_path, permission):
+    req, _, actor = setup
+    store = Store(str(tmp_path / "role-work.sqlite"))
+    req.app["store"] = store
+    actor["dashboard_scopes"] = [permission] if permission else ["clans"]
+    if permission is None:
+        monkeypatch.setattr(api, "allowed", AsyncMock(side_effect=lambda actor, section, db: section == "clans"))
+    with store.tx() as db:
+        db.execute("UPDATE cwl_pool_role_settings SET role_id='333333333333333333' WHERE pool='main'")
+        db.execute("UPDATE cwl_pool_role_clock SET recovery_paused=1 WHERE id=1")
+    monkeypatch.setattr(store, "run_tx", AsyncMock(side_effect=AssertionError("writer acquired")))
+    with store.read() as db:
+        before = db.total_changes
+        version = db.execute("SELECT progress_version FROM cwl_pool_role_clock WHERE id=1").fetchone()[0]
+    data = json.loads(asyncio.run(api.overview(req)).body)
+    assert data["role_work"] == ("paused" if permission == "cwl_settings" else None)
+    with store.read() as db:
+        assert db.execute("SELECT progress_version FROM cwl_pool_role_clock WHERE id=1").fetchone()[0] == version
+        assert db.total_changes == before == 0
+    store.run_tx.assert_not_awaited()
+
+
+def test_role_work_is_returned_to_owner(setup, monkeypatch, tmp_path):
+    from utils.dashboard_access import OWNER_IDS
+    req, _, actor = setup
+    store = Store(str(tmp_path / "owner-role-work.sqlite"))
+    req.app["store"] = store
+    actor["user_id"] = next(iter(OWNER_IDS))
+    store.role_started_at = 1
+    with store.tx() as db:
+        db.execute("UPDATE cwl_pool_role_settings SET role_id='333333333333333333' WHERE pool='main'")
+    data = json.loads(asyncio.run(api.overview(req)).body)
+    assert data["role_work"] == "unavailable"

@@ -1,4 +1,6 @@
 import HelpButton from "./HelpButton";
+import AttentionSummary from "./AttentionSummary";
+import type { RoleWorkState } from "./CwlRoleWorkWarning";
 import StaffLogHealth, { type HealthAccess } from "./clanLogs/StaffLogHealth";
 import EmptyState from "./EmptyState";
 import DashboardLink from "./DashboardLink";
@@ -21,6 +23,7 @@ import {
 import "./StaffOverview.css";
 type Snapshot = {
   checked_at: number;
+  role_work?: RoleWorkState | null;
   seasons: { id: number; label: string; signed_up: number; unplaced: number }[];
   tickets: { open: number; url: string | null } | null;
   failures_count: number;
@@ -133,6 +136,22 @@ export default function StaffOverview({
           showRefresh={!error}
         />
       </CwlPageHeader>
+      {data?.role_work && data.role_work !== "ok" && (
+        <AttentionSummary
+          urgent
+          tone="danger"
+          items={[
+            {
+              title: "CWL role updates are stopped",
+              action: {
+                label: "Open Seasons",
+                href: dashboardPath({ view: "staff", season: "" }),
+                onClick: () => onNavigate("staff"),
+              },
+            },
+          ]}
+        />
+      )}
       <StaffLogHealth access={healthAccess} refresh={refresh} />
       <VisitorSummary refresh={refresh} />
       <LoadError

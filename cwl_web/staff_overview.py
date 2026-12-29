@@ -30,10 +30,20 @@ async def overview(request):
         if 'clan_weights' in effective_scopes:
             grants.add('clan_weights')
         if not grants:raise web.HTTPForbidden(text='Staff access is required.')
-        result = {'checked_at':time.time(),'seasons':[], 'tickets':None,'failures':[], 'failures_count':0,'warnings':[]}
+        result = {'checked_at':time.time(),'seasons':[], 'tickets':None,'failures':[], 'failures_count':0,'warnings':[], 'role_work':None}
         if 'cwl' in grants:
             from .app import _store
-            result['seasons'] = cwl_summary(_store(request))
+            store = _store(request)
+            result['seasons'] = cwl_summary(store)
+            if str(actor['user_id']) in OWNER_IDS or 'cwl_settings' in effective_scopes:
+                from utils import cwl_pool_roles
+                with store.read() as role_db:
+                    result['role_work'] = cwl_pool_roles.work_state(
+                        role_db,
+                        recovery_error=store.role_recovery_error,
+                        last_contact=store.role_last_contact or store.role_started_at,
+                        now=time.time(),
+                    )
         if grants & {'tickets','recruitment'}:
             from extensions.commands.tickets.perms import is_recruiter
             from extensions.commands.tickets.store import RUNTIME_FILTER
