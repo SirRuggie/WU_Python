@@ -965,6 +965,10 @@ Missing weights has one `Enter weights as: Loot | Full` control above the queue,
 
 Ruggie decided that a clan weight is always a total. Assign current/projected and Balance current/preview display the sum of known effective weights, grouped in `k` (for example `4,512.5k`); no known weights displays `Total: no weights yet`. Keep the weighed-count hint when the total is partial and retain `Avg TH`, which measures Town Hall level rather than weight. Balance math, sorting, ties, API payloads and save behavior are unchanged. The frontend-only release also fixed the second `playerDirty` dialog after roster Discard on Fill spot / Signup Details. Claude accepted the fixture review (handoff 63) and the read-only owner 360px release smoke passed (handoff 65).
 
+## Decisions — Clan average weight (approved 2026-12-29)
+
+Build clan cards and Compare clans headers show the average of known effective weights beside the Total, as `Avg 172k` in whole k. This changes the October 29 rule that a clan weight is always a total. The Total stays. Missing weights never count as 0, the weighed count stays visible, and a clan with no known weights shows no average. Total and Avg are smaller and softer than the clan name. Assign and Balance stay total only. Display only: sorting, balancing and saves do not change.
+
 ## Weight range and quick selection — prompt 32 (released October 30)
 
 Both endpoints of a configured range are inclusive throughout status, impact, eligibility and automatic planning. Wording uses “Range: 172k–179k” and “Includes 172k to 179k.” No assignments or locks are changed by evaluation. Compare defaults to descending weight; quick picks and the selection cap follow the updated contracts above. Frontend/backend release and read-only smoke passed as recorded in the October 30 status above.

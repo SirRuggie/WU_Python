@@ -37,7 +37,9 @@ export function clanSummary(
     .filter((value): value is number => value !== null);
   const weights = members
     .map((account) => account.effective_weight)
-    .filter((value): value is number => value !== null);
+    .filter(
+      (value): value is number => value != null && Number.isFinite(value),
+    );
   return {
     count: members.length,
     knownTownHalls: halls.length,

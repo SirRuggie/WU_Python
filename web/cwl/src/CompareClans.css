@@ -175,9 +175,15 @@
 }
 .compare-clan-metrics {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.compare-clan-weight-line {
+  display: flex;
+  justify-content: space-between;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 5px;
+  gap: 5px;
+  white-space: nowrap;
 }
 .compare-workspace .compare-clan-summary small {
   padding: 0;
@@ -190,14 +196,11 @@
 }
 .compare-workspace .compare-total {
   flex-basis: auto;
-  font-size: var(--wu-text-sm);
+  font-size: 13px;
   line-height: 16px;
-  font-weight: var(--wu-weight-bold);
-  color: var(--roster-text);
+  font-weight: 600;
+  color: var(--wu-text-secondary);
   font-variant-numeric: tabular-nums;
-}
-.compare-clan-metrics small + small::before {
-  content: "· ";
 }
 .compare-workspace .compare-tally {
   position: relative;

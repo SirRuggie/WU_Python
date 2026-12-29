@@ -5,7 +5,7 @@ import type { RosterAccount, RosterClan } from "./roster";
 import { clanSummary } from "./compare";
 import { comparisonTally, type LocationRecords } from "./comparisonLocation";
 import { comparisonWeightRange } from "./comparePresentation";
-import { totalRosterWeight } from "./rosterTotalWeight";
+import { averageRosterWeight, totalRosterWeight } from "./rosterTotalWeight";
 import { ProgressBar } from "./rosterUi/primitives";
 
 type Props = {
@@ -30,6 +30,18 @@ export default function CompareClanHeader({
     clan.tag,
     clan.name,
   );
+  const averageLabel = averageRosterWeight(
+    summary.totalWeight,
+    summary.knownWeights,
+  );
+  const weighedLabel =
+    summary.knownWeights < summary.count
+      ? `${summary.knownWeights} of ${summary.count} weighed`
+      : null;
+  const townHallLabel =
+    summary.averageTownHall === null
+      ? null
+      : `Avg TH ${formatNumber(summary.averageTownHall, { maximumFractionDigits: 1 })}${summary.knownTownHalls < summary.count ? ` · ${summary.knownTownHalls} of ${summary.count} known` : ""}`;
   const range = comparisonWeightRange(clan);
   return (
     <div className="compare-clan-summary">
@@ -48,22 +60,17 @@ export default function CompareClanHeader({
         </small>
       )}
       <div className="compare-clan-metrics">
-        <strong className="compare-total">
-          {totalRosterWeight(summary.totalWeight)}
-        </strong>
-        {summary.knownWeights < summary.count && (
+        <div className="compare-clan-weight-line">
+          <strong className="compare-total">
+            {totalRosterWeight(summary.totalWeight)}
+          </strong>
+          {averageLabel && (
+            <strong className="compare-total">{averageLabel}</strong>
+          )}
+        </div>
+        {(weighedLabel || townHallLabel) && (
           <small>
-            {summary.knownWeights} of {summary.count} weighed
-          </small>
-        )}
-        {summary.averageTownHall !== null && (
-          <small>
-            Avg TH{" "}
-            {formatNumber(summary.averageTownHall, {
-              maximumFractionDigits: 1,
-            })}
-            {summary.knownTownHalls < summary.count &&
-              ` · ${summary.knownTownHalls} of ${summary.count} known`}
+            {[weighedLabel, townHallLabel].filter(Boolean).join(" · ")}
           </small>
         )}
       </div>
