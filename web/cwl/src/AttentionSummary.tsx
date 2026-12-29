@@ -1,11 +1,11 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
 import "./AttentionSummary.css";
 import DashboardLink from "./DashboardLink";
 
 export type AttentionItem = {
   title: string;
-  detail?: string;
+  detail?: ReactNode;
   action?: {
     label: string;
     onClick: () => void;

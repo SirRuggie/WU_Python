@@ -54,3 +54,31 @@ it("keeps the restart count outcome at the header after work becomes healthy", (
   expect(html).toContain('role="status"');
   expect(html).not.toContain("Needs attention");
 });
+
+it.each([0, 1, 2])("formats waiting count %s", (waiting) => {
+  const html = renderToStaticMarkup(
+    createElement(CwlRoleWorkWarning, {
+      status: { state: "paused", waiting },
+    }),
+  );
+  if (waiting === 0) expect(html).not.toContain("wait");
+  else
+    expect(html).toContain(
+      waiting === 1 ? "1 update waits." : "2 updates wait.",
+    );
+});
+
+it.each([0, 2])("styles restart notice for %s unknown members", (count) => {
+  const html = renderToStaticMarkup(
+    createElement(CwlRoleWorkWarning, {
+      status: {
+        state: "ok",
+        waiting: 0,
+        notice: count
+          ? "Role work restarted. 2 members were not checked."
+          : "Role work restarted.",
+      },
+    }),
+  );
+  expect(html).toContain(count ? 'class="notice"' : 'class="notice success"');
+});

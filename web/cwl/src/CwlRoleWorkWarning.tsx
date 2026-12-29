@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import AttentionSummary from "./AttentionSummary";
 
 export type RoleWorkState = "ok" | "paused" | "unavailable";
@@ -7,6 +8,7 @@ export type RoleWorkStatus = {
   restart?: () => void;
   restarting?: boolean;
   notice?: string;
+  error?: string;
 };
 
 export default function CwlRoleWorkWarning({
@@ -14,12 +16,44 @@ export default function CwlRoleWorkWarning({
 }: {
   status: RoleWorkStatus | null;
 }) {
-  if (!status) return null;
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!status?.error) return;
+    const active = document.activeElement;
+    if (active !== document.body && !container.current?.contains(active))
+      return;
+    const button = container.current?.querySelector<HTMLButtonElement>(
+      "button:not(:disabled)",
+    );
+    (
+      button ||
+      container.current?.querySelector<HTMLElement>("[data-restart-error]")
+    )?.focus({ preventScroll: true });
+  }, [status?.error, status?.restarting, status?.state]);
+  if (!status || (status.state === "ok" && !status.notice && !status.error))
+    return null;
   return (
-    <>
+    <div ref={container} className="cwl-role-work-notices">
       {status.notice && (
-        <p className="notice" role="status">
+        <p
+          className={
+            status.notice === "Role work restarted."
+              ? "notice success"
+              : "notice"
+          }
+          role="status"
+        >
           {status.notice}
+        </p>
+      )}
+      {status.state === "ok" && status.error && (
+        <p
+          className="notice error"
+          role="alert"
+          tabIndex={-1}
+          data-restart-error
+        >
+          {status.error}
         </p>
       )}
       {status.state !== "ok" && (
@@ -40,15 +74,32 @@ export default function CwlRoleWorkWarning({
                       disabled: status.restarting,
                     }
                   : undefined,
-              detail:
-                "New signups do not get their role. Signups are safe." +
-                (status.waiting !== null && status.waiting > 0
-                  ? ` ${status.waiting} updates wait.`
-                  : ""),
+              detail: (
+                <>
+                  <span>
+                    New signups do not get their role. Signups are safe.
+                    {status.waiting !== null && status.waiting > 0
+                      ? status.waiting === 1
+                        ? " 1 update waits."
+                        : ` ${status.waiting} updates wait.`
+                      : ""}
+                  </span>
+                  {status.error && (
+                    <span
+                      role="alert"
+                      tabIndex={-1}
+                      data-restart-error
+                      style={{ display: "block" }}
+                    >
+                      {status.error}
+                    </span>
+                  )}
+                </>
+              ),
             },
           ]}
         />
       )}
-    </>
+    </div>
   );
 }

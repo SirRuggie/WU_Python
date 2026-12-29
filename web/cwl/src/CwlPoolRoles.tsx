@@ -103,6 +103,8 @@ export default function CwlPoolRoles({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [restartError, setRestartError] = useState("");
+  const restartErrorState = useRef<RoleWorkState | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const sequence = useRef(0);
   const choosing = useRef(false);
@@ -134,12 +136,24 @@ export default function CwlPoolRoles({
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
+        setRestartError("");
+        restartErrorState.current = undefined;
         setRestartReview(data);
       },
       restarting: loading || saving || restartNeedsRead,
+      error: restartError || undefined,
       notice: notice.startsWith("Role work restarted.") ? notice : undefined,
     });
-  }, [allowed, data, loading, saving, restartNeedsRead, notice, onWorkStatus]);
+  }, [
+    allowed,
+    data,
+    loading,
+    saving,
+    restartNeedsRead,
+    notice,
+    restartError,
+    onWorkStatus,
+  ]);
   useEffect(() => () => onWorkStatus(null), [onWorkStatus]);
   useEffect(() => {
     onBusy(saving);
@@ -163,7 +177,11 @@ export default function CwlPoolRoles({
       cause instanceof Error ? cause.message : "Could not load CWL roles.",
     );
   }
-  async function read(status = false, choices = false) {
+  async function read(
+    status = false,
+    choices = false,
+    preserveRestartError = false,
+  ) {
     const generation = ++sequence.current;
     const result = await api<State>(
       "/pool-roles" + (choices ? "?choices=1" : status ? "?status=1" : ""),
@@ -171,6 +189,14 @@ export default function CwlPoolRoles({
     if (!mounted.current || generation !== sequence.current) return undefined;
     if (!validState(result) || (choices && !Array.isArray(result.roles)))
       throw new Error("Could not load CWL roles.");
+    if (restartErrorState.current !== undefined) {
+      if (
+        !preserveRestartError &&
+        result.work_state !== restartErrorState.current
+      )
+        setRestartError("");
+      restartErrorState.current = result.work_state;
+    }
     setData((previous) => ({
       ...result,
       roles: result.roles || previous?.roles || [],
@@ -203,6 +229,8 @@ export default function CwlPoolRoles({
     }
   }
   async function refresh() {
+    setRestartError("");
+    restartErrorState.current = undefined;
     setLoading(true);
     try {
       await read(false, choicesRequested.current);
@@ -316,13 +344,30 @@ export default function CwlPoolRoles({
       onRestarted(opener.current);
     } catch (cause) {
       if (!mounted.current) return;
-      failure(cause);
-      if (!(cause instanceof ApiError && [401, 403].includes(cause.status))) {
+      if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        failure(cause);
+      } else {
+        const reason =
+          cause instanceof Error
+            ? cause.message
+            : "Could not restart role work.";
+        setRestartError(
+          cause instanceof ApiError && cause.status === 409
+            ? reason
+            : `Restart is not confirmed. ${reason}`,
+        );
+        restartErrorState.current = data?.work_state;
         setRestartNeedsRead(true);
         try {
-          const latest = await read(true);
+          const latest = await read(true, false, true);
           if (latest) setRestartNeedsRead(false);
-        } catch {
+        } catch (readCause) {
+          if (
+            mounted.current &&
+            readCause instanceof ApiError &&
+            [401, 403].includes(readCause.status)
+          )
+            failure(readCause);
           // A confirmed read must precede another restart attempt.
         }
       }

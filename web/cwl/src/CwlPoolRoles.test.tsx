@@ -487,3 +487,48 @@ it.each([409, 0])(
     ).toHaveLength(1);
   },
 );
+
+it.each([401, 403])(
+  "clears protected roles when restart reconciliation loses access with %s",
+  async (status) => {
+    const state = { ...data(), work_state: "paused" };
+    state.pools[0].role_id = ROLE;
+    const onWorkStatus = vi.fn();
+    let posted = false;
+    vi.mocked(api).mockImplementation(async (_path, method) => {
+      if (method === "POST") {
+        posted = true;
+        throw new ApiError("Lost restart reply", 0);
+      }
+      if (posted) throw new ApiError("Seasons access lost", status);
+      return state as never;
+    });
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <CwlPoolRoles onWorkStatus={onWorkStatus} />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    await choose("");
+    await act(async () => onWorkStatus.mock.lastCall![0].restart());
+    await act(async () => button("Restart role work").click());
+    expect(vi.mocked(api).mock.lastCall![0]).toBe("/pool-roles?status=1");
+    expect(onWorkStatus).toHaveBeenLastCalledWith(null);
+    expect(allPickers(host)).toHaveLength(0);
+    expect(host.querySelectorAll("fieldset")).toHaveLength(0);
+    expect(host.textContent).toContain("Seasons access lost");
+    expect(host.textContent).not.toContain("Fixture restart");
+    expect(
+      vi.mocked(api).mock.calls.filter((call) => call[1] === "POST"),
+    ).toHaveLength(1);
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+          <CwlPoolRoles onWorkStatus={onWorkStatus} />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    expect(allPickers(host)).toHaveLength(0);
+  },
+);
