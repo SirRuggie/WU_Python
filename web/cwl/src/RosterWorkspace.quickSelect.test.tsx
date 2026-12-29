@@ -173,6 +173,12 @@ it("hides All above 50, keeps quick picks in filtered order, and shows All at 50
     await select("Select 30");
     expect(host.textContent).toContain("Only 1 unlocked account matches");
     expect(host.textContent).toContain("1 matching · 1 selected");
+    expect(host.querySelector(".roster-list-count-phone")?.textContent).toBe(
+      "1 selected",
+    );
+    expect(
+      host.querySelector(".roster-list-count-text > .sr-only")?.textContent,
+    ).toBe("1 matching, 1 selected");
     await search("Player 00");
     for (const label of ["Select 15", "Select 30"]) {
       await select(label);
@@ -194,7 +200,11 @@ it("hides All above 50, keeps quick picks in filtered order, and shows All at 50
     await search("Player 00");
     expect(host.textContent).toContain("1 hidden by filters");
     await select("Clear selection");
-    expect(host.textContent).toContain("1 matching · 0 selected");
+    expect(host.textContent).toContain("1 matching");
+    expect(host.textContent).not.toContain("0 selected");
+    expect(host.querySelector(".roster-list-count-phone")?.textContent).toBe(
+      "1 matching",
+    );
     await openMenu();
     expect(menuItem("Clear selection")).toBeUndefined();
     await dismissMenu();

@@ -89,3 +89,53 @@ it("regular capacity alone stays full while filler-only overflow uses room styli
     ).barClass,
   ).toBe("is-full");
 });
+
+it("treats an explicit null capacity as not set up even with 51 players", () => {
+  const clan = {
+    tag: "#HOST",
+    name: "Unset host",
+    pool: "main",
+    capacity: null,
+    effective_capacity: 50,
+    assigned_count: 51,
+    archived: false,
+  } as RosterClan;
+  const accounts = Array.from({ length: 51 }, (_, i) => ({
+    tag: String(i),
+    player_name: "Member",
+    pool: "main",
+    assigned_clan_tag: clan.tag,
+    effective_weight: 100000,
+  })) as RosterAccount[];
+  const before = JSON.stringify({ clan, accounts });
+  expect(readinessAccounts(accounts, [clan], "over_capacity")).toHaveLength(0);
+  expect(readinessAccounts(accounts, [clan], "under_capacity")).toHaveLength(0);
+  expect(
+    capacityWarnings({
+      preview: { accounts, clans: [clan] },
+    } as PublicationDraft),
+  ).toEqual({
+    clans: 0,
+    players: 0,
+    notSetUp: [{ tag: clan.tag, name: clan.name, pool: clan.pool }],
+  });
+  for (const view of [
+    <CompareClanHeader clan={clan} accounts={accounts} locations={{}} />,
+    <RosterClanChips
+      roster={{ revision: 1, undo: null, accounts, clans: [clan] }}
+      pool="main"
+      selectedTags={[]}
+      onSelect={() => {}}
+      disabled={false}
+    />,
+  ]) {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(view);
+    expect(host.textContent).toContain("Not set up");
+    expect(host.textContent).not.toMatch(/\/\s*50|Default clan size/);
+    expect(
+      host.querySelector('[role="progressbar"], .is-over, .is-full'),
+    ).toBeNull();
+  }
+  expect(JSON.stringify({ clan, accounts })).toBe(before);
+});

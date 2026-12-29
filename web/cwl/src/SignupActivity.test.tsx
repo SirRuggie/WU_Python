@@ -305,7 +305,6 @@ it("the header neither fetches nor exposes signup changes without cwl_signups", 
         onSeasonChange={() => {}}
         onRefresh={() => {}}
         onAutoPlace={() => {}}
-        onStatusFilter={() => {}}
         onAccessError={() => {}}
         onFillSignupSpot={() => true}
         onSignupDetails={() => true}
@@ -396,4 +395,10 @@ it("reports actionable changes and clears the attention count after review", asy
   await open();
   await click("Mark reviewed");
   expect(summary).toHaveBeenLastCalledWith(0, false);
+});
+
+it("396E several signup changes count as one visible attention row", async () => {
+  const summary = vi.fn();
+  await render([item(1), item(2), item(3), item(4)], undefined, summary);
+  expect(summary).toHaveBeenLastCalledWith(1, false);
 });

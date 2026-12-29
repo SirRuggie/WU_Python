@@ -308,9 +308,7 @@ body:has(.roster-workspace)
   .roster-list-count {
     gap: 0;
   }
-  .roster-list-count-text {
-    width: 100%;
-  }
+
   .roster-list-updating {
     max-width: 100%;
     font-size: var(--wu-text-xs);
@@ -330,7 +328,8 @@ body:has(.roster-workspace)
 }
 @media (max-width: 650px) {
   .roster-list-count-text {
-    white-space: normal;
+    white-space: nowrap;
+    font-size: var(--wu-text-xs);
   }
   .roster-count-sort {
     display: inline;
@@ -366,8 +365,9 @@ body:has(.roster-workspace)
     font-size: var(--wu-text-xs);
   }
   .roster-workspace .roster-count-sort > button {
-    max-width: 80px;
-    white-space: normal;
+    max-width: none;
+    width: auto;
+    white-space: nowrap;
   }
   .roster-workspace .roster-member-heading {
     display: flex;
@@ -430,5 +430,47 @@ body:has(.roster-workspace)
   .roster-tab-label::after {
     content: attr(data-short);
     font-size: var(--wu-text-sm);
+  }
+}
+
+@media (max-width: 650px) {
+  .roster-list-count-text {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .roster-count-sort {
+    display: inline-flex;
+    flex: none;
+    white-space: nowrap;
+  }
+  .roster-workspace .roster-count-sort > button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .roster-quick-select {
+    flex: none;
+  }
+}
+
+.roster-list-count-phone {
+  display: none;
+}
+@media (max-width: 650px) {
+  .roster-list-count-wide {
+    display: none;
+  }
+  .roster-list-count-phone {
+    display: inline;
+  }
+  .roster-list-count-text {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .roster-count-sort {
+    align-items: center;
   }
 }

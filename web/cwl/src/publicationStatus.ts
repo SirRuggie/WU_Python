@@ -1,3 +1,4 @@
+import { clansNeedingSetup } from "./clansNeedingSetup";
 import { formatDateTime } from "./format";
 import { clanCapacity } from "./rosterCapacity";
 import type { PublicationDraft } from "./publication";
@@ -32,10 +33,17 @@ export function finalizeStatus(draft: PublicationDraft): string {
 export function capacityWarnings(draft: PublicationDraft) {
   const excess = draft.preview.clans.map(
     (c) =>
-      clanCapacity(draft.preview.accounts, c.tag, c.effective_capacity)
-        .regularOverflow,
+      clanCapacity(
+        draft.preview.accounts,
+        c.tag,
+        c.capacity === null ? null : c.effective_capacity,
+      ).regularOverflow,
   );
   return {
+    notSetUp: clansNeedingSetup(
+      draft.preview.accounts,
+      draft.preview.clans,
+    ).map(({ tag, name, pool }) => ({ tag, name, pool })),
     clans: excess.filter((count) => count > 0).length,
     players: excess.reduce((sum, count) => sum + count, 0),
   };
@@ -81,6 +89,17 @@ export function publicationWarnings(
       : signupOpen
         ? [{ id: "signup", text: "Signups are still open" }]
         : []),
+    ...(over.notSetUp.length
+      ? [
+          {
+            id: "not_set_up",
+            text:
+              over.notSetUp.length === 1
+                ? `${over.notSetUp[0].name} is not set up`
+                : `${over.notSetUp.length.toLocaleString("en-US")} clans are not set up`,
+          },
+        ]
+      : []),
     ...(unplaced
       ? [
           {

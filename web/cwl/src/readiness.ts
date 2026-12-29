@@ -13,7 +13,14 @@ export function readinessAccounts(
 ) {
   const over = new Set(
     clans
-      .filter((c) => clanCapacity(accounts, c.tag, c.effective_capacity).over)
+      .filter(
+        (c) =>
+          clanCapacity(
+            accounts,
+            c.tag,
+            c.capacity === null ? null : c.effective_capacity,
+          ).over,
+      )
       .map((c) => c.tag),
   );
   const under = new Set(

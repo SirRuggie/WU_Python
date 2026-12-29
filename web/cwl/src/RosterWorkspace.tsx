@@ -1,3 +1,4 @@
+import RosterListCount from "./RosterListCount";
 import {
   beginAssignmentAttempt,
   type AssignmentAttempt,
@@ -1644,15 +1645,6 @@ export default function RosterWorkspace({
         refreshError={
           feedback?.kind === "error" && !roster ? feedback.text : ""
         }
-        viewLabel={
-          mode === "compare"
-            ? "Compare clans"
-            : mode === "rules"
-              ? "Hosting clans"
-              : mode === "weights"
-                ? missingWeightName
-                : "Accounts & signups"
-        }
         seasonId={seasonId}
         seasons={seasons}
         roster={roster}
@@ -1668,7 +1660,6 @@ export default function RosterWorkspace({
         navigationDisabled={uiLocked && !working}
         archived={!!archived}
         refreshKey={refreshEpoch}
-        activeStatuses={mode === "assign" ? releasePreferences.statuses : []}
         onSeasonChange={(value) => {
           mayLeaveEditor(() => {
             applySelection([]);
@@ -1744,6 +1735,9 @@ export default function RosterWorkspace({
           return true;
         }}
         onFinalize={onReviewPublication}
+        onComparePool={(pool) =>
+          changeView("compare", () => setPoolFilter(pool))
+        }
         onCapacitySettings={(tag) => {
           if (uiLocked && !working) return;
           const clan = roster?.clans.find((item) => item.tag === tag);
@@ -1754,27 +1748,12 @@ export default function RosterWorkspace({
             setFocusClanRequest((value) => value + 1);
           });
         }}
-        onStatusFilter={(status) => {
-          const action = () => {
-            setReleasePreferences((current) => ({
-              ...current,
-              pool: status === "missing_weight" ? "all" : viewPool,
-              search: "",
-              statuses: status === "all" ? [] : [status],
-              minWeight: null,
-              maxWeight: null,
-              townHalls: [],
-              assignedClanTags: [],
-            }));
-          };
-          if (mode === "assign") action();
-          else changeView("assign", action);
-        }}
         signupAttention={signupAttention}
         signupControls={
           season &&
           (canSignups || canSettings) && (
             <StaffSignupControls
+              compactHeader
               primaryAction
               addTarget={signupActionTarget}
               onAttentionChange={setSignupAttention}
@@ -2280,7 +2259,10 @@ export default function RosterWorkspace({
                   </div>
                   <span className="roster-list-count">
                     <span className="roster-list-count-text">
-                      {`${filtered.length} matching · ${selectedTags.length} selected`}
+                      <RosterListCount
+                        matching={filtered.length}
+                        selected={selectedTags.length}
+                      />
                       <span className="roster-count-sort">
                         {" · "}
                         <button

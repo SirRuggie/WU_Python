@@ -167,7 +167,14 @@ function overCapacityClans(
 ): Set<string> {
   return new Set(
     clans
-      .filter((c) => clanCapacity(accounts, c.tag, c.effective_capacity).over)
+      .filter(
+        (c) =>
+          clanCapacity(
+            accounts,
+            c.tag,
+            c.capacity === null ? null : c.effective_capacity,
+          ).over,
+      )
       .map((c) => c.tag),
   );
 }
@@ -400,7 +407,7 @@ export function progressiveRosterReleaseAccounts(
     };
   }
   const visible: RosterAccount[] = [];
-  for (let index = 0; index < ordered.length;) {
+  for (let index = 0; index < ordered.length; ) {
     if (visible.length >= count && visible.length > 0) break;
     const key = rosterMemberKey(ordered[index]);
     do {

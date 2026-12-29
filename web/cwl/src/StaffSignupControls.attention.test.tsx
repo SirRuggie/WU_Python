@@ -26,6 +26,7 @@ it("reports hidden signups, errors and busy work so a closed summary cannot hide
     act(async () =>
       root.render(
         <StaffSignupControls
+          compactHeader
           season={{
             id: 1,
             label: "November",
@@ -51,6 +52,14 @@ it("reports hidden signups, errors and busy work so a closed summary cannot hide
     status.hiddenOpen = true;
     await render();
     expect(attention).toHaveBeenLastCalledWith(true);
+    const pill = host.querySelector(".staff-signup-bar > .roster-ui-status")!;
+    expect(pill.children).toHaveLength(1);
+    expect(pill.querySelector(".roster-status-short")?.textContent).toBe(
+      " · hidden",
+    );
+    expect(pill.querySelector(".roster-status-full")?.textContent).toBe(
+      " · not visible to members",
+    );
     status.hiddenOpen = false;
     status.error = "Could not refresh";
     await render();

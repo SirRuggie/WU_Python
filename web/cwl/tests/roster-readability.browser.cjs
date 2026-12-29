@@ -249,15 +249,8 @@ async function checkFades(page, selector) {
       await phone.reload();
       await phone.locator(".roster-player-card").first().waitFor();
       const line = phone.locator(".publication-awareness");
-      if (state === "published") {
-        const compact = phone.locator('.roster-header-status[role="status"]');
-        await compact.getByText("Published v3", { exact: true }).waitFor();
-        assert.equal(await compact.innerText(), "Published v3");
-        assert.equal(await line.isVisible(), false);
-        const tools = phone.locator(".roster-header-summary");
-        assert.equal(await tools.getAttribute("open"), null);
-        await tools.locator(":scope > summary").click();
-      }
+      assert.equal(await phone.locator(".roster-header-summary").count(), 0);
+      assert.equal(await line.isVisible(), true);
       await line.waitFor();
       await phone.getByText(expected).waitFor({ state: "visible" });
       const text = (await line.innerText()).replace(/\s+/g, " ");
@@ -271,7 +264,7 @@ async function checkFades(page, selector) {
     };
     const hiddenText = await statusLine(
       "hidden",
-      /Hidden from members.*v1.*Oct 15/i,
+      /Roster hidden.*v1.*Oct 15/i,
       "status-hidden.png",
     );
     const draftText = await statusLine(
@@ -299,6 +292,9 @@ async function checkFades(page, selector) {
     await checkFades(phone, ".roster-clan-chips");
     await checkFades(phone, ".roster-workflow-nav");
 
+    const attentionToggle = phone.locator(".roster-header-attention > button");
+    if ((await attentionToggle.getAttribute("aria-expanded")) === "false")
+      await attentionToggle.click();
     const activityLine = phone.locator(".signup-activity-line").first();
     await activityLine.waitFor();
     const activityText = await activityLine.innerText();
@@ -366,14 +362,14 @@ async function checkFades(page, selector) {
       .getByRole("button", { name: "Set in Hosting clans" });
     await missingCapacity.waitFor();
     assert.equal(
-      await phone.getByText(/has no clan size set/i).count(),
+      await phone.getByText(/Funnies is not set up/i).count(),
       1,
       "capacity warning should appear once above the cards",
     );
     assert.equal(
       await phone
         .locator(".roster-player-card")
-        .filter({ hasText: /no clan size set/i })
+        .filter({ hasText: /is not set up/i })
         .count(),
       0,
       "capacity warning remains duplicated in a player card",
@@ -414,10 +410,12 @@ async function checkFades(page, selector) {
     await phone.locator(".publication-awareness").waitFor();
     assert.match(
       await phone.locator(".publication-awareness").innerText(),
-      /Hidden from members/,
+      /Roster hidden/,
     );
     passes.push("Missing weights retains the slim publication state");
 
+    if ((await attentionToggle.getAttribute("aria-expanded")) === "false")
+      await attentionToggle.click();
     const amberLine = phone.locator(".signup-activity-line").first();
     const amber = await amberLine.evaluate((node) => {
       const style = getComputedStyle(node);

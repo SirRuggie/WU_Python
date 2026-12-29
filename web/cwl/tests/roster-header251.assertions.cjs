@@ -121,13 +121,16 @@ async function checkRosterHeader251(
   const tabs = page.locator('.roster-workspace-navigation [role="tablist"]');
   assert.equal(await tabs.count(), 1, "Exactly one page-tab row");
   assert.equal(await tabs.getByRole("tab").count(), 4);
-  const disclosure = page.locator(".roster-header-summary > summary");
-  assert(
-    (await disclosure.innerText()).includes("Roster tools"),
-    "Occasional controls need a visible disclosure label",
+  assert.equal(
+    await page.getByRole("button", { name: /Roster tools/ }).count(),
+    0,
   );
-  const disclosureBox = await disclosure.boundingBox();
-  assert(disclosureBox.width >= 44 && disclosureBox.height >= 44);
+  const auto = page.locator(".roster-header-auto");
+  if (await auto.count()) {
+    const box = await auto.boundingBox();
+    assert(box.width >= 44 && box.height >= 44);
+    assert.match(await auto.innerText(), /Auto-place \(\d+\)/);
+  }
   const toolbar = page.locator(".roster-filters-toolbar");
   const pool = toolbar.getByRole("group", {
     name: "CWL account pool",

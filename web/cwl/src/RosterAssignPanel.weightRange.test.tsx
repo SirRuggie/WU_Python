@@ -286,3 +286,20 @@ it("lists the accounts leaving each mixed-pool selection before keeping one pool
   expect(keep).toHaveBeenCalledExactlyOnceWith("main");
   expect(onAssign).not.toHaveBeenCalled();
 });
+
+it("shows a null capacity before the backend fallback in Assign", async () => {
+  const unset = {
+    ...clans[0],
+    capacity: null,
+    effective_capacity: 50,
+    assigned_count: 51,
+  };
+  await render([account(175000)], [], { clans: [unset] });
+  const target = card("Alpha");
+  expect(target.textContent).toContain("Not set up");
+  expect(target.textContent).not.toMatch(
+    /\/\s*50|Default clan size|over clan size/,
+  );
+  expect(target.querySelector('[role="progressbar"]')).toBeNull();
+  expect(onAssign).not.toHaveBeenCalled();
+});

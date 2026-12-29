@@ -1,5 +1,6 @@
+import { clansNeedingSetup } from "./clansNeedingSetup";
 import { rosterEligibilityUnavailable } from "./roster";
-import { formatNumber } from "./format";
+import { capacityWarnings } from "./publicationStatus";
 import RefreshControl from "./RefreshControl";
 import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
 import RosterHelp from "./RosterHelp";
@@ -15,11 +16,7 @@ import "./RosterHeader.css";
 import SignupActivity from "./SignupActivity";
 import type { SignupChange } from "./signupActivityModel";
 import PublicationAwarenessBanner from "./PublicationAwarenessBanner";
-import { useHorizontalFades } from "./useHorizontalFades";
-import "./horizontalFades.css";
-import { countLabel, countNoun } from "./countLabel";
-
-type StatusFilter = "all" | "unassigned" | "missing_weight";
+import { countLabel } from "./countLabel";
 
 type Props = {
   onFillSignupSpot: (item: SignupChange) => boolean;
@@ -41,16 +38,14 @@ type Props = {
   refreshBusy?: boolean;
   refreshUpdatedAt?: number | null;
   refreshError?: string;
-  viewLabel?: string;
-  activeStatuses?: readonly string[];
   onSeasonChange: (id: string) => void;
   onRefresh: () => void;
   onAutoPlace: (trigger: HTMLElement) => void;
   onFinalize?: () => void;
-  onStatusFilter: (status: StatusFilter) => void;
   onAccessError: (error: ApiError) => void;
   onPublication?: (draft: PublicationDraft) => void;
   onCapacitySettings?: (tag: string) => void;
+  onComparePool?: (pool: Pool) => void;
 };
 
 export default function RosterHeader({
@@ -68,13 +63,10 @@ export default function RosterHeader({
   refreshBusy = false,
   refreshUpdatedAt = null,
   refreshError = "",
-  viewLabel = "Accounts & signups",
-  activeStatuses = [],
   onSeasonChange,
   onRefresh,
   onAutoPlace,
   onFinalize,
-  onStatusFilter,
   onAccessError,
   signupControls,
   steps,
@@ -83,6 +75,7 @@ export default function RosterHeader({
   onSignupDetails,
   onPublication,
   onCapacitySettings,
+  onComparePool,
 }: Props) {
   const [publication, setPublication] = useState<{
     seasonId: string;
@@ -91,7 +84,6 @@ export default function RosterHeader({
     draft?: PublicationDraft;
   } | null>(null);
   const [publicationAttempt, setPublicationAttempt] = useState(0);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [attentionOpen, setAttentionOpen] = useState(false);
   const disclosureId = useId();
   const [activityAttention, setActivityAttention] = useState({
@@ -99,7 +91,6 @@ export default function RosterHeader({
     count: 0,
     danger: false,
   });
-  const workingFades = useHorizontalFades<HTMLDivElement>();
   const request = useRef(0);
   const onAccessErrorRef = useRef(onAccessError);
   onAccessErrorRef.current = onAccessError;
@@ -162,9 +153,6 @@ export default function RosterHeader({
   const missingWeight = allAccounts.filter(
     (account) => account.effective_weight === null,
   ).length;
-  const poolMissingWeight = accounts.filter(
-    (account) => account.effective_weight === null,
-  ).length;
   const publicationStatus =
     publication?.seasonId === seasonId ? publication.status : null;
   const selectedSeason = seasons.find(
@@ -180,26 +168,53 @@ export default function RosterHeader({
     !archived &&
     accounts.length > 0 &&
     !!roster?.clans.some((clan) => !clan.archived && !clan.awaiting);
-  const assignedClanTags = new Set(
-    allAccounts.map((account) => account.assigned_clan_tag).filter(Boolean),
+  const missingCapacityClans = clansNeedingSetup(
+    allAccounts,
+    roster?.clans ?? [],
   );
-  const missingCapacityClans =
-    roster?.clans.filter(
-      (clan) =>
-        !clan.archived &&
-        !clan.awaiting &&
-        clan.pool &&
-        assignedClanTags.has(clan.tag) &&
-        clan.capacity !== 15 &&
-        clan.capacity !== 30,
-    ) ?? [];
 
   const activitySummary =
     activityAttention.seasonId === seasonId && canSignups
       ? activityAttention
       : { count: 0, danger: false };
+  const overForPool = (target: Pool | "all") =>
+    capacityWarnings({
+      preview: {
+        accounts: roster?.accounts || [],
+        clans: (roster?.clans || []).filter(
+          (clan) =>
+            !clan.archived &&
+            !clan.awaiting &&
+            clan.capacity != null &&
+            (target === "all" || clan.pool === target),
+        ),
+      },
+    } as PublicationDraft);
+  const over = overForPool("all");
+  const overPool: Pool =
+    pool !== "all" && overForPool(pool).clans > 0
+      ? pool
+      : overForPool("main").clans > 0
+        ? "main"
+        : "lazy";
   const attentionCount =
-    activitySummary.count + (canRoster ? missingCapacityClans.length : 0);
+    activitySummary.count +
+    (canRoster
+      ? Number(missingCapacityClans.length > 0) + Number(over.clans > 0)
+      : 0);
+  const autoButton = useRef<HTMLButtonElement>(null);
+  const hadAutoFocus = useRef(false);
+  useEffect(() => {
+    if (
+      (!canAutoPlace || !unplaced) &&
+      hadAutoFocus.current &&
+      document.activeElement === document.body
+    )
+      document
+        .querySelector<HTMLElement>("[data-roster-heading]")
+        ?.focus({ preventScroll: true });
+    hadAutoFocus.current = false;
+  }, [canAutoPlace, unplaced]);
 
   return (
     <header className="roster-header roster-ui" aria-label="Roster overview">
@@ -272,6 +287,7 @@ export default function RosterHeader({
           {publication?.seasonId === seasonId && publication.draft ? (
             <div className="roster-header-publication">
               <PublicationAwarenessBanner
+                compactHeader
                 hiddenLabel="Roster hidden"
                 published={publication.draft.published}
                 lastPublication={publication.draft.last_publication}
@@ -301,89 +317,28 @@ export default function RosterHeader({
             </span>
           )}
           <div className="roster-header-disclosures">
-            <div
-              className="roster-header-summary roster-header-disclosure"
-              data-open={toolsOpen}
-            >
+            {canAutoPlace && unplaced > 0 && (
               <button
-                type="button"
-                aria-expanded={toolsOpen}
-                aria-controls={`${disclosureId}-tools`}
-                onClick={() => setToolsOpen((value) => !value)}
-                className="roster-ui-button roster-header-disclosure-toggle"
-                aria-label={`Roster tools · ${viewLabel}`}
-                title="Roster tools"
-              >
-                <span>Roster tools</span>
-                <ChevronDown size={16} aria-hidden="true" />
-              </button>
-              <div
-                role="region"
-                aria-label="Roster tools"
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Escape" &&
-                    !event.defaultPrevented &&
-                    event.currentTarget.contains(event.target as Node)
-                  ) {
-                    setToolsOpen(false);
-                    (
-                      event.currentTarget
-                        .previousElementSibling as HTMLButtonElement
-                    )?.focus();
-                  }
+                ref={(node) => {
+                  if (!node && document.activeElement === autoButton.current)
+                    hadAutoFocus.current = true;
+                  autoButton.current = node;
                 }}
-                id={`${disclosureId}-tools`}
-                hidden={!toolsOpen}
-                className="roster-header-summary-content"
+                onFocus={() => {
+                  hadAutoFocus.current = true;
+                }}
+                onBlur={() => {
+                  if (autoButton.current?.isConnected)
+                    hadAutoFocus.current = false;
+                }}
+                className="roster-ui-button roster-header-auto"
+                disabled={uiLocked}
+                onClick={(event) => onAutoPlace(event.currentTarget)}
               >
-                {roster && (
-                  <div
-                    ref={workingFades.ref}
-                    className="roster-header-working has-horizontal-fades"
-                    data-fade-left={workingFades.left}
-                    data-fade-right={workingFades.right}
-                    aria-label="Working roster counts"
-                  >
-                    <Button
-                      onClick={() => onStatusFilter("all")}
-                      disabled={uiLocked}
-                    >
-                      <strong>{formatNumber(accounts.length)}</strong>{" "}
-                      {countNoun(accounts.length, "signup")}
-                    </Button>
-                    <div className="roster-header-unplaced">
-                      <Button
-                        aria-pressed={activeStatuses.includes("unassigned")}
-                        onClick={() => onStatusFilter("unassigned")}
-                        disabled={uiLocked}
-                      >
-                        <strong>{unplaced}</strong> unplaced
-                      </Button>
-                      {canAutoPlace && (
-                        <Button
-                          icon={WandSparkles}
-                          disabled={uiLocked}
-                          onClick={(event) => onAutoPlace(event.currentTarget)}
-                        >
-                          Auto-place
-                        </Button>
-                      )}
-                    </div>
-                    <Button
-                      aria-pressed={activeStatuses.includes("missing_weight")}
-                      onClick={() => onStatusFilter("missing_weight")}
-                      disabled={uiLocked}
-                    >
-                      <strong>{missingWeight}</strong> no weight
-                      {pool !== "all" && missingWeight !== poolMissingWeight
-                        ? " (all pools)"
-                        : ""}
-                    </Button>
-                  </div>
-                )}{" "}
-              </div>
-            </div>{" "}
+                <WandSparkles aria-hidden="true" size={16} />
+                Auto-place ({unplaced})
+              </button>
+            )}
             <div
               className="roster-header-attention roster-header-disclosure"
               data-open={attentionOpen}
@@ -471,6 +426,22 @@ export default function RosterHeader({
                         }
                       >
                         Set in Hosting clans ›
+                      </button>
+                    )}
+                  </div>
+                )}
+                {canRoster && over.clans > 0 && (
+                  <div className="roster-capacity-alert">
+                    <span>
+                      ⚠ {countLabel(over.clans, "clan")} over clan size ·{" "}
+                      {countLabel(over.players, "player")}
+                    </span>
+                    {onComparePool && (
+                      <button
+                        disabled={navigationDisabled}
+                        onClick={() => onComparePool(overPool)}
+                      >
+                        Compare clans ›
                       </button>
                     )}
                   </div>

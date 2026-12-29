@@ -42,7 +42,16 @@ it("summarizes only loaded actionable issues and ignores stale season or revoked
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async (id: string, canSignups = true) =>
+  const render = async (
+    id: string,
+    canSignups = true,
+    roster: RosterSnapshot = {
+      accounts: [],
+      clans: [],
+      revision: 1,
+      undo: null,
+    },
+  ) =>
     act(async () =>
       root.render(
         <RosterHeader
@@ -55,14 +64,7 @@ it("summarizes only loaded actionable issues and ignores stale season or revoked
               status: "draft",
             },
           ]}
-          roster={
-            {
-              accounts: [],
-              clans: [],
-              revision: 1,
-              undo: null,
-            } as RosterSnapshot
-          }
+          roster={roster}
           pool="all"
           canRoster
           canSignups={canSignups}
@@ -72,7 +74,6 @@ it("summarizes only loaded actionable issues and ignores stale season or revoked
           onSeasonChange={() => {}}
           onRefresh={() => {}}
           onAutoPlace={() => {}}
-          onStatusFilter={() => {}}
           onAccessError={() => {}}
           onFillSignupSpot={() => false}
           onSignupDetails={() => false}
@@ -137,6 +138,30 @@ it("summarizes only loaded actionable issues and ignores stale season or revoked
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(activityTrigger);
 
+    await render("6", true, {
+      accounts: [],
+      clans: [
+        {
+          tag: "#C",
+          name: "Clan",
+          pool: "main",
+          archived: false,
+          capacity: 15,
+          effective_capacity: 15,
+          assigned_count: 14,
+          min_weight: null,
+          max_weight: null,
+        },
+      ],
+      revision: 1,
+      undo: null,
+    } as RosterSnapshot);
+    await act(async () =>
+      reads.get("/seasons/6/signup-activity")!.resolve({ items: [change] }),
+    );
+    expect(attention().dataset.danger).toBe("true");
+    expect(attention().textContent).toContain("14 / 15 players");
+
     await render("3");
     await act(async () =>
       reads.get("/seasons/3/signup-activity")!.reject(new Error("Unavailable")),
@@ -158,7 +183,7 @@ it("summarizes only loaded actionable issues and ignores stale season or revoked
       api.mock.calls.filter(([path]) =>
         String(path).endsWith("/signup-activity"),
       ),
-    ).toHaveLength(5);
+    ).toHaveLength(6);
     expect(
       api.mock.calls.every(([, method]) => !method || method === "GET"),
     ).toBe(true);

@@ -28,6 +28,7 @@ type Props = {
   disabled?: boolean;
   onAttentionChange?: (attention: boolean) => void;
   primaryAction?: boolean;
+  compactHeader?: boolean;
   addTarget?: HTMLElement | null;
 };
 
@@ -40,6 +41,7 @@ export default function StaffSignupControls({
   disabled = false,
   onAttentionChange,
   primaryAction = false,
+  compactHeader = false,
   addTarget = null,
 }: Props) {
   const canSignups = useDashboardPermission("cwl_signups");
@@ -253,12 +255,26 @@ export default function StaffSignupControls({
                   : "warning"
           }
         >
-          {archived
-            ? "Archived season"
-            : season.signup_open
-              ? "Signups open"
-              : "Signups closed"}
-          {signup.hiddenOpen && " · not visible to members"}
+          <span>
+            {archived
+              ? "Archived season"
+              : season.signup_open
+                ? "Signups open"
+                : "Signups closed"}
+            {signup.hiddenOpen &&
+              (compactHeader ? (
+                <>
+                  <span className="roster-status-full">
+                    {" · not visible to members"}
+                  </span>
+                  <span className="roster-status-short" aria-hidden="true">
+                    {" · hidden"}
+                  </span>
+                </>
+              ) : (
+                " · not visible to members"
+              ))}
+          </span>
         </StatusPill>
         {signup.hiddenOpen && canSettings && !archived && (
           <Button

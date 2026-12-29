@@ -51,6 +51,7 @@ it("counts over-full clans and excess players across both pools, not all their p
   expect(capacityWarnings({ ...draft, preview })).toEqual({
     clans: 2,
     players: 3,
+    notSetUp: [],
   });
 });
 
@@ -165,4 +166,58 @@ it.each([
       (w) => w.id,
     ),
   ).toEqual([id]);
+});
+
+it.each([true, null])(
+  "keeps signup warnings before setup and roster warnings (%s)",
+  (signupOpen) => {
+    const preview = {
+      clans: [
+        {
+          tag: "#UNSET",
+          name: "Funnies",
+          pool: "main",
+          capacity: null,
+          effective_capacity: 50,
+        },
+      ],
+      accounts: [
+        { tag: "#P", assigned_clan_tag: "#UNSET", effective_weight: null },
+      ],
+      unassigned_count: 1,
+      assigned_count: 0,
+    } as PublicationDraft["preview"];
+    const warnings = publicationWarnings({ ...draft, preview }, signupOpen);
+    expect(warnings.map((warning) => warning.id)).toEqual([
+      "signup",
+      "not_set_up",
+      "unassigned",
+      "missing_weight",
+    ]);
+    expect(warnings[1].text).toBe("Funnies is not set up");
+  },
+);
+
+it("ignores an empty unset clan even when its summary count is stale", () => {
+  const preview = {
+    accounts: [],
+    clans: [
+      {
+        tag: "#EMPTY",
+        name: "Empty",
+        pool: "main",
+        capacity: null,
+        effective_capacity: 50,
+        archived: false,
+        assigned_count: 51,
+        min_weight: null,
+        max_weight: null,
+      },
+    ],
+    assigned_count: 0,
+    unassigned_count: 0,
+  } as PublicationDraft["preview"];
+  const data = { ...draft, preview };
+  expect(capacityWarnings(data).notSetUp).toEqual([]);
+  expect(publicationWarnings(data, false)).toEqual([]);
 });
