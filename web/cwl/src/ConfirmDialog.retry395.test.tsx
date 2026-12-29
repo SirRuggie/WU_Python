@@ -77,3 +77,38 @@ it("keeps the existing one-submit behavior for callers without the opt-in", asyn
   await act(async () => root.unmount());
   host.remove();
 });
+
+it("focuses the opt-in refusal alert with the shared red error styling", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const render = (error?: string) =>
+      root.render(
+        <ConfirmDialog
+          text="Review this change."
+          retryOnFailure
+          error={error}
+          onCancel={() => {}}
+          onConfirm={async () => false}
+        />,
+      );
+    await act(async () => render());
+    await act(async () => render("Storage unavailable"));
+    const alert = document.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe("Storage unavailable");
+    expect(alert.classList.contains("confirm-dialog-error")).toBe(true);
+    expect(document.activeElement).toBe(alert);
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

@@ -112,7 +112,12 @@ export default function ConfirmDialog({
         children
       )}
       {error && (
-        <p role="alert" tabIndex={-1} ref={errorElement}>
+        <p
+          role="alert"
+          tabIndex={-1}
+          ref={errorElement}
+          className={retryOnFailure ? "confirm-dialog-error" : undefined}
+        >
           {error}
         </p>
       )}

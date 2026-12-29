@@ -38,3 +38,7 @@
     padding: var(--wu-space-4);
   }
 }
+
+.confirm-dialog-error {
+  color: var(--wu-danger);
+}

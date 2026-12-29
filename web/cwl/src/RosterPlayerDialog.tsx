@@ -510,12 +510,12 @@ export default function RosterPlayerDialog({
             </small>
           </section>
         )}
-        {!review && !assignOpen && (localError || error) && (
-          <p role="alert">{localError || error}</p>
+        {!review && !assignOpen && (error || localError) && (
+          <p role="alert">{error || localError}</p>
         )}
         {!review &&
           !assignOpen &&
-          (localError || error)?.includes("Changed by someone else") &&
+          (error || localError)?.includes("Changed by someone else") &&
           onReload && (
             <Button
               disabled={busy || fillerQueue?.working}

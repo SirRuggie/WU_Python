@@ -3,6 +3,7 @@ export type AssignmentAttempt = {
   tags: string[];
   destination: string | null;
   rejected?: boolean;
+  reason?: string;
   pending: boolean;
   settled: Promise<void>;
   settle: () => void;

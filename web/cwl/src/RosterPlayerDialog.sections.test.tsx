@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import RosterPlayerDialog from "./RosterPlayerDialog";
@@ -679,4 +679,133 @@ it("395 closes the nested Assign sheet after Check saved assignment confirms it"
   await click("Check saved assignment");
   expect(check).toHaveBeenCalledTimes(1);
   expect(document.querySelector(".roster-assign-panel")).toBeNull();
+});
+
+async function renderParentRefusal(reason: string) {
+  const refresh = vi.fn(async () => {});
+  const refused = vi.fn<() => Promise<boolean>>();
+  function Parent() {
+    const [error, setError] = useState("");
+    refused.mockImplementation(async () => {
+      setError(reason);
+      return false;
+    });
+    return (
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <RosterPlayerDialog
+          account={{
+            ...account,
+            clan_weight_managed: true,
+            weight_revision: 4,
+          }}
+          clans={roster.clans}
+          roster={roster}
+          busy={false}
+          error={error}
+          onClose={close}
+          onSave={refused}
+          onRemove={refused}
+          onPoolChange={refused}
+          onReload={refresh}
+        />
+      </DashboardPermissions.Provider>
+    );
+  }
+  await act(async () => root.render(<Parent />));
+  return { refused, refresh };
+}
+
+it.each([
+  [409, "Changed by someone else · Refresh"],
+  [503, "Storage unavailable"],
+])(
+  "shows the parent weight refusal reason for %s after a false return",
+  async (status, reason) => {
+    const { refused, refresh } = await renderParentRefusal(reason);
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Full weight for Amber"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "179k");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save");
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("179k");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(reason);
+    expect(document.body.textContent).not.toContain(
+      "The save is not confirmed. Review the error",
+    );
+    if (status === 409) {
+      await click("Refresh");
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(refused).toHaveBeenCalledTimes(1);
+    } else {
+      expect(
+        [...document.querySelectorAll("button")].some(
+          (node) => node.textContent?.trim() === "Refresh",
+        ),
+      ).toBe(false);
+    }
+  },
+);
+
+it("shows the parent lock 503 reason after a false return", async () => {
+  const { refused } = await renderParentRefusal("Storage unavailable");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>(".details-lock input")!.click(),
+  );
+  expect(refused).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Storage unavailable",
+  );
+});
+
+it.each([
+  ["Switch to Lazy CWL", "Confirm signup change"],
+  ["Remove signup", "Remove signup"],
+  ["Unassign from clan", "Unassign from clan"],
+])(
+  "keeps the parent refusal reason after Escape from %s",
+  async (open, label) => {
+    const { refused } = await renderParentRefusal("Storage unavailable");
+    await click(open);
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        "dialog.confirm-dialog button",
+      ),
+    ].find((node) => node.textContent?.trim() === label)!;
+    await act(async () => confirm.click());
+    expect(refused).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector<HTMLDialogElement>(
+      "dialog.confirm-dialog",
+    )!;
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+      "Storage unavailable",
+    );
+    await act(async () =>
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true })),
+    );
+    expect(document.querySelector("dialog.confirm-dialog")).toBeNull();
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Storage unavailable",
+    );
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+  },
+);
+
+it("uses the generic fallback only when a false save has no parent reason", async () => {
+  const { refused } = await renderParentRefusal("");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>(".details-lock input")!.click(),
+  );
+  expect(refused).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "The save is not confirmed. Review the error and try again.",
+  );
 });

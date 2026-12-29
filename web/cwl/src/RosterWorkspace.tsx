@@ -812,6 +812,7 @@ export default function RosterWorkspace({
   ): Promise<boolean> => {
     if (cause instanceof ApiError && cause.status === 409)
       request.rejected = true;
+    if (cause) request.reason = errorText(cause);
     const conflict = !!request.rejected;
     assignmentAttempts.set(request.seasonId, request);
     if (!workspaceMounted.current || request.pending) return false;
@@ -854,8 +855,8 @@ export default function RosterWorkspace({
         return true;
       }
       const message = conflict
-        ? `${errorText(cause)} The roster changed. Review the selected accounts and try again.`
-        : `The save is not confirmed. ${cause ? errorText(cause) + " " : ""}The roster was checked. Review it before trying again.`;
+        ? "The roster changed; review the selected accounts and try again."
+        : `The save is not confirmed. ${request.reason ? request.reason.replace(/[.!?]+$/, "") + ". " : ""}The roster was checked. Review it before trying again.`;
       setAssignmentError(message);
       setFeedback(null);
       return false;
@@ -875,7 +876,7 @@ export default function RosterWorkspace({
       }
       setAssignmentRecovery(request);
       setAssignmentError(
-        `The save is not confirmed. The roster could not be checked: ${errorText(error)} Check it before trying again.`,
+        `The save is not confirmed. The roster could not be checked: ${errorText(error).replace(/[.!?]+$/, "")}. Check it before trying again.`,
       );
       setFeedback(null);
       return false;
@@ -963,6 +964,21 @@ export default function RosterWorkspace({
         error.status === 409
       )
         assignmentRequest.rejected = true;
+      if (
+        assignmentRequest &&
+        error instanceof ApiError &&
+        [400, 404, 422].includes(error.status)
+      ) {
+        if (assignmentAttempts.get(sid) === assignmentRequest)
+          assignmentAttempts.delete(sid);
+        if (workspaceMounted.current && activeSeason.current === sid) {
+          updateAssignmentRecovery(null);
+          setAssignmentError(error.message);
+          setFeedback(null);
+          onFailure?.(error.message);
+        }
+        return false;
+      }
       onFailure?.(
         error instanceof ApiError && error.status === 409
           ? "Changed by someone else. Refresh and try again."
@@ -1218,9 +1234,23 @@ export default function RosterWorkspace({
       }
       if (cause instanceof ApiError && cause.status === 409)
         assignmentRequest.rejected = true;
+      if (
+        cause instanceof ApiError &&
+        [400, 404, 422].includes(cause.status) &&
+        assignmentAttempts.get(sid) === assignmentRequest
+      )
+        assignmentAttempts.delete(sid);
       if (activeSeason.current !== sid) return false;
       if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
         await fail(cause);
+        return false;
+      }
+      if (cause instanceof ApiError && [400, 404, 422].includes(cause.status)) {
+        if (assignmentAttempts.get(sid) === assignmentRequest)
+          assignmentAttempts.delete(sid);
+        updateAssignmentRecovery(null);
+        setAssignmentError(cause.message);
+        setFeedback(null);
         return false;
       }
       return await checkAssignment(assignmentRequest, cause);

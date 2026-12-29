@@ -230,3 +230,10 @@
 .roster-assign-leave-list li {
   overflow-wrap: anywhere;
 }
+
+@media (max-width: 480px) {
+  .roster-assign-error > button {
+    display: block;
+    margin-block-start: var(--wu-space-2);
+  }
+}

@@ -67,3 +67,19 @@
     padding-inline: var(--wu-space-1);
   }
 }
+
+.roster-undo-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wu-space-2);
+  min-width: 0;
+  font-size: var(--wu-text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.roster-undo-error svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--roster-danger);
+}

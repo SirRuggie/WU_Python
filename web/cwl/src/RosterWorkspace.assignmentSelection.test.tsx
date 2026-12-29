@@ -433,7 +433,7 @@ it.each([409, 500, 0])(
     expect(selected("#P01")).toBe(true);
     expect(host.textContent).toContain(
       status === 409
-        ? "This hosting clan is unavailable. The roster changed. Review the selected accounts and try again."
+        ? "The roster changed; review the selected accounts and try again."
         : "Write failed",
     );
   },
@@ -1282,7 +1282,12 @@ it("395 never turns a rejected conflict into a saved result after a failed read"
   failReads = false;
   await click("Check saved assignment");
   expect(host.textContent).not.toContain("Assignment already saved");
-  expect(host.textContent).toContain("roster changed");
+  expect(host.textContent).toContain(
+    "The roster changed; review the selected accounts and try again.",
+  );
+  expect(host.textContent).not.toContain(
+    "The roster request failed. Try again.",
+  );
   expect(host.textContent).toContain("1 selected");
   expect(writes()).toHaveLength(1);
 });
@@ -1478,5 +1483,65 @@ it.each([401, 403])(
     expect(attempts.has("2")).toBe(false);
     await select("#P01");
     expect(selected("#P01")).toBe(true);
+  },
+);
+
+it.each([400, 404, 422])(
+  "395 definitive assignment refusal %s permits retry",
+  async (status) => {
+    await mount();
+    await select("#P00");
+    const original = state.api.getMockImplementation()!;
+    state.api.mockImplementation((path, method, body) =>
+      method === "PATCH"
+        ? Promise.reject(
+            new ApiError("This destination is unavailable", status),
+          )
+        : original(path, method, body),
+    );
+    await assign();
+    expect(host.textContent).toContain("This destination is unavailable");
+    expect(host.textContent).not.toContain("not confirmed");
+    expect(host.textContent).not.toContain("Check saved assignment");
+    expect(selected("#P00")).toBe(true);
+    state.api.mockImplementation(original);
+    await click("Confirm assign");
+    expect(writes()).toHaveLength(2);
+  },
+);
+it("395 uncertain assignment punctuates the retained reason", async () => {
+  await mount();
+  await select("#P00");
+  const original = state.api.getMockImplementation()!;
+  state.api.mockImplementation((path, method, body) =>
+    method === "PATCH"
+      ? Promise.reject(new ApiError("Storage unavailable", 503))
+      : original(path, method, body),
+  );
+  await assign();
+  expect(host.textContent).toContain(
+    "The save is not confirmed. Storage unavailable. The roster was checked. Review it before trying again.",
+  );
+});
+
+it.each([400, 404, 422])(
+  "395 Details refusal %s keeps editor and allows a new save",
+  async (status) => {
+    await mount();
+    await click("Details #P00");
+    const original = state.api.getMockImplementation()!;
+    state.api.mockImplementation((path, method, body) =>
+      method === "PATCH"
+        ? Promise.reject(new ApiError("Destination refused.", status))
+        : original(path, method, body),
+    );
+    await click("Details assign");
+    expect(host.textContent).toContain("Destination refused.");
+    expect(host.textContent).not.toContain("not confirmed");
+    expect(host.textContent).not.toContain("Check saved assignment");
+    expect(button("Details assign")).toBeTruthy();
+    state.api.mockImplementation(original);
+    await click("Details assign");
+    expect(writes()).toHaveLength(2);
   },
 );
