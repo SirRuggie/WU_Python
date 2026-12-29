@@ -10,7 +10,7 @@ import {
   type MouseEvent,
 } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { totalRosterWeight } from "./rosterTotalWeight";
+import { averageRosterWeight, totalRosterWeight } from "./rosterTotalWeight";
 import type { Pool } from "./api";
 import type { RosterAccount, RosterClan, RosterSnapshot } from "./roster";
 import { Button, ProgressBar } from "./rosterUi/primitives";
@@ -243,6 +243,13 @@ export default function RosterClanChips({
                     summary.totalWeight === null
                       ? "Total: no weights yet"
                       : totalRosterWeight(summary.totalWeight);
+                  const averageLabel = averageRosterWeight(
+                    summary.totalWeight,
+                    summary.knownWeightCount,
+                  );
+                  const averageAccessibleLabel = averageLabel
+                    ? `, average ${averageLabel.slice(4)}`
+                    : "";
                   const weighedLabel = summary.missingWeightCount
                     ? `, ${summary.knownWeightCount} of ${summary.assignedCount} weighed`
                     : "";
@@ -256,7 +263,7 @@ export default function RosterClanChips({
                       key={summary.clan.tag}
                       className={`roster-clan-chip${active ? " is-selected" : ""}${over ? " is-over" : full ? " is-full" : " is-room"}`}
                       aria-pressed={active}
-                      aria-label={`${summary.clan.name}, ${countLabel}, ${totalLabel}${weighedLabel}${statusLabel}`}
+                      aria-label={`${summary.clan.name}, ${countLabel}, ${totalLabel}${averageAccessibleLabel}${weighedLabel}${statusLabel}`}
                       disabled={disabled}
                       onClick={() => onSelect(summary.clan.tag)}
                     >
@@ -277,9 +284,24 @@ export default function RosterClanChips({
                         </span>
                         <span className="roster-clan-chip-meta">
                           <span>{totalLabel}</span>
+                          {averageLabel && (
+                            <span className="roster-clan-chip-average">
+                              {averageLabel}
+                            </span>
+                          )}
                           {summary.missingWeightCount > 0 && (
                             <small>
-                              {summary.knownWeightCount} of{" "}
+                              {summary.knownWeightCount}
+                              <span className="roster-clan-chip-weighed-of">
+                                {" "}
+                                of{" "}
+                              </span>
+                              <span
+                                className="roster-clan-chip-weighed-slash"
+                                aria-hidden="true"
+                              >
+                                /
+                              </span>
                               {summary.assignedCount} weighed
                             </small>
                           )}

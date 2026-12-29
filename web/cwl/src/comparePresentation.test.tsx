@@ -142,3 +142,50 @@ it("omits Avg TH entirely when no town hall is known", () => {
   );
   expect(html).not.toContain("Avg TH");
 });
+
+describe("Compare header weight averages", () => {
+  const header = (accounts: RosterAccount[], compact = false) =>
+    renderToStaticMarkup(
+      <CompareClanHeader
+        clan={clan}
+        accounts={accounts}
+        locations={{}}
+        compact={compact}
+      />,
+    );
+  it.each([false, true])(
+    "shows weight average and Avg TH together, compact=%s",
+    (compact) => {
+      const html = header(
+        [account, { ...account, tag: "#MISSING", effective_weight: null }],
+        compact,
+      );
+      expect(html).toContain("Total 170k");
+      expect(html).toContain("Avg 170k");
+      expect(html).toContain("1 of 2 weighed · Avg TH 18");
+    },
+  );
+  it("omits the weight average when no weights are known, preserving Total and Avg TH", () => {
+    const html = header([{ ...account, effective_weight: null }]);
+    expect(html).toContain("Total —");
+    expect(html).not.toMatch(/Avg [0-9,]+k/);
+    expect(html).toContain("0 of 1 weighed · Avg TH 18");
+  });
+  it("never leads the detail line with a dot when either measure is absent", () => {
+    const allKnown = header([account]);
+    expect(allKnown).toContain("<small>Avg TH 18</small>");
+    const noTownHall = header([
+      { ...account, town_hall: null, effective_weight: null },
+    ]);
+    expect(noTownHall).toContain("<small>0 of 1 weighed</small>");
+    expect(noTownHall).not.toContain("Avg TH");
+    const empty = header([]);
+    expect(empty).toContain("Total —");
+    expect(empty).not.toContain("Avg");
+    expect(empty).not.toContain("<small> ·");
+  });
+  it("keeps the partial Avg TH known-count rule", () => {
+    const html = header([account, { ...account, town_hall: null }]);
+    expect(html).toContain("<small>Avg TH 18 · 1 of 2 known</small>");
+  });
+});

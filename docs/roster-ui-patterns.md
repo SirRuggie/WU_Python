@@ -318,7 +318,8 @@ computed free-space numbers.
 - **Clan capacity cards:**
   - Mobile 78vw (next card peeks in); desktop 240–360px; equal height; scroll-snap; edge fade. Phones: no visible scrollbar, mandatory snap. Desktop (>650px; width only, because Chrome on Linux can report `pointer: none` with a mouse): thin visible scrollbar, proximity snap, no end padding, and Previous/Next clan buttons (44px) above the row, right-aligned, shown only on overflow and disabled at each end. Arrow scrolling is instant with reduced motion or keyboard activation.
   - Full name (wraps, never truncated) + `5 / 15` right-aligned.
-  - `Total 698k` at the same size/weight as the count; "4 of 5 weighed" small and muted, only when incomplete.
+  - In Build, Total stays left and whole-k Avg is right. Both are 13px desktop and 12px phone at weight 600, halfway between `--wu-text` and `--wu-text-muted`.
+  - The partial weighed note is 12px/400 and muted. It stays on its own desktop line without widening the card. On phones it fits between Total and Avg. At 340px and below, use `11/28 weighed` visually and keep the full “11 of 28 weighed” in the accessible name. Announce Total and average in the card's accessible name. Clan settings retains its existing card styling.
   - Thin capacity bar pinned to the bottom (green with room, amber full, red over).
 - **Account card:** shared Player card below; left checkbox target remains 44px.
 - **Filter panel:**
@@ -402,7 +403,7 @@ edge treatment.
 - The unpublished-changes banner is amber, compact and not dismissible while pending; it names the published version/time, says placement changes are draft only, and offers permission-gated Finalize navigation. Signup changes are never labelled draft.
 
 - Compare cards use the Player card v2 rules below: 40px TownHallIcon, 16px bold name/weight, 5px rounded left edge. Shared one-line clan status replaces location status chips. Range/family warnings appear on a separate chip line only when applicable; a publication note adds one line. Card gap stays 6px and internal row gap stays 0.
-- Clan headings/counts use 15px/700 primary text, Total uses 14px/700, and supporting details use 12px/400 muted text. Tally numbers use green/red/neutral/amber with muted labels. Gold identifies only the selected rail border, never header text.
+- Clan headings/counts use 15px/700 primary text. Total sits left and Avg right at 13px/600 on desktop and phone, using the same midpoint color as Build cards. The partial weighed note and Avg TH sit on the next line in 12px/400 muted text, separated by a middle dot only when both appear. The header can gain up to one 14px line while keeping desktop and phone columns aligned. Tally numbers use green/red/neutral/amber with muted labels. Gold identifies only the selected rail border, never header text.
 
 ## Clan settings
 
@@ -416,7 +417,7 @@ edge treatment.
 
 ## Weights
 
-- Assign current/projected and Balance current/preview weight labels show the total of known effective weights, formatted with grouped `k` values (for example `4,512.5k`). Keep `N of M weighed` for partial totals and say `Total: no weights yet` when none are known. Clan cards use the same total rule. `Avg TH` remains a separate Town Hall measure; display copy does not change balancing, sort order, save payloads or permissions.
+- Assign current/projected and Balance current/preview weight labels show the total of known effective weights, formatted with grouped `k` values (for example `4,512.5k`). Keep `N of M weighed` for partial totals and say `Total: no weights yet` when none are known. Build clan cards and Compare headers also show the unrounded known-weight sum divided by the known-weight account count, including fillers with a known effective weight. Format the average as whole k. Omit it when no weights are known. Each view keeps its existing empty Total text. `Avg TH` remains a separate Town Hall measure; display copy does not change balancing, sort order, save payloads or permissions.
 
 - Compact missing-weight queue: TH icon and name open Details; TH/tag/pool/source metadata stays readable at 12px. Desktop controls sit beside identity; phone controls sit below it.
 - One queue-level `Enter weights as: Loot | Full` switch sits below search, defaults to Loot and controls every missing-weight input; rows have no unit toggle. Switching reinterprets unsaved text and updates each full-weight hint without changing saved weights. Reuse `parseManualWeight` and inline validation. Never save on typing or unit changes; explicit Save only, then focus the next editable row. Details keeps its own `CompactWeightField` unit control and explicit Save/clear-to-source behavior. The unit conversion and save payload are unchanged.

@@ -36,6 +36,11 @@
   --wu-border-subtle: #38383e;
   --wu-text: #f5f4f0;
   --wu-text-muted: #b9bbc4;
+  --wu-text-secondary: color-mix(
+    in srgb,
+    var(--wu-text) 50%,
+    var(--wu-text-muted)
+  );
   --wu-accent: #f2b62a;
   --wu-accent-hover: #f6c654;
   --wu-accent-ink: #241b08;

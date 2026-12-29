@@ -105,6 +105,8 @@ describe("clan filter summaries", () => {
     );
     expect(html).toContain("roster-clan-chip is-room");
     expect(html).toContain("Total 170k");
+    expect(html).toContain("Avg 170k");
+    expect(html).toContain("Total 170k, average 170k, 1 of 2 weighed");
     expect(html).toContain("1 of 2 weighed");
     expect(html).not.toContain("1 of 1 weighed");
     const unconfigured = html.slice(html.indexOf("#ALL"));
@@ -166,6 +168,8 @@ describe("clan filter summaries", () => {
       }),
     );
     expect(html).toContain("Total: no weights yet");
+    expect(html).not.toContain("Avg");
+    expect(html).not.toContain("average");
   });
 
   it("formats grouped thousands, empty totals and missing-weight notes without changing selection", () => {
@@ -192,7 +196,8 @@ describe("clan filter summaries", () => {
     expect(html).toContain("1 of 2 weighed");
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain("is-selected");
-    expect(html).not.toContain("Avg");
+    expect(html).toContain("Avg 2,579k");
+    expect(html).toContain("Total 2,579k, average 2,579k, 1 of 2 weighed");
   });
 
   it("does not treat an unsupported capacity as configured", () => {
