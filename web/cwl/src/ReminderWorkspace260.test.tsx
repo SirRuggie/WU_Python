@@ -448,3 +448,112 @@ it.each(["channels", "roles"] as const)(
     expect(writes()).toEqual([]);
   },
 );
+
+it("discards unsaved reminder edits locally after confirmation and returns focus to the active tab", async () => {
+  await render();
+  const saved = input("Title").value;
+  await change(input("Title"), "An unsaved title");
+  await press("Preview schedule");
+  expect(host.textContent).toContain("Review schedule changes");
+  const requests = vi.mocked(api).mock.calls.length;
+  await press("Discard changes");
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Discard changes?");
+  expect(dialog.textContent).toContain(
+    "Your unsaved reminder changes are removed.",
+  );
+  await press("Cancel", dialog);
+  expect(document.activeElement).toBe(button("Discard changes"));
+  expect(input("Title").value).toBe("An unsaved title");
+  expect(host.textContent).toContain("Review schedule changes");
+  await press("Discard changes");
+  await act(async () => {
+    document
+      .querySelector("dialog")!
+      .dispatchEvent(new Event("cancel", { bubbles: true, cancelable: true }));
+  });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button("Discard changes"));
+  expect(input("Title").value).toBe("An unsaved title");
+  expect(host.textContent).toContain("Review schedule changes");
+  expect(vi.mocked(api).mock.calls).toHaveLength(requests);
+  await press("Discard changes");
+  await press("Discard changes", document.querySelector("dialog")!);
+  expect(input("Title").value).toBe(saved);
+  expect(host.textContent).not.toContain("Review schedule changes");
+  expect(host.querySelector(".reminder-save")).toBeNull();
+  expect(document.activeElement?.id).toBe("reminder-sections-tab-messages");
+  expect(dirty).toHaveBeenLastCalledWith(false);
+  expect(vi.mocked(api).mock.calls).toHaveLength(requests);
+  const unload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(false);
+  await press("Refresh reminders");
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("allows Discard with invalid numeric input and removes field buffers without a request", async () => {
+  value.campaign!.reminder_sequence = {
+    enabled: true,
+    mode: "evenly",
+    count: 4,
+    final_hours: 3,
+    min_gap_hours: 3,
+  };
+  await render();
+  await press("Schedule");
+  await change(input("Total reminders"), "");
+  expect(button("Save changes").disabled).toBe(true);
+  expect(button("Discard changes").disabled).toBe(false);
+  const requests = vi.mocked(api).mock.calls.length;
+  await press("Discard changes");
+  await press("Discard changes", document.querySelector("dialog")!);
+  expect(input("Total reminders").value).toBe("4");
+  expect(host.textContent).not.toContain("Enter a number.");
+  expect(document.activeElement?.id).toBe("reminder-sections-tab-schedule");
+  expect(host.querySelector(".reminder-save")).toBeNull();
+  expect(vi.mocked(api).mock.calls).toHaveLength(requests);
+});
+
+it("disables Discard while a save or preview request is running", async () => {
+  await render();
+  await change(input("Title"), "Keep while saving");
+  let finish!: (data: CampaignState) => void;
+  const pending = new Promise<CampaignState>((resolve) => {
+    finish = resolve;
+  });
+  const original = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation((path, method, body) =>
+    path.endsWith("/preview")
+      ? (pending as never)
+      : original(path, method, body),
+  );
+  await press("Preview schedule");
+  expect(button("Discard changes").disabled).toBe(true);
+  expect(writes()).toHaveLength(1);
+  await act(async () => finish(value));
+  expect(button("Discard changes").disabled).toBe(false);
+  expect(input("Title").value).toBe("Keep while saving");
+});
+
+it("keeps Discard disabled through the saved-settings request", async () => {
+  await render();
+  await change(input("Title"), "Ready to save");
+  await press("Save changes");
+  const dialog = document.querySelector("dialog")!;
+  let finish!: (data: CampaignState) => void;
+  const pending = new Promise<CampaignState>((resolve) => {
+    finish = resolve;
+  });
+  const original = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation((path, method, body) =>
+    method === "PATCH" ? (pending as never) : original(path, method, body),
+  );
+  await press("Save", dialog);
+  expect(button("Discard changes").disabled).toBe(true);
+  expect(
+    vi.mocked(api).mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(1);
+  await act(async () => finish(value));
+  expect(host.querySelector(".reminder-save")).toBeNull();
+});

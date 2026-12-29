@@ -1,6 +1,6 @@
 import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import LoadError from "./LoadError";
-import SectionTabs, { SectionTabPanel } from "./SectionTabs";
+import SectionTabs, { SectionTabPanel, sectionTabId } from "./SectionTabs";
 import { targetCwlMonth } from "./reminders/reminderFormat";
 import ReminderDeliveryHistory from "./reminders/ReminderDeliveryHistory";
 import ReminderMessagesTab from "./reminders/ReminderMessagesTab";
@@ -78,6 +78,7 @@ export default function ReminderWorkspace({
       "roles",
     ),
   );
+  const workspace = useRef<HTMLElement>(null);
   const acting = useRef(false);
   const loadRequest = useRef(0);
   const [tab, setTab] = useState<"messages" | "schedule" | "history">(
@@ -136,6 +137,7 @@ export default function ReminderWorkspace({
     setLoadEpoch((value) => value + 1);
     setSaveError("");
     setTab("messages");
+    setConfirmation(null);
     setBusy(true);
     api<CampaignState>(base)
       .then((data) => {
@@ -259,6 +261,34 @@ export default function ReminderWorkspace({
         action: () => void act(load),
       });
   };
+  const discard = (opener: HTMLButtonElement) => {
+    if (acting.current || busy || archived || !state?.campaign || !dirty)
+      return;
+    const saved = state.campaign;
+    let discarded = false;
+    setConfirmation({
+      heading: "Discard changes?",
+      confirmLabel: "Discard changes",
+      text: "Your unsaved reminder changes are removed.",
+      returnFocus: () =>
+        discarded
+          ? workspace.current?.querySelector<HTMLElement>(
+              `[id="${sectionTabId("reminder-sections", tab)}"]`,
+            ) || null
+          : opener,
+      action: () => {
+        if (acting.current) return;
+        discarded = true;
+        setDraft(clone(saved));
+        setPreview(null);
+        setInvalidFields(new Set());
+        setLoadEpoch((value) => value + 1);
+        setError("");
+        setSaveError("");
+        setNotice("");
+      },
+    });
+  };
   const refreshAction = useRef(refresh);
   refreshAction.current = refresh;
   useEffect(() => {
@@ -275,7 +305,7 @@ export default function ReminderWorkspace({
   const disabled = busy || archived;
   const schedule = preview?.schedule || state?.schedule || [];
   return (
-    <section className="reminders-workspace">
+    <section className="reminders-workspace" ref={workspace}>
       {!onRefreshControl && (
         <RefreshControl
           updatedAt={updatedAt}
@@ -347,6 +377,7 @@ export default function ReminderWorkspace({
                   key={base}
                   draft={draft}
                   saved={state.campaign!}
+                  history={state.history}
                   schedule={schedule}
                   activated={state.activated}
                   seasonId={seasonId}
@@ -372,6 +403,8 @@ export default function ReminderWorkspace({
                   disabled={disabled}
                   edit={edit}
                   schedule={schedule}
+                  sentOccurrences={state.sent_occurrences}
+                  skipped={state.skipped}
                   onInvalidChange={setFieldInvalid}
                 />
                 {!preview && (
@@ -402,7 +435,11 @@ export default function ReminderWorkspace({
                 hidden={tab !== "history"}
               >
                 <h2>History</h2>
-                <ReminderDeliveryHistory history={state.history} />
+                <ReminderDeliveryHistory
+                  key={state.cycle}
+                  history={state.history}
+                  cycle={state.cycle}
+                />
               </SectionTabPanel>
               {tab !== "history" && (
                 <>
@@ -416,8 +453,10 @@ export default function ReminderWorkspace({
                       skipped={state.skipped}
                     />
                   )}
-                  {(dirty || saveError) && (
+                  {dirty && (
                     <ReminderSaveBar
+                      onDiscard={discard}
+                      discardDisabled={disabled}
                       base={base}
                       state={state}
                       patch={patch}
@@ -442,6 +481,8 @@ export default function ReminderWorkspace({
       )}
       {confirmation && (
         <ConfirmDialog
+          heading={confirmation.heading}
+          returnFocus={confirmation.returnFocus}
           confirmLabel={confirmation.confirmLabel}
           text={confirmation.text}
           onCancel={() => setConfirmation(null)}

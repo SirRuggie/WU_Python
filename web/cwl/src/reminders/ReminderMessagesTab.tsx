@@ -36,6 +36,7 @@ export default function ReminderMessagesTab({
   draft,
   saved,
   schedule,
+  history: deliveryHistory = [],
   activated,
   seasonId,
   active,
@@ -49,6 +50,7 @@ export default function ReminderMessagesTab({
   draft: Campaign;
   saved: Campaign;
   schedule: Occurrence[];
+  history?: Record<string, unknown>[];
   activated: boolean;
   seasonId: string;
   active: boolean;
@@ -72,13 +74,27 @@ export default function ReminderMessagesTab({
   const [editorOpen, setEditorOpen] = useState(false);
   const compact = useCompactPreview(1099);
   const lookups = { channels: channelLookup, roles: roleLookup };
-  const rows = reminderRows(draft, scope, lookups, schedule, activated);
+  const rows = reminderRows(
+    draft,
+    scope,
+    lookups,
+    schedule,
+    activated,
+    deliveryHistory,
+    saved,
+  );
   const visible = visibleReminderRows(rows, filters, sort);
+  const nextId = rows
+    .filter((row) => row.next)
+    .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!))[0]?.id;
+  const grouped = (row: (typeof visible)[number]) =>
+    sort === "send_time" && row.unused && !row.hasError && !row.unsaved;
+  const unusedRows = visible.filter(grouped);
   const selectedId =
     selected && draft.messages[selected]
       ? selected
       : !compact
-        ? visible[0]?.id
+        ? visible.find((row) => row.id === nextId)?.id || visible[0]?.id
         : undefined;
   const errorCount = rows.filter((row) => row.hasError).length;
   const filterCount = Number(filters.hasError) + Number(filters.off);
@@ -94,11 +110,20 @@ export default function ReminderMessagesTab({
   };
   const selectionRef = useRef(selectedId);
   selectionRef.current = selectedId;
+  const returnToRow = (id: string | null | undefined) => {
+    if (!id) return;
+    const row = rowButtons.current.get(id);
+    const disclosure = row?.closest<HTMLDetailsElement>(
+      "details.reminder-unused-messages",
+    );
+    if (disclosure) disclosure.open = true;
+    row?.focus({ preventScroll: true });
+  };
   const closeEditor = () => {
     if (busyRef.current) return;
     setEditorOpen(false);
     window.requestAnimationFrame(() => {
-      if (selectedId) rowButtons.current.get(selectedId)?.focus();
+      returnToRow(selectedId);
     });
   };
   useEffect(() => {
@@ -117,8 +142,7 @@ export default function ReminderMessagesTab({
       close: () => {
         setEditorOpen(false);
         window.requestAnimationFrame(() => {
-          if (selectionRef.current)
-            rowButtons.current.get(selectionRef.current)?.focus();
+          returnToRow(selectionRef.current);
         });
       },
     });
@@ -133,6 +157,31 @@ export default function ReminderMessagesTab({
     const row = visible[currentIndex + offset];
     if (row) selectRow(row.id);
   };
+  const renderRow = (row: (typeof visible)[number]) => (
+    <ReminderMessageRow
+      key={row.id}
+      campaign={draft}
+      id={row.id}
+      scope={scope}
+      next={row.next}
+      timings={row.timings}
+      isNext={row.id === nextId}
+      activated={activated}
+      channels={channelLookup.items}
+      lookups={lookups}
+      selected={row.id === selectedId}
+      busy={busy}
+      unsaved={
+        JSON.stringify(draft.messages[row.id]) !==
+        JSON.stringify(saved.messages[row.id])
+      }
+      onOpen={() => selectRow(row.id)}
+      rowRef={(node) => {
+        if (node) rowButtons.current.set(row.id, node);
+        else rowButtons.current.delete(row.id);
+      }}
+    />
+  );
   return (
     <div
       className={`reminder-message-layout${compact && editorOpen ? " is-editing" : ""}`}
@@ -223,29 +272,18 @@ export default function ReminderMessagesTab({
             : `${rows.length} messages`}
         </p>
         <div className="reminder-message-list">
-          {visible.map((row) => (
-            <ReminderMessageRow
-              key={row.id}
-              campaign={draft}
-              id={row.id}
-              scope={scope}
-              next={row.next}
-              activated={activated}
-              channels={channelLookup.items}
-              lookups={lookups}
-              selected={row.id === selectedId}
-              busy={busy}
-              unsaved={
-                JSON.stringify(draft.messages[row.id]) !==
-                JSON.stringify(saved.messages[row.id])
-              }
-              onOpen={() => selectRow(row.id)}
-              rowRef={(node) => {
-                if (node) rowButtons.current.set(row.id, node);
-                else rowButtons.current.delete(row.id);
-              }}
-            />
-          ))}
+          {visible.filter((row) => !grouped(row)).map(renderRow)}
+          {unusedRows.length > 0 && (
+            <details className="reminder-unused-messages">
+              <summary>
+                {unusedRows.length}{" "}
+                {unusedRows.length === 1 ? "message" : "messages"} not used
+              </summary>
+              <div className="reminder-message-list">
+                {unusedRows.map(renderRow)}
+              </div>
+            </details>
+          )}
         </div>
         {!rows.length ? (
           <p>No messages set up for this month.</p>

@@ -106,6 +106,17 @@ it("closes the shown season through the shared confirmation and refreshes the wa
   ).toHaveLength(1);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   expect(document.activeElement).toBe(host.querySelector("h1"));
+  open = true;
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+      .click(),
+  );
+  expect(host.textContent).not.toContain("Signups closed.");
+  expect(host.textContent).toContain("Signup deadline passed");
+  expect(
+    api.mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(1);
 });
 it("does not warn about an unshown season even if its deadline passed", async () => {
   api.mockImplementation(async (path: string) =>

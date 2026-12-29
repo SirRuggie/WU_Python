@@ -88,11 +88,11 @@ it("orders all owner destinations in top-level direct links and flat groups", ()
       ?.items.map((item) => item.label),
   ).toEqual([
     "Seasons",
-    "Signup reminders",
     "Build roster",
     "Finalize roster",
     "Announcements",
     "Declaration check",
+    "Signup reminders",
     "Return reminders",
     "Lazy war reminders",
     "Results & bonuses",

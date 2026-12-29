@@ -1,3 +1,5 @@
+import ReminderNightNotice from "./ReminderNightNotice";
+import { reminderNightLabel } from "./reminderNight";
 import ReminderNumberField from "./ReminderNumberField";
 import { shortReminderTime } from "./reminderFormat";
 import { reminderNextSend } from "./reminderList";
@@ -13,6 +15,8 @@ export default function ReminderScheduleTab({
   disabled,
   edit,
   schedule,
+  sentOccurrences,
+  skipped,
   onInvalidChange,
 }: {
   draft: Campaign;
@@ -21,8 +25,33 @@ export default function ReminderScheduleTab({
   disabled: boolean;
   edit: (next: Campaign) => void;
   schedule: Occurrence[];
+  sentOccurrences?: string[];
+  skipped?: string[];
   onInvalidChange: (field: string, invalid: boolean) => void;
 }) {
+  const nightGroups: { occurrence: Occurrence; variants: string[] }[] = [];
+  for (const occurrence of schedule) {
+    if (
+      occurrence.message_id === "roster" ||
+      !reminderNightLabel(
+        occurrence,
+        sentOccurrences?.includes(occurrence.id) ||
+          skipped?.includes(occurrence.id),
+      )
+    )
+      continue;
+    const matching = nightGroups.find(
+      (group) =>
+        group.occurrence.message_id === occurrence.message_id &&
+        Date.parse(group.occurrence.run_at!) ===
+          Date.parse(occurrence.run_at!) &&
+        ["main", "lazy"].includes(occurrence.variant) &&
+        group.variants.every((variant) => ["main", "lazy"].includes(variant)) &&
+        !group.variants.includes(occurrence.variant),
+    );
+    if (matching) matching.variants.push(occurrence.variant);
+    else nightGroups.push({ occurrence, variants: [occurrence.variant] });
+  }
   return (
     <div className="card">
       <p className="reminder-timezone">Dates and times use {draft.timezone}.</p>
@@ -153,6 +182,23 @@ export default function ReminderScheduleTab({
               </details>
             ))
         )}
+        <div className="reminder-night-summary">
+          {nightGroups.map(({ occurrence, variants }) => (
+            <div key={occurrence.id}>
+              <strong>
+                {draft.messages[occurrence.message_id]?.label ||
+                  occurrence.message_id}
+                {" · "}
+                {variants.length === 2
+                  ? "Main and Lazy"
+                  : variants[0] === "main"
+                    ? "Main"
+                    : "Lazy"}
+              </strong>
+              <ReminderNightNotice occurrence={occurrence} />
+            </div>
+          ))}
+        </div>
         <details>
           <summary>Advanced</summary>
           <label>

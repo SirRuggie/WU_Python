@@ -37,8 +37,10 @@ async function mount({
   deadline = null as string | null,
   readFails = false,
   bonusFails = false,
+  extraSeasons = [] as Season[],
 } = {}) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  api.mockClear();
   readiness.mockImplementation(async (_id, onPublication) => {
     if (bonusFails) throw new Error("bonus unavailable");
     onPublication?.(readFails ? "unavailable" : published);
@@ -48,6 +50,7 @@ async function mount({
   const seasons = [
     nov,
     { ...dec, signup_open: open, signup_deadline: deadline },
+    ...extraSeasons,
   ];
   api.mockImplementation(async (path: string) =>
     path === "/seasons"
@@ -145,7 +148,7 @@ it.each([false, true])(
       expect(start).toBeTruthy();
       expect(start.className.includes("primary")).toBe(published);
       expect(host.textContent).toContain(
-        "Members see January 2027. December 2026 stays saved.",
+        "After you start, members see January 2027. December 2026 stays saved.",
       );
     } finally {
       await cleanup();
@@ -533,16 +536,18 @@ it.each(
     try {
       const show = button("Show to members", host),
         close = button("Close signups", host);
-      if (show)
-        expect(show.classList.contains("is-primary")).toBe(!published && !due);
+      if (show) expect(show.classList.contains("is-primary")).toBe(!due);
       if (close)
-        expect(close.classList.contains("is-primary")).toBe(!published);
+        expect(close.classList.contains("is-primary")).toBe(
+          due || (shown && !published),
+        );
     } finally {
       await cleanup();
     }
   },
 );
 it("keeps one closed notice after Seasons refresh changes its open flag", async () => {
+  api.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let open = true;
   readiness.mockImplementation(async (_id, callback) => {
@@ -587,8 +592,135 @@ it("keeps one closed notice after Seasons refresh changes its open flag", async 
         (node) => node.textContent === "Signups closed.",
       ),
     ).toHaveLength(1);
+    open = true;
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+        .click(),
+    );
+    expect(host.textContent).not.toContain("Signups closed.");
+    expect(button("Close signups", host)).toBeDefined();
+    expect(
+      api.mock.calls.filter(([, method]) => method === "PATCH"),
+    ).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it.each([0, 1, 5, 6, 20])(
+  "396D start lists keep %s clan lines separate and disclose only after five",
+  async (count) => {
+    const blockers = Array.from(
+      { length: count },
+      (_, i) => `Lazy .${i + 1} · results`,
+    );
+    const warnings = Array.from(
+      { length: count },
+      (_, i) => `Main .${i + 1} · bonuses`,
+    );
+    const { host, cleanup } = await mount({
+      published: true,
+      blockers,
+      warnings,
+    });
+    try {
+      await act(async () => button("Start January 2027", host).click());
+      const dialog = document.querySelector("dialog")!;
+      const lists = [...dialog.querySelectorAll(".season-start-readiness")];
+      expect(lists).toHaveLength(count ? 2 : 0);
+      for (const [index, list] of lists.entries()) {
+        expect(list.firstElementChild?.tagName).toBe("H3");
+        const lines = index ? warnings : blockers;
+        expect(
+          [...list.querySelectorAll("li")].map((row) => row.textContent),
+        ).toEqual(lines.slice(0, 5));
+        expect(list.querySelector("button") !== null).toBe(count > 5);
+        if (count > 5) {
+          const toggle = button(`Show all (${count})`, list);
+          await act(async () => toggle.click());
+          expect(
+            [...list.querySelectorAll("li")].map((row) => row.textContent),
+          ).toEqual(lines);
+          await act(async () => button("Show fewer", list).click());
+          expect(list.querySelectorAll("li")).toHaveLength(5);
+        }
+      }
+      expect(button("Start January 2027", dialog).disabled).toBe(count > 0);
+      expect(api.mock.calls.some(([, method]) => method)).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+
+it("396D slow start read shows only neutral checking and a failed read blocks", async () => {
+  const { host, cleanup } = await mount({ published: true });
+  let reject!: (error: Error) => void;
+  readiness.mockImplementation(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  try {
+    await act(async () => button("Start January 2027", host).click());
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain("Checking results and bonuses…");
+    expect(dialog.textContent).not.toContain("Finish these first");
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Start January 2027", dialog).disabled).toBe(true);
+    await act(async () => reject(new Error("unavailable")));
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+      "Season status unavailable. Refresh before retrying.",
+    );
+    expect(button("Start January 2027", dialog).disabled).toBe(true);
+    expect(api.mock.calls.some(([, method]) => method)).toBe(false);
+  } finally {
+    await cleanup();
+  }
+});
+
+it.each([false, true])(
+  "396D hidden published season has one gold action, deadline passed=%s",
+  async (passed) => {
+    const { host, cleanup } = await mount({
+      id: null as unknown as number,
+      open: true,
+      published: true,
+      deadline: passed ? "2020-01-01T12:00:00Z" : null,
+    });
+    try {
+      const actions = host.querySelector(".season-signup-actions")!;
+      const show = button("Show to members", actions),
+        close = button("Close signups", actions);
+      expect(show.classList.contains("is-primary")).toBe(!passed);
+      expect(close.classList.contains("is-primary")).toBe(passed);
+      expect(actions.querySelectorAll(".is-primary")).toHaveLength(1);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+
+it("396D older seasons have their own card and the custom example follows the newest month", async () => {
+  const { host, cleanup } = await mount({
+    extraSeasons: [{ ...dec, id: 3, label: "2027-02" }],
+  });
+  try {
+    expect(
+      host
+        .querySelector('[aria-label="Older seasons"]')
+        ?.classList.contains("card"),
+    ).toBe(true);
+    expect(host.querySelector("summary")?.textContent).toBe(
+      "Create a different month",
+    );
+    expect(
+      host.querySelector("input[placeholder]")?.getAttribute("placeholder"),
+    ).toBe("March 2027");
+  } finally {
+    await cleanup();
   }
 });

@@ -1,9 +1,12 @@
+import "./ReminderMessagesList.css";
 import { CircleAlert } from "lucide-react";
 import type { Campaign } from "../reminderCampaign";
 import type { AnnouncementChannel } from "../announcements";
 import { variantErrors, type ReminderLookups } from "./reminderErrors";
 import {
   scopePools,
+  timingLabels,
+  type MessageTiming,
   variantIsOn,
   type ReminderPoolScope,
 } from "./reminderList";
@@ -14,6 +17,8 @@ export default function ReminderMessageRow({
   id,
   scope,
   next,
+  timings = [],
+  isNext = false,
   activated,
   channels,
   lookups,
@@ -27,6 +32,8 @@ export default function ReminderMessageRow({
   id: string;
   scope: ReminderPoolScope;
   next?: string;
+  timings?: MessageTiming[];
+  isNext?: boolean;
   activated: boolean;
   channels: AnnouncementChannel[];
   lookups: ReminderLookups;
@@ -56,7 +63,15 @@ export default function ReminderMessageRow({
     >
       <span className="reminder-message-row-top">
         <strong>{message.label || "Message"}</strong>
-        <time dateTime={next}>{time}</time>
+        <span className="reminder-message-times">
+          {timings.length ? (
+            timingLabels(timings, isNext ? next : undefined).map(
+              (label, index) => <span key={index}>{label}</span>,
+            )
+          ) : (
+            <span>{time}</span>
+          )}
+        </span>
       </span>
       <span className="reminder-message-destinations">
         {pools.map((pool) => {

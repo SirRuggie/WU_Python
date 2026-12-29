@@ -149,12 +149,6 @@ const sections: Section[] = [
         icon: "seasonSettings",
       },
       {
-        view: "reminders",
-        permissions: ["cwl_reminders"],
-        label: "Signup reminders",
-        icon: "bell",
-      },
-      {
         view: "roster",
         permissions: ["cwl_roster", "cwl_signups"],
         label: "Build roster",
@@ -179,6 +173,12 @@ const sections: Section[] = [
         permissions: ["cwl_roster"],
         label: "Declaration check",
         icon: "readiness",
+      },
+      {
+        view: "reminders",
+        permissions: ["cwl_reminders"],
+        label: "Signup reminders",
+        icon: "bell",
       },
       {
         view: "cwl-returns",
