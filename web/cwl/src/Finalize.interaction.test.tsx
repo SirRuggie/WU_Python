@@ -664,3 +664,42 @@ it.each(["all", "main", "lazy"] as const)(
     expect(alerts[0].textContent).toContain("Active is not set up");
   },
 );
+
+it.each([false, true])(
+  "returns Hide cancellation focus to its opener or the page title (opener gone %s)",
+  async (gone) => {
+    const data = {
+      ...base(),
+      published: {
+        version: 3,
+        revision: 8,
+        published_at: "2026-10-27T00:00:00Z",
+        joining_instructions: "Join",
+      },
+    };
+    api.mockImplementation(async (path: string) =>
+      path.includes("export-preview")
+        ? { rows: data.preview.accounts, summary: { published_version: 3 } }
+        : data,
+    );
+    await render();
+    const opener = button("Hide roster from members");
+    opener.focus();
+    await act(async () => opener.click());
+    if (gone) await render(false);
+    await act(async () =>
+      document
+        .querySelector("dialog")!
+        .dispatchEvent(
+          new Event("cancel", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      gone ? host.querySelector("h1") : opener,
+    );
+    expect(
+      api.mock.calls.every(([, method]) => !method || method === "GET"),
+    ).toBe(true);
+  },
+);

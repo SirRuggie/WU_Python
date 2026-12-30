@@ -120,7 +120,7 @@ it("shows only four changes until explicitly expanded, using the server next ver
   const host = document.createElement("div");
   const root = createRoot(host);
   const draft = {
-    published: null,
+    published: { version: 1 },
     next_version: 7,
     draft_changed: false,
     preview: {
@@ -132,6 +132,8 @@ it("shows only four changes until explicitly expanded, using the server next ver
       clans: [],
     },
   } as unknown as PublicationDraft;
+  document.body.append(host);
+  api.mockResolvedValue({ rows: [], summary: { published_version: 1 } });
   await act(async () =>
     root.render(
       <PublicationChanges seasonId="1" draft={draft} onReady={() => {}} />,
@@ -141,5 +143,121 @@ it("shows only four changes until explicitly expanded, using the server next ver
   expect(host.querySelectorAll("li")).toHaveLength(4);
   await act(async () => host.querySelector("button")!.click());
   expect(host.querySelectorAll("li")).toHaveLength(6);
+  expect(document.activeElement).toBe(host.querySelectorAll("li")[4]);
+  expect(host.querySelector("button")!.textContent).toBe("Show fewer");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelectorAll("li")).toHaveLength(4);
+  expect(document.activeElement).toBe(host.querySelector("button"));
   act(() => root.unmount());
+  host.remove();
+  api.mockReset();
+});
+
+it.each([false, true])(
+  "shows complete clan counts without added lines or a snapshot fetch (withdrawn %s)",
+  async (withdrawn) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const draft = {
+      published: null,
+      last_publication: withdrawn
+        ? { version: 3, withdrawn_at: "2026-12-01" }
+        : null,
+      next_version: withdrawn ? 4 : 1,
+      preview: {
+        clans: [
+          { tag: "#M", name: "Main host", pool: "main" },
+          { tag: "#L", name: "Lazy host", pool: "lazy" },
+          { tag: "#E", name: "Empty host", pool: "lazy" },
+        ],
+        accounts: [
+          {
+            tag: "#A",
+            player_name: "Ann",
+            assigned_clan_tag: "#M",
+            pool: "main",
+          },
+          {
+            tag: "#B",
+            player_name: "Bob",
+            assigned_clan_tag: "#L",
+            pool: "lazy",
+          },
+          {
+            tag: "#C",
+            player_name: "Cat",
+            assigned_clan_tag: null,
+            pool: "main",
+          },
+          {
+            tag: "#D",
+            player_name: "Dot",
+            assigned_clan_tag: "#REMOVED",
+            pool: "lazy",
+          },
+        ],
+      },
+    } as unknown as PublicationDraft;
+    const before = JSON.stringify(draft);
+    const ready = vi.fn();
+    api.mockReset();
+    await act(async () =>
+      root.render(
+        <PublicationChanges seasonId="1" draft={draft} onReady={ready} />,
+      ),
+    );
+    expect(host.textContent).toContain("4 accounts in this draft");
+    expect(host.textContent).toContain("Main host · 1 account");
+    expect(host.textContent).toContain("Lazy host · 1 account");
+    expect(host.textContent).toContain("Empty host · 0 accounts");
+    expect(host.textContent).toContain("Unplaced · 1 account");
+    expect(
+      [...host.querySelectorAll("[data-account-count]")].reduce(
+        (sum, node) => sum + Number(node.getAttribute("data-account-count")),
+        0,
+      ),
+    ).toBe(4);
+    expect(host.querySelectorAll("li")).toHaveLength(4);
+    expect(host.textContent).not.toContain("added");
+    expect(host.querySelectorAll("details[open]")).toHaveLength(0);
+    expect(api).not.toHaveBeenCalled();
+    expect(ready).toHaveBeenLastCalledWith(true);
+    expect(JSON.stringify(draft)).toBe(before);
+    act(() => root.unmount());
+  },
+);
+
+it("does not take focus back if it moved while Show all was handled", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  api.mockResolvedValue({ rows: [], summary: { published_version: 1 } });
+  const draft = {
+    published: { version: 1 },
+    preview: {
+      clans: [],
+      accounts: Array.from({ length: 6 }, (_, i) => ({
+        tag: `#${i}`,
+        player_name: `Player ${i}`,
+        pool: "main",
+      })),
+    },
+  } as unknown as PublicationDraft;
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  await act(async () =>
+    root.render(
+      <div onClick={() => outside.focus()}>
+        <PublicationChanges seasonId="1" draft={draft} onReady={() => {}} />
+      </div>,
+    ),
+  );
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelectorAll("li")).toHaveLength(6);
+  expect(document.activeElement).toBe(outside);
+  act(() => root.unmount());
+  host.remove();
+  outside.remove();
+  api.mockReset();
 });

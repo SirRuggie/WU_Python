@@ -50,9 +50,9 @@ export default function CompareClanPicker({
       />
       {!replace && (
         <>
-          <p>{chosen.length} of 10 chosen</p>
+          <p>{chosen.length} of 10 selected</p>
           <RosterMenu
-            label="Sort chosen clans"
+            label="Sort selected clans"
             value=""
             options={clanSortOptions.map((option) => ({
               value: option.value,

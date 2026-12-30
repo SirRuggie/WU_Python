@@ -132,6 +132,26 @@ it("hides All above 50, keeps quick picks in filtered order, and shows All at 50
   try {
     await act(async () => render("1"));
     expect(host.textContent).toContain("51 matching");
+    const more = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+        (node) => node.textContent === "Load more",
+      )!;
+    await act(async () => more().focus());
+    await click(more());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(document.activeElement).toBe(
+      document.getElementById("roster-account-#SPECIAL"),
+    );
+    await search("Player");
+    await search("");
+    await act(async () => more().focus());
+    await click(more());
+    const searchField = host.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!;
+    await act(async () => searchField.focus());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(document.activeElement).toBe(searchField);
     await openMenu();
     expect(menuItem("All 51")).toBeUndefined();
     expect(menuItem("Clear selection")).toBeUndefined();

@@ -58,7 +58,14 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  );
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -87,10 +94,12 @@ it("swipes the player list between clans with no wrap and consumes one click on 
     ),
   );
   expect(selected()).toBe("Alpha");
+  expect(host.querySelectorAll(".compare-player-list button")).toHaveLength(1);
   await act(async () => {
     swipeEvent(current());
   });
   expect(selected()).toBe("Beta");
+  expect(host.querySelectorAll(".compare-player-list button")).toHaveLength(2);
   await act(async () => current().querySelector("button")!.click());
   expect(edit).not.toHaveBeenCalled();
   await act(async () => current().querySelector("button")!.click());
@@ -139,4 +148,28 @@ it("retains edge guards in the Compare consumer", async () => {
     swipeEvent(current(), 23, 200);
   });
   expect(selected()).toBe("Alpha");
+});
+
+it("mounts all comparison player lists on desktop", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <CompareClans
+        memory={createComparisonMemory()}
+        pool="main"
+        seasonId="1"
+        roster={roster}
+        busy={false}
+        onEdit={edit}
+      />,
+    ),
+  );
+  expect(host.querySelectorAll(".compare-player-list button")).toHaveLength(3);
 });

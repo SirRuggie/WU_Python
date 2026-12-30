@@ -1,3 +1,4 @@
+import "./PublicationWorkspace.css";
 import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
@@ -125,6 +126,7 @@ export default function PublicationWorkspace({
   const requestId = useRef(0);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const publishOpener = useRef<HTMLElement | null>(null);
+  const hideOpener = useRef<HTMLElement | null>(null);
   const previousStep = useRef(step);
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -516,6 +518,12 @@ export default function PublicationWorkspace({
 
       {hideTarget && draft?.published && (
         <ConfirmDialog
+          returnFocus={() =>
+            hideOpener.current?.isConnected &&
+            !hideOpener.current.matches(":disabled")
+              ? hideOpener.current
+              : pageHeading.current
+          }
           heading="Hide roster from members?"
           confirmLabel="Hide roster"
           danger
@@ -527,6 +535,7 @@ export default function PublicationWorkspace({
       )}
 
       <CwlPageHeader
+        className="publication-page-header"
         help={
           <HelpButton
             title={
@@ -846,12 +855,13 @@ export default function PublicationWorkspace({
                   variant="danger"
                   icon={EyeOff}
                   disabled={locked || loading || !!error}
-                  onClick={() =>
+                  onClick={(event) => {
+                    hideOpener.current = event.currentTarget;
                     setHideTarget({
                       revision: draft.draft_revision,
                       version: draft.published!.version,
-                    })
-                  }
+                    });
+                  }}
                 >
                   Hide roster from members
                 </Button>

@@ -90,3 +90,46 @@ it("keeps one Add controller, status and settings while its toolbar target appea
     api.mockClear();
   }
 });
+
+it("keeps the signup pill inline and portals header actions after the roster status", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  status.hiddenOpen = true;
+  const host = document.createElement("div");
+  const target = document.createElement("div");
+  document.body.append(host, target);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <StaffSignupControls
+          season={{
+            id: 1,
+            label: "December",
+            status: "draft",
+            signup_open: true,
+          }}
+          headerActionsTarget={target}
+          onChanged={async () => {}}
+          onDirty={() => {}}
+          onBusy={() => {}}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Signups open");
+    expect(target.textContent).toContain("Show signups to members");
+    expect(
+      host.querySelector('[aria-label="Signup window settings"]'),
+    ).toBeNull();
+    expect(
+      target.querySelector('[aria-label="Signup window settings"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelectorAll('[aria-label="Signup window settings"]'),
+    ).toHaveLength(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    target.remove();
+    status.hiddenOpen = false;
+  }
+});

@@ -108,3 +108,9 @@
   width: fit-content;
   max-width: 100%;
 }
+
+@media (max-width: 650px) {
+  .roster-balance-panel input[type="search"] {
+    font-size: 16px;
+  }
+}

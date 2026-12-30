@@ -145,6 +145,8 @@ export default function RosterWorkspace({
   const canSettings = useDashboardPermission("cwl_settings");
   const canPublish = useDashboardPermission("cwl_publish");
   const comparisonMemory = useMemo(createComparisonMemory, [seasonId]);
+  const [headerActionsTarget, setHeaderActionsTarget] =
+    useState<HTMLDivElement | null>(null);
   const [signupActionTarget, setSignupActionTarget] =
     useState<HTMLDivElement | null>(null);
   const season = seasons.find((item) => String(item.id) === seasonId);
@@ -418,7 +420,15 @@ export default function RosterWorkspace({
   };
   const mayLeaveEditor = (action: () => void, requiresDiscard = dirty) =>
     requestLeave(action, requiresDiscard);
-  const openDetails = (tag: string) => {
+  const detailsOpener = useRef<HTMLElement | null>(null);
+  const openDetails = (tag: string, trigger?: HTMLElement) => {
+    if (!editingTag)
+      detailsOpener.current =
+        trigger ??
+        (document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : null);
     let openerMode = new URLSearchParams(location.search).has("tab")
       ? parsePageParam("roster", "tab", location.search)
       : mode;
@@ -1050,8 +1060,24 @@ export default function RosterWorkspace({
         await afterWrite(`${clan.name} placement rules saved.`);
       return true;
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        if (activeSeason.current === sid) {
+          try {
+            const latest = await refresh();
+            const current = latest?.clans.find((row) => row.tag === clan.tag);
+            if (current?.archived)
+              throw new ApiError(
+                "This clan was archived by another staff member. Review Hosting clans.",
+                409,
+              );
+          } catch (refreshError) {
+            if (refreshError instanceof ApiError && refreshError.status === 409)
+              throw refreshError;
+          }
+        }
+        throw error;
+      }
       if (activeSeason.current === sid) await fail(error);
-      if (error instanceof ApiError && error.status === 409) throw error;
       throw new Error(errorText(error));
     } finally {
       setBusy(false);
@@ -1106,6 +1132,32 @@ export default function RosterWorkspace({
     groupByDiscord,
   );
   const pageAccounts = progressive.visible;
+  const loadMoreFocus = useRef<{
+    tag: string;
+    trigger: HTMLButtonElement;
+    season: string;
+    filter: string;
+  } | null>(null);
+  useEffect(() => {
+    const request = loadMoreFocus.current;
+    if (!request || !pageAccounts.some((row) => row.tag === request.tag))
+      return;
+    const frame = requestAnimationFrame(() => {
+      loadMoreFocus.current = null;
+      if (
+        request.season !== activeSeason.current ||
+        request.filter !== previousFilter.current
+      )
+        return;
+      if (
+        document.activeElement === request.trigger ||
+        (!request.trigger.isConnected &&
+          document.activeElement === document.body)
+      )
+        document.getElementById(`roster-account-${request.tag}`)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [renderCount, pageAccounts]);
   const filterKey = JSON.stringify([seasonId, releasePreferences, viewPool]);
   const previousFilter = useRef(filterKey);
   useEffect(() => {
@@ -1572,7 +1624,13 @@ export default function RosterWorkspace({
           onPermissionError={(error) => void fail(error)}
           onSaved={async (actedOnTags) => {
             const selectionClosed = removeActedOnSelection(actedOnTags);
-            await afterWrite("Placements applied. Signups unchanged.", true);
+            await afterWrite(
+              "Placements applied. Signups unchanged.",
+              true,
+              panel === "auto"
+                ? "Placements applied. Signups unchanged."
+                : undefined,
+            );
             if (selectionClosed) setListFocusRequest({ seasonId, mode });
           }}
         />
@@ -1640,6 +1698,7 @@ export default function RosterWorkspace({
       )}
       <RosterHeader
         steps={steps}
+        onSignupActionsTarget={setHeaderActionsTarget}
         refreshBusy={loading}
         refreshUpdatedAt={refreshUpdatedAt}
         refreshError={
@@ -1753,8 +1812,9 @@ export default function RosterWorkspace({
           season &&
           (canSignups || canSettings) && (
             <StaffSignupControls
+              headerActionsTarget={headerActionsTarget}
               compactHeader
-              primaryAction
+              primaryAction={mode === "assign"}
               addTarget={signupActionTarget}
               onAttentionChange={setSignupAttention}
               key={`${seasonId}:${discardToken}`}
@@ -1885,6 +1945,7 @@ export default function RosterWorkspace({
           </div>
           <SectionTabPanel
             id="roster-workspace-views"
+            className="roster-workspace-tab-panel"
             value={mode}
             enabled={canRoster}
           >
@@ -1976,8 +2037,17 @@ export default function RosterWorkspace({
                     const opener = document.getElementById(
                       `roster-account-${editingTag}`,
                     );
-                    if (!opener?.isConnected) return listHeading.current;
-                    return selectionRef.current.length > 0 ? opener : null;
+                    if (
+                      detailsOpener.current?.isConnected &&
+                      !detailsOpener.current.closest("[hidden], [inert]")
+                    )
+                      return detailsOpener.current;
+                    return opener?.matches("button, [tabindex]")
+                      ? opener
+                      : (listHeading.current ??
+                          document.querySelector<HTMLElement>(
+                            "[data-roster-heading]",
+                          ));
                   }}
                   declarationMisses={declarations.accounts[editingTag]}
                   seasonId={seasonId}
@@ -2032,7 +2102,14 @@ export default function RosterWorkspace({
                         }}
                         allowUndo={canRoster}
                         onUndo={() => void undoPlacement()}
-                        onDismiss={() => setUndoToast(null)}
+                        onDismiss={() => {
+                          setUndoToast(null);
+                          detailsDialog.current
+                            ?.querySelector<HTMLElement>(
+                              ".details-player-heading h2",
+                            )
+                            ?.focus();
+                        }}
                       />
                     )
                   }
@@ -2291,6 +2368,16 @@ export default function RosterWorkspace({
                   </span>
                 </div>
                 {globalUndoResult}
+                <div
+                  className="roster-account-column-titles"
+                  aria-hidden="true"
+                >
+                  <span>Account</span>
+                  <span>Pool</span>
+                  <span>Assigned clan</span>
+                  <span>Current clan</span>
+                  <span>Weight</span>
+                </div>
                 {selectionNotice && (
                   <p className="roster-selection-hint" role="status">
                     {selectionNotice}
@@ -2379,7 +2466,17 @@ export default function RosterWorkspace({
                   {progressive.hasMore && (
                     <Button
                       disabled={uiLocked}
-                      onClick={() => setRenderCount(progressive.nextCount)}
+                      onClick={(event) => {
+                        const next = filtered[pageAccounts.length];
+                        if (next)
+                          loadMoreFocus.current = {
+                            tag: next.tag,
+                            trigger: event.currentTarget,
+                            season: seasonId,
+                            filter: filterKey,
+                          };
+                        setRenderCount(progressive.nextCount);
+                      }}
                     >
                       Load more
                     </Button>

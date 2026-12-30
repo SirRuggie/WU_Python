@@ -219,6 +219,8 @@ it("requires both setup fields and preserves stale edits", async () => {
   expect(document.body.textContent).toContain(
     "Hosting clans changed elsewhere",
   );
+  const conflict = document.querySelector(".clan-settings-panel [role=alert]");
+  expect(document.activeElement).toBe(conflict);
   expect(button("Set up clan").disabled).toBe(true);
 });
 it("explains disabled pool choices and never submits via a disabled option", async () => {
@@ -632,6 +634,7 @@ it("shows the approved 409 text inside the open editor and retains typed setting
   expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
     "Another person changed the roster. Check your settings and save again.",
   );
+  expect(document.activeElement).toBe(panel.querySelector('[role="alert"]'));
   expect(panel.textContent).not.toContain("Refresh before you edit");
   expect(
     panel.querySelector<HTMLInputElement>(".clan-settings-weight-input input")
@@ -651,4 +654,132 @@ it("stacks compound panel notices without changing LoadError's row flex directio
   );
   const loadError = readFileSync("src/LoadError.css", "utf8");
   expect(loadError).toContain("flex: 1 1 220px");
+});
+
+it("keeps the archived-clan notice focused inside the read-only editor", async () => {
+  const save = vi.fn();
+  await act(async () =>
+    root.render(
+      <ClanSettingsEditor
+        clan={clan}
+        archived={false}
+        clanUnavailable
+        busy={false}
+        trigger={null}
+        onClose={() => true}
+        onDirty={() => {}}
+        onSave={save}
+      />,
+    ),
+  );
+  const alert = document.querySelector(".clan-settings-panel [role=alert]");
+  expect(alert?.textContent).toContain("archived or removed by another person");
+  expect(document.activeElement).toBe(alert);
+  expect(button("Save settings")).toBeUndefined();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("focuses one settings conflict when a failed save is followed by a background refresh", async () => {
+  const save = vi.fn().mockRejectedValue(new ApiError("Conflict", 409));
+  const props = {
+    archived: false,
+    busy: false,
+    trigger: null,
+    onClose: () => true,
+    onDirty: () => {},
+    onSave: save,
+  };
+  await act(async () =>
+    root.render(<ClanSettingsEditor {...props} clan={clan} />),
+  );
+  await type("Minimum weight", "155");
+  await act(async () => button("Save settings").click());
+  expect(
+    document.querySelectorAll(".clan-settings-panel [role=alert]"),
+  ).toHaveLength(1);
+  await act(async () =>
+    root.render(
+      <ClanSettingsEditor {...props} clan={{ ...clan, min_weight: 153000 }} />,
+    ),
+  );
+  const alerts = document.querySelectorAll(".clan-settings-panel [role=alert]");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toContain("Hosting clans changed elsewhere");
+  expect(document.activeElement).toBe(alerts[0]);
+  expect(button("Save settings").disabled).toBe(true);
+});
+
+it("retains a dirty editor and focused explanation when its clan disappears during refresh", async () => {
+  const render = (clans: RosterClan[]) =>
+    act(async () =>
+      root.render(
+        <ClanSettings
+          clans={clans}
+          pool="main"
+          archived={false}
+          busy={false}
+          onPoolChange={() => {}}
+          onDirty={() => {}}
+          onLeave={() => true}
+          onSave={async () => true}
+        />,
+      ),
+    );
+  await render([clan]);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-clan]")!.click(),
+  );
+  await type("Minimum weight", "155");
+  await render([]);
+  const panel = document.querySelector(".clan-settings-panel");
+  expect(panel).not.toBeNull();
+  const alert = panel!.querySelector("[role=alert]");
+  expect(alert?.textContent).toContain("archived or removed by another person");
+  expect(document.activeElement).toBe(alert);
+});
+
+it("retains an invalidated pending save when its draft is reverted before a 409 refresh", async () => {
+  let reject!: (error: Error) => void;
+  const save = vi.fn(
+    () =>
+      new Promise<boolean>((_resolve, fail) => {
+        reject = fail;
+      }),
+  );
+  const render = (clans: RosterClan[]) =>
+    act(async () =>
+      root.render(
+        <ClanSettings
+          clans={clans}
+          pool="main"
+          archived={false}
+          busy={false}
+          onPoolChange={() => {}}
+          onDirty={() => {}}
+          onLeave={() => true}
+          onSave={save}
+        />,
+      ),
+    );
+  await render([clan]);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-clan]")!.click(),
+  );
+  await type("Minimum weight", "155");
+  await act(async () => button("Save settings").click());
+  expect(save).toHaveBeenCalledTimes(1);
+  await type("Minimum weight", "150");
+  await render([]);
+  const notice = document.querySelector(".clan-settings-panel [role=alert]");
+  expect(notice?.textContent).toContain(
+    "archived or removed by another person",
+  );
+  await act(async () => reject(new ApiError("Clan unavailable", 409)));
+  await render([]);
+  const retained = document.querySelector(".clan-settings-panel [role=alert]");
+  expect(retained).not.toBeNull();
+  expect(document.activeElement).toBe(retained);
+  expect(
+    document.querySelectorAll(".clan-settings-panel [role=alert]"),
+  ).toHaveLength(1);
 });

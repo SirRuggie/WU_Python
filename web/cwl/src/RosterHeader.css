@@ -405,3 +405,13 @@
     max-width: none;
   }
 }
+
+.roster-header-signup-actions {
+  display: contents;
+}
+.roster-header-signup-actions > button {
+  order: 2;
+}
+.roster-header-signup-actions > .staff-signup-bar-actions {
+  order: 3;
+}

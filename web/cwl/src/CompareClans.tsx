@@ -3,6 +3,7 @@ import FiltersTrigger from "./rosterUi/FiltersTrigger";
 import type { ReactNode } from "react";
 import LoadError from "./LoadError";
 import useCompareRail from "./useCompareRail";
+import useCompactPreview from "./useCompactPreview";
 import useSwipeNavigation from "./useSwipeNavigation";
 import type { ComparisonMemory } from "./comparisonMemory";
 import SortTrigger from "./rosterUi/SortTrigger";
@@ -99,6 +100,13 @@ export default function CompareClans({
   const selectedFocus = visibleClans.includes(focusedClan)
     ? focusedClan
     : visibleClans[0];
+  const compact = useCompactPreview(720);
+  const visitedColumns = useRef({ key: "", tags: new Set<string>() });
+  const visitKey = `${seasonId}:${pool}`;
+  if (visitedColumns.current.key !== visitKey)
+    visitedColumns.current = { key: visitKey, tags: new Set<string>() };
+  if (selectedFocus) visitedColumns.current.tags.add(selectedFocus);
+
   const {
     records: locations,
     checking,
@@ -339,7 +347,7 @@ export default function CompareClans({
         />
       )}
       {roster.owner_timezones_warning && (
-        <p className="notice error" role="status">
+        <p className="compare-timezone-note" role="status">
           {roster.owner_timezones_warning}
         </p>
       )}
@@ -372,7 +380,7 @@ export default function CompareClans({
       )}
       {visibleClans.length < clans.length && (
         <p className="inline-reason">
-          {clans.length - visibleClans.length} chosen clans are hidden by
+          {clans.length - visibleClans.length} selected clans are hidden by
           filters.
         </p>
       )}
@@ -522,7 +530,10 @@ export default function CompareClans({
                       className="compare-player-list swipe-nav-area"
                       {...swipe}
                     >
-                      {members.length ? (
+                      {compact &&
+                      !visitedColumns.current.tags.has(
+                        clanTag,
+                      ) ? null : members.length ? (
                         members.map((account) => (
                           <ComparePlayerCard
                             key={account.tag}

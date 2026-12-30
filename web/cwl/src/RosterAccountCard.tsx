@@ -26,7 +26,7 @@ type Props = {
   canSignups: boolean;
   archived: boolean;
   onToggle: () => void;
-  onDetails: () => void;
+  onDetails: (trigger?: HTMLElement) => void;
   onAssign: (trigger: HTMLElement) => void;
   onSignup: (trigger: HTMLElement) => void;
 };
@@ -81,7 +81,10 @@ export default function RosterAccountCard({
           selectionMode && maySelect
             ? `${selected ? "Deselect" : "Select"} ${account.player_name}`
             : `Details for ${account.player_name}`,
-        onClick: selectionMode && maySelect ? onToggle : onDetails,
+        onClick:
+          selectionMode && maySelect
+            ? onToggle
+            : (event) => onDetails(event.currentTarget),
       }}
       top={{
         element: "span",

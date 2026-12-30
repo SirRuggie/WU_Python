@@ -123,7 +123,10 @@ it("keeps the typed 409 through the actual Workspace and Hosting settings editor
       "Another person changed the roster. Check your settings and save again.",
     );
     expect(dialog.textContent).not.toContain("Refresh before you edit");
-    expect(host.textContent).toContain(
+    const alert = dialog.querySelector('[role="alert"]')!;
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.activeElement).toBe(alert);
+    expect(host.textContent).not.toContain(
       "The roster changed. Refresh before you edit. The roster was refreshed; review it and try again.",
     );
     expect(input.value).toBe("155000");

@@ -68,3 +68,14 @@ it("uses full words for neutral location age and keeps the pin while checking", 
     "Checking…",
   );
 });
+
+it("396F unknown location never starts with a loose separator", () => {
+  const status = playerClanStatus(null, "Unplaced", {}, Date.now());
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(
+    <PlayerClanStatus status={status} showAssigned={false} />,
+  );
+  expect(host.querySelector(".roster-player-current")?.textContent).toBe(
+    "location not checked yet",
+  );
+});

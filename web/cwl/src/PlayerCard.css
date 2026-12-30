@@ -326,7 +326,7 @@
   )
   .roster-player-placement.is-elsewhere
   .player-location-pin {
-  color: var(--wu-brand-red);
+  color: var(--roster-card-text-danger);
 }
 .roster-player-dialog
   .roster-player-placement.is-elsewhere

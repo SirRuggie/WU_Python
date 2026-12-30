@@ -137,7 +137,7 @@ it("checking names the assigned clan without an age; No clan retains age", () =>
     />,
   );
   expect(visibleText(host.querySelector(".compare-player-location")!)).toBe(
-    "Assigned clan· Checking…",
+    "Assigned clan Checking…",
   );
   expect(host.querySelector(".compare-location-age")).toBeNull();
   expect(host.querySelector(".compare-player-tags")).toBeNull();

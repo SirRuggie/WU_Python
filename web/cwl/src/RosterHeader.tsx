@@ -46,6 +46,7 @@ type Props = {
   onPublication?: (draft: PublicationDraft) => void;
   onCapacitySettings?: (tag: string) => void;
   onComparePool?: (pool: Pool) => void;
+  onSignupActionsTarget?: (target: HTMLDivElement | null) => void;
 };
 
 export default function RosterHeader({
@@ -76,6 +77,7 @@ export default function RosterHeader({
   onPublication,
   onCapacitySettings,
   onComparePool,
+  onSignupActionsTarget,
 }: Props) {
   const [publication, setPublication] = useState<{
     seasonId: string;
@@ -316,6 +318,10 @@ export default function RosterHeader({
               Checking publication…
             </span>
           )}
+          <div
+            className="roster-header-signup-actions"
+            ref={onSignupActionsTarget}
+          />
           <div className="roster-header-disclosures">
             {canAutoPlace && unplaced > 0 && (
               <button

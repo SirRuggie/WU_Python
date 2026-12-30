@@ -1004,6 +1004,13 @@ it.each([false, true])(
       !automatic,
     );
     expect(button("Undo")).toBeDefined();
+    if (automatic) {
+      expect(host.querySelector(".notice.success")).toBeNull();
+      expect(host.querySelector(".roster-undo-toast")?.textContent).toContain(
+        "Placements applied. Signups unchanged.",
+      );
+    }
+
     const request = state.api.mock.calls.find(([path]) =>
       path.endsWith("/auto-apply"),
     )![2];

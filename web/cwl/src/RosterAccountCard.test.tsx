@@ -87,7 +87,7 @@ describe("roster account card", () => {
     ).not.toBeNull();
     expect(
       host.querySelector(".roster-player-placement")?.textContent,
-    ).toContain("Unplaced· location not checked yet");
+    ).toContain("Unplaced location not checked yet");
     host.innerHTML = render({
       account: {
         ...account,

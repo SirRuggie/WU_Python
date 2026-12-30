@@ -263,6 +263,27 @@ it.each([false, true])(
     expect(document.querySelector("dialog.details-frame")).toBeNull();
     const result = host.querySelector(".roster-undo-toast")!;
     expect(result.getAttribute("aria-live")).toBe("off");
+    await click("Details #P00");
+    const reopened = document.querySelector<HTMLDialogElement>(
+      "dialog.details-frame",
+    )!;
+    await act(async () =>
+      reopened
+        .querySelector<HTMLButtonElement>(".roster-undo-dismiss")!
+        .click(),
+    );
+    expect(reopened.contains(document.activeElement)).toBe(true);
+    await act(async () =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(document.querySelector("dialog.details-frame")).toBeNull();
+    expect(host.querySelector(".roster-undo-toast")).toBeNull();
   },
 );
 

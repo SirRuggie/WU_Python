@@ -1378,3 +1378,16 @@ where the view already shows them. A missing size is separate from the
 configured over/full/under states and has a separate Finalize warning. A removed
 clan shows a dash in the Finalize preview. The existing
 planner still uses its limit of 50.
+
+### Finalize preview and focus (396F, approved December 29, 2026)
+
+For the first publication or a withdrawn roster with no current version,
+show Main and Lazy clan totals and Unplaced. Each clan opens to reveal its
+players. Use a change list with Show all and Show fewer when a current
+published version is available.
+
+Return focus to the opener when closing a panel, or to the relevant title
+if the opener disappears. On Show all and Load more, focus the first new
+row only while the triggering control still has focus. Keep Escape working
+after a Details result and align header tab order with visual order.
+Announce the Needs attention count at load and when it changes.

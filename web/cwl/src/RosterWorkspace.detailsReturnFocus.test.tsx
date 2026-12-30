@@ -176,7 +176,7 @@ async function mount(extra: Record<string, unknown> = {}) {
     ),
   );
 }
-it("returns focus to the real account row after Details closes with other accounts selected", async () => {
+it("returns focus to the actual Actions opener after Details closes with other accounts selected", async () => {
   HTMLDialogElement.prototype.show = function () {
     this.open = true;
   };
@@ -214,9 +214,8 @@ it("returns focus to the real account row after Details closes with other accoun
   });
   expect(document.querySelector("dialog.details-frame")).toBeNull();
   expect(selected.checked).toBe(true);
-  expect(document.activeElement).toBe(
-    document.getElementById("roster-account-#P00"),
-  );
+  expect(actions.isConnected).toBe(true);
+  expect(document.activeElement).toBe(actions);
   expect(
     state.api.mock.calls.filter(([, method]) => method === "PATCH"),
   ).toHaveLength(0);
