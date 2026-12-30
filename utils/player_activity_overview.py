@@ -2,7 +2,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from utils.player_activity_signals import activity_signals
+from utils.player_activity_signals import activity_membership, activity_signals
 from utils.strike_store import REPLACEMENT_GRACE, status_of, stamp
 
 
@@ -25,15 +25,8 @@ def family_activity_rows(activity, profiles, records, clans, *, replacements=Non
         item = activities.get(player, {})
         profile = by_profile.get(player, {})
         # A newly observed family roster wins over retained departure headers.
-        current = profile.get('current_clan_tag')
-        observed = item.get('current_clan_tag', current)
-        seen = profile.get('roster_seen_at')
-        departed_at = item.get('left_at') or profile.get('departed_last_seen_at')
-        rejoined = (current in clan_names and isinstance(seen, datetime) and
-                    departed_at and stamp(seen) >= stamp(departed_at))
-        clan = current if rejoined else observed
-        left = bool(not rejoined and (item.get('left_at') or
-                    (clan not in clan_names and profile.get('departed_clan_tag'))))
+        observed = item.get('current_clan_tag', profile.get('current_clan_tag'))
+        clan, left, departed_at = activity_membership(item, profile, clan_names)
         history = bool(left and departed_at and stamp(departed_at) < now - REPLACEMENT_GRACE)
         if left_history is not None and history != left_history:
             continue

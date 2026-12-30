@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 import coc
 import hikari
@@ -18,14 +18,16 @@ from hikari.impl import TextDisplayComponentBuilder as Text
 from hikari.impl import SeparatorComponentBuilder as Separator
 
 from extensions.autocomplete import clans as clan_choices
-from extensions.commands.lineup import discord_names
 from extensions.commands.strikes import authorized, feed_weights
 from extensions.components import register_action
 from utils import clan_members, cwl_dashboard_state, war_lineup
 from utils.clan_weights import replacement_weights
 from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD
 from utils.mongo import MongoClient
-from utils.strike_store import tag
+from utils.strike_store import StrikeService, stamp, tag
+from utils.player_activity_store import PlayerActivityStore
+from utils.player_activity_signals import activity_membership, activity_signals
+from utils.ints import strict_int
 
 loader = lightbulb.Loader()
 NO_MENTIONS = {'user_mentions': False, 'role_mentions': False, 'mentions_everyone': False}
@@ -34,6 +36,7 @@ STAFF_ONLY = 'Staff access required.'
 RERUN = 'Run /members again.'
 LINK_WARNING = 'Some link sources are unavailable. Links may be missing.'
 WEIGHT_WARNING = 'Weights are unavailable. Weight sort may be incomplete.'
+ACTIVITY_WARNING = 'Activity is unavailable. Try again later.'
 READ_TIMEOUT = 8
 MAX_PANELS = 256
 PANEL_SECONDS = 60 * 60
@@ -115,43 +118,21 @@ class Panel:
     token: str = field(default_factory=lambda: secrets.token_hex(4))
     updated_at: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    controls: dict[str, str] = field(default_factory=dict)
+    sort: str = 'th'
+    first_part: str | clan_members.RolePart | None = None
     valid: bool = True
-    attachment_manifest: bool = False
 
 
-# Only ownership receipts and locks live here, never fetched roster/link data.
-# First-message controls (or a non-displayed overflow attachment) also carry
-# every owned part ID. A restart deliberately invalidates old receipts instead
-# of trusting an arbitrary message's metadata.
+# Ownership receipts, displayed first-part text and locks expire together.
+# Every editable message ID comes from this process's successful sends.
 _panels: OrderedDict[int, Panel] = OrderedDict()
 
 
-def _base36(value: int) -> str:
-    digits = '0123456789abcdefghijklmnopqrstuvwxyz'
-    result = ''
-    while value:
-        value, remainder = divmod(value, 36)
-        result = digits[remainder] + result
-    return result or '0'
-
-
-def _controls(panel: Panel) -> ActionRow:
-    manifest = panel.clan_tag + '|' + '.'.join(_base36(mid) for mid in panel.message_ids)
-    width = (len(manifest) + 2) // 3
-    panel.controls = {
-        sort: f'members_sort:{panel.token}:{sort}:{manifest[index * width:(index + 1) * width]}'
-        for index, sort in enumerate(clan_members.SORT_LABELS)
-    }
-    panel.attachment_manifest = any(len(cid) > 100 for cid in panel.controls.values())
-    if panel.attachment_manifest:
-        panel.controls = {
-            sort: f'members_sort:{panel.token}:{sort}:{panel.clan_tag}|parts'
-            for sort in clan_members.SORT_LABELS
-        }
+def _controls(panel: Panel, sort: str) -> ActionRow:
     row = ActionRow()
-    for sort, label in clan_members.SORT_LABELS.items():
-        row.add_interactive_button(hikari.ButtonStyle.SECONDARY, panel.controls[sort], label=label)
+    menu = row.add_text_menu('members_sort:' + panel.token, min_values=1, max_values=1)
+    for key, label in clan_members.SORT_LABELS.items():
+        menu.add_option('Sort by ' + label, key, is_default=key == sort)
     return row
 
 
@@ -159,10 +140,7 @@ def components(text: str | clan_members.RolePart, *, panel: Panel | None = None,
     if isinstance(text, clan_members.RolePart):
         children = [Text(content=text.header)] if text.header else []
         if panel is not None:
-            buttons = _controls(panel)
-            for key, button in zip(clan_members.SORT_LABELS, buttons.components):
-                button.set_is_disabled(key == sort)
-            children.append(buttons)
+            children.append(_controls(panel, sort))
         for index, group in enumerate(text.groups):
             if index:
                 children.append(Separator(divider=True))
@@ -172,28 +150,128 @@ def components(text: str | clan_members.RolePart, *, panel: Panel | None = None,
     if panel is not None and text.startswith('## '):
         lines = text.split('\n')
         boundary = 3
-        while boundary < len(lines) and lines[boundary] in (LINK_WARNING, WEIGHT_WARNING):
+        while boundary < len(lines) and lines[boundary] in (LINK_WARNING, WEIGHT_WARNING, ACTIVITY_WARNING):
             boundary += 1
         head, body = '\n'.join(lines[:boundary]), '\n'.join(lines[boundary:])
     children = [Text(content=head)]
     if panel is not None:
-        buttons = _controls(panel)
-        for key, button in zip(clan_members.SORT_LABELS, buttons.components):
-            button.set_is_disabled(key == sort)
-        children.append(buttons)
+        children.append(_controls(panel, sort))
         if body:
             children.append(Text(content=body))
     return [Container(accent_color=WU_GOLD, components=children)]
 
 
-def _first_payload(text: str, panel: Panel, sort):
-    cards = components(text, panel=panel, sort=sort)
-    # Components V2 attachments are not displayed unless exposed by a File or
-    # Media component. This overflow receipt contains only our part-message IDs.
-    attachments = ([hikari.Bytes(json.dumps(panel.message_ids).encode('ascii'),
-                                 'members-parts.json', 'application/json')]
-                   if panel.attachment_manifest else [])
-    return {'components': cards, 'attachments': attachments, **NO_MENTIONS}
+def _first_payload(text: str | clan_members.RolePart, panel: Panel, sort):
+    return {'components': components(text, panel=panel, sort=sort), **NO_MENTIONS}
+
+
+async def discord_names(bot, guild_id, ids):
+    """Resolve guild membership before reporting a linked account as departed."""
+    names, missing = {}, []
+    for uid in ids:
+        member = bot.cache.get_member(guild_id, int(uid))
+        if member is not None:
+            names[uid] = clan_members.DiscordProfile(member.display_name)
+        else:
+            missing.append(uid)
+    slots = asyncio.Semaphore(4)
+
+    async def fetch(uid):
+        async with slots:
+            try:
+                member = await bot.rest.fetch_member(guild_id, int(uid))
+            except hikari.NotFoundError as error:
+                if error.code == 10007:
+                    names[uid] = clan_members.DiscordProfile(None, in_server=False)
+            except hikari.HTTPError:
+                return
+            else:
+                names[uid] = clan_members.DiscordProfile(member.display_name)
+
+    await asyncio.gather(*(fetch(uid) for uid in missing[:25]))
+    return names
+
+
+async def member_activity(mongo, tags, sort, *, now=None, clan_tag=None):
+    """Use the Strikes signal rules with narrow fresh owner reads."""
+    if sort not in ('last_seen', 'missed_wars'):
+        return {}, False
+    now = now or datetime.now(timezone.utc)
+    activity_store = PlayerActivityStore(mongo)
+    try:
+        rows = await asyncio.wait_for(
+            activity_store.for_clan_members(tags, wars=sort == 'missed_wars'), READ_TIMEOUT,
+        )
+        by_tag = {row['tag']: row for row in rows
+                  if isinstance(row, dict) and row.get('tag') in tags}
+        records = []
+        memberships = {}
+        active_clans = {clan_tag} if clan_tag else set()
+        tracking_fresh = True
+        if sort == 'last_seen':
+            updated = await asyncio.wait_for(activity_store.latest_tracking_update(), READ_TIMEOUT)
+            tracking_fresh = bool(updated and now - timedelta(hours=36) <= stamp(updated)
+                                  <= now + timedelta(minutes=5))
+            candidates = []
+            for player, row in by_tag.items():
+                if not row.get('last_seen_at'):
+                    continue
+                try:
+                    stamp(row['last_seen_at'])
+                except (ValueError, TypeError, AttributeError, OverflowError):
+                    continue
+                candidates.append(player)
+            if tracking_fresh and clan_tag and candidates:
+                active_clans = set()
+                ledger = StrikeService(mongo)
+                receipts = await asyncio.wait_for(
+                    ledger.activity_memberships_for(WARRIORS_UNITED_GUILD_ID, candidates), READ_TIMEOUT,
+                )
+                memberships = {row['player_tag']: row for row in receipts
+                               if isinstance(row, dict) and row.get('player_tag') in candidates}
+                clan_tags = {value for player in candidates for value in (
+                    by_tag.get(player, {}).get('current_clan_tag'),
+                    memberships.get(player, {}).get('current_clan_tag'),
+                ) if isinstance(value, str) and value}
+                if clan_tags:
+                    active_clans.update(await asyncio.wait_for(
+                        ledger.activity_clans_for(clan_tags), READ_TIMEOUT,
+                    ))
+        else:
+            records = await asyncio.wait_for(
+                StrikeService(mongo).activity_observations_for(
+                    WARRIORS_UNITED_GUILD_ID, tags, now=now), READ_TIMEOUT,
+            )
+        grouped = defaultdict(list)
+        for row in records:
+            grouped[row['player_tag']].append(row)
+        result = {}
+        for player in tags:
+            row = by_tag.get(player, {})
+            fields = ('last_seen_at', 'last_seen_source') if sort == 'last_seen' else ('recent_wars',)
+            relevant = {key: row[key] for key in fields if key in row}
+            try:
+                _, left, _ = activity_membership(row, memberships.get(player, {}), active_clans)
+                signals = activity_signals(
+                    relevant, grouped[player], now=now,
+                    tracking_fresh=tracking_fresh and not left,
+                )
+            except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+                result[player] = {}
+                continue
+            if sort == 'last_seen':
+                days = signals['quiet_days']
+                known = strict_int(days) and days >= 0 and signals['last_seen_at']
+                result[player] = {key: signals[key] for key in
+                                  ('last_seen_at', 'last_seen_source', 'quiet_days')} if known else {}
+            else:
+                observed, missed = signals['observed_wars'], signals['no_attack_wars']
+                known = (not signals['war_chain_unavailable'] and strict_int(observed) and observed > 0
+                         and strict_int(missed) and 0 <= missed <= observed)
+                result[player] = {'no_attack_wars': missed} if known else {}
+        return result, not tracking_fresh
+    except Exception:
+        return {}, True
 
 
 def _remember(panel: Panel):
@@ -247,7 +325,15 @@ async def load_parts(coc_client, bot, clan_tag, sort, *, mongo):
         except Exception:
             return {}, False
 
-    (owners, complete), (weights, weights_unavailable) = await asyncio.gather(links(), _weights(tags, mongo))
+    async def displayed_weights():
+        if sort in ('last_seen', 'missed_wars'):
+            return {}, False
+        return await _weights(tags, mongo)
+
+    (owners, complete), (weights, weights_unavailable), (activity, activity_unavailable) = await asyncio.gather(
+        links(), displayed_weights(), member_activity(
+            mongo, tags, sort, clan_tag=tag(getattr(clan, 'tag', clan_tag))),
+    )
     try:
         names = await asyncio.wait_for(discord_names(
             bot, WARRIORS_UNITED_GUILD_ID, war_lineup.discord_ids(owners),
@@ -257,8 +343,10 @@ async def load_parts(coc_client, bot, clan_tag, sort, *, mongo):
         complete = False
     for player in players:
         player['weight'] = weights.get(player['tag'])
+        player.update(activity.get(player['tag'], {}))
     warnings = [notice for condition, notice in (
         (not complete, LINK_WARNING), (weights_unavailable, WEIGHT_WARNING),
+        (activity_unavailable, ACTIVITY_WARNING),
     ) if condition]
     parts = clan_members.render_parts(clan.name, players, sort, owners, names, warnings=warnings)
     if not parts:
@@ -280,7 +368,8 @@ async def show_members(ctx, mongo, bot, coc_client, clan, sort='th'):
     except Exception:
         await ctx.respond(UNAVAILABLE, **NO_MENTIONS)
         return
-    panel = Panel(int(ctx.interaction.guild_id), int(ctx.interaction.channel_id), clan_tag, [])
+    panel = Panel(int(ctx.interaction.guild_id), int(ctx.interaction.channel_id), clan_tag, [],
+                  sort=sort, first_part=parts[0])
     try:
         # Controls appear only after every part ID is known. If a send fails,
         # no sort can operate on a partially delivered list; never retry sends.
@@ -324,14 +413,29 @@ async def sort_members(ctx, action_id, mongo, bot, coc_client):
         await ctx.respond(RERUN, ephemeral=True, **NO_MENTIONS)
         return
     async with panel.lock:
-        sort = next((key for key, cid in panel.controls.items()
-                     if cid == 'members_sort:' + action_id), None)
-        if _panels.get(panel.message_ids[0]) is not panel or not panel.valid or sort is None:
+        values = getattr(ctx.interaction, 'values', ())
+        sort = values[0] if isinstance(values, (list, tuple)) and len(values) == 1 else None
+        if (_panels.get(panel.message_ids[0]) is not panel or not panel.valid
+                or time.monotonic() - panel.updated_at >= PANEL_SECONDS
+                or action_id != panel.token or not isinstance(sort, str)
+                or sort not in clan_members.SORT_LABELS):
             await ctx.respond(RERUN, ephemeral=True, **NO_MENTIONS)
             return
         try:
             parts = await load_parts(coc_client, bot, panel.clan_tag, sort, mongo=mongo)
         except Exception:
+            # A client may display the attempted selection locally. Restore the
+            # known displayed first part only after checking its owned message.
+            try:
+                current = await bot.rest.fetch_message(panel.channel_id, panel.message_ids[0])
+                if int(current.author.id) != int(message.author.id) or panel.first_part is None:
+                    raise ValueError('Message ownership changed')
+                await bot.rest.edit_message(panel.channel_id, panel.message_ids[0],
+                                            **_first_payload(panel.first_part, panel, panel.sort))
+            except (hikari.HTTPError, TimeoutError, OSError, ValueError):
+                panel.valid = False
+                await ctx.respond(RERUN, ephemeral=True, **NO_MENTIONS)
+                return
             await ctx.respond(UNAVAILABLE, ephemeral=True, **NO_MENTIONS)
             return
         try:
@@ -344,7 +448,7 @@ async def sort_members(ctx, action_id, mongo, bot, coc_client):
             old_ids = list(panel.message_ids)
             for index, part in enumerate(parts):
                 if index < len(old_ids):
-                    if index:  # First message/manifest commits after all extras.
+                    if index:  # First message commits after all extras.
                         await bot.rest.edit_message(panel.channel_id, old_ids[index],
                                                     components=components(part), **NO_MENTIONS)
                 else:
@@ -373,6 +477,8 @@ async def sort_members(ctx, action_id, mongo, bot, coc_client):
             panel.valid = False
             await ctx.respond(RERUN, ephemeral=True, **NO_MENTIONS)
             return
+        panel.sort = sort
+        panel.first_part = parts[0]
         panel.updated_at = time.monotonic()
 
 
@@ -392,7 +498,8 @@ class Members(lightbulb.SlashCommand, name='members',
     clan = lightbulb.string('clan', 'Clan', autocomplete=clan_choices)
     sort = lightbulb.string('sort', 'Sort members by', default='th', choices=[
         lightbulb.Choice('Town Hall', 'th'), lightbulb.Choice('Weight', 'weight'),
-        lightbulb.Choice('Role', 'role'),
+        lightbulb.Choice('Role', 'role'), lightbulb.Choice('Last seen', 'last_seen'),
+        lightbulb.Choice('Missed wars', 'missed_wars'),
     ])
 
     @lightbulb.invoke

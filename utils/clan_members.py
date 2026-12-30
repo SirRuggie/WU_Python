@@ -4,14 +4,23 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 import re
+import unicodedata
+from datetime import datetime, timezone
 
 from utils.replacement_filters import compact_weight
 from utils.town_halls import town_hall_emoji
-from utils.war_lineup import chunk, owner_links, safe_text
+from utils.war_lineup import chunk, safe_text
+from utils.discord_links import profile_label
+from utils.member_timezone_import import nickname_name
+from utils.ints import strict_int
+from utils.strike_store import stamp
 
-SORT_LABELS = {'th': 'Town Hall', 'weight': 'Weight', 'role': 'Role'}
+SORT_LABELS = {'th': 'Town Hall', 'weight': 'Weight', 'role': 'Role',
+               'last_seen': 'Last seen', 'missed_wars': 'Missed wars'}
+ROW_CHARACTERS = 40
+MIN_DISCORD_CHARACTERS = 8
 _ROLES = {'leader': 0, 'coleader': 1, 'elder': 2, 'member': 3}
-_ROLE_LABELS = {'leader': 'Leader', 'coleader': 'Co-leader', 'elder': 'Elder'}
+_ROLE_LABELS = {'leader': 'Leader', 'coleader': 'Co', 'elder': 'Elder'}
 _GROUPS = {'leader': 'Leader', 'coleader': 'Co-leaders', 'elder': 'Elders', 'member': 'Members'}
 _LIMIT = 3800
 
@@ -21,7 +30,9 @@ def _units(text):
 
 
 def _single_line(value, length):
-    return safe_text(' '.join(str(value or '').splitlines()), length)
+    text = safe_text(' '.join(str(value or '').splitlines()), length)
+    text = text.translate(str.maketrans({'[': '［', ']': '］', '\\': '╲', '~': '～'}))
+    return re.sub(r'(?i)\b(https?)://', lambda match: match[1] + '\u200b://', text)
 
 
 def _role(value):
@@ -51,6 +62,17 @@ def _sort_key(player, sort):
     weight_key = (weight is None, -(weight or 0))
     identity = (str(player.get('name') or '').casefold(), str(player.get('tag') or ''))
     hall = -_hall(player)
+    if sort == 'last_seen':
+        days = player.get('quiet_days')
+        seen = player.get('last_seen_at')
+        if strict_int(days) and days >= 0 and seen:
+            return (0, -days, stamp(seen), *identity)
+        return (1, 0, datetime.max.replace(tzinfo=timezone.utc), hall, *identity)
+    if sort == 'missed_wars':
+        missed = player.get('no_attack_wars')
+        if strict_int(missed) and missed >= 0:
+            return (0 if missed else 1, -missed, hall, *identity)
+        return (2, 0, hall, *identity)
     if sort == 'weight':
         return (*weight_key, hall if weight is None else 0, *identity)
     if sort == 'role':
@@ -58,36 +80,120 @@ def _sort_key(player, sort):
     return (hall, *weight_key, *identity)
 
 
-def _profiles(player, owners, names):
-    """Use the lineup profile renderer, with a mention-free unresolved label."""
-    tag = player.get('tag')
-    ids = sorted({str(uid) for uid in owners.get(tag, ())
+@dataclass(frozen=True)
+class DiscordProfile:
+    name: str | None
+    in_server: bool = True
+
+
+def discord_name(value):
+    """Strip a recognized final nickname zone before masked-link sanitization."""
+    raw = str(value or '').strip()
+    if '|' in raw and not raw.rsplit('|', 1)[1].strip():
+        raw = raw.rsplit('|', 1)[0].strip()
+    else:
+        raw = nickname_name(raw)['name']
+    return raw
+
+
+def _clusters(text):
+    """Keep marks, surrogate pairs, regional pairs and ZWJ sequences together."""
+    clusters = []
+    for char in text:
+        previous = clusters[-1] if clusters else ''
+        regional = '\U0001f1e6' <= char <= '\U0001f1ff'
+        previous_regional = len(previous) == 1 and '\U0001f1e6' <= previous <= '\U0001f1ff'
+        continuation = (unicodedata.category(char).startswith('M') or char == '\u200d'
+                        or previous.endswith('\u200d') or '\U0001f3fb' <= char <= '\U0001f3ff'
+                        or '\udc00' <= char <= '\udfff' and previous and '\ud800' <= previous[-1] <= '\udbff'
+                        or regional and previous_regional)
+        if continuation and clusters:
+            clusters[-1] += char
+        else:
+            clusters.append(char)
+    return clusters
+
+
+def _short_label(text, budget):
+    if len(text) <= budget:
+        return text
+    # Keep at least eight visible name characters. A very long game name can
+    # make the requested overall budget impossible without shortening it.
+    wanted = max(MIN_DISCORD_CHARACTERS, budget - 1)
+    result = ''
+    for cluster in _clusters(text):
+        if len(result) + len(cluster) > wanted:
+            if len(result) < MIN_DISCORD_CHARACTERS:
+                result += cluster
+            break
+        result += cluster
+    return result + '…'
+
+
+def _profile_rows(player, owners, names):
+    ids = sorted({str(uid) for uid in owners.get(player.get('tag'), ())
                   if str(uid).isascii() and str(uid).isdigit() and 0 < len(str(uid)) <= 20})
-    if not ids:
-        return ['Not linked']
-    normalized_names = {str(uid): name for uid, name in names.items()}
-    links = []
+    normalized = {str(uid): value for uid, value in names.items()}
+    profiles = []
     for uid in ids:
-        name = normalized_names.get(uid)
-        # Some stale caches contain a mention or an unresolved ID as part of a
-        # larger label. Keep human text while ensuring those fallbacks never leak.
-        name = re.sub(r'<@!?\d+>|@unknown-user|\b\d{15,20}\b', '', str(name or ''), flags=re.I)
-        name = re.sub(r'(?<!\d)' + re.escape(uid) + r'(?!\d)', '', name)
-        name = ' '.join(name.split()) or None
-        links.append(owner_links({tag: {uid}}, tag, {uid: name}, missing_name='Discord profile'))
-    return links
+        profile = normalized.get(uid)
+        if isinstance(profile, DiscordProfile):
+            raw = discord_name(profile.name) if profile.in_server else 'Not in server'
+        else:
+            raw = discord_name(profile)
+        raw = re.sub(r'<@!?\d+>|@unknown-user|\b\d{15,20}\b', '', raw, flags=re.I)
+        raw = re.sub(r'(?<!\d)' + re.escape(uid) + r'(?!\d)', '', raw)
+        label = profile_label(raw, limit=max(len(raw), 64))
+        profiles.append((uid, label, bool(raw) and not (isinstance(profile, DiscordProfile) and not profile.in_server), raw))
+    return profiles
 
 
-def _row_lines(player, owners, names, *, include_role=True, limit=_LIMIT):
-    fields = [f"{_hall_text(_hall(player))} **{_single_line(player.get('name'), 40)}**"]
-    role_label = _ROLE_LABELS.get(_role(player.get('role')))
-    if include_role and role_label:
-        fields.append(role_label)
+def _value(player, sort):
+    if sort == 'last_seen':
+        days = player.get('quiet_days')
+        if not strict_int(days) or days < 0:
+            return 'No data'
+        prefix = '~' if player.get('last_seen_source') in ('clashperk_seed', 'clashking_seed') else ''
+        return prefix + ('<1d' if not days else f'{days}d')
+    if sort == 'missed_wars':
+        missed = player.get('no_attack_wars')
+        if not strict_int(missed) or missed < 0:
+            return 'No data'
+        return f'Missed {missed}' if missed else 'Attacked'
     weight = _weight(player)
-    fields.append(compact_weight(weight) if weight is not None else 'No weight')
+    return compact_weight(weight) if weight is not None else 'No weight'
+
+
+def _same_name(one, two):
+    def normalized(value):
+        return ' '.join(unicodedata.normalize('NFKC', value).split()).casefold()
+    return normalized(one) == normalized(two)
+
+
+def _row_lines(player, owners, names, *, include_role=True, limit=_LIMIT, sort='th'):
+    game_name = _single_line(player.get('name'), 40)
+    role_label = _ROLE_LABELS.get(_role(player.get('role'))) if include_role else None
+    value = _value(player, sort)
+    profiles = _profile_rows(player, owners, names)
+    name_field = f'**{game_name}**'
+    same = len(profiles) == 1 and _same_name(str(player.get('name') or ''), profiles[0][3])
+    if same:
+        label = profile_label(game_name, limit=max(len(game_name), 40))
+        name_field = f'**[{label}](https://discord.com/users/{profiles[0][0]})**'
+    fields = [f'{_hall_text(_hall(player))} {name_field}']
+    if role_label:
+        fields.append(role_label)
+    fields.append(value)
     line = ' · '.join(fields)
+    if same:
+        return [line]
+    labels = profiles or [(None, 'Not linked', False, '')]
+    used = len(game_name) + len(value) + (len(role_label) if role_label else 0) + 3 * (2 + bool(role_label))
     lines = []
-    for profile in _profiles(player, owners, names):
+    for uid, label, compactable, _raw in labels:
+        if uid and len(profiles) == 1 and compactable:
+            label = _short_label(label, ROW_CHARACTERS - used)
+        profile = f'[{label}](https://discord.com/users/{uid})' if uid else label
         if _units(line) + _units(profile) + 3 > limit:
             lines.append(line)
             line = profile
@@ -163,14 +269,14 @@ def render_parts(clan_name, players, sort, owners, names, *, warnings=()):
     players = sorted(list(players), key=lambda player: _sort_key(player, sort))
     halls = Counter(_hall(player) for player in players)
     lines = [f'## {_single_line(clan_name, 40)}',
-             f'{len(players)} of 50 members · Sorted by {SORT_LABELS[sort]}',
-             ' · '.join(f'{_hall_text(hall)} ×{halls[hall]}' for hall in sorted(halls, reverse=True))]
+             f'{len(players)} of 50 members',
+             ' '.join(f'{_hall_text(hall)}×{halls[hall]}' for hall in sorted(halls, reverse=True))]
     # Warnings are fixed application text, but cap and neutralize unexpected callers.
     lines.extend(_single_line(warning, 500) for warning in warnings if warning)
     if sort == 'role':
         return _role_parts(players, owners or {}, names or {}, '\n'.join(lines))
     for player in players:
-        lines.extend(_row_lines(player, owners or {}, names or {}))
+        lines.extend(_row_lines(player, owners or {}, names or {}, sort=sort))
     # Discord budgets UTF-16 units. Pre-pack whole lines using that conservative
     # budget, then reuse the lineup chunker without splitting profile links.
     blocks, current = [], ''

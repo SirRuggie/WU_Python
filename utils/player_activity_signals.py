@@ -7,6 +7,26 @@ from utils.player_activity_raids import latest_raid_end
 from utils.ints import strict_int
 
 
+def activity_rejoined(profile, departed_at, clan_tags):
+    """A later observed family roster receipt supersedes retained departure."""
+    seen = profile.get('roster_seen_at')
+    return bool(profile.get('current_clan_tag') in clan_tags
+                and isinstance(seen, datetime) and departed_at
+                and stamp(seen) >= stamp(departed_at))
+
+
+def activity_membership(activity, profile, clan_tags):
+    """Resolve the shared current-clan and departure interpretation."""
+    current = profile.get('current_clan_tag')
+    observed = activity.get('current_clan_tag', current)
+    departed_at = activity.get('left_at') or profile.get('departed_last_seen_at')
+    rejoined = activity_rejoined(profile, departed_at, clan_tags)
+    clan = current if rejoined else observed
+    left = bool(not rejoined and (activity.get('left_at')
+                or (clan not in clan_tags and profile.get('departed_clan_tag'))))
+    return clan, left, departed_at
+
+
 def skipped_weekends(weekends, now):
     expected = latest_raid_end(now)
     by_end = {stamp(row["weekend_id"]): row for row in weekends}

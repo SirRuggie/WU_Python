@@ -70,7 +70,7 @@ class Context:
             rest.messages[mid] = NS(id=mid, author=NS(id=99), components=kwargs['components'])
             initial_id = mid
             return rest.messages[mid]
-        self.interaction = NS(guild_id=GUILD, channel_id=20, message=message,
+        self.interaction = NS(guild_id=GUILD, channel_id=20, message=message, values=['weight'],
                               delete_initial_response=AsyncMock(), edit_initial_response=initial_edit)
 
     async def defer(self, **kwargs):
@@ -105,6 +105,11 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def select_action(ctx, panel, sort):
+    ctx.interaction.values = [sort]
+    return panel.token
+
+
 def button_ids(message):
     return [button.custom_id for button in message.components[0].components[-1].components]
 
@@ -132,13 +137,13 @@ def test_public_initial_parts_buttons_only_first_and_manifest(monkeypatch):
         assert all(ctx.initial_edits[0][key] is False for key in members.NO_MENTIONS)
         assert len(first.components[0].components) == 2
         assert len(rest.messages[101].components[0].components) == 1
-        buttons = first.components[0].components[-1].components
-        assert [button.label for button in buttons] == ['Town Hall', 'Weight', 'Role']
-        assert [button.is_disabled for button in buttons] == [True, False, False]
-        metadata = ''.join(cid.split(':', 3)[3] for cid in button_ids(first))
-        assert metadata == '#PY0|2s.2t'
+        menu = first.components[0].components[-1].components[0]
+        assert [option.label for option in menu.options] == ['Sort by ' + label for label in members.clan_members.SORT_LABELS.values()]
+        assert [option.is_default for option in menu.options] == [True, False, False, False, False]
+        assert menu.min_values == menu.max_values == 1
+        assert menu.custom_id == 'members_sort:' + panel.token
         assert list(panel.message_ids) == [100, 101]
-        assert all(len(cid) <= 100 for cid in button_ids(first))
+        assert 'attachments' not in ctx.initial_edits[-1]
     run(scenario())
 
 
@@ -148,14 +153,14 @@ def test_press_refreshes_data_and_updates_owned_parts(monkeypatch, sort):
         rest, bot, _, panel, first, loader = await publish(monkeypatch)
         loader.return_value = ['updated', 'updated second', 'new third']
         ctx = Context(rest, first)
-        await members.sort_members(ctx, panel.controls[sort].split(':', 1)[1], object(), bot, object())
+        await members.sort_members(ctx, select_action(ctx, panel, sort), object(), bot, object())
         assert loader.await_count == 2
         assert loader.await_args.args[2:] == ('#PY0', sort)
         assert rest.events == [('fetch', 100), ('fetch', 101), ('edit', 101), ('create', 102), ('edit', 100)]
         assert panel.message_ids == [100, 101, 102]
         assert not ctx.responses
-        buttons = rest.messages[100].components[0].components[-1].components
-        assert [button.is_disabled for button in buttons] == [key == sort for key in members.clan_members.SORT_LABELS]
+        options = rest.messages[100].components[0].components[-1].components[0].options
+        assert [option.is_default for option in options] == [key == sort for key in members.clan_members.SORT_LABELS]
         assert len(rest.messages[102].components[0].components) == 1
     run(scenario())
 
@@ -166,7 +171,7 @@ def test_shrink_deletes_only_own_trailing_parts(monkeypatch):
         rest.messages[999] = NS(id=999, author=NS(id=99))
         loader.return_value = ['just one']
         ctx = Context(rest, first)
-        await members.sort_members(ctx, panel.controls['weight'].split(':', 1)[1], object(), bot, object())
+        await members.sort_members(ctx, select_action(ctx, panel, 'weight'), object(), bot, object())
         assert rest.events == [('fetch', 100), ('fetch', 101), ('fetch', 102),
                                ('delete', 101), ('delete', 102), ('edit', 100)]
         assert panel.message_ids == [100] and 999 in rest.messages
@@ -194,7 +199,7 @@ def test_every_press_rechecks_staff_including_revocation(monkeypatch):
         check = AsyncMock(side_effect=[True, False])
         monkeypatch.setattr(members, 'authorized', check)
         ctx = Context(rest, first)
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = select_action(ctx, panel, 'weight')
         await members.sort_members(ctx, action, object(), bot, object())
         event_count = len(rest.events)
         await members.sort_members(ctx, action, object(), bot, object())
@@ -227,13 +232,13 @@ def test_official_timeout_is_bounded(monkeypatch):
     run(scenario())
 
 
-def test_press_api_failure_changes_no_messages(monkeypatch):
+def test_press_api_failure_restores_owned_first_message(monkeypatch):
     async def scenario():
         rest, bot, _, panel, first, loader = await publish(monkeypatch)
         loader.side_effect = TimeoutError()
         ctx = Context(rest, first)
-        await members.sort_members(ctx, panel.controls['weight'].split(':', 1)[1], object(), bot, object())
-        assert not rest.events
+        await members.sort_members(ctx, select_action(ctx, panel, 'weight'), object(), bot, object())
+        assert rest.events == [('fetch', 100), ('edit', 100)]
         assert ctx.responses == [(members.UNAVAILABLE, {'ephemeral': True, **members.NO_MENTIONS})]
         assert panel.valid
     run(scenario())
@@ -244,7 +249,7 @@ def test_old_or_unbound_buttons_fail_closed(monkeypatch, mutation):
     async def scenario():
         rest, bot, _, panel, first, loader = await publish(monkeypatch)
         ctx = Context(rest, first)
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = select_action(ctx, panel, 'weight')
         if mutation == 'restart':
             members._panels.clear()
         elif mutation == 'guild':
@@ -273,7 +278,7 @@ def test_partial_discord_failure_invalidates_but_retains_ownership(monkeypatch, 
         loader.return_value = parts
         rest.fail = failure
         ctx = Context(rest, first)
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = select_action(ctx, panel, 'weight')
         await members.sort_members(ctx, action, object(), bot, object())
         assert ctx.responses[-1][0] == members.RERUN
         assert not panel.valid and members._panels[100] is panel
@@ -290,28 +295,19 @@ def test_preflight_rejects_wrong_author_before_any_mutation(monkeypatch):
         rest, bot, _, panel, first, _ = await publish(monkeypatch)
         rest.messages[101].author.id = 333
         ctx = Context(rest, first)
-        await members.sort_members(ctx, panel.controls['role'].split(':', 1)[1], object(), bot, object())
+        await members.sort_members(ctx, select_action(ctx, panel, 'role'), object(), bot, object())
         assert rest.events == [('fetch', 100), ('fetch', 101)]
         assert ctx.responses[-1][0] == members.RERUN
     run(scenario())
 
 
-def test_manifest_handles_twelve_snowflakes_without_visible_ids():
-    panel = members.Panel(GUILD, 20, '#PY0PY0PY0PY0PY0', [2**63 + n for n in range(12)])
-    cards = members.components('roster', panel=panel)
-    assert all(len(cid) <= 100 for cid in panel.controls.values())
-    assert cards[0].components[0].content == 'roster'
-    overflow = members.Panel(GUILD, 20, '#PY0', [2**63 + n for n in range(20)])
-    payload = members._first_payload('roster', overflow, 'th')
-    assert overflow.attachment_manifest
-    assert all(len(cid) <= 100 for cid in overflow.controls.values())
-    assert len(payload['attachments']) == 1
-    assert payload['attachments'][0].data == __import__('json').dumps(overflow.message_ids).encode('ascii')
-    assert len(payload['components'][0].components) == 2
-
-
-
-
+def test_short_menu_id_has_no_manifest_or_attachment():
+    panel = members.Panel(GUILD, 20, '#PY0PY0PY0PY0PY0', [2**63 + n for n in range(20)])
+    payload = members._first_payload('roster', panel, 'th')
+    menu = payload['components'][0].components[1].components[0]
+    assert len(menu.custom_id) < 30
+    assert not any(str(mid) in menu.custom_id for mid in panel.message_ids)
+    assert 'attachments' not in payload
 
 
 def test_actual_load_links_warning_roles_weights_and_fifty_members(monkeypatch):
@@ -322,13 +318,13 @@ def test_actual_load_links_warning_roles_weights_and_fifty_members(monkeypatch):
                                          for i, t in enumerate(tags)])
         client = NS(get_clan=AsyncMock(return_value=clan))
         monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({tags[0]: {'111'}}, False)))
-        monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={'111': 'Left (not in server)'}))
+        monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={'111': members.clan_members.DiscordProfile(None, in_server=False)}))
         monkeypatch.setattr(members, '_weights', AsyncMock(return_value=({t: 145000 for t in tags}, False)))
         parts = await members.load_parts(client, NS(), '#PY0', 'th', mongo=object())
         body = '\n'.join(parts)
         assert members.LINK_WARNING in parts[0]
         assert '50 of 50 members' in body
-        assert 'Co-leader' in body and '145k' in body and 'Left' in body and 'not in server' in body
+        assert ' · Co · ' in body and '145k' in body and 'Not in server' in body
         assert 'Not linked' in body and not any(t in body for t in tags)
         assert all(len(p) <= 3800 for p in parts)
         client.get_clan.assert_awaited_once_with('#PY0')
@@ -341,7 +337,7 @@ def test_header_then_controls_then_player_rows_preserves_text():
     body = '**Leaders**\nTH17 **Player** · Leader · No weight · Not linked'
     children = members.components(head + '\n' + body, panel=panel)[0].components
     assert children[0].content == head
-    assert len(children[1].components) == 3
+    assert len(children[1].components) == 1
     assert children[2].content == body
     assert children[0].content + '\n' + children[2].content == head + '\n' + body
 
@@ -361,7 +357,7 @@ def test_concurrent_presses_serialize_fresh_reads(monkeypatch):
             active -= 1
             return ['fresh', 'second']
         loader.side_effect = fresh
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = panel.token
         one, two = Context(rest, first), Context(rest, first)
         task = asyncio.create_task(members.sort_members(one, action, object(), bot, object()))
         await entered.wait()
@@ -382,7 +378,7 @@ def test_expired_component_token_uses_only_owned_first_message_fallback(monkeypa
         ctx.interaction.edit_initial_response = AsyncMock(side_effect=hikari.NotFoundError(
             'fixture', {}, b'', 'Unknown interaction', 10062,
         ))
-        await members.sort_members(ctx, panel.controls['role'].split(':', 1)[1], object(), bot, object())
+        await members.sort_members(ctx, select_action(ctx, panel, 'role'), object(), bot, object())
         assert rest.events[-1] == ('edit', 100)
         assert panel.valid and not ctx.responses
     run(scenario())
@@ -395,7 +391,7 @@ def test_dispatcher_acknowledges_before_staff_or_roster_reads(monkeypatch):
         rest, bot, _, panel, first, _ = await publish(monkeypatch)
         ctx = Context(rest, first)
         ctx.user = NS(id=10)
-        ctx.interaction.custom_id = panel.controls['role']
+        ctx.interaction.custom_id = 'members_sort:' + select_action(ctx, panel, 'role')
         async def staff(*_):
             assert ctx.defers == [{'edit': True}]
             return False
@@ -453,7 +449,7 @@ def test_transport_failure_after_successful_mutation_invalidates_receipt(
         loader.return_value = new_parts
         rest.fail, rest.fail_exc = failed_event, failure
         ctx = Context(rest, first)
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = select_action(ctx, panel, 'weight')
         await members.sort_members(ctx, action, object(), bot, object())
         assert ('edit', 101) in rest.events and rest.events.index(('edit', 101)) < rest.events.index(failed_event)
         assert not panel.valid and ctx.responses[-1][0] == members.RERUN
@@ -479,32 +475,17 @@ def test_initial_transport_timeout_retains_every_successfully_sent_part(monkeypa
     run(scenario())
 
 
-def test_overflow_manifest_publishes_and_edits_every_part_then_shrinks_to_inline(monkeypatch):
-    import json
+def test_many_parts_use_same_short_menu_then_shrink(monkeypatch):
     async def scenario():
         texts = [f'Row {index}' for index in range(20)]
-        rest, bot, initial_ctx, panel, first, loader = await publish(
-            monkeypatch, texts, start_id=2**63,
-        )
+        rest, bot, initial_ctx, panel, first, loader = await publish(monkeypatch, texts, start_id=2**63)
         original_ids = list(panel.message_ids)
-        assert len(original_ids) == 20 and panel.attachment_manifest
-        attachment = initial_ctx.initial_edits[-1]['attachments'][0]
-        assert json.loads(attachment.data) == original_ids
-        assert all(len(cid) <= 100 for cid in panel.controls.values())
-        assert all('members-parts' not in text for text in texts)
-        assert [rest.messages[mid].components[0].components[0].content for mid in original_ids] == texts
-        action = panel.controls['weight'].split(':', 1)[1]
-        loader.return_value = [f'Updated {index}' for index in range(20)]
+        assert len(original_ids) == 20
+        assert 'attachments' not in initial_ctx.initial_edits[-1]
         ctx = Context(rest, first)
-        await members.sort_members(ctx, action, object(), bot, object())
-        assert panel.message_ids == original_ids and panel.attachment_manifest
-        assert [rest.messages[mid].components[0].components[0].content for mid in original_ids] == loader.return_value
-        assert json.loads(ctx.initial_edits[-1]['attachments'][0].data) == original_ids
-        action = panel.controls['role'].split(':', 1)[1]
         loader.return_value = ['one row']
-        await members.sort_members(ctx, action, object(), bot, object())
-        assert panel.message_ids == original_ids[:1] and not panel.attachment_manifest
-        assert ctx.initial_edits[-1]['attachments'] == []
+        await members.sort_members(ctx, select_action(ctx, panel, 'role'), object(), bot, object())
+        assert panel.message_ids == original_ids[:1]
         assert set(rest.messages) == {original_ids[0]}
         assert not ctx.responses
     run(scenario())
@@ -528,7 +509,7 @@ def test_cancellation_after_partial_update_propagates_and_disables_stale_control
         loader.return_value = ['new0', 'new1', 'new2']
         rest.fail, rest.fail_exc = ('edit', 102), asyncio.CancelledError()
         ctx = Context(rest, first)
-        action = panel.controls['weight'].split(':', 1)[1]
+        action = select_action(ctx, panel, 'weight')
         with pytest.raises(asyncio.CancelledError):
             await members.sort_members(ctx, action, object(), bot, object())
         assert ('edit', 101) in rest.events and not panel.valid
@@ -852,7 +833,7 @@ def test_role_components_have_real_dividers_between_groups_only():
     card = members.components(part, panel=panel, sort='role')[0]
     children = card.components
     assert children[0].content.startswith('## Clan')
-    assert [button.label for button in children[1].components] == ['Town Hall', 'Weight', 'Role']
+    assert [option.label for option in children[1].components[0].options] == ['Sort by ' + label for label in members.clan_members.SORT_LABELS.values()]
     assert children[2].content.startswith('### Leader · 1\n')
     assert children[3].type == hikari.ComponentType.SEPARATOR and children[3].divider
     assert children[4].content.startswith('### Elders · 1\n')
@@ -888,8 +869,9 @@ def test_role_to_town_hall_and_back_updates_every_owned_part(monkeypatch):
             old_ids = list(panel.message_ids)
             loader.return_value = render(target)
             rest.events.clear()
-            await members.sort_members(Context(rest, rest.messages[first.id]),
-                                       panel.controls[target].split(':', 1)[1],
+            ctx = Context(rest, rest.messages[first.id])
+            await members.sort_members(ctx,
+                                       select_action(ctx, panel, target),
                                        object(), bot, object())
             assert [mid for action, mid in rest.events if action == 'fetch'] == old_ids
             assert all(('edit', mid) in rest.events for mid in old_ids[:len(loader.return_value)])
@@ -899,7 +881,6 @@ def test_role_to_town_hall_and_back_updates_every_owned_part(monkeypatch):
                 actual = rest.messages[panel.message_ids[index]].components
                 assert [component.type for component in actual[0].components] == [
                     component.type for component in expected[0].components]
-        assert not panel.attachment_manifest
     run(scenario())
 
 
@@ -937,3 +918,384 @@ def test_all_role_parts_fit_text_and_recursive_component_limits():
         group_components = card.components[2:] if index == 0 else card.components
         assert group_components[0].type == group_components[-1].type == hikari.ComponentType.TEXT_DISPLAY
         assert sum(component.type == hikari.ComponentType.SEPARATOR for component in group_components) == len(part.groups) - 1
+
+
+@pytest.mark.parametrize('sort', ['th', 'weight', 'role'])
+def test_original_sorts_never_read_activity(sort):
+    assert run(members.member_activity(object(), ['#PY0'], sort)) == ({}, False)
+
+
+def test_last_seen_uses_global_watermark_and_no_strike_reads(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from bson.int64 import Int64
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[{
+        'tag': '#PY0', 'last_seen_at': now - timedelta(days=16),
+        'last_seen_source': 'clashperk_seed',
+    }]), latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: pytest.fail('Last seen must not read strikes'))
+    rows, unavailable = run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now))
+    assert rows['#PY0']['quiet_days'] == 16 and not unavailable
+    store.for_clan_members.assert_awaited_once_with(['#PY0'], wars=False)
+    store.latest_tracking_update.assert_awaited_once()
+    store.latest_tracking_update.return_value = now - timedelta(hours=37)
+    assert run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now)) == ({'#PY0': {}}, True)
+    assert members.clan_members._value({'quiet_days': Int64(16)}, 'last_seen') == '16d'
+
+
+@pytest.mark.parametrize('source', ['players', 'watermark', 'records'])
+def test_each_activity_read_failure_is_unavailable(monkeypatch, source):
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[]), latest_tracking_update=AsyncMock(return_value=now))
+    ledger = NS(activity_observations_for=AsyncMock(return_value=[]))
+    target = {'players': store.for_clan_members, 'watermark': store.latest_tracking_update,
+              'records': ledger.activity_observations_for}[source]
+    target.side_effect = TimeoutError('synthetic read timeout')
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    sort = 'missed_wars' if source == 'records' else 'last_seen'
+    assert run(members.member_activity(object(), ['#PY0'], sort, now=now)) == ({}, True)
+
+
+@pytest.mark.parametrize('disposition', ['missed', 'attacked', 'cwl', 'exempt', 'revoked', 'neutral', 'unusable'])
+def test_missed_wars_uses_same_signals_as_strikes(monkeypatch, disposition):
+    from datetime import datetime, timedelta, timezone
+    from utils.player_activity_signals import activity_signals
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    war = dict(war_key='war1', occurred_at=now - timedelta(days=1), attacks_used=0, attacks_available=2)
+    row = {'tag': '#PY0', 'recent_wars': [war]}
+    records = []
+    if disposition == 'attacked': war['attacks_used'] = 1
+    if disposition == 'unusable': war['unusable'] = True
+    if disposition == 'cwl':
+        war.update(kind='cwl')
+    if disposition == 'neutral':
+        war.update(neutral=True)
+    if disposition in ('exempt', 'revoked'):
+        records = [dict(player_tag='#PY0', war_key='war1', source='war', kind='exempt' if disposition == 'exempt' else 'strike',
+                        revoked_at=now if disposition == 'revoked' else None)]
+    store = NS(for_clan_members=AsyncMock(return_value=[row]))
+    ledger = NS(activity_observations_for=AsyncMock(return_value=records))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0'], 'missed_wars', now=now))
+    expected = activity_signals(row, records, now=now, tracking_fresh=True)
+    known = expected['observed_wars'] > 0 and not expected['war_chain_unavailable']
+    assert result['#PY0'].get('no_attack_wars') == (expected['no_attack_wars'] if known else None)
+    assert not unavailable
+    ledger.activity_observations_for.assert_awaited_once_with(GUILD, ['#PY0'], now=now)
+
+
+@pytest.mark.parametrize('values', [None, 'weight', [], ['weight', 'role'], ['forged'], [{}]])
+def test_invalid_menu_values_do_not_read_or_mutate(monkeypatch, values):
+    async def scenario():
+        rest, bot, _, panel, first, loader = await publish(monkeypatch)
+        ctx = Context(rest, first)
+        ctx.interaction.values = values
+        await members.sort_members(ctx, panel.token, object(), bot, object())
+        assert ctx.responses[-1][0] == members.RERUN
+        assert not rest.events and loader.await_count == 1
+    run(scenario())
+
+
+def test_failed_sort_restores_current_default_on_owned_first_message(monkeypatch):
+    async def scenario():
+        rest, bot, _, panel, first, loader = await publish(monkeypatch, sort='role')
+        loader.side_effect = TimeoutError('synthetic roster timeout')
+        ctx = Context(rest, first)
+        await members.sort_members(ctx, select_action(ctx, panel, 'last_seen'), object(), bot, object())
+        assert rest.events == [('fetch', 100), ('edit', 100)]
+        menu = rest.messages[100].components[0].components[-1].components[0]
+        assert [option.value for option in menu.options if option.is_default] == ['role']
+        assert panel.valid and panel.sort == 'role'
+        assert ctx.responses[-1][0] == members.UNAVAILABLE
+    run(scenario())
+
+
+@pytest.mark.parametrize('sort', ['last_seen', 'missed_wars'])
+def test_activity_unavailable_notice_is_in_header_before_menu(monkeypatch, sort):
+    clan = NS(name='Fixture', members=[NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)])
+    monkeypatch.setattr(members, '_weights', AsyncMock(return_value=({}, False)))
+    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
+    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+    monkeypatch.setattr(members, 'member_activity', AsyncMock(return_value=({}, True)))
+    parts = run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY0', sort, mongo=object()))
+    children = members.components(parts[0], panel=members.Panel(GUILD, 20, '#PY0', [100]), sort=sort)[0].components
+    assert members.ACTIVITY_WARNING in children[0].content
+    assert 'No data' in children[2].content
+    assert children[1].components[0].options[-2 if sort == 'last_seen' else -1].is_default
+
+
+def test_structured_discord_lookup_requires_confirmed_guild_departure():
+    cache = NS(get_member=lambda _guild, uid: NS(display_name='Me (not in server)') if uid == 1 else None)
+    async def fetch(guild, uid):
+        assert guild == GUILD
+        if uid == 2:
+            raise hikari.NotFoundError('fixture', {}, b'', 'Unknown Member', 10007)
+        if uid == 3:
+            return NS(display_name='Fetched member')
+        if uid == 5:
+            raise hikari.NotFoundError('fixture', {}, b'', 'Unknown Guild', 10004)
+        raise hikari.ForbiddenError('fixture', {}, b'', 'Membership unknown')
+    rest = NS(fetch_member=AsyncMock(side_effect=fetch))
+    names = run(members.discord_names(NS(cache=cache, rest=rest), GUILD, ['1', '2', '3', '4', '5']))
+    assert names['1'] == members.clan_members.DiscordProfile('Me (not in server)')
+    assert names['2'] == members.clan_members.DiscordProfile(None, in_server=False)
+    assert names['3'] == members.clan_members.DiscordProfile('Fetched member')
+    assert '4' not in names and '5' not in names
+    assert rest.fetch_member.await_count == 4
+
+
+def test_guild_member_fallback_is_bounded_and_concurrent():
+    async def scenario():
+        active = peak = calls = 0
+        async def fetch(_guild, uid):
+            nonlocal active, peak, calls
+            calls += 1
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0)
+            active -= 1
+            return NS(display_name=f'Member {uid}')
+        bot = NS(cache=NS(get_member=lambda *_: None), rest=NS(fetch_member=fetch))
+        names = await members.discord_names(bot, GUILD, map(str, range(1, 51)))
+        assert len(names) == calls == 25
+        assert 1 < peak <= 4
+    run(scenario())
+
+
+def test_each_activity_read_has_command_timeout(monkeypatch):
+    async def never(*_args, **_kwargs):
+        await asyncio.Event().wait()
+    store = NS(for_clan_members=never)
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'READ_TIMEOUT', .005)
+    assert run(members.member_activity(object(), ['#PY0'], 'last_seen')) == ({}, True)
+
+
+def test_one_malformed_last_seen_preserves_other_players(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[
+        {'tag': '#PY0', 'last_seen_at': 'invalid-date'},
+        {'tag': '#PY2', 'last_seen_at': now - timedelta(days=16), 'current_clan_tag': '#PY8'},
+    ]), latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    result, unavailable = run(members.member_activity(object(), ['#PY0', '#PY2'], 'last_seen', now=now))
+    assert result['#PY0'] == {}
+    assert result['#PY2']['quiet_days'] == 16
+    assert not unavailable
+
+
+def test_missed_wars_ignores_irrelevant_malformed_last_seen(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[{
+        'tag': '#PY0', 'last_seen_at': 'invalid-date', 'recent_wars': [dict(
+            war_key='war1', occurred_at=now - timedelta(days=1), attacks_used=0, attacks_available=2)],
+    }, {'tag': '#PY2', 'recent_wars': [dict(
+        war_key='invalid', occurred_at='invalid-date', attacks_used=0, attacks_available=2)]}]))
+    ledger = NS(activity_observations_for=AsyncMock(return_value=[]))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0', '#PY2'], 'missed_wars', now=now))
+    assert result == {'#PY0': {'no_attack_wars': 1}, '#PY2': {}}
+    assert not unavailable
+
+
+def test_last_seen_stored_departure_matches_strikes_normal_path(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from utils.player_activity_overview import family_activity_rows
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    activities = [dict(tag='#PY0', last_seen_at=now - timedelta(days=16), updated_at=now,
+                       current_clan_tag='#PY8', left_at=now - timedelta(days=1)),
+                  dict(tag='#PY2', last_seen_at=now - timedelta(days=3), updated_at=now,
+                       current_clan_tag='#PY8')]
+    store = NS(for_clan_members=AsyncMock(return_value=activities), latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    result, unavailable = run(members.member_activity(object(), ['#PY0', '#PY2'], 'last_seen', now=now))
+    page = family_activity_rows(activities, [], [], [{'tag': '#PY8', 'name': 'Fixture'}], now=now)
+    assert {row['player_tag']: row['quiet_days'] for row in page} == {'#PY0': None, '#PY2': 3}
+    assert result['#PY0'] == {} and result['#PY2']['quiet_days'] == 3
+    assert not unavailable
+
+
+@pytest.mark.parametrize('sort', ['last_seen', 'missed_wars'])
+def test_activity_sorts_skip_weight_reads_and_weight_warning(monkeypatch, sort):
+    clan = NS(name='Fixture', members=[NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)])
+    weights = AsyncMock(side_effect=AssertionError('Activity sorts do not display weights'))
+    monkeypatch.setattr(members, '_weights', weights)
+    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
+    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+    monkeypatch.setattr(members, 'member_activity', AsyncMock(return_value=({}, False)))
+    parts = run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY0', sort, mongo=object()))
+    assert members.WEIGHT_WARNING not in '\n'.join(parts)
+    weights.assert_not_awaited()
+
+
+@pytest.mark.parametrize('receipt_case', ['rejoined', 'older', 'other_clan', 'stale_tracking'])
+def test_last_seen_rejoin_receipt_matches_same_strikes_fixture(monkeypatch, receipt_case):
+    from datetime import datetime, timedelta, timezone
+    from utils.player_activity_overview import family_activity_rows
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    update = now - timedelta(hours=37) if receipt_case == 'stale_tracking' else now
+    activities = [dict(tag='#PY0', last_seen_at=now - timedelta(days=16), updated_at=update,
+                       current_clan_tag='#PY8', left_at=now - timedelta(days=1)),
+                  dict(tag='#PY2', last_seen_at=now - timedelta(days=3), updated_at=update,
+                       current_clan_tag='#PY8')]
+    profiles = [dict(player_tag='#PY0', current_clan_tag='#PY9' if receipt_case == 'other_clan' else '#PY8',
+                     roster_seen_at=now - timedelta(days=2) if receipt_case == 'older' else now)]
+    store = NS(for_clan_members=AsyncMock(return_value=activities), latest_tracking_update=AsyncMock(return_value=update))
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=profiles),
+                activity_clans_for=AsyncMock(return_value={'#PY8'}))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(
+        object(), ['#PY0', '#PY2'], 'last_seen', now=now, clan_tag='#PY8'))
+    page = family_activity_rows(activities, profiles, [], [{'tag': '#PY8', 'name': 'Fixture'}], now=now)
+    assert {row['player_tag']: row['quiet_days'] for row in page} == {
+        player: result[player].get('quiet_days') for player in result}
+    if receipt_case == 'stale_tracking':
+        assert unavailable
+        ledger.activity_memberships_for.assert_not_awaited()
+    else:
+        assert not unavailable
+        ledger.activity_memberships_for.assert_awaited_once_with(GUILD, ['#PY0', '#PY2'])
+    if receipt_case == 'rejoined':
+        assert result['#PY0']['quiet_days'] == 16
+
+
+def test_failed_rejoin_read_preserves_unavailable_contract(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[dict(
+        tag='#PY0', last_seen_at=now - timedelta(days=16), left_at=now - timedelta(days=1))]),
+        latest_tracking_update=AsyncMock(return_value=now))
+    ledger = NS(activity_memberships_for=AsyncMock(side_effect=TimeoutError('synthetic timeout')))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    assert run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now, clan_tag='#PY8')) == ({}, True)
+
+
+def test_one_projected_activity_row_without_tag_preserves_valid_players(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[
+        {'last_seen_at': 'invalid-date', 'left_at': now},
+        {'tag': '#PY2', 'last_seen_at': now - timedelta(days=16), 'current_clan_tag': '#PY8'},
+    ]), latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=[]), activity_clans_for=AsyncMock(return_value={'#PY8'}))
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0', '#PY2'], 'last_seen', now=now, clan_tag='#PY8'))
+    assert result['#PY0'] == {} and result['#PY2']['quiet_days'] == 16
+    assert not unavailable
+
+
+def test_official_fetched_clan_context_reaches_activity_reader(monkeypatch):
+    clan = NS(tag='#PY8', name='Fixture', members=[NS(tag='#PY0', name='Player', town_hall=17, role=coc.Role.member)])
+    monkeypatch.setattr(members.war_lineup, 'owners_for', AsyncMock(return_value=({}, True)))
+    monkeypatch.setattr(members, 'discord_names', AsyncMock(return_value={}))
+    activity = AsyncMock(return_value=({}, False))
+    monkeypatch.setattr(members, 'member_activity', activity)
+    source = object()
+    run(members.load_parts(NS(get_clan=AsyncMock(return_value=clan)), NS(), '#PY8', 'last_seen', mongo=source))
+    activity.assert_awaited_once_with(source, ['#PY0'], 'last_seen', clan_tag='#PY8')
+
+
+@pytest.mark.parametrize('case', ['second_active', 'archived', 'unregistered', 'profile_departure', 'different_observed'])
+def test_last_seen_family_membership_edges_match_strikes(monkeypatch, case):
+    from datetime import datetime, timedelta, timezone
+    from utils.player_activity_overview import family_activity_rows
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    activity = dict(tag='#PY0', last_seen_at=now - timedelta(days=16), updated_at=now,
+                    current_clan_tag='#PY8', left_at=now - timedelta(days=1))
+    profile = dict(player_tag='#PY0', current_clan_tag='#PY9', roster_seen_at=now,
+                   departed_clan_tag='#PY8', departed_last_seen_at=now - timedelta(days=1))
+    active = {'#PY8', '#PY9'} if case == 'second_active' else {'#PY8'}
+    if case in ('profile_departure', 'different_observed'):
+        activity.pop('left_at')
+        if case == 'profile_departure':
+            activity['current_clan_tag'] = None
+        else:
+            activity['current_clan_tag'] = '#PY9'
+        profile['current_clan_tag'] = None
+        profile['roster_seen_at'] = now - timedelta(days=2)
+    store = NS(for_clan_members=AsyncMock(return_value=[activity]), latest_tracking_update=AsyncMock(return_value=now))
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=[profile]),
+                activity_clans_for=AsyncMock(return_value=active))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now, clan_tag='#PY8'))
+    page = family_activity_rows([activity], [profile], [], [dict(tag=tag, name=tag) for tag in active], now=now)
+    assert len(page) == 1
+    assert result['#PY0'].get('quiet_days') == page[0]['quiet_days']
+    assert result['#PY0'].get('quiet_days') == (16 if case == 'second_active' else None)
+    assert not unavailable
+    ledger.activity_memberships_for.assert_awaited_once_with(GUILD, ['#PY0'])
+    requested = {tag for tag in (activity.get('current_clan_tag'), profile.get('current_clan_tag')) if tag}
+    if requested:
+        ledger.activity_clans_for.assert_awaited_once_with(requested)
+    else:
+        ledger.activity_clans_for.assert_not_awaited()
+
+
+def test_failed_optional_clan_metadata_read_is_unavailable(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[dict(tag='#PY0', current_clan_tag='#PY8',
+        last_seen_at=now - timedelta(days=16), left_at=now - timedelta(days=1))]),
+        latest_tracking_update=AsyncMock(return_value=now))
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=[dict(player_tag='#PY0', current_clan_tag='#PY9', roster_seen_at=now)]),
+                activity_clans_for=AsyncMock(side_effect=TimeoutError('synthetic clan read timeout')))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    assert run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now, clan_tag='#PY8')) == ({}, True)
+
+
+@pytest.mark.parametrize('last_seen', [None, 'bad-date', 3])
+def test_profile_read_cannot_revive_unknown_activity_time(monkeypatch, last_seen):
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[dict(
+        tag='#PY0', last_seen_at=last_seen, left_at=now), dict(
+        tag='#PY2', current_clan_tag='#PY8', last_seen_at=now - timedelta(days=3))]),
+        latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=[]), activity_clans_for=AsyncMock(return_value={'#PY8'}))
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0', '#PY2'], 'last_seen', now=now, clan_tag='#PY8'))
+    assert result['#PY0'] == {} and result['#PY2']['quiet_days'] == 3
+    assert not unavailable
+
+
+@pytest.mark.parametrize('registry_state', ['archived', 'unregistered'])
+def test_profile_only_departure_in_requested_clan_matches_strikes(monkeypatch, registry_state):
+    from datetime import datetime, timedelta, timezone
+    from utils.player_activity_overview import family_activity_rows
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    activity = dict(tag='#PY0', current_clan_tag='#PY8', last_seen_at=now - timedelta(days=16), updated_at=now)
+    profile = dict(player_tag='#PY0', current_clan_tag=None, departed_clan_tag='#PY8',
+                   departed_last_seen_at=now - timedelta(days=1), roster_seen_at=now - timedelta(days=2))
+    store = NS(for_clan_members=AsyncMock(return_value=[activity]), latest_tracking_update=AsyncMock(return_value=now))
+    ledger = NS(activity_memberships_for=AsyncMock(return_value=[profile]), activity_clans_for=AsyncMock(return_value=set()))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: ledger)
+    result, unavailable = run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now, clan_tag='#PY8'))
+    page = family_activity_rows([activity], [profile], [], [], now=now)
+    assert len(page) == 1 and page[0]['quiet_days'] is None
+    assert result == {'#PY0': {}} and not unavailable
+    ledger.activity_memberships_for.assert_awaited_once_with(GUILD, ['#PY0'])
+    ledger.activity_clans_for.assert_awaited_once_with({'#PY8'})
+
+
+def test_no_seen_times_add_no_membership_or_clan_reads(monkeypatch):
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    store = NS(for_clan_members=AsyncMock(return_value=[dict(tag='#PY0', current_clan_tag='#PY8', left_at=now)]),
+               latest_tracking_update=AsyncMock(return_value=now))
+    monkeypatch.setattr(members, 'PlayerActivityStore', lambda _: store)
+    monkeypatch.setattr(members, 'StrikeService', lambda _: pytest.fail('No usable seen time'))
+    assert run(members.member_activity(object(), ['#PY0'], 'last_seen', now=now, clan_tag='#PY8')) == ({'#PY0': {}}, False)
