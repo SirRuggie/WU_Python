@@ -65,3 +65,20 @@ it("lists Warrior Desk directly in channels and roles with the existing editor e
     applicationSteps([row("ticket_settings", { allowed: false })], ""),
   ).toEqual([]);
 });
+
+it.each(["approval", "denial"])(
+  "398 searches %s decision messages in Staff responses",
+  (kind) => {
+    const decision = row(`decision--${kind}`, {
+      label: `${kind === "approval" ? "Approval" : "Denial"} messages`,
+      endpoint: `/manage/content/decision--${kind}`,
+    });
+    const groups = applicationSteps(
+      [decision, row(`decision--${kind}`, { allowed: false })],
+      kind,
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0].title).toBe("Staff responses");
+    expect(groups[0].items).toEqual([{ ...decision, group: "Staff messages" }]);
+  },
+);

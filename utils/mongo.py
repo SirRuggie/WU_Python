@@ -51,6 +51,9 @@ class MongoClient(AsyncMongoClient):
         # Owner: utils.ticket_staff_content, schema version 1. Permanent guild/type
         # configuration, _id="<guild_id>:<main|fwa>"; no ticket data or session TTL.
         self.ticket_staff_templates = collection_for(self, "ticket_staff_templates", routes=routes)
+        # Owner: utils.ticket_decision_content; permanent guild/kind configuration.
+        # _id=<guild>:<approval|denial>; no TTL, migration, or extra index.
+        self.ticket_decision_templates = collection_for(self, "ticket_decision_templates", routes=routes)
         # Warrior owner: extensions/warrior/schema.py. Follow the configured
         # production database; do not mix new setup records with legacy recruit
         # onboarding or ticket configuration. All four are permanent (no TTL).

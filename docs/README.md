@@ -108,6 +108,7 @@ before changing durable documentation.
   management, and return reminders. [lazycwl-autopings.md](lazycwl-autopings.md)
   redirects older scheduler documentation to the dashboard guide.
 
+- [Ticket decision messages](ticket-staff-decisions.md#editable-decision-messages) — editor, delivery and recovery behavior for approvals and denials.
 - [ticket-console-operations.md](ticket-console-operations.md) — the implemented
   (not yet deployed) ticket operator source of truth: safe `/ticket` + `/tickets`
   coexistence, channel setup, pilot, promotion, rollback, drain, daily

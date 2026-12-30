@@ -94,6 +94,7 @@ DEFAULT_ROUTES = MappingProxyType({
 # A child override is explicit; otherwise parent database overrides propagate.
 PARENT_ALIASES = MappingProxyType({
     'ticket_staff_templates': 'ticket_setup',
+    'ticket_decision_templates': 'ticket_setup',
     'warrior_settings': 'ticket_setup',
     'warrior_walkthroughs': 'ticket_setup',
     'warrior_history': 'ticket_setup',

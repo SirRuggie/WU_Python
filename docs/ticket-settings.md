@@ -43,6 +43,8 @@ Testers use `/manage section:Ticket Testing`. An administrator or explicitly
 allowlisted member/role in an active window can enter; being a tester does not
 permit Ticket Settings access. Tests continue using isolated test storage.
 
+In the dashboard, **Ticket settings → Staff responses** includes [editable approval and denial messages](ticket-staff-decisions.md#editable-decision-messages) for staff with the **Recruitment messages** permission.
+
 ## Storage and concurrency
 
 - Persistent values: existing `ticket_setup` collection, `_id: config`.
