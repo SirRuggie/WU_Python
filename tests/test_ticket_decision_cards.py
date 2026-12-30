@@ -215,7 +215,11 @@ def test_one_read_per_resolution_gives_same_loaded_copy_to_both_channels(monkeyp
         candidate=next(m for m in messages if m.channel_id==44)
         staff=next(m for m in messages if m.channel_id==55)
         assert 'Saved text' in repr(candidate.components)
-        if kind!='deny_custom':assert 'Saved text' in repr(staff.components)
+        if kind == 'approve':
+            assert 'Saved text' not in repr(staff.components)
+            assert 'Warriors United accepted the recruit.' in repr(staff.components)
+        elif kind != 'deny_custom':
+            assert 'Saved text' in repr(staff.components)
         assert read.await_args.args[1:]==(1,'approval' if kind=='approve' else 'denial')
     asyncio.run(run())
 
@@ -312,3 +316,65 @@ def test_non_decision_cards_and_conflicting_nonce_do_not_match():
             rest=NS(fetch_messages=lambda _:AsyncMockResult([message]))
             assert not await resolve._notification_exists(rest,44,'decision1',bot_user_id=99,kind='approve',user_id=22)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('ticket_type', ['main', 'fwa', 'account'])
+@pytest.mark.parametrize('edited', [False, True])
+@pytest.mark.parametrize('overturn', [False, True])
+@pytest.mark.parametrize('testing', [False, True])
+def test_approval_staff_summary_is_fixed_and_applicant_copy_is_independent(
+    ticket_type, edited, overturn, testing,
+):
+    current = doc('approve')
+    current['ticket_type'] = ticket_type
+    current['resolution_effects']['overturn'] = overturn
+    if testing:
+        current['mode'] = 'test'
+    saved = template('approve')
+    if edited:
+        for field in saved['sections'].values():
+            field['body'] = 'Edited applicant words @everyone <@777>'
+    before_applicant = repr(cards.components(
+        'approve', user_id=22, ticket_type=ticket_type, template=saved, testing=testing,
+    ))
+    staff = resolve._staff_decision_components(current, 'approve', template=saved)
+    expected_summary = (
+        'TEST MODE — simulated decision.\nApproved' if testing else
+        'Staff approved the account.' if ticket_type == 'account' else
+        'Warriors United accepted the recruit.'
+    )
+    assert staff[0].components[1].content == expected_summary
+    assert 'Edited applicant words' not in repr(staff)
+    assert ('This decision replaces the earlier decision.' in repr(staff)) is overturn
+    after_applicant = repr(cards.components(
+        'approve', user_id=22, ticket_type=ticket_type, template=saved, testing=testing,
+    ))
+    assert before_applicant.encode() == after_applicant.encode()
+    if edited and not testing:
+        assert 'Edited applicant words' in after_applicant
+
+
+@pytest.mark.parametrize('kind', ['deny_fwa', 'deny_main', 'deny_custom'])
+@pytest.mark.parametrize('ticket_type', ['main', 'account'])
+@pytest.mark.parametrize('testing', [False, True])
+@pytest.mark.parametrize('overturn', [False, True])
+def test_staff_denial_keeps_saved_or_custom_reason(kind, ticket_type, testing, overturn):
+    current = doc(kind)
+    current['ticket_type'] = ticket_type
+    current['denial_reason'] = 'Custom reason fixture'
+    current['resolution_effects']['overturn'] = overturn
+    if testing:
+        current['mode'] = 'test'
+    saved = template(kind)
+    saved['sections']['fwa_reason']['body'] = 'Edited FWA reason'
+    saved['sections']['main_reason']['body'] = 'Edited Main reason'
+    expected = (
+        'Custom reason fixture' if kind == 'deny_custom' else
+        'Edited FWA reason' if kind == 'deny_fwa' else 'Edited Main reason'
+    )
+    if testing:
+        expected = 'TEST MODE — simulated decision.\nCustom reason fixture'
+    elif ticket_type == 'account' and kind == 'deny_custom':
+        expected = 'Staff denied the account.\n' + expected
+    staff = resolve._staff_decision_components(current, kind, template=saved)
+    assert staff[0].components[1].content == expected
