@@ -157,7 +157,7 @@
 .roster-workspace .roster-filters-toolbar > .roster-ui-input input {
   margin-top: 0;
 }
-.roster-workspace .publication-awareness button,
+.roster-workspace .publication-awareness button:not(.is-icon),
 .shell .roster-workspace :is(button.active, button[aria-pressed="true"]) {
   color: var(--wu-accent);
   -webkit-text-fill-color: currentColor;
@@ -473,4 +473,39 @@ body:has(.roster-workspace)
   .roster-count-sort {
     align-items: center;
   }
+}
+
+.roster-workspace > .notice.error {
+  margin-top: var(--wu-space-2);
+}
+.roster-workspace .roster-workspace-tab-panel {
+  padding-top: var(--wu-space-3);
+}
+.roster-count-sort {
+  column-gap: 0.25em;
+  margin-inline-start: 0.25em;
+}
+.roster-account-column-titles {
+  display: none;
+}
+@media (min-width: 701px) {
+  .roster-account-column-titles {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 2fr) minmax(0, 0.55fr) minmax(0, 1.25fr)
+      minmax(0, 1.8fr) minmax(0, 0.65fr);
+    gap: 10px;
+    padding: var(--wu-space-2) 54px;
+    color: var(--wu-text-muted);
+    font-size: var(--wu-text-sm);
+  }
+}
+
+/* Each Build tab owns one shared gap after its tab strip. */
+.roster-workspace-tab-panel > .compare-workspace,
+.roster-workspace-tab-panel > .weight-queue {
+  margin-top: 0;
+}
+.roster-workspace-tab-panel .roster-filters-toolbar {
+  margin-top: 0;
 }

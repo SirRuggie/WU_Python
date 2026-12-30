@@ -25,7 +25,8 @@ type Props = {
   canCompare: boolean;
   onFill: (item: SignupChange) => boolean;
   onDetails: (tag: string) => boolean;
-  onSummary?: (count: number, danger: boolean) => void;
+  onSummary?: (count: number, danger: boolean, ready?: boolean) => void;
+  announce?: boolean;
 };
 export default function SignupActivity({
   seasonId,
@@ -36,6 +37,7 @@ export default function SignupActivity({
   onFill,
   onDetails,
   onSummary,
+  announce = true,
 }: Props) {
   const activity = useSignupActivity(seasonId);
   const [open, setOpen] = useState(false);
@@ -53,11 +55,14 @@ export default function SignupActivity({
     : Number(activity.items.length > 0) + (shortage ? 1 : 0);
   const issueDanger = !!(activity.error || shortage);
   useEffect(() => {
-    onSummary?.(issueCount, issueDanger);
-  }, [issueCount, issueDanger, onSummary]);
+    onSummary?.(issueCount, issueDanger, activity.loaded);
+  }, [issueCount, issueDanger, activity.loaded, onSummary]);
   const busy = activity.busy !== null;
   return (
-    <div className="signup-activity" aria-live="polite">
+    <div
+      className="signup-activity"
+      aria-live={announce ? "polite" : undefined}
+    >
       {activity.error ? (
         <div className="signup-activity-load-error">
           Could not check signup changes ·{" "}

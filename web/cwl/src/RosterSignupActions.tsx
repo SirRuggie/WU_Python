@@ -54,7 +54,10 @@ export function RosterSignupReview({
 }: ReviewProps) {
   const errorElement = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (error) errorElement.current?.focus({ preventScroll: true });
+    if (error) {
+      errorElement.current?.focus();
+      errorElement.current?.scrollIntoView({ block: "nearest" });
+    }
   }, [error]);
   const changed = accounts.filter(
     (account) => action === "remove" || account.pool !== action,

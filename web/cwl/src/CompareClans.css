@@ -481,3 +481,9 @@
   padding-inline: 4px;
   min-height: 44px;
 }
+
+.compare-timezone-note {
+  color: var(--wu-text-muted);
+  font-size: var(--wu-text-sm);
+  margin-block: var(--wu-space-2);
+}

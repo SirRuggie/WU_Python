@@ -237,3 +237,23 @@
     margin-block-start: var(--wu-space-2);
   }
 }
+
+@media (max-width: 650px) {
+  .roster-assign-search input {
+    font-size: 16px;
+  }
+}
+.roster-assign-panel details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.roster-assign-accounts > summary::after {
+  content: "⌄";
+  margin-inline-start: auto;
+  padding-inline-start: var(--wu-space-2);
+}
+.roster-assign-accounts[open] > summary::after {
+  content: "⌃";
+}

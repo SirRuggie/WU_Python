@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatDate } from "./format";
 import type { PublicationDraft, PublicationMeta } from "./publication";
 import { publicationReviewLabel } from "./publicationAwareness";
@@ -13,6 +14,7 @@ export default function PublicationAwarenessBanner({
   disabled = false,
   hiddenLabel = "Hidden from members",
   compactHeader = false,
+  beforeReview,
 }: {
   published: PublicationMeta | null;
   lastPublication?: PublicationDraft["last_publication"];
@@ -22,6 +24,7 @@ export default function PublicationAwarenessBanner({
   disabled?: boolean;
   hiddenLabel?: string;
   compactHeader?: boolean;
+  beforeReview?: ReactNode;
 }) {
   const label = publicationReviewLabel(canPublish, !!onReview);
   const status = published
@@ -55,6 +58,7 @@ export default function PublicationAwarenessBanner({
           status
         )}
       </span>
+      {beforeReview}
       {changed || !published ? (
         label ? (
           <button

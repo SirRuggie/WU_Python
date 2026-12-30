@@ -1,5 +1,6 @@
 import { Button } from "./rosterUi/primitives";
-import { useEffect, useState } from "react";
+import PublicationFirstPreview from "./PublicationFirstPreview";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { PublicationDraft } from "./publication";
 import {
@@ -26,6 +27,19 @@ export default function PublicationChanges({
   > | null>(null);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const focusAfterToggle = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusAfterToggle.current) return;
+    focusAfterToggle.current = false;
+    if (document.activeElement !== toggle.current) return;
+    if (expanded)
+      list.current
+        ?.querySelector<HTMLElement>("li:nth-child(5)")
+        ?.focus({ preventScroll: true });
+    else toggle.current?.focus({ preventScroll: true });
+  }, [expanded]);
   useEffect(() => {
     let active = true;
     setResult(null);
@@ -34,7 +48,7 @@ export default function PublicationChanges({
     onReady(false);
     onStatus?.("loading");
     if (!draft.published) {
-      setResult(publicationChanges(draft, []));
+      setResult({ lines: [] });
       onReady(true);
       onStatus?.("ready");
       return;
@@ -98,20 +112,31 @@ export default function PublicationChanges({
         <p role="alert">{error} Use Refresh draft to try again.</p>
       ) : !result ? (
         <p role="status">Loading changes…</p>
+      ) : !draft.published ? (
+        <PublicationFirstPreview draft={draft} />
       ) : (
         <>
-          <ul>
+          <ul ref={list}>
             {(expanded ? result.lines : result.lines.slice(0, 4)).map(
               (line) => (
-                <li key={line.tag}>
+                <li key={line.tag} tabIndex={-1}>
                   <strong>{line.name}</strong> <span>{line.text}</span>
                 </li>
               ),
             )}
           </ul>
-          {!expanded && result.lines.length > 4 && (
-            <Button onClick={() => setExpanded(true)}>
-              Show all {result.lines.length} changes ›
+          {result.lines.length > 4 && (
+            <Button
+              onClick={(event) => {
+                toggle.current = event.currentTarget;
+                event.currentTarget.focus({ preventScroll: true });
+                focusAfterToggle.current = true;
+                setExpanded((value) => !value);
+              }}
+            >
+              {expanded
+                ? "Show fewer"
+                : `Show all ${result.lines.length} changes ›`}
             </Button>
           )}
           {draft.draft_changed && (

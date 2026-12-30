@@ -1,3 +1,4 @@
+import useCompactPreview from "./useCompactPreview";
 import { clansNeedingSetup } from "./clansNeedingSetup";
 import { rosterEligibilityUnavailable } from "./roster";
 import { capacityWarnings } from "./publicationStatus";
@@ -46,6 +47,8 @@ type Props = {
   onPublication?: (draft: PublicationDraft) => void;
   onCapacitySettings?: (tag: string) => void;
   onComparePool?: (pool: Pool) => void;
+  headerShowAction?: boolean;
+  onSignupActionsTarget?: (target: HTMLDivElement | null) => void;
 };
 
 export default function RosterHeader({
@@ -76,6 +79,8 @@ export default function RosterHeader({
   onPublication,
   onCapacitySettings,
   onComparePool,
+  onSignupActionsTarget,
+  headerShowAction = false,
 }: Props) {
   const [publication, setPublication] = useState<{
     seasonId: string;
@@ -90,6 +95,7 @@ export default function RosterHeader({
     seasonId,
     count: 0,
     danger: false,
+    ready: false,
   });
   const request = useRef(0);
   const onAccessErrorRef = useRef(onAccessError);
@@ -176,7 +182,7 @@ export default function RosterHeader({
   const activitySummary =
     activityAttention.seasonId === seasonId && canSignups
       ? activityAttention
-      : { count: 0, danger: false };
+      : { count: 0, danger: false, ready: !canSignups };
   const overForPool = (target: Pool | "all") =>
     capacityWarnings({
       preview: {
@@ -216,14 +222,37 @@ export default function RosterHeader({
     hadAutoFocus.current = false;
   }, [canAutoPlace, unplaced]);
 
+  const compact = useCompactPreview(650);
+  const inlineSettings = compact && !headerShowAction;
+  const draftStatus =
+    publication?.seasonId === seasonId &&
+    publication.draft &&
+    !publication.draft.published &&
+    !publication.draft.last_publication?.withdrawn_at;
+  const signupActions = (
+    <div
+      key="signup-actions"
+      className="roster-header-signup-actions"
+      ref={onSignupActionsTarget}
+    />
+  );
   return (
-    <header className="roster-header roster-ui" aria-label="Roster overview">
+    <header
+      className="roster-header roster-ui"
+      aria-label="Roster overview"
+      data-inline-settings={inlineSettings}
+    >
       <span role="status" className="sr-only" aria-atomic="true">
-        {attentionCount === 0
-          ? "No roster items need attention."
-          : attentionCount === 1
-            ? "1 roster item needs attention."
-            : `${attentionCount} roster items need attention.`}
+        {!!roster &&
+        ((!canRoster && !canSignups && !canPublish) ||
+          publicationStatus !== null) &&
+        (!canSignups || activitySummary.ready)
+          ? attentionCount === 0
+            ? "No roster items need attention."
+            : attentionCount === 1
+              ? "1 roster item needs attention."
+              : `${attentionCount} roster items need attention.`
+          : ""}
       </span>
       <CwlPageHeader
         className="roster-header-title-row"
@@ -284,10 +313,17 @@ export default function RosterHeader({
                   : "Signups closed"}
             </span>
           ) : null}
+          {inlineSettings && !draftStatus && signupActions}
           {publication?.seasonId === seasonId && publication.draft ? (
-            <div className="roster-header-publication">
+            <div
+              className="roster-header-publication"
+              data-settings-inline={inlineSettings && !!draftStatus}
+            >
               <PublicationAwarenessBanner
                 compactHeader
+                beforeReview={
+                  inlineSettings && draftStatus ? signupActions : undefined
+                }
                 hiddenLabel="Roster hidden"
                 published={publication.draft.published}
                 lastPublication={publication.draft.last_publication}
@@ -316,6 +352,7 @@ export default function RosterHeader({
               Checking publication…
             </span>
           )}
+          {!inlineSettings && signupActions}
           <div className="roster-header-disclosures">
             {canAutoPlace && unplaced > 0 && (
               <button
@@ -387,13 +424,15 @@ export default function RosterHeader({
                 {seasonId && canSignups && (
                   <SignupActivity
                     key={seasonId}
-                    onSummary={(count, danger) =>
+                    announce={false}
+                    onSummary={(count, danger, ready = true) =>
                       setActivityAttention((current) =>
                         current.seasonId === seasonId &&
                         current.count === count &&
-                        current.danger === danger
+                        current.danger === danger &&
+                        current.ready === ready
                           ? current
-                          : { seasonId, count, danger },
+                          : { seasonId, count, danger, ready },
                       )
                     }
                     seasonId={seasonId}

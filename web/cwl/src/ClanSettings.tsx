@@ -400,9 +400,35 @@ export default function ClanSettings(props: Props) {
     reminders.canReadClans,
     reminders.canReadLazy,
   ]);
-  const clan = props.clans.find(
+  const liveClan = props.clans.find(
     (item) => item.tag === tag && !item.archived && !item.awaiting,
   );
+  const selectedClan = useRef<RosterClan | null>(null);
+  const editorDirty = useRef(false);
+  const savingClan = useRef<string | null>(null);
+  const invalidatedSave = useRef<string | null>(null);
+  const reportEditorDirty = useCallback(
+    (dirty: boolean) => {
+      editorDirty.current = dirty;
+      props.onDirty(dirty);
+    },
+    [props.onDirty],
+  );
+  if (liveClan) {
+    selectedClan.current = liveClan;
+    invalidatedSave.current = null;
+  } else if (tag && savingClan.current === tag) {
+    invalidatedSave.current = tag;
+  }
+  const retainEditor =
+    editorDirty.current ||
+    savingClan.current === tag ||
+    invalidatedSave.current === tag;
+  const clan =
+    liveClan ||
+    (retainEditor && selectedClan.current?.tag === tag
+      ? selectedClan.current
+      : undefined);
   useEffect(() => {
     if (tag && !clan) {
       setTag(null);
@@ -451,7 +477,8 @@ export default function ClanSettings(props: Props) {
     };
   }, [highlight, props.pool, props.focusClanRequest]);
   const close = () => {
-    if (!props.onLeave(() => setTag(null))) return false;
+    if (liveClan && !props.archived && !props.onLeave(() => setTag(null)))
+      return false;
     setTag(null);
     return true;
   };
@@ -760,17 +787,28 @@ export default function ClanSettings(props: Props) {
           accounts={props.accounts || []}
           busy={props.busy}
           archived={props.archived}
+          clanUnavailable={!liveClan}
           trigger={trigger}
           onClose={close}
-          onDirty={props.onDirty}
+          onDirty={reportEditorDirty}
           onSave={async (rules) => {
-            const saved = await props.onSave(clan, rules);
-            if (saved) {
-              setTag(null);
-              if (clan.pool !== rules.pool)
-                setMoved({ tag: clan.tag, name: clan.name, pool: rules.pool });
+            savingClan.current = clan.tag;
+            try {
+              const saved = await props.onSave(clan, rules);
+              if (saved) {
+                setTag(null);
+                invalidatedSave.current = null;
+                if (clan.pool !== rules.pool)
+                  setMoved({
+                    tag: clan.tag,
+                    name: clan.name,
+                    pool: rules.pool,
+                  });
+              }
+              return saved;
+            } finally {
+              savingClan.current = null;
             }
-            return saved;
           }}
         />
       )}
@@ -787,6 +825,7 @@ export function ClanSettingsEditor({
   accounts = [],
   busy,
   archived,
+  clanUnavailable = false,
   trigger,
   onClose,
   onDirty,
@@ -800,6 +839,7 @@ export function ClanSettingsEditor({
   accounts?: RosterAccount[];
   busy: boolean;
   archived: boolean;
+  clanUnavailable?: boolean;
   trigger: HTMLElement | null;
   onClose: () => boolean;
   onDirty: (dirty: boolean) => void;
@@ -809,13 +849,28 @@ export function ClanSettingsEditor({
   const [base, setBase] = useState(values);
   const [draft, setDraft] = useState(values);
   const [error, setError] = useState("");
+  const errorFocus = useRef<HTMLParagraphElement>(null);
   const submitting = useRef(false);
   const changed = JSON.stringify(base) !== JSON.stringify(draft);
   const stale = JSON.stringify(base) !== JSON.stringify(values());
-  const latest = () => {
+  const settingsConflict = stale && changed;
+  useEffect(() => {
+    if (error || clanUnavailable || settingsConflict)
+      errorFocus.current?.focus();
+  }, [error, clanUnavailable, settingsConflict]);
+  const latest = (focusTitle = false) => {
     setBase(values());
     setDraft(values());
     setError("");
+    if (focusTitle) {
+      const title = errorFocus.current
+        ?.closest("dialog")
+        ?.querySelector<HTMLElement>(".action-panel-heading h2");
+      if (title) {
+        title.tabIndex = -1;
+        title.focus();
+      }
+    }
   };
   useEffect(() => {
     if (!changed && stale) latest();
@@ -891,6 +946,7 @@ export function ClanSettingsEditor({
       busy ||
       submitting.current ||
       archived ||
+      clanUnavailable ||
       stale ||
       !changed ||
       !draft.pool ||
@@ -931,7 +987,8 @@ export function ClanSettingsEditor({
       busy={busy}
       className="roster-ui clan-settings-panel"
       footer={
-        !archived && (
+        !archived &&
+        !clanUnavailable && (
           <Button
             variant="primary"
             icon={Check}
@@ -951,10 +1008,17 @@ export function ClanSettingsEditor({
         )
       }
     >
-      {archived ? (
+      {archived || clanUnavailable ? (
         <>
-          <p className="clan-settings-archived">
-            Archived season · settings are read-only.
+          <p
+            className="clan-settings-archived"
+            role={clanUnavailable ? "alert" : undefined}
+            tabIndex={-1}
+            ref={errorFocus}
+          >
+            {clanUnavailable
+              ? "This clan was archived or removed by another person. Settings are read-only."
+              : "Archived season · settings are read-only."}
           </p>
           <dl>
             <dt>Pool</dt>
@@ -1017,23 +1081,33 @@ export function ClanSettingsEditor({
               {poolError}
             </p>
           )}
-          {error && (
-            <p className="notice error" role="alert">
+          {error && !settingsConflict && (
+            <p
+              className="notice error"
+              role="alert"
+              tabIndex={-1}
+              ref={errorFocus}
+            >
               {error}
             </p>
           )}
-          {stale && changed && (
-            <p className="notice error" role="alert">
+          {settingsConflict && (
+            <p
+              className="notice error"
+              role="alert"
+              tabIndex={-1}
+              ref={errorFocus}
+            >
               Hosting clans changed elsewhere. Select Use latest settings to
               replace your edits.{" "}
-              <Button disabled={busy} onClick={latest}>
+              <Button disabled={busy} onClick={() => latest(true)}>
                 Use latest settings
               </Button>
             </p>
           )}
         </>
       )}
-      {!archived && onArchiveChanged && onArchiveBusy && (
+      {!archived && !clanUnavailable && onArchiveChanged && onArchiveBusy && (
         <ArchiveHostingClan
           clan={clan}
           disabled={busy || changed}

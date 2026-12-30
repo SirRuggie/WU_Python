@@ -391,14 +391,14 @@ it("a late poll cannot resurrect an item reviewed while the read was in flight",
 it("reports actionable changes and clears the attention count after review", async () => {
   const summary = vi.fn();
   await render([item()], undefined, summary);
-  expect(summary).toHaveBeenLastCalledWith(1, false);
+  expect(summary).toHaveBeenLastCalledWith(1, false, true);
   await open();
   await click("Mark reviewed");
-  expect(summary).toHaveBeenLastCalledWith(0, false);
+  expect(summary).toHaveBeenLastCalledWith(0, false, true);
 });
 
 it("396E several signup changes count as one visible attention row", async () => {
   const summary = vi.fn();
   await render([item(1), item(2), item(3), item(4)], undefined, summary);
-  expect(summary).toHaveBeenLastCalledWith(1, false);
+  expect(summary).toHaveBeenLastCalledWith(1, false, true);
 });

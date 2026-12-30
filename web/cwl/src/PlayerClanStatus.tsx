@@ -44,7 +44,7 @@ export function playerClanStatus(
           .filter(Boolean)
           .join(" ") + " ago";
   const suffix = !currentClanKnown
-    ? `· ${checking ? "Checking…" : "location not checked yet"}`
+    ? `${checking ? "Checking…" : "location not checked yet"}`
     : inClan
       ? `In clan · ${age}`
       : `Now in ${current === "in no clan" ? "no clan" : current} · ${age}`;
@@ -122,7 +122,7 @@ export default function PlayerClanStatus({
                 </span>
               </>
             ) : (
-              status.suffix
+              `${showAssigned ? " · " : ""}${unknown}`
             )
           ) : status.inClan && !currentOnly ? (
             `· ${status.age}`

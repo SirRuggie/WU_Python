@@ -237,6 +237,7 @@ it("uses a danger confirmation for Hide, Cancel sends no write, and a successful
     "Hidden from members · last published version 3",
   );
   expect(button("Hide roster from members")).toBeUndefined();
+  expect(document.activeElement).toBe(host.querySelector("h1"));
 });
 
 it("uses the roster season menu, capacity preview and roster-styled Details", async () => {
@@ -662,5 +663,44 @@ it.each(["all", "main", "lazy"] as const)(
     const alerts = [...host.querySelectorAll(".roster-capacity-alert")];
     expect(alerts).toHaveLength(1);
     expect(alerts[0].textContent).toContain("Active is not set up");
+  },
+);
+
+it.each([false, true])(
+  "returns Hide cancellation focus to its opener or the page title (opener gone %s)",
+  async (gone) => {
+    const data = {
+      ...base(),
+      published: {
+        version: 3,
+        revision: 8,
+        published_at: "2026-10-27T00:00:00Z",
+        joining_instructions: "Join",
+      },
+    };
+    api.mockImplementation(async (path: string) =>
+      path.includes("export-preview")
+        ? { rows: data.preview.accounts, summary: { published_version: 3 } }
+        : data,
+    );
+    await render();
+    const opener = button("Hide roster from members");
+    opener.focus();
+    await act(async () => opener.click());
+    if (gone) await render(false);
+    await act(async () =>
+      document
+        .querySelector("dialog")!
+        .dispatchEvent(
+          new Event("cancel", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      gone ? host.querySelector("h1") : opener,
+    );
+    expect(
+      api.mock.calls.every(([, method]) => !method || method === "GET"),
+    ).toBe(true);
   },
 );

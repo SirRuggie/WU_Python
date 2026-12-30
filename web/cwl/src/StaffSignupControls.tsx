@@ -30,6 +30,8 @@ type Props = {
   primaryAction?: boolean;
   compactHeader?: boolean;
   addTarget?: HTMLElement | null;
+  headerActionsTarget?: HTMLElement | null;
+  onHeaderShowActionChange?: (shown: boolean) => void;
 };
 
 export default function StaffSignupControls({
@@ -43,9 +45,14 @@ export default function StaffSignupControls({
   primaryAction = false,
   compactHeader = false,
   addTarget = null,
+  headerActionsTarget = null,
+  onHeaderShowActionChange,
 }: Props) {
   const canSignups = useDashboardPermission("cwl_signups");
-  const signup = useSignupAction(season, () => onChanged(false));
+  const signup = useSignupAction(season, () => onChanged(false), {
+    focusFallback: () =>
+      document.querySelector<HTMLElement>("[data-roster-heading]"),
+  });
   const canSettings = useDashboardPermission("cwl_settings");
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -70,6 +77,11 @@ export default function StaffSignupControls({
     editorDirty ||
     (open && (!!uid || !!pool || selected.length > 0 || tagDirty));
   const archived = season.status === "archived";
+  const showSignupAction = signup.hiddenOpen && canSettings && !archived;
+  useEffect(() => {
+    onHeaderShowActionChange?.(showSignupAction);
+  }, [onHeaderShowActionChange, showSignupAction]);
+
   const addButton = useRef<HTMLButtonElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
 
@@ -237,6 +249,35 @@ export default function StaffSignupControls({
     </button>
   );
 
+  const signupActions = (
+    <>
+      {showSignupAction && (
+        <Button
+          disabled={working || disabled}
+          onClick={() => void signup.begin("fix")}
+        >
+          Show signups to members
+        </Button>
+      )}
+      <span className="staff-signup-bar-actions">
+        {addTarget ? createPortal(addAction, addTarget) : addAction}
+        {canSettings && !archived && (
+          <button
+            ref={settingsButton}
+            type="button"
+            className="roster-ui roster-ui-button is-icon"
+            aria-label="Signup window settings"
+            aria-expanded={settingsOpen}
+            disabled={working || disabled || open}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings2 size={18} aria-hidden="true" />
+          </button>
+        )}
+      </span>
+    </>
+  );
+
   return (
     <section
       className="staff-signup-controls"
@@ -276,30 +317,9 @@ export default function StaffSignupControls({
               ))}
           </span>
         </StatusPill>
-        {signup.hiddenOpen && canSettings && !archived && (
-          <Button
-            disabled={working || disabled}
-            onClick={() => void signup.begin("fix")}
-          >
-            Show signups to members
-          </Button>
-        )}
-        <span className="staff-signup-bar-actions">
-          {addTarget ? createPortal(addAction, addTarget) : addAction}
-          {canSettings && !archived && (
-            <button
-              ref={settingsButton}
-              type="button"
-              className="roster-ui roster-ui-button is-icon"
-              aria-label="Signup window settings"
-              aria-expanded={settingsOpen}
-              disabled={working || disabled || open}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings2 size={18} aria-hidden="true" />
-            </button>
-          )}
-        </span>
+        {headerActionsTarget
+          ? createPortal(signupActions, headerActionsTarget)
+          : signupActions}
       </div>
       {settingsOpen && (
         <ActionPanel

@@ -326,7 +326,7 @@
   )
   .roster-player-placement.is-elsewhere
   .player-location-pin {
-  color: var(--wu-brand-red);
+  color: var(--roster-card-text-danger);
 }
 .roster-player-dialog
   .roster-player-placement.is-elsewhere
@@ -375,4 +375,17 @@
 /* Row three starts below the 44px menu hit area, so it can use the full width. */
 .player-card-compact .player-clan-status {
   margin-top: 6px;
+}
+
+@media (max-width: 720px) {
+  :is(.roster-player-card, .compare-account)
+    .roster-player-placement:not(.is-in-clan)
+    .roster-player-current:not(:has(*)) {
+    white-space: pre;
+  }
+  :is(.roster-player-card, .compare-account)
+    .roster-player-placement:not(.is-in-clan)
+    .roster-player-current:not(:has(*))::before {
+    content: none;
+  }
 }

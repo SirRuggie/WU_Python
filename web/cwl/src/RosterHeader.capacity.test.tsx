@@ -358,6 +358,10 @@ it("toggles independently labeled panels and returns Escape focus to the matchin
 });
 
 it("announces attention count changes without repeating the same count on refresh", async () => {
+  vi.mocked(sourceApi).mockResolvedValue({
+    published: null,
+    draft_changed: false,
+  });
   const view = await renderHeader(rosterWithAssignments(["#17"]));
   try {
     const status = view.host.querySelector('[role="status"].sr-only');

@@ -9,7 +9,7 @@ type Props = {
   canRoster?: boolean;
   canSignups?: boolean;
   archived?: boolean;
-  onDetails: () => void;
+  onDetails: (trigger?: HTMLElement) => void;
   onAssign?: (trigger: HTMLElement) => void;
   onSignup?: (trigger: HTMLElement) => void;
 };
