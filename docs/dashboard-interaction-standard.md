@@ -115,6 +115,14 @@ When responsive markup separates the number from its noun, or a label intentiona
 caps its visible count at `100+`, use `countNoun` from the same owner. Preserve
 unknown placeholders, verb agreement, IDs, versions and input values; count
 formatting must not change validation or selection semantics.
+
+For message editor text areas with a server character limit, keep the full
+pasted text and show the number of characters over the limit. Count Unicode
+code points to match the server, and keep the last valid preview until the
+draft is valid. On save, switch to the editor and focus the first invalid
+field. Place its error beneath the field and associate it with the input.
+Keep the draft and any existing help text. For the six ticket decision texts,
+treat whitespace-only values as empty.
 Use shared date/time helpers with an explicit zone: the default resolves the
 viewer browser zone, while UTC month and Tickets views retain their UTC meaning
 and labels. Caller-specific date parts do not bypass shared parsing, invalid-date

@@ -31,6 +31,8 @@ import {
   ManagementRequestIds,
   changedValues,
   fieldError,
+  managementFieldId,
+  textareaLimitError,
   fieldValues,
   type ManagementDocument,
   type ManagementSection,
@@ -190,6 +192,17 @@ export default function ServerManagement({
     if (!dirty && document.preview !== undefined) {
       setPreview(document.preview);
       setPreviewStatus("");
+      return;
+    }
+    const limitError = document.fields
+      .map((field) => textareaLimitError(field, draft[field.key]))
+      .find(Boolean);
+    if (limitError) {
+      setPreviewStatus(
+        (preview?.length
+          ? "Showing the last valid preview. "
+          : "Preview unavailable. ") + limitError,
+      );
       return;
     }
     if (explicitPreviewKey.current === previewKey) return;
@@ -499,11 +512,46 @@ export default function ServerManagement({
   const save = async (review = false) => {
     if (writing.current || !selected || !document) return;
     if (review && pendingPreview.current?.key === previewKey) return;
-    const invalid = document.fields
-      .map((field) => fieldError(field, draft[field.key]))
-      .find(Boolean);
+    const fields = document.fields.map((field) => ({
+      ...field,
+      error: fieldError(field, draft[field.key]) || undefined,
+    }));
+    const invalid = fields.find((field) => field.error);
     if (invalid) {
-      setError(invalid);
+      if (invalid.type !== "textarea" || invalid.max_length === undefined) {
+        setError(invalid.error || "");
+        return;
+      }
+      if (review) {
+        setPreviewStatus(
+          (preview?.length
+            ? "Showing the last valid preview. "
+            : "Preview unavailable. ") + invalid.error,
+        );
+        return;
+      }
+      setError("");
+      setDocument({
+        ...document,
+        fields: fields.map((field, index) =>
+          field.type === "textarea" && field.max_length !== undefined
+            ? field
+            : document.fields[index],
+        ),
+      });
+      setMobilePane("edit");
+      const index = fields.indexOf(invalid);
+      if (fields.length > 6 && !fields.some((field) => field.group))
+        setFieldPage(Math.floor(index / 4));
+      const currentSequence = sequence.current;
+      window.requestAnimationFrame(() => {
+        if (sequence.current !== currentSequence) return;
+        const control = globalThis.document.getElementById(
+          managementFieldId(invalid.key),
+        );
+        control?.focus({ preventScroll: true });
+        control?.scrollIntoView({ block: "center" });
+      });
       return;
     }
     if (review) explicitPreviewKey.current = previewKey;
@@ -1008,7 +1056,7 @@ export default function ServerManagement({
               enabled={document.preview_supported}
               className={
                 document.preview_supported
-                  ? `manage-editor-layout mobile-${mobilePane}`
+                  ? `manage-editor-layout mobile-${mobilePane}${document.fields.some((field) => field.type === "textarea" && field.required && field.max_length !== undefined) ? " manage-preview-save" : ""}`
                   : ""
               }
             >

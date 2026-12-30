@@ -4,6 +4,7 @@ import BandStatusSummary from "./BandStatusSummary";
 import TownHallBasesFields from "./TownHallBasesFields";
 import ManagementFieldInput from "./ManagementFieldInput";
 import TownHallAddFields, { duplicateTownHall } from "./TownHallAddFields";
+import { fieldError } from "./serverManagement";
 import type {
   ManagementDocument,
   ManagementField,
@@ -85,7 +86,13 @@ export default function ManagementEditorForm({
           ...current,
           fields: current.fields.map((field) =>
             field.key === key && field.error
-              ? { ...field, error: undefined }
+              ? {
+                  ...field,
+                  error:
+                    field.type === "textarea" && field.max_length !== undefined
+                      ? fieldError(field, normalized) || undefined
+                      : undefined,
+                }
               : field,
           ),
         },

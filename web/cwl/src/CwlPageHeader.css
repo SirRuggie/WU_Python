@@ -107,6 +107,17 @@
     flex-wrap: wrap;
     gap: var(--roster-space-2);
   }
+  /* Let the action row fit its parent before wrapping whole control groups. */
+  .cwl-page-header > .cwl-page-header-actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .cwl-page-header-actions > .refresh-control {
+    flex: none;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
   .cwl-page-header > .cwl-page-header-title {
     flex: 1 0 100%;
   }

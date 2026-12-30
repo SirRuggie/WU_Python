@@ -1,4 +1,6 @@
 import type { PreviewPart } from "./DiscordPreview";
+import { countLabel } from "./countLabel";
+import { formatNumber } from "./format";
 export type ManagementValue = string | number | boolean | string[] | null;
 export type ManagementOption = {
   value: string;
@@ -144,15 +146,39 @@ export function filterSections(sections: ManagementSection[], query: string) {
       ),
   );
 }
+/** Match Python len(): astral characters count once, line breaks count normally. */
+export function textCodePointLength(value: string): number {
+  return Array.from(value).length;
+}
+export function managementFieldId(key: string): string {
+  return `manage-${key.replace(/[^a-z0-9]/gi, "-")}`;
+}
+export function textareaLimitError(
+  field: ManagementField,
+  value: ManagementValue,
+): string | null {
+  if (field.type !== "textarea" || field.max_length === undefined) return null;
+  const over = textCodePointLength(String(value ?? "")) - field.max_length;
+  return over > 0
+    ? `${countLabel(over, "character")} over the limit of ${formatNumber(field.max_length)}.`
+    : null;
+}
 export function fieldError(
   field: ManagementField,
   value: ManagementValue,
 ): string | null {
   if (
     field.required &&
-    (value === null || value === "" || (Array.isArray(value) && !value.length))
+    (value === null ||
+      value === "" ||
+      (field.type === "textarea" &&
+        typeof value === "string" &&
+        !value.trim()) ||
+      (Array.isArray(value) && !value.length))
   )
     return `${field.label} is required.`;
+  const limitError = textareaLimitError(field, value);
+  if (limitError) return limitError;
   if (field.type === "number" && value !== "" && value !== null) {
     const number = Number(value);
     if (!Number.isFinite(number)) return `Enter a number for ${field.label}.`;
