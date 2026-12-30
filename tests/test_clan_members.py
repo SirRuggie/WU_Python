@@ -52,7 +52,7 @@ def test_role_normalizes_official_and_enum_spelling_and_orders_groups():
     ordered(text, 'boss', 'co', 'elder', 'ordinary')
     assert '### Leader · 1' in text and '### Co-leaders · 1' in text
     assert '### Elders · 1' in text and '### Members · 1' in text
-    assert ' · Co-leader · ' not in text and ' · Elder · ' not in text
+    assert ' · Co · ' not in text and ' · Elder · ' not in text
     assert '**ordinary** · 145k' in text
 
 
@@ -69,7 +69,7 @@ def test_role_sort_orders_halls_then_weight_and_omits_empty_groups():
 def test_header_labels_counts_and_emoji_use_shared_owner(monkeypatch, sort, label):
     monkeypatch.setattr(clan_members, 'town_hall_emoji', lambda hall: '<:th17:1>' if hall == 17 else '')
     text = render([player('a'), player('b'), player('c', 16)], sort)
-    assert text.startswith(f'## Clan\n3 of 50 members · Sorted by {label}\n<:th17:1> ×2 · TH16 ×1')
+    assert text.startswith('## Clan\n3 of 50 members\n<:th17:1>×2 TH16×1')
     assert '<:th17:1> **a**' in text
 
 
@@ -184,10 +184,10 @@ def test_role_labels_are_only_in_other_sorts():
             player('elder', role='admin')]
     for sort in ('th', 'weight'):
         text = render(rows, sort)
-        assert ' · Leader · ' in text and ' · Co-leader · ' in text and ' · Elder · ' in text
+        assert ' · Leader · ' in text and ' · Co · ' in text and ' · Elder · ' in text
         assert '### ' not in text
     text = render(rows, 'role')
-    assert ' · Leader · ' not in text and ' · Co-leader · ' not in text and ' · Elder · ' not in text
+    assert ' · Leader · ' not in text and ' · Co · ' not in text and ' · Elder · ' not in text
 
 
 def test_role_group_continuation_has_full_total_without_repeated_players():
@@ -243,3 +243,109 @@ def test_role_one_player_many_profiles_preserves_all_links_and_heading_budget():
         assert not str(part).endswith('(continued)')
     for uid in ids:
         assert sum(f'https://discord.com/users/{uid}' in str(part) for part in parts) == 1
+
+
+@pytest.mark.parametrize('suffix', ['GMT+5:30', 'GMT+5:45', 'GMT+13', '𝔼𝕊𝕋', 'EST 🇺🇸', ''])
+def test_member_nickname_removes_recognized_last_zone(suffix):
+    assert clan_members.discord_name('Phoenix | ' + suffix) == 'Phoenix'
+
+
+def test_member_nickname_preserves_non_zone_and_prior_pipes():
+    assert clan_members.discord_name('Bob | Leader') == 'Bob | Leader'
+    assert clan_members.discord_name('Bob | Team | GMT+13') == 'Bob | Team'
+    assert clan_members.discord_name('Bob') == 'Bob'
+    assert clan_members.discord_name('GMT+5:30') == 'GMT+5:30'
+
+
+def test_single_link_same_normalized_name_links_game_name_once():
+    text = render([player('Dragon')], owners={'#Dragon': {'123'}},
+                  names={'123': clan_members.DiscordProfile('  𝔻ℝ𝔸𝔾𝕆ℕ | EST')})
+    assert '**[Dragon](https://discord.com/users/123)**' in text
+    assert text.count('discord.com/users/') == 1
+    assert '𝔻ℝ' not in text
+    two = render([player('Dragon')], owners={'#Dragon': {'123', '456'}},
+                 names={'123': clan_members.DiscordProfile('Dragon')})
+    assert '**Dragon**' in two and two.count('discord.com/users/') == 2
+
+
+def test_departed_status_is_structured_and_nickname_text_is_not_status():
+    rows = [player('a'), player('b')]
+    text = render(rows, owners={'#a': {'123'}, '#b': {'456'}}, names={
+        '123': clan_members.DiscordProfile('Me (not in server)'),
+        '456': clan_members.DiscordProfile('Former', in_server=False),
+    })
+    assert '[Me （not in server）]' in text
+    assert '[Not in server](https://discord.com/users/456)' in text
+
+
+def test_long_discord_label_obeys_budget_when_feasible_and_preserves_url():
+    import re
+    row = clan_members._row_lines(player('Cheeky', role='coleader'), {'#Cheeky': {'123'}}, {'123': 'VeryLongDiscordName' * 3})[0]
+    text = re.sub(r'\[([^]]+)\]\([^)]*\)', r'\1', row).replace('**', '')
+    text = text.split(' ', 1)[1]
+    assert len(text) <= clan_members.ROW_CHARACTERS
+    assert '…](https://discord.com/users/123)' in row
+    assert '**Cheeky** · Co · 145k' in row
+
+
+def test_unavoidable_row_budget_preserves_full_game_and_eight_name_characters():
+    game = 'LongestGameName'
+    row = clan_members._row_lines(dict(player(game, role='coleader'), no_attack_wars=14),
+                                  {'#' + game: {'123'}}, {'123': 'DiscordName' * 5}, sort='missed_wars')[0]
+    assert '**' + game + '**' in row
+    assert '[DiscordN…](https://discord.com/users/123)' in row
+    assert len(game + ' · Co · Missed 14 · DiscordN…') == 44
+
+
+def test_label_truncation_never_cuts_marks_or_joined_clusters():
+    assert clan_members._short_label('abcdefghe\u0301zzzz', 10) == 'abcdefgh…'
+    assert clan_members._clusters('a👩\u200d💻b🇺🇸c') == ['a', '👩\u200d💻', 'b', '🇺🇸', 'c']
+    assert clan_members._clusters('a\ud83d\ude00b') == ['a', '\ud83d\ude00', 'b']
+
+
+def test_activity_sort_values_and_ties():
+    rows = [dict(player('Unknown', hall=18)),
+            dict(player('Later'), quiet_days=16, last_seen_at='2026-12-01T18:00:00Z'),
+            dict(player('Older'), quiet_days=16, last_seen_at='2026-12-01T12:00:00Z', last_seen_source='clashperk_seed'),
+            dict(player('Today'), quiet_days=0, last_seen_at='2026-12-17T12:00:00Z')]
+    text = render(rows, 'last_seen')
+    ordered(text, 'Older', 'Later', 'Today', 'Unknown')
+    assert '~16d' in text and '<1d' in text and 'No data' in text
+    rows = [dict(player('Unknown', hall=18)), dict(player('Missed'), no_attack_wars=1),
+            dict(player('Attacked'), no_attack_wars=0)]
+    text = render(rows, 'missed_wars')
+    ordered(text, 'Missed', 'Attacked', 'Unknown')
+    assert 'Missed 1' in text and 'Attacked' in text
+
+
+@pytest.mark.parametrize('sort', list(clan_members.SORT_LABELS))
+def test_fifty_long_rows_fit_message_budgets_in_every_sort(sort):
+    rows = [dict(player(f'Player {i:02d} ' + 'x' * 25), quiet_days=i,
+                 last_seen_at='2026-12-01T12:00:00Z', no_attack_wars=i % 15) for i in range(50)]
+    owners = {row['tag']: {str(100000000000000000 + i)} for i, row in enumerate(rows)}
+    names = {uid: 'LongDiscordName' * 3 for ids in owners.values() for uid in ids}
+    parts = clan_members.render_parts('Clan', rows, sort, owners, names)
+    assert all(clan_members._units(str(part)) <= 3800 for part in parts)
+    assert sum(str(part).count('discord.com/users/') for part in parts) == 50
+    assert all(sum(str(part).count('**' + row['name'] + '**') for part in parts) == 1 for row in rows)
+
+
+@pytest.mark.parametrize('game', ['A](/guide)', '[A](/guide)', 'A\\[B](./help)', 'A[Q] ~B~'])
+def test_same_name_profile_link_neutralizes_markdown_delimiters(game):
+    import re
+    from utils.discord_links import profile_label
+    text = render([player(game)], owners={'#' + game: {'123'}},
+                  names={'123': clan_members.DiscordProfile(game)})
+    links = re.findall(r'\[([^\[\]]*)\]\(([^)]+)\)', text)
+    assert links == [(profile_label(clan_members._single_line(game, 40), limit=40),
+                      'https://discord.com/users/123')]
+    assert text.count('](') == 1
+
+
+def test_unmerged_game_and_clan_text_cannot_add_markdown_links():
+    import re
+    game = '[Alice](https://example.test)'
+    text = '\n'.join(map(str, clan_members.render_parts(game, [player(game)], 'th',
+        {'#' + game: {'123'}}, {'123': clan_members.DiscordProfile('Different')})))
+    assert re.findall(r'\[[^\[\]]*\]\(([^)]+)\)', text) == ['https://discord.com/users/123']
+    assert 'https://example.test' not in text

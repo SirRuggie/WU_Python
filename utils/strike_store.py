@@ -1059,6 +1059,48 @@ class StrikeService:
         data = await (await self.mongo.strike_records.aggregate(observation_pipeline(query))).to_list(length=1)
         return decode_observations(data[0]) if data else []
 
+    async def activity_memberships_for(self, guild_id, players):
+        """Read only the rejoin receipts for at most one live clan's tags."""
+        players = sorted({tag(player) for player in players})
+        if len(players) > 50:
+            raise ValueError('A clan has at most 50 members')
+        if not players:
+            return []
+        return await self.mongo.strike_profiles.find(
+            {'guild_id': int(guild_id), 'player_tag': {'$in': players}},
+            {'_id': 0, 'player_tag': 1, 'current_clan_tag': 1, 'roster_seen_at': 1,
+             'departed_clan_tag': 1, 'departed_last_seen_at': 1},
+        ).to_list(length=50)
+
+    async def activity_clans_for(self, clans):
+        """Check only the at most 100 clan tags named by 50 account receipts."""
+        from utils.player_activity_polling import active_clan
+        clans = sorted(set(clans))
+        if len(clans) > 100 or any(not isinstance(value, str) for value in clans):
+            raise ValueError('At most 100 clan tags are required')
+        if not clans:
+            return set()
+        fields = {name: 1 for name in ('tag', 'archived', 'removed', 'deleted',
+            'removed_at', 'deleted_at', 'active', 'status', 'type')}
+        fields['_id'] = 0
+        rows = await self.mongo.clans.find(active_clan_query({'tag': {'$in': clans}}), fields).to_list(length=100)
+        return {row['tag'] for row in rows if row.get('tag') in clans and active_clan(row)}
+
+    async def activity_observations_for(self, guild_id, players, *, now=None):
+        """Read projected war dispositions for at most one live clan's tags."""
+        from utils.strike_activity_summary import record_query, observation_query
+        from utils.strike_activity_projection import FIELDS
+        players = sorted({tag(player) for player in players})
+        if len(players) > 50:
+            raise ValueError('A clan has at most 50 members')
+        if not players:
+            return []
+        now = utc(now or datetime.now(timezone.utc))
+        query = observation_query(record_query(guild_id, players, now))
+        return await self.mongo.strike_records.find(
+            query, {'_id': 0, **{name: 1 for name in FIELDS}},
+        ).to_list(length=None)
+
     async def activity_core(self, guild_id):
         """Fresh counts/profiles/settings; only clan display metadata is optional."""
         import asyncio

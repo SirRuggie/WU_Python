@@ -74,6 +74,31 @@ class PlayerActivityStore:
         data = await (await self.collection.aggregate(dictionary_pipeline())).to_list(length=1)
         return decode_dictionary(data[0]) if data else []
 
+    async def for_clan_members(self, players, *, wars=False):
+        """Read only the current clan's signal fields, capped at 50 accounts."""
+        players = sorted({tag(player) for player in players})
+        if len(players) > 50:
+            raise ValueError('A clan has at most 50 members')
+        if not players:
+            return []
+        fields = {'_id': 0, 'tag': 1}
+        if wars:
+            from utils.player_activity_projection import WAR_FIELDS
+            fields.update({'recent_wars.' + name: 1 for name in WAR_FIELDS})
+        else:
+            fields.update(last_seen_at=1, last_seen_source=1, left_at=1, current_clan_tag=1)
+        return await self.collection.find(
+            {'_id': {'$in': players}, 'kind': {'$ne': 'history_clan'}}, fields,
+        ).to_list(length=50)
+
+    async def latest_tracking_update(self):
+        """Return the global watermark used by the Strikes activity view."""
+        row = await self.collection.find_one(
+            {'kind': {'$ne': 'history_clan'}, 'updated_at': {'$type': 'date'}},
+            {'_id': 0, 'updated_at': 1}, sort=[('updated_at', -1)],
+        )
+        return row.get('updated_at') if row else None
+
     async def headers(self):
         """Fresh row eligibility only; never use these fields as activity signals."""
         return await self.collection.find(
