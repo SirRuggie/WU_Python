@@ -85,10 +85,10 @@ bot. An unknown or already-purged uid answers "This sync has passed."
 
 ## The DM rule (D001)
 
-One DM per user per event, replaced rather than appended: before sending any DM for
-`(uid, user)`, the previous message recorded on that user's `fwa_sync_responses` row
-(`dm_channel_id`/`dm_message_id`) is deleted (`NotFoundError` ignored - already gone is
-not an error), the new one is sent, and its id is stored. This applies to "DM me the
+One current DM is tracked per user and event. For `(uid, user)`, send the new DM,
+store its ID and deletion deadline on that user's `fwa_sync_responses` row, then
+delete the previous message recorded in `dm_channel_id`/`dm_message_id`. Discord's
+`NotFoundError` counts as an already completed deletion. This applies to "DM me the
 time" (one-time, no schedule, available without opting in) and opted-in reminders -
 the only two DMs that exist. Anyone with a response row gets the interactive DM (the
 same Container as the panel, minus the role ping and the Rep Availability list, with
@@ -113,34 +113,67 @@ panel (two different messages); a channel click only edits the panel.
 
 ### DM auto-delete (D006)
 
-Every sync DM `send_dm` sends deletes itself `DM_TTL_SECONDS` (600s / 10 minutes) after
-it is sent, and carries a footer line - `-# This message will be deleted <t:{epoch}:R>` -
-as the last `Text` component, placed right after the "**Your response:**" line and
-before the Yes/Maybe/No/reminders rows so the buttons a reader clicks stay at the
-bottom of the DM. `fwa_sync_responses.dm_delete_at` (a UTC datetime, alongside
-`dm_channel_id`/`dm_message_id`) records when. `_render_after_change` re-reads
-`dm_delete_at` and passes it back into `dm_container` on every click, so the footer
-survives every RSVP/reminder edit of the DM, not just the initial send.
+On 2026-12-30 Ruggie asked to keep the latest reminder until five or ten minutes
+past the sync, replacing the previous reminder whenever another is sent. The
+coordinator selected ten minutes. Every scheduled reminder and **DM Me the Sync
+Time** message uses the later of ten minutes after the event's sync time and five
+minutes after the message was created. `DM_AFTER_SYNC_SECONDS` and
+`DM_MIN_VISIBLE_SECONDS` name those intervals. `dm_delete_time` accepts naive Mongo
+UTC dates and aware dates. DMs sent before this release keep their stored deadlines.
 
-Two independent mechanisms enforce the TTL:
-- **In-process timer** - `send_dm` schedules an `asyncio` task
-  (`band_sync_panel._schedule_dm_delete`) that sleeps until `dm_delete_at`, then deletes
-  the DM only if the response row still holds that exact `dm_message_id` (a newer DM
-  replacing it has already deleted the old one and stored its own id). Every scheduled
-  task is tracked in a module-level set and cancelled cleanly in
-  `band_sync_ical.py`'s `on_bot_stopping` (this module has no listener of its own, so
-  the poller module calls `panel.cancel_dm_delete_tasks()` directly).
-- **Restart backstop** - `band_sync_ical.sweep_dm_deletions`, called at the end of every
-  `poll_once` alongside `purge_finished_events`, finds any response row with
-  `dm_delete_at` in the past and `dm_message_id` still set (a bot restart drops every
-  pending in-process timer with it) and deletes it there.
+`fwa_sync_responses.dm_delete_at`, alongside `dm_channel_id` and `dm_message_id`,
+stores the deadline. The footer remains `-# This message will be deleted
+<t:{epoch}:R>`. It is calculated immediately before the send. Cleanup uses Discord's
+returned creation timestamp, or the response time if that timestamp is unavailable.
+When the returned creation time changes the deadline second, one edit corrects the
+new DM footer to the stored deadline. A failed edit is logged while the accepted
+send and tracking remain successful. That failure can leave the initial footer
+earlier than actual cleanup until an RSVP or reminder edit reloads the stored time.
 
-Either path unsets the DM tracking fields (`dm_channel_id`/`dm_message_id`/
-`dm_delete_at`) only after the delete succeeds or Discord reports the message already
-gone (`NotFoundError`); any other exception (rate limit, timeout, ...) leaves the fields
-in place so the next `sweep_dm_deletions` pass retries instead of orphaning a DM that is
-still live. A response's `status` and `reminders` are untouched either way, so a deleted
-DM never changes someone's RSVP or scheduled reminders.
+A replacement sends the new DM, stores its ID and deadline, and then deletes the
+previous DM. Failed sends preserve the previous DM and its tracking fields. A
+transient old-message deletion gets one retry and then a log line, while the new DM
+still counts as sent. A failed old-message deletion can leave that old DM visible.
+An acknowledged send gets two attempts to store its tracking fields. If both fail,
+it still counts as sent, logs both IDs, preserves the old tracking record, and keeps
+its ID and deadline in one shared in-process cleanup worker. Restart recovery cannot find those
+untracked IDs. No migration or new storage field is introduced.
+
+Two mechanisms enforce the stored deadline.
+
+- The in-process timer sleeps until `dm_delete_at`. Replacing a tracked DM cancels
+  its previous timer, and shutdown cancels all remaining timers. The timer locks
+  the response, reloads its current ID and deadline, and deletes only that message
+  when due. RSVP writes and replacements use the same per-response lock.
+- The restart sweep reloads each due response under that same lock and checks its
+  current stored deadline. It does not recompute deadlines for existing messages.
+  Cleanup clears tracking only while the ID still matches. Failed deletions keep
+  tracking for the next sweep. Status and reminder selections remain intact.
+
+Scheduled sends use a stable nonce, the first 24 SHA-256 hex characters of the
+existing delivery ID. Hikari enforces the nonce. A replay that returns the currently
+tracked ID leaves it visible. A replay with an older Discord snowflake cannot
+replace or delete a newer tracked DM. Button clicks omit the nonce.
+
+Nonce retention at Discord is short, with no verified duration here. The current
+first retry is five minutes after failure and a pending lease expires after ten
+minutes. Neither interval has proven nonce coverage. A timeout, a restart between
+Discord acceptance and the Mongo receipt, or failure to store the delivery's sent
+status can still lead to a duplicate after nonce retention expires. Existing retry
+rules remain in place under Shaka's batch 400 direction. The nonce mitigates that
+risk while Discord retains it and does not establish exactly-once delivery.
+
+BAND time changes delete tracked old-time DMs and clear responses and reminders
+(D009). Sending, response creation and time changes share one per-event lock, with
+the event lock acquired before any response lock. A send reloads the authoritative
+event time before contacting Discord, so a stale delivery cannot use responses from
+a newer version. Scheduled sends also recheck the current status and selected
+offset inside those locks. A withdrawn selection uses the existing
+`opt_in_removed` abandonment path. The explicit one-time button remains available
+without a reminder subscription. Reschedule also attempts immediate deletion of
+accepted old-time IDs retained in the shared in-memory cleanup worker. Reschedule reloads its state under the same lock, preventing a
+second stale poll from clearing fresh responses. Purge remains the final cleanup
+one hour after the sync.
 
 ## The reminder rule (D002, superseded in part by D007)
 

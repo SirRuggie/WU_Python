@@ -15,6 +15,7 @@
 # They are read from the environment only, never committed, and never copied into Mongo.
 
 import asyncio
+import hashlib
 import os
 import traceback
 from dataclasses import dataclass
@@ -502,10 +503,13 @@ async def deliver_outstanding(mongo, event, now=None):
                 mongo, bot_instance, delivery_event, response,
                 panel.band_url(delivery_event, config),
                 render_type,
+                nonce=hashlib.sha256(delivery["_id"].encode()).hexdigest()[:24],
+                reminder_offset=_offset_key(delivery["offset"]),
             )
             result = _DmResult(panel_result.sent, panel_result.permanent,
                                panel_result.error_type, panel_result.detail)
-        else:
+            eligible = panel_result.error_type != "OptInRemoved"
+        if not eligible:
             # Retired fixed-recipient broadcasts must never send a plain embed.
             # A queued row without a live opt-in response is terminally ineligible.
             await coll.update_one(
@@ -671,8 +675,17 @@ async def handle_reschedule(mongo, event, existing):
     still finds the move, since start_at has not changed yet) instead of leaving stale
     answers pinned against the new time.
     """
+    async with panel.event_lock(event["uid"]):
+        current = await mongo.fwa_sync_events.find_one({"_id": _event_state_id(event["uid"])})
+        if current and normalize_start(current.get("start_at")) == normalize_start(event["start"]):
+            return False
+        return await _handle_reschedule_locked(mongo, event, current or existing)
+
+
+async def _handle_reschedule_locked(mongo, event, existing):
     old_start = normalize_start(existing.get("start_at"))
     uid = event["uid"]
+    await panel.delete_untracked_event_dms(uid)
 
     async for response in mongo.fwa_sync_responses.find(
         {"uid": uid}, {"dm_channel_id": 1, "dm_message_id": 1}
@@ -880,32 +893,12 @@ async def poll_once(mongo):
 
 
 async def sweep_dm_deletions(mongo, now):
-    """Restart backstop for DECISIONS.md D006: delete any DM whose dm_delete_at has
-    passed. band_sync_panel._schedule_dm_delete's in-process timer is the fast path for
-    this; a bot restart drops every pending asyncio task with it, so this poll-cycle
-    sweep is what actually guarantees the 10-minute TTL when the process was down.
-    """
+    """Restart backstop for D006. Honor each DM's stored deletion deadline."""
     projection = {"dm_channel_id": 1, "dm_message_id": 1, "dm_delete_at": 1}
     query = {"dm_message_id": {"$exists": True}, "dm_delete_at": {"$lte": now}}
     async for response in mongo.fwa_sync_responses.find(query, projection).limit(200):
-        channel_id = response.get("dm_channel_id")
-        message_id = response.get("dm_message_id")
-        if channel_id and message_id and bot_instance:
-            try:
-                await bot_instance.rest.delete_message(channel_id, message_id)
-            except hikari.NotFoundError:
-                pass  # already gone - not an error
-            except Exception as e:
-                # Transient failure: leave the tracking fields so this response is
-                # picked up again on the next poll instead of being orphaned
-                # (refuter-03 noted).
-                print(f"[FWA Sync ICS] dm sweep: could not delete DM id={response['_id']} "
-                      f"channel={channel_id} message={message_id}: {type(e).__name__}: {e}")
-                continue
-        # Status and reminders stay - only the DM tracking fields go.
-        await mongo.fwa_sync_responses.update_one(
-            {"_id": response["_id"]},
-            {"$unset": {"dm_channel_id": "", "dm_message_id": "", "dm_delete_at": ""}},
+        await panel.delete_due_dm(
+            mongo, bot_instance, response["_id"], now, response.get("dm_message_id")
         )
 
 

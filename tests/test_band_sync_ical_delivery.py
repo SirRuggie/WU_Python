@@ -99,8 +99,8 @@ class FakeCollection:
                     new_doc.setdefault(key, deepcopy(value))
                 new_doc.setdefault("_id", query.get("_id"))
                 self.documents[new_doc["_id"]] = new_doc
-                return SimpleNamespace(modified_count=0, upserted_id=new_doc["_id"])
-            return SimpleNamespace(modified_count=0, upserted_id=None)
+                return SimpleNamespace(modified_count=0, matched_count=0, upserted_id=new_doc["_id"])
+            return SimpleNamespace(modified_count=0, matched_count=0, upserted_id=None)
 
         for key, value in update.get("$set", {}).items():
             target[key] = deepcopy(value)
@@ -112,7 +112,7 @@ class FakeCollection:
             for value in values:
                 if value not in target[key]:
                     target[key].append(deepcopy(value))
-        return SimpleNamespace(modified_count=1, upserted_id=None)
+        return SimpleNamespace(modified_count=1, matched_count=1, upserted_id=None)
 
     async def delete_one(self, query):
         for doc_id, document in list(self.documents.items()):
@@ -165,7 +165,7 @@ class FakeRest:
         return user_id
 
     async def create_message(self, channel, embed=None, components=None,
-                              role_mentions=None, user_mentions=None):
+                              role_mentions=None, user_mentions=None, nonce=None):
         self.attempts.append(channel)
         self.create_calls.append((channel, role_mentions, user_mentions))
         remaining = self.failures.get(channel, 0)
@@ -193,6 +193,12 @@ class FakeRest:
             self.failures[message_id] = remaining - 1
             raise RuntimeError("temporary Discord failure")
         self.deleted_messages.append((channel_id, message_id))
+
+
+async def _deliver_outstanding(mongo, event, now=None):
+    if schema.event_id(event["uid"]) not in mongo.fwa_sync_events.documents:
+        mongo.fwa_sync_events.documents[schema.event_id(event["uid"])] = schema.new_event_doc(event)
+    return await sync.deliver_outstanding(mongo, event, now)
 
 
 def _panel_texts(components):
@@ -329,7 +335,7 @@ def test_only_numeric_reminder_delivery_uses_countdown_dm(monkeypatch):
     async def fake_load_config(_mongo):
         return {}
 
-    async def fake_send_dm(_mongo, _bot, _event, _response, _url, render_type):
+    async def fake_send_dm(_mongo, _bot, _event, _response, _url, render_type, *, nonce=None, reminder_offset=None):
         render_types.append(render_type)
         return SimpleNamespace(sent=True, permanent=False, error_type=None, detail=None)
 
@@ -337,7 +343,7 @@ def test_only_numeric_reminder_delivery_uses_countdown_dm(monkeypatch):
     monkeypatch.setattr(panel, "band_url", lambda _event, _config: "https://band.us")
     monkeypatch.setattr(panel, "send_dm", fake_send_dm)
 
-    asyncio.run(sync.deliver_outstanding(mongo, event, event["start"]))
+    asyncio.run(_deliver_outstanding(mongo, event, event["start"]))
 
     assert render_types == ["timed_reminder", "timed_reminder", "once"]
     stored = _deliveries(mongo)
@@ -358,7 +364,7 @@ def test_stale_pending_lease_is_reclaimed(monkeypatch):
     mongo = FakeMongo(deliveries=[delivery])
     _store_response(mongo, event, 7, reminders=[60])
 
-    asyncio.run(sync.deliver_outstanding(mongo, event))
+    asyncio.run(_deliver_outstanding(mongo, event))
 
     assert mongo.fwa_sync_deliveries.documents[delivery["_id"]]["status"] == "sent"
     assert rest.attempts == [7]
@@ -617,7 +623,7 @@ def test_queued_delivery_without_live_opt_in_is_abandoned_without_dm(monkeypatch
     })
     mongo = FakeMongo(deliveries=[delivery])
 
-    asyncio.run(sync.deliver_outstanding(mongo, event))
+    asyncio.run(_deliver_outstanding(mongo, event))
 
     stored = mongo.fwa_sync_deliveries.documents[delivery["_id"]]
     assert stored["status"] == "abandoned"
@@ -638,7 +644,7 @@ def test_queued_delivery_with_withdrawn_or_removed_reminder_is_abandoned(
     mongo = FakeMongo(deliveries=[delivery])
     _store_response(mongo, event, 7, status, reminders)
 
-    asyncio.run(sync.deliver_outstanding(mongo, event))
+    asyncio.run(_deliver_outstanding(mongo, event))
 
     stored = mongo.fwa_sync_deliveries.documents[delivery["_id"]]
     assert stored["status"] == "abandoned"
@@ -661,7 +667,7 @@ def test_transient_dm_failure_stops_at_failure_limit(monkeypatch):
     mongo = FakeMongo(deliveries=[delivery])
     _store_response(mongo, event, 7, reminders=[60])
 
-    asyncio.run(sync.deliver_outstanding(mongo, event, now))
+    asyncio.run(_deliver_outstanding(mongo, event, now))
 
     stored = mongo.fwa_sync_deliveries.documents[delivery["_id"]]
     assert stored["status"] == "abandoned"
@@ -686,7 +692,7 @@ def test_transient_dm_failure_stops_after_maximum_age(monkeypatch):
     mongo = FakeMongo(deliveries=[delivery])
     _store_response(mongo, event, 7, reminders=[60])
 
-    asyncio.run(sync.deliver_outstanding(mongo, event, now))
+    asyncio.run(_deliver_outstanding(mongo, event, now))
 
     stored = mongo.fwa_sync_deliveries.documents[delivery["_id"]]
     assert stored["status"] == "abandoned"
@@ -1046,3 +1052,208 @@ def test_maybe_user_gets_due_reminder_end_to_end_after_reopting_in(monkeypatch):
 def test_scheduled_sync_title_uses_approved_minutes_copy():
     embed = sync.build_embed(_event(), 10)
     assert embed.title == "⚔️ FWA Sync in about 10 minutes"
+
+
+def test_timeout_retry_reuses_stable_nonce_and_keeps_recovered_message(monkeypatch):
+    class NonceRest(FakeRest):
+        def __init__(self):
+            super().__init__()
+            self.nonces = []
+            self.accepted = {}
+            self.timeout_once = True
+
+        async def create_message(self, channel, *, components=None, nonce=None):
+            self.nonces.append(nonce)
+            if nonce not in self.accepted:
+                message = await super().create_message(channel, components=components)
+                self.accepted[nonce] = message
+            if self.timeout_once:
+                self.timeout_once = False
+                raise TimeoutError('accepted, reply lost')
+            return self.accepted[nonce]
+
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+    event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+    response = schema.new_response_doc('sync-1', 42, start, schema.event_version(event),
+                                       'in', reminders=[60, 10])
+    delivery = schema.new_delivery_doc(event, '60', 42)
+    mongo = FakeMongo(responses=[response], deliveries=[delivery])
+    rest = NonceRest()
+    monkeypatch.setattr(sync, 'bot_instance', SimpleNamespace(rest=rest))
+
+    async def run():
+        now = start - timedelta(hours=1)
+        await _deliver_outstanding(mongo, event, now)
+        assert mongo.fwa_sync_deliveries.documents[delivery['_id']]['status'] == 'failed'
+        await _deliver_outstanding(mongo, event, now + timedelta(minutes=5))
+        assert mongo.fwa_sync_deliveries.documents[delivery['_id']]['status'] == 'sent'
+        assert len(rest.create_calls) == 1
+        assert len(rest.nonces[0]) == 24
+        assert rest.nonces[0] == rest.nonces[1]
+        recovered_id = mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id']
+        # Reclaiming a lost sent receipt returns the same accepted message. It must
+        # remain visible rather than being treated as its own replaced predecessor.
+        mongo.fwa_sync_deliveries.documents[delivery['_id']]['status'] = 'queued'
+        await _deliver_outstanding(mongo, event, now + timedelta(minutes=6))
+        assert rest.deleted_messages == []
+        assert mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id'] == recovered_id
+        other = schema.new_delivery_doc(event, '10', 42)
+        mongo.fwa_sync_deliveries.documents[other['_id']] = other
+        await _deliver_outstanding(mongo, event, start - timedelta(minutes=10))
+        assert rest.nonces[-1] != rest.nonces[0]
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+
+
+def test_reschedule_waits_for_inflight_send_and_deletes_accepted_dm(monkeypatch):
+    async def run():
+        start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+        event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+        state = schema.new_event_doc(event)
+        response = schema.new_response_doc('sync-1', 42, start, state['event_version'], 'in')
+        mongo = FakeMongo(events=[state], responses=[response])
+        moved = dict(event, start=start + timedelta(hours=1))
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        class PausedRest(FakeRest):
+            async def create_message(self, *args, **kwargs):
+                started.set()
+                await resume.wait()
+                return await super().create_message(*args, **kwargs)
+
+        rest = PausedRest()
+        bot = SimpleNamespace(rest=rest)
+        monkeypatch.setattr(sync, 'bot_instance', bot)
+        sending = asyncio.create_task(panel.send_dm(mongo, bot, event, response, 'https://band.us', 'once'))
+        await started.wait()
+        moving = asyncio.create_task(sync.handle_reschedule(mongo, moved, state))
+        resume.set()
+        result, _ = await asyncio.gather(sending, moving)
+        assert result.sent
+        assert rest.deleted_messages == [(42, 9001)]
+        assert mongo.fwa_sync_responses.documents == {}
+        assert mongo.fwa_sync_events.documents[state['_id']]['start_at'] == moved['start']
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_stale_send_waits_for_reschedule_snapshot_then_stops_before_rest(monkeypatch):
+    async def run():
+        start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+        event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+        state = schema.new_event_doc(event)
+        response = schema.new_response_doc('sync-1', 42, start, state['event_version'], 'in',
+                                           dm_channel_id=42, dm_message_id=222)
+        mongo = FakeMongo(events=[state], responses=[response])
+        moved = dict(event, start=start + timedelta(hours=1))
+        snapshot, resume = asyncio.Event(), asyncio.Event()
+
+        class PausedRest(FakeRest):
+            async def delete_message(self, channel, message):
+                if message == 222:
+                    snapshot.set()
+                    await resume.wait()
+                await super().delete_message(channel, message)
+
+        rest = PausedRest()
+        bot = SimpleNamespace(rest=rest)
+        monkeypatch.setattr(sync, 'bot_instance', bot)
+        moving = asyncio.create_task(sync.handle_reschedule(mongo, moved, state))
+        await snapshot.wait()
+        sending = asyncio.create_task(panel.send_dm(mongo, bot, event, response, 'https://band.us', 'once'))
+        resume.set()
+        _, result = await asyncio.gather(moving, sending)
+        assert not result.sent
+        assert result.error_type == 'EventChanged'
+        assert rest.attempts == []
+        assert rest.deleted_messages == [(42, 222)]
+        assert mongo.fwa_sync_responses.documents == {}
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_stale_event_cannot_use_new_version_response(monkeypatch):
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+    stale = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+    current = dict(stale, start=start + timedelta(hours=1))
+    state = schema.new_event_doc(current)
+    response = schema.new_response_doc('sync-1', 42, current['start'], state['event_version'], 'in')
+    mongo = FakeMongo(events=[state], responses=[response])
+    rest = FakeRest()
+    result = asyncio.run(panel.send_dm(mongo, SimpleNamespace(rest=rest), stale, response, 'https://band.us', 'once'))
+    assert not result.sent
+    assert result.error_type == 'EventChanged'
+    assert rest.attempts == []
+
+
+@pytest.mark.parametrize('change', ['opt_out', 'remove_offset', 'remove_response', 'keep_offset'])
+def test_queued_delivery_rechecks_opt_in_after_waiting_for_event_lock(change, monkeypatch):
+    async def run():
+        start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+        event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+        state = schema.new_event_doc(event)
+        response = schema.new_response_doc('sync-1', 42, start, state['event_version'],
+                                           'in', reminders=[60])
+        delivery = schema.new_delivery_doc(event, '60', 42)
+        mongo = FakeMongo(events=[state], responses=[response], deliveries=[delivery])
+        rest = FakeRest()
+        monkeypatch.setattr(sync, 'bot_instance', SimpleNamespace(rest=rest))
+        checked = asyncio.Event()
+        find = mongo.fwa_sync_responses.find_one
+
+        async def observe(*args, **kwargs):
+            result = await find(*args, **kwargs)
+            checked.set()
+            return result
+
+        mongo.fwa_sync_responses.find_one = observe
+        async with panel.event_lock(event['uid']):
+            task = asyncio.create_task(sync.deliver_outstanding(mongo, event, start))
+            await checked.wait()
+            current = mongo.fwa_sync_responses.documents[response['_id']]
+            if change == 'opt_out':
+                current['status'] = 'no'
+            elif change == 'remove_offset':
+                current['reminders'] = []
+            elif change == 'remove_response':
+                mongo.fwa_sync_responses.documents.clear()
+        await task
+        stored = mongo.fwa_sync_deliveries.documents[delivery['_id']]
+        if change == 'keep_offset':
+            assert stored['status'] == 'sent'
+            assert len(rest.create_calls) == 1
+        else:
+            assert stored['status'] == 'abandoned'
+            assert stored['terminal_reason'] == 'opt_in_removed'
+            assert rest.attempts == []
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_reschedule_removes_accepted_dm_when_tracking_stores_failed(monkeypatch):
+    async def run():
+        start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+        event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+        state = schema.new_event_doc(event)
+        response = schema.new_response_doc('sync-1', 42, start, state['event_version'], 'in')
+        mongo = FakeMongo(events=[state], responses=[response])
+        rest = FakeRest()
+        bot = SimpleNamespace(rest=rest)
+        monkeypatch.setattr(sync, 'bot_instance', bot)
+        original = mongo.fwa_sync_responses.update_one
+
+        async def fail_store(*args, **kwargs):
+            raise RuntimeError('store unavailable')
+
+        mongo.fwa_sync_responses.update_one = fail_store
+        result = await panel.send_dm(mongo, bot, event, response, 'https://band.us', 'once')
+        assert result.sent
+        assert len(panel._untracked_dms) == 1
+        mongo.fwa_sync_responses.update_one = original
+        await sync.handle_reschedule(mongo, dict(event, start=start + timedelta(hours=1)), state)
+        assert rest.deleted_messages == [(42, 9001)]
+        assert panel._untracked_dms == {}
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
