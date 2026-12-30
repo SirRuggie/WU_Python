@@ -43,7 +43,7 @@ export default function Field({
   const id = managementFieldId(field.key);
   const error = field.error || textareaLimitError(field, value);
   const describedBy =
-    [field.description && `${id}-help`, field.error && `${id}-error`]
+    [field.description && `${id}-help`, error && `${id}-error`]
       .filter(Boolean)
       .join(" ") || undefined;
   const [remoteOptions, setRemoteOptions] = useState(field.options || []);
@@ -181,7 +181,7 @@ export default function Field({
           <small id={`${id}-help`}>{field.description}</small>
         )}
         {field.error && (
-          <small id={`${id}-error`} role="alert">
+          <small className="manage-field-error" id={`${id}-error`} role="alert">
             {field.error}
           </small>
         )}
@@ -398,7 +398,11 @@ export default function Field({
         <small id={`${id}-help`}>{field.description}</small>
       )}
       {error && (
-        <small id={`${id}-error`} role={field.error ? "alert" : undefined}>
+        <small
+          className="manage-field-error"
+          id={`${id}-error`}
+          role={field.error ? "alert" : undefined}
+        >
           {error}
         </small>
       )}

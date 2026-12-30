@@ -87,11 +87,14 @@ it("keeps a descriptive header outside the title/help sizing row", () => {
   );
 });
 
-it("constrains the shared phone action row while keeping the refresh pair atomic", () => {
+it("left-aligns and constrains shared phone actions while keeping the refresh pair atomic", () => {
   const css = readFileSync("src/CwlPageHeader.css", "utf8");
   const phone = css.slice(
     css.indexOf("@media (max-width: 650px)"),
     css.indexOf("@media (max-width: 480px)"),
+  );
+  expect(phone).toMatch(
+    /\.cwl-page-header > \.cwl-page-header-actions\s*\{[^}]*justify-content:\s*flex-start/,
   );
   expect(phone).toMatch(
     /\.cwl-page-header > \.cwl-page-header-actions\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%/,

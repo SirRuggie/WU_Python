@@ -109,6 +109,7 @@
   }
   /* Let the action row fit its parent before wrapping whole control groups. */
   .cwl-page-header > .cwl-page-header-actions {
+    justify-content: flex-start;
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;

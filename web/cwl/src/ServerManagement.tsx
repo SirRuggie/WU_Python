@@ -195,7 +195,11 @@ export default function ServerManagement({
       return;
     }
     const limitError = document.fields
-      .map((field) => textareaLimitError(field, draft[field.key]))
+      .map((field) =>
+        ["decision--approval", "decision--denial"].includes(document.id)
+          ? fieldError(field, draft[field.key])
+          : textareaLimitError(field, draft[field.key]),
+      )
       .find(Boolean);
     if (limitError) {
       setPreviewStatus(

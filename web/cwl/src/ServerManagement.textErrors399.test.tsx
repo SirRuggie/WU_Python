@@ -150,6 +150,17 @@ it("keeps long paste, focuses the first error from Preview, and resumes preview 
   expect(first.value).toBe("😀".repeat(1812));
   expect(host.textContent).toContain("12 characters over the limit of 1,800.");
   expect(first.hasAttribute("aria-invalid")).toBe(false);
+  const descriptions = first.getAttribute("aria-describedby")!.split(" ");
+  expect(descriptions).toHaveLength(2);
+  expect(document.getElementById(descriptions[0])?.textContent).toBe(
+    "Existing help.",
+  );
+  expect(document.getElementById(descriptions[1])?.textContent).toBe(
+    "12 characters over the limit of 1,800.",
+  );
+  expect(document.getElementById(descriptions[1])?.className).toBe(
+    "manage-field-error",
+  );
   await act(async () => button("Preview message").click());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
   expect(
@@ -307,5 +318,34 @@ it.each(["Base instructions", "Upgrade notes"])(
       },
       request_id: expect.any(String),
     });
+  },
+);
+
+it.each([
+  ["approval", ""],
+  ["approval", " \n "],
+  ["denial", ""],
+  ["denial", " \n "],
+] as const)(
+  "locally validates empty %s preview without a server error (%j)",
+  async (kind, blank) => {
+    current = decision(kind);
+    await open();
+    for (let index = 0; index < current.fields.length; index++) {
+      const input = await edit(index, blank);
+      await act(async () => button("Preview message").click());
+      expect(host.textContent).toContain(
+        `Showing the last valid preview. ${current.fields[index].label} is required.`,
+      );
+      expect(input.hasAttribute("aria-invalid")).toBe(false);
+      expect(input.value).toBe(blank);
+      await act(async () => button("Edit message").click());
+      await edit(index, "Recovered text");
+    }
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 750)));
+    expect(
+      transport.mock.calls.filter(([path]) => path.endsWith("/preview")),
+    ).toHaveLength(0);
+    expect(writes()).toHaveLength(0);
   },
 );
