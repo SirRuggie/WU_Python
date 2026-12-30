@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import hikari
@@ -42,6 +42,14 @@ def _event_row(uid="sync-1", start=None, panel_channel_id=None, panel_message_id
         panel_channel_id=panel_channel_id, panel_message_id=panel_message_id,
     )
     return row
+
+
+async def _send_dm(mongo, bot, event, response, url, delivery_type, **kwargs):
+    if schema.event_id(event["uid"]) not in mongo.fwa_sync_events.documents:
+        mongo.fwa_sync_events.documents[schema.event_id(event["uid"])] = schema.new_event_doc(
+            dict(event, start=panel._start_of(event))
+        )
+    return await panel.send_dm(mongo, bot, event, response, url, delivery_type, **kwargs)
 
 
 def _texts(container):
@@ -199,7 +207,7 @@ def test_reminders_all_selects_every_offset():
 
 
 # ---- DM replace deletes previous id ----
-def test_send_dm_deletes_previous_message_before_sending():
+def test_send_dm_deletes_previous_message_after_sending():
     rest = FakeRest()
     bot = SimpleNamespace(rest=rest)
     mongo = FakeMongo()
@@ -211,7 +219,7 @@ def test_send_dm_deletes_previous_message_before_sending():
     )
     mongo.fwa_sync_responses.documents[response["_id"]] = response
 
-    result = asyncio.run(panel.send_dm(mongo, bot, event, response, "https://band.us", "once"))
+    result = asyncio.run(_send_dm(mongo, bot, event, response, "https://band.us", "once"))
 
     assert result.sent is True
     assert (111, 222) in rest.deleted_messages
@@ -754,20 +762,19 @@ def test_send_dm_stores_dm_delete_at_about_ttl_from_now(monkeypatch):
 
     async def run():
         before = datetime.now(timezone.utc)
-        result = await panel.send_dm(mongo, bot, event, response, "https://band.us", "once")
+        result = await _send_dm(mongo, bot, event, response, "https://band.us", "once")
         stored = mongo.fwa_sync_responses.documents[response["_id"]]
         delta = (stored["dm_delete_at"] - before).total_seconds()
         assert result.sent is True
-        assert abs(delta - panel.DM_TTL_SECONDS) < 10
+        assert abs(delta - panel.DM_MIN_VISIBLE_SECONDS) < 10
         assert stored["dm_message_id"] is not None
         # drain the timer task this scheduled (instant sleep) so it doesn't leak
         await asyncio.gather(*panel._dm_delete_tasks)
 
     asyncio.run(run())
-    # the timer that send_dm scheduled ran (instant sleep) and cleared the DM fields,
-    # leaving status untouched - same contract as _delete_dm_after tested directly below.
+    # An early timer wake must preserve the stored fields until the actual deadline.
     stored = mongo.fwa_sync_responses.documents[response["_id"]]
-    assert "dm_message_id" not in stored
+    assert stored["dm_message_id"] is not None
     assert stored["status"] == "in"
 
 
@@ -796,14 +803,14 @@ def test_send_timed_reminder_dm_is_passive_and_keeps_response_state(monkeypatch)
 
     async def run():
         before = datetime.now(timezone.utc)
-        result = await panel.send_dm(
+        result = await _send_dm(
             mongo, bot, event, response, "https://band.us", "timed_reminder"
         )
         stored = mongo.fwa_sync_responses.documents[response["_id"]]
         delta = (stored["dm_delete_at"] - before).total_seconds()
         texts = _texts(rest.sent_components[0])
         assert result.sent is True
-        assert abs(delta - panel.DM_TTL_SECONDS) < 10
+        assert abs(delta - panel.DM_MIN_VISIBLE_SECONDS) < 10
         assert (111, 222) in rest.deleted_messages
         assert texts[0].endswith("FWA SYNC TIME REMINDER")
         assert "<t:" in texts[1] and ":R>" in texts[1]
@@ -839,13 +846,13 @@ def test_send_dm_schedules_timer_at_real_ttl_delay(monkeypatch):
     mongo.fwa_sync_responses.documents[response["_id"]] = response
 
     async def run():
-        result = await panel.send_dm(mongo, bot, event, response, "https://band.us", "once")
+        result = await _send_dm(mongo, bot, event, response, "https://band.us", "once")
         assert result.sent is True
         await asyncio.gather(*panel._dm_delete_tasks)
 
     asyncio.run(run())
     assert len(recorded) == 1
-    assert 590 <= recorded[0] <= 600
+    assert 290 <= recorded[0] <= 300
 
 
 def test_delete_dm_after_deletes_when_message_id_still_matches(monkeypatch):
@@ -937,3 +944,412 @@ def test_availability_updates_panel_without_private_confirmation(handler, status
     assert len(ctx.responses) == 1 and ctx.responses[0]["edit"] is True
     assert "<@42>" in "\n".join(_texts(ctx.responses[0]["components"][0]))
     assert ctx.interaction.executed == []
+
+
+@pytest.mark.parametrize('minutes_after,delete_after', [(-60, 10), (-10, 10), (0, 10), (4, 10), (5, 10), (6, 11), (30, 35)])
+@pytest.mark.parametrize('naive', [False, True])
+def test_dm_delete_time_uses_sync_and_late_send_minimum(minutes_after, delete_after, naive):
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+    sent = start + timedelta(minutes=minutes_after)
+    value = start.replace(tzinfo=None) if naive else start
+    assert panel.dm_delete_time(value, sent) == start + timedelta(minutes=delete_after)
+
+
+def test_send_failure_preserves_previous_dm_and_fields():
+    event = _event_row()
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       dm_channel_id=111, dm_message_id=222,
+                                       dm_delete_at=event['start_at'])
+    mongo = FakeMongo(responses=[response])
+    rest = FakeRest(failures={42: 1})
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                      response, 'https://band.us', 'once'))
+    assert not result.sent
+    assert rest.deleted_messages == []
+    assert mongo.fwa_sync_responses.documents[response['_id']] == response
+
+
+@pytest.mark.parametrize('delete_failures', [1, 2])
+def test_previous_delete_failure_retries_once_without_resending(delete_failures, monkeypatch):
+    event = _event_row()
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       dm_channel_id=111, dm_message_id=222)
+    mongo = FakeMongo(responses=[response])
+    rest = FakeRest(failures={222: delete_failures})
+    calls = []
+    delete_message = rest.delete_message
+
+    async def deleting(channel, message):
+        calls.append((channel, message))
+        stored = mongo.fwa_sync_responses.documents[response['_id']]
+        assert stored['dm_message_id'] != 222
+        await delete_message(channel, message)
+
+    rest.delete_message = deleting
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                      response, 'https://band.us', 'timed_reminder'))
+    assert result.sent
+    assert len(rest.create_calls) == 1
+    assert calls == [(111, 222), (111, 222)]
+
+
+@pytest.mark.parametrize('store_failures', [1, 2])
+def test_acknowledged_send_stays_sent_after_tracking_store_failure(store_failures, monkeypatch):
+    from extensions.tasks import band_sync_ical as sync
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+    event = {'uid': 'sync-1', 'start': start, 'calendar': 'Sync3', 'summary': 'FWA sync'}
+    response = schema.new_response_doc('sync-1', 42, start, schema.event_version(event),
+                                       'in', reminders=[60], dm_channel_id=111, dm_message_id=222)
+    delivery = schema.new_delivery_doc(event, '60', 42)
+    mongo = FakeMongo(events=[schema.new_event_doc(event)], responses=[response], deliveries=[delivery])
+    rest = FakeRest()
+    monkeypatch.setattr(sync, 'bot_instance', SimpleNamespace(rest=rest))
+    update = mongo.fwa_sync_responses.update_one
+    remaining = store_failures
+
+    async def failing_store(query, value, **kwargs):
+        nonlocal remaining
+        if value.get('$set', {}).get('dm_message_id') and remaining:
+            remaining -= 1
+            raise RuntimeError('store unavailable')
+        return await update(query, value, **kwargs)
+
+    mongo.fwa_sync_responses.update_one = failing_store
+    asyncio.run(sync.deliver_outstanding(mongo, event, start - timedelta(hours=1)))
+    assert len(rest.create_calls) == 1
+    assert mongo.fwa_sync_deliveries.documents[delivery['_id']]['status'] == 'sent'
+    if store_failures == 2:
+        assert mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id'] == 222
+        assert rest.deleted_messages == []
+    else:
+        assert mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id'] == 9001
+        assert rest.deleted_messages == [(111, 222)]
+
+
+def test_returned_old_message_id_is_never_deleted():
+    event = _event_row()
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       dm_channel_id=42, dm_message_id=9001)
+    mongo = FakeMongo(responses=[response])
+    rest = FakeRest()
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                      response, 'https://band.us', 'once'))
+    assert result.sent
+    assert rest.deleted_messages == []
+
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_button_send_has_one_result_log(failure, capsys):
+    event = _event_row()
+    mongo = FakeMongo(events=[event])
+    rest = FakeRest(failures={42: 1} if failure else {})
+    asyncio.run(panel.fwa_sync_dm_once(FakeCtx(42), 'sync-1',
+                                      bot=SimpleNamespace(rest=rest), mongo=mongo))
+    lines = [line for line in capsys.readouterr().out.splitlines() if 'button DM' in line]
+    outcome = 'RuntimeError' if failure else 'sent'
+    assert lines == [f'[FWA Sync Panel] button DM uid=sync-1 user=42 result={outcome}']
+
+
+def test_replacement_timers_are_bounded_and_shutdown_clears_them():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in')
+        mongo = FakeMongo(responses=[response])
+        bot = SimpleNamespace(rest=FakeRest())
+        for _ in range(25):
+            result = await _send_dm(mongo, bot, event, response, 'https://band.us', 'once')
+            assert result.sent
+        assert len(panel._dm_delete_by_response) == 1
+        assert len([task for task in panel._dm_delete_tasks if not task.cancelling()]) == 1
+        await panel.cancel_dm_delete_tasks()
+        assert panel._dm_delete_tasks == set()
+        assert panel._dm_delete_by_response == {}
+    asyncio.run(run())
+
+
+def test_concurrent_replacements_refresh_tracking_under_lock():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                           dm_channel_id=111, dm_message_id=222)
+        mongo = FakeMongo(responses=[response])
+        rest = FakeRest()
+        bot = SimpleNamespace(rest=rest)
+        results = await asyncio.gather(*[
+            _send_dm(mongo, bot, event, response, 'https://band.us', 'once')
+            for _ in range(2)
+        ])
+        assert all(result.sent for result in results)
+        assert rest.deleted_messages == [(111, 222), (42, 9001)]
+        assert mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id'] == 9002
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_late_slow_send_deadline_uses_message_creation_timestamp():
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+
+    class SlowRest(FakeRest):
+        async def create_message(self, *args, **kwargs):
+            message = await super().create_message(*args, **kwargs)
+            message.timestamp = start + timedelta(minutes=30)
+            return message
+
+    event = _event_row(start=start)
+    response = schema.new_response_doc('sync-1', 42, start, 'v1', 'in')
+    mongo = FakeMongo(responses=[response])
+    asyncio.run(_send_dm(mongo, SimpleNamespace(rest=SlowRest()), event,
+                             response, 'https://band.us', 'once'))
+    assert mongo.fwa_sync_responses.documents[response['_id']]['dm_delete_at'] == start + timedelta(minutes=35)
+
+
+@pytest.mark.parametrize('steps', [('60', '10', '0'), ('60',), ('once',), ('once', '60'), ('60', 'once')])
+def test_reminder_and_button_lifetime_sequences(steps, monkeypatch):
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+    clock = [start - timedelta(hours=1)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    class LiveRest(FakeRest):
+        def __init__(self):
+            super().__init__()
+            self.live = set()
+            self.footers = []
+
+        async def create_message(self, channel, *, components=None):
+            message = await super().create_message(channel, components=components)
+            message.timestamp = clock[0]
+            self.live.add(message.id)
+            self.footers.append(_texts(components[0])[-1])
+            return message
+
+        async def delete_message(self, channel, message):
+            await super().delete_message(channel, message)
+            self.live.discard(message)
+
+    monkeypatch.setattr(panel, 'datetime', Clock)
+    event = _event_row(start=start)
+    response = schema.new_response_doc('sync-1', 42, start, 'v1', 'in')
+    mongo = FakeMongo(responses=[response])
+    rest = LiveRest()
+    bot = SimpleNamespace(rest=rest)
+
+    async def run():
+        for step in steps:
+            if step != 'once':
+                clock[0] = start - timedelta(minutes=int(step))
+            result = await _send_dm(mongo, bot, event, response, 'https://band.us',
+                                         'once' if step == 'once' else 'timed_reminder')
+            assert result.sent
+            assert len(rest.live) == 1
+            stored = mongo.fwa_sync_responses.documents[response['_id']]
+            assert stored['dm_delete_at'] == start + timedelta(minutes=10)
+            assert rest.footers[-1] == f'-# This message will be deleted <t:{int(stored["dm_delete_at"].timestamp())}:R>'
+        clock[0] = start + timedelta(minutes=9, seconds=59)
+        await panel.delete_due_dm(mongo, bot, response['_id'], clock[0])
+        assert len(rest.live) == 1
+        clock[0] = start + timedelta(minutes=10)
+        await panel.delete_due_dm(mongo, bot, response['_id'], clock[0])
+        assert rest.live == set()
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('action', ['in', 'maybe', 'no', 'reminders'])
+def test_every_dm_control_keeps_stored_delete_deadline(action):
+    event = _event_row()
+    deadline = event['start_at'] + timedelta(minutes=10)
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       reminders=[60], dm_channel_id=42, dm_message_id=9001,
+                                       dm_delete_at=deadline)
+    mongo = FakeMongo(events=[event], responses=[response])
+    ctx = FakeCtx(42, values=['10'])
+    handler = getattr(panel, 'fwa_sync_' + action)
+    asyncio.run(handler(ctx, 'sync-1', bot=None, mongo=mongo))
+    assert mongo.fwa_sync_responses.documents[response['_id']]['dm_delete_at'] == deadline
+    assert f'-# This message will be deleted <t:{int(deadline.timestamp())}:R>' in _texts(ctx.responses[0]['components'][0])
+
+
+def test_rsvp_during_replacement_keeps_new_message_tracking():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in')
+        mongo = FakeMongo(events=[event], responses=[response])
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        class PausedRest(FakeRest):
+            async def create_message(self, *args, **kwargs):
+                started.set()
+                await resume.wait()
+                return await super().create_message(*args, **kwargs)
+
+        bot = SimpleNamespace(rest=PausedRest())
+        sending = asyncio.create_task(_send_dm(mongo, bot, event, response, 'https://band.us', 'once'))
+        await started.wait()
+        updating = asyncio.create_task(panel.upsert_response(mongo, 'sync-1', event, 42, 'maybe', [10]))
+        resume.set()
+        await asyncio.gather(sending, updating)
+        stored = mongo.fwa_sync_responses.documents[response['_id']]
+        assert stored['status'] == 'maybe'
+        assert stored['dm_message_id'] == 9001
+        assert stored['dm_delete_at'] is not None
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_older_nonce_replay_cannot_replace_newer_tracked_dm():
+    event = _event_row()
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       dm_channel_id=42, dm_message_id=9002,
+                                       dm_delete_at=event['start_at'] + timedelta(minutes=10))
+    mongo = FakeMongo(responses=[response])
+    rest = FakeRest()  # returns the older 9001, as an enforced nonce replay would
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                      response, 'https://band.us', 'timed_reminder', nonce='old-delivery'))
+    assert result.sent
+    assert rest.deleted_messages == [(42, 9001)]
+    assert mongo.fwa_sync_responses.documents[response['_id']] == response
+
+
+def test_noop_tracking_store_still_counts_as_stored():
+    event = _event_row()
+    response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                       dm_channel_id=42, dm_message_id=9001)
+    mongo = FakeMongo(responses=[response])
+    update = mongo.fwa_sync_responses.update_one
+
+    async def noop(query, value, **kwargs):
+        await update(query, value, **kwargs)
+        return SimpleNamespace(matched_count=1, modified_count=0)
+
+    mongo.fwa_sync_responses.update_one = noop
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=FakeRest()), event,
+                                      response, 'https://band.us', 'once'))
+    assert result.sent
+    assert result.error_type == ''
+
+
+def test_cleanup_and_replacement_serialize_without_losing_new_tracking():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in',
+                                           dm_channel_id=42, dm_message_id=222,
+                                           dm_delete_at=event['start_at'])
+        mongo = FakeMongo(events=[event], responses=[response])
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        class PausedRest(FakeRest):
+            async def delete_message(self, channel, message):
+                if message == 222:
+                    started.set()
+                    await resume.wait()
+                await super().delete_message(channel, message)
+
+        bot = SimpleNamespace(rest=PausedRest())
+        cleanup = asyncio.create_task(panel.delete_due_dm(mongo, bot, response['_id'], event['start_at']))
+        await started.wait()
+        replacement = asyncio.create_task(_send_dm(mongo, bot, event, response, 'https://band.us', 'once'))
+        resume.set()
+        await asyncio.gather(cleanup, replacement)
+        assert mongo.fwa_sync_responses.documents[response['_id']]['dm_message_id'] == 9001
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+def test_reschedule_during_send_deletes_stale_accepted_dm():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in')
+        newer = dict(response, event_version='v2', dm_message_id=9999, dm_channel_id=42)
+        mongo = FakeMongo(responses=[response])
+
+        class RescheduledRest(FakeRest):
+            async def create_message(self, *args, **kwargs):
+                message = await super().create_message(*args, **kwargs)
+                mongo.fwa_sync_responses.documents[response['_id']] = newer
+                return message
+
+        rest = RescheduledRest()
+        result = await _send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                     response, 'https://band.us', 'once')
+        assert result.sent
+        assert result.error_type == 'ResponseChanged'
+        assert mongo.fwa_sync_responses.documents[response['_id']] == newer
+        assert rest.deleted_messages == [(42, 9001)]
+        await panel.cancel_dm_delete_tasks()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('edit_fails', [False, True])
+def test_late_slow_send_corrects_footer_without_resending(edit_fails, monkeypatch, capsys):
+    start = datetime(2026, 12, 30, 18, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(minutes=4)
+
+    class SlowRest(FakeRest):
+        async def create_message(self, *args, **kwargs):
+            message = await super().create_message(*args, **kwargs)
+            message.timestamp = start + timedelta(minutes=6)
+            return message
+
+        async def edit_message(self, *args, **kwargs):
+            if edit_fails:
+                raise RuntimeError('edit unavailable')
+            return await super().edit_message(*args, **kwargs)
+
+    monkeypatch.setattr(panel, 'datetime', Clock)
+    event = _event_row(start=start)
+    response = schema.new_response_doc('sync-1', 42, start, 'v1', 'in')
+    mongo = FakeMongo(responses=[response])
+    rest = SlowRest()
+    result = asyncio.run(_send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                      response, 'https://band.us', 'once'))
+    assert result.sent
+    assert len(rest.create_calls) == 1
+    deadline = start + timedelta(minutes=11)
+    assert mongo.fwa_sync_responses.documents[response['_id']]['dm_delete_at'] == deadline
+    if edit_fails:
+        assert 'DM deadline footer update failed' in capsys.readouterr().out
+    else:
+        assert _texts(rest.edit_components[0][0])[-1] == f'-# This message will be deleted <t:{int(deadline.timestamp())}:R>'
+
+
+def test_repeated_tracking_failures_use_one_cleanup_worker():
+    async def run():
+        event = _event_row()
+        response = schema.new_response_doc('sync-1', 42, event['start_at'], 'v1', 'in')
+        mongo = FakeMongo(responses=[response])
+        rest = FakeRest()
+
+        async def failing(*args, **kwargs):
+            raise RuntimeError('store unavailable')
+
+        mongo.fwa_sync_responses.update_one = failing
+        for _ in range(25):
+            result = await _send_dm(mongo, SimpleNamespace(rest=rest), event,
+                                         response, 'https://band.us', 'once')
+            assert result.sent
+        assert len(panel._untracked_dms) == 25
+        assert len(panel._dm_delete_tasks) == 1
+        await panel.cancel_dm_delete_tasks()
+        assert panel._untracked_dms == {}
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('write', ['rsvp', 'button'])
+def test_stale_response_creation_does_not_restore_rescheduled_answers(write):
+    stale = _event_row()
+    current = _event_row(start=stale['start_at'] + timedelta(hours=1))
+    mongo = FakeMongo(events=[current])
+    if write == 'rsvp':
+        result = asyncio.run(panel.upsert_response(mongo, 'sync-1', stale, 42, 'in', [60]))
+    else:
+        result = asyncio.run(panel.upsert_dm_only(mongo, 'sync-1', stale, 42))
+    assert result is None
+    assert mongo.fwa_sync_responses.documents == {}

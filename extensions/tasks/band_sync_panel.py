@@ -14,6 +14,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from weakref import WeakValueDictionary
 
 import hikari
 import lightbulb
@@ -54,8 +55,9 @@ REMINDER_LABEL = {
 MSG_PASSED = "This sync has passed."
 MSG_OPT_IN_FIRST = "Select Yes or Maybe first. Then select your reminders."
 
-# DECISIONS.md D006: every sync DM auto-deletes this long after it is sent.
-DM_TTL_SECONDS = 600
+# D006, 2026-12-30: retain the latest DM through the sync, including late sends.
+DM_AFTER_SYNC_SECONDS = 600
+DM_MIN_VISIBLE_SECONDS = 300
 
 # Tasks scheduled by _schedule_dm_delete, kept alive here (not by the caller) so they
 # are never garbage-collected mid-sleep - same pattern as
@@ -63,6 +65,12 @@ DM_TTL_SECONDS = 600
 # loader/listener of its own (see the note above), so band_sync_ical.py's
 # on_bot_stopping calls cancel_dm_delete_tasks() directly for a clean shutdown.
 _dm_delete_tasks: set = set()
+_dm_delete_by_response: dict = {}
+_dm_locks: WeakValueDictionary = WeakValueDictionary()
+_event_locks: WeakValueDictionary = WeakValueDictionary()
+_untracked_dms: dict = {}
+_untracked_dm_worker = None
+_untracked_dm_changed = None
 
 PERMANENT_DM_ERRORS = (
     hikari.BadRequestError,
@@ -129,17 +137,22 @@ async def upsert_response(mongo, uid, event, user_id, status, reminders):
     """Replace the response doc in place (never appended, per schema.new_response_doc's
     own docstring). Preserves any dm_channel_id/dm_message_id already on file so a
     status change never orphans the DM-replace tracking in D001."""
-    existing = await response_row(mongo, uid, user_id)
-    doc = schema.new_response_doc(
-        uid, user_id, event["start_at"], event["event_version"], status,
-        reminders=reminders,
-        dm_channel_id=existing.get("dm_channel_id") if existing else None,
-        dm_message_id=existing.get("dm_message_id") if existing else None,
-        dm_delete_at=existing.get("dm_delete_at") if existing else None,
-        now=datetime.now(timezone.utc),
-    )
-    await mongo.fwa_sync_responses.update_one({"_id": doc["_id"]}, {"$set": doc}, upsert=True)
-    return doc
+    async with event_lock(uid):
+        if not await _current_event_matches(mongo, event):
+            return None
+        response_id = schema.response_id(uid, user_id)
+        async with _dm_lock(response_id):
+            existing = await response_row(mongo, uid, user_id)
+            doc = schema.new_response_doc(
+                uid, user_id, event["start_at"], event["event_version"], status,
+                reminders=reminders,
+                dm_channel_id=existing.get("dm_channel_id") if existing else None,
+                dm_message_id=existing.get("dm_message_id") if existing else None,
+                dm_delete_at=existing.get("dm_delete_at") if existing else None,
+                now=datetime.now(timezone.utc),
+            )
+            await mongo.fwa_sync_responses.update_one({"_id": doc["_id"]}, {"$set": doc}, upsert=True)
+            return doc
 
 
 async def upsert_dm_only(mongo, uid, event, user_id):
@@ -147,12 +160,17 @@ async def upsert_dm_only(mongo, uid, event, user_id):
     somewhere to store dm_channel_id/dm_message_id. status stays None - "DM me the
     time" is a one-time send, not an RSVP, so it must never mark anyone Not going
     (refuter-03 must-fix 3)."""
-    doc = schema.new_response_doc(
-        uid, user_id, event["start_at"], event["event_version"], None,
-        reminders=[], now=datetime.now(timezone.utc),
-    )
-    await mongo.fwa_sync_responses.update_one({"_id": doc["_id"]}, {"$set": doc}, upsert=True)
-    return doc
+    async with event_lock(uid):
+        if not await _current_event_matches(mongo, event):
+            return None
+        doc = schema.new_response_doc(
+            uid, user_id, event["start_at"], event["event_version"], None,
+            reminders=[], now=datetime.now(timezone.utc),
+        )
+        await mongo.fwa_sync_responses.update_one(
+            {"_id": doc["_id"]}, {"$setOnInsert": doc}, upsert=True
+        )
+        return await response_row(mongo, uid, user_id)
 
 
 # ---- Rendering ----
@@ -364,111 +382,293 @@ def dm_container(event, url, response, delete_at=None, delivery_type=None):
     return [Container(accent_color=WU_GOLD, components=components)]
 
 
-async def _delete_dm_after(mongo, bot, response_id, channel_id, message_id, delete_at):
-    """Sleep until `delete_at`, then delete (channel_id, message_id) - but only if
-    `response_id` still holds that exact dm_message_id (D006's in-process timer). A
-    newer DM (send_dm called again) already deleted this one and stored its own id, so
-    finding a mismatch here means there is nothing left for this task to do."""
-    delay = max(0.0, (delete_at - datetime.now(timezone.utc)).total_seconds())
-    await asyncio.sleep(delay)
-
-    try:
-        current = await mongo.fwa_sync_responses.find_one({"_id": response_id})
-    except Exception as exc:
-        print(f"[FWA Sync Panel] dm auto-delete lookup failed id={response_id}: "
-              f"{type(exc).__name__}: {exc}")
-        return
-    if not current or current.get("dm_message_id") != message_id:
-        return  # replaced by a newer DM, or the response row itself is gone
-
-    try:
-        await bot.rest.delete_message(channel_id, message_id)
-    except hikari.NotFoundError:
-        pass  # already gone - not an error
-    except Exception as exc:
-        # Transient failure (rate limit, timeout, ...): leave the tracking fields so
-        # band_sync_ical.sweep_dm_deletions retries next pass instead of orphaning the
-        # still-live DM (refuter-03 noted).
-        print(f"[FWA Sync Panel] dm auto-delete failed id={response_id}: "
-              f"{type(exc).__name__}: {exc}")
-        return
-
-    # Status and reminders stay - only the DM tracking fields go (brief DO NOT).
-    await mongo.fwa_sync_responses.update_one(
-        {"_id": response_id},
-        {"$unset": {"dm_channel_id": "", "dm_message_id": "", "dm_delete_at": ""}},
+def dm_delete_time(start_at, sent_at):
+    """Return the shared UTC deadline for scheduled and button DMs."""
+    start = normalize_start(start_at)
+    sent = normalize_start(sent_at)
+    return max(
+        start + timedelta(seconds=DM_AFTER_SYNC_SECONDS),
+        sent + timedelta(seconds=DM_MIN_VISIBLE_SECONDS),
     )
 
 
-def _schedule_dm_delete(mongo, bot, response_id, channel_id, message_id, delete_at):
+def event_lock(uid):
+    """Serialize event time changes with response creation and DM delivery."""
+    lock = _event_locks.get(uid)
+    if lock is None:
+        lock = asyncio.Lock()
+        _event_locks[uid] = lock
+    return lock
+
+
+async def _current_event_matches(mongo, event):
+    current = await event_row(mongo, event["uid"])
+    return current is not None and _start_of(current) == _start_of(event)
+
+
+def _dm_lock(response_id):
+    lock = _dm_locks.get(response_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _dm_locks[response_id] = lock
+    return lock
+
+
+async def delete_due_dm(mongo, bot, response_id, now, expected_message_id=None):
+    """Delete the current due message under the same lock used by replacements."""
+    if not bot:
+        return
+    async with _dm_lock(response_id):
+        current = await mongo.fwa_sync_responses.find_one({"_id": response_id})
+        if not current:
+            return
+        message_id = current.get("dm_message_id")
+        channel_id = current.get("dm_channel_id")
+        delete_at = normalize_start(current.get("dm_delete_at"))
+        if expected_message_id is not None and message_id != expected_message_id:
+            return
+        if not (channel_id and message_id and delete_at) or delete_at > normalize_start(now):
+            return
+        try:
+            await bot.rest.delete_message(channel_id, message_id)
+        except hikari.NotFoundError:
+            pass
+        except Exception as exc:
+            print(f"[FWA Sync Panel] dm auto-delete failed id={response_id}: "
+                  f"{type(exc).__name__}: {exc}")
+            return
+        await mongo.fwa_sync_responses.update_one(
+            {"_id": response_id, "dm_message_id": message_id},
+            {"$unset": {"dm_channel_id": "", "dm_message_id": "", "dm_delete_at": ""}},
+        )
+
+
+async def _delete_dm_after(mongo, bot, response_id, channel_id, message_id, delete_at):
+    """Wait for the stored deadline. Superseded timers cannot affect replacements."""
+    delay = max(0.0, (delete_at - datetime.now(timezone.utc)).total_seconds())
+    await asyncio.sleep(delay)
+    try:
+        await delete_due_dm(mongo, bot, response_id, datetime.now(timezone.utc), message_id)
+    except Exception as exc:
+        print(f"[FWA Sync Panel] dm auto-delete failed id={response_id}: "
+              f"{type(exc).__name__}: {exc}")
+
+
+async def _delete_untracked_dms(changed):
+    """One worker retains cleanup for acknowledged DMs whose stores both failed."""
+    while _untracked_dms:
+        changed.clear()
+        next_deadline = min(item[1] for item in _untracked_dms.values())
+        delay = max(0.0, (next_deadline - datetime.now(timezone.utc)).total_seconds())
+        if delay:
+            try:
+                await asyncio.wait_for(changed.wait(), timeout=delay)
+                continue
+            except asyncio.TimeoutError:
+                pass
+        now = datetime.now(timezone.utc)
+        due = [key for key, item in _untracked_dms.items() if item[1] <= now]
+        for channel_id, message_id in due:
+            item = _untracked_dms.pop((channel_id, message_id), None)
+            if item is None:
+                continue
+            bot = item[0]
+            try:
+                await bot.rest.delete_message(channel_id, message_id)
+            except hikari.NotFoundError:
+                pass
+            except Exception as exc:
+                print(f"[FWA Sync Panel] untracked DM cleanup failed message={message_id}: "
+                      f"{type(exc).__name__}: {exc}")
+
+
+def _schedule_dm_delete(mongo, bot, response_id, channel_id, message_id, delete_at,
+                        tracked=True, uid=None, user_id=None):
+    global _untracked_dm_worker, _untracked_dm_changed
+    if not tracked:
+        _untracked_dms[(channel_id, message_id)] = (bot, delete_at, uid, user_id)
+        if _untracked_dm_worker is None or _untracked_dm_worker.done():
+            _untracked_dm_changed = asyncio.Event()
+            _untracked_dm_worker = asyncio.create_task(_delete_untracked_dms(_untracked_dm_changed))
+            _dm_delete_tasks.add(_untracked_dm_worker)
+            _untracked_dm_worker.add_done_callback(_dm_delete_tasks.discard)
+        _untracked_dm_changed.set()
+        return
+    previous = _dm_delete_by_response.get(response_id)
+    if previous is not None:
+        previous.cancel()
     task = asyncio.create_task(
         _delete_dm_after(mongo, bot, response_id, channel_id, message_id, delete_at)
     )
     _dm_delete_tasks.add(task)
-    task.add_done_callback(_dm_delete_tasks.discard)
+    _dm_delete_by_response[response_id] = task
+
+    def finished(completed):
+        _dm_delete_tasks.discard(completed)
+        if _dm_delete_by_response.get(response_id) is completed:
+            _dm_delete_by_response.pop(response_id, None)
+
+    task.add_done_callback(finished)
+
+
+async def delete_untracked_event_dms(uid):
+    """Retire known accepted old-time DMs while reschedule owns the event lock."""
+    keys = [key for key, item in _untracked_dms.items() if item[2] == uid]
+    for channel_id, message_id in keys:
+        item = _untracked_dms.pop((channel_id, message_id), None)
+        if item is not None:
+            await _delete_replaced_dm(item[0], channel_id, message_id, uid, item[3])
+    if _untracked_dm_changed is not None:
+        _untracked_dm_changed.set()
 
 
 async def cancel_dm_delete_tasks() -> None:
-    """Called from band_sync_ical.py's on_bot_stopping (this module has no listener of
-    its own) so shutdown never leaves a bare sleeping task behind."""
+    """Cancel all sleeping DM timers during shutdown."""
     tasks = list(_dm_delete_tasks)
     for task in tasks:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
     _dm_delete_tasks.clear()
+    _dm_delete_by_response.clear()
+    _untracked_dms.clear()
+
+
+async def _correct_dm_footer(bot, channel_id, message_id, event, response, url,
+                             delivery_type, displayed_deadline, delete_at):
+    if int(displayed_deadline.timestamp()) == int(delete_at.timestamp()):
+        return
+    try:
+        await bot.rest.edit_message(
+            channel_id, message_id,
+            components=dm_container(event, url, response, delete_at, delivery_type),
+        )
+    except Exception as exc:
+        print(f"[FWA Sync Panel] DM deadline footer update failed uid={event.get('uid')} "
+              f"user={response['user_id']} message={message_id}: {type(exc).__name__}: {exc}")
+
+
+async def _delete_replaced_dm(bot, channel_id, message_id, uid, user_id):
+    for attempt in range(2):
+        try:
+            await bot.rest.delete_message(channel_id, message_id)
+            return
+        except hikari.NotFoundError:
+            return
+        except Exception as exc:
+            if isinstance(exc, PERMANENT_DM_ERRORS) or attempt == 1:
+                print(f"[FWA Sync Panel] could not delete previous DM uid={uid} "
+                      f"user={user_id}: {type(exc).__name__}: {exc}")
+                return
 
 
 # ---- DM delivery (D001: one DM per user per event, replaced not appended) ----
-async def send_dm(mongo, bot, event, response, url, delivery_type):
-    """Deliver one DM for (uid, user), deleting any previous DM tracked on
-    `response` first. `event` needs uid/summary/start_at (or start)/calendar. Never
-    raises - failures come back as a DmSendResult so the caller can decide on retry.
+async def send_dm(mongo, bot, event, response, url, delivery_type, *, nonce=None,
+                  reminder_offset=None):
+    """Send, track, then replace the previous DM for this member and event."""
+    async with event_lock(event["uid"]):
+        if not await _current_event_matches(mongo, event):
+            return DmSendResult(False, permanent=True, error_type="EventChanged")
+        return await _send_dm_for_current_event(
+            mongo, bot, event, response, url, delivery_type, nonce=nonce,
+            reminder_offset=reminder_offset
+        )
 
-    Every DM sent here carries DECISIONS.md D006's auto-delete: it schedules an
-    in-process timer for DM_TTL_SECONDS from now (band_sync_ical.sweep_dm_deletions is
-    the restart backstop for that timer)."""
+
+async def _send_dm_for_current_event(mongo, bot, event, response, url, delivery_type,
+                                     *, nonce=None, reminder_offset=None):
     if not bot:
         return DmSendResult(False, error_type="BotUnavailable",
                             detail="bot instance unavailable")
-
-    user_id = response["user_id"]
-    old_channel_id = response.get("dm_channel_id")
-    old_message_id = response.get("dm_message_id")
-    if old_channel_id and old_message_id:
+    async with _dm_lock(response["_id"]):
+        current = await mongo.fwa_sync_responses.find_one({"_id": response["_id"]})
+        if current is None:
+            error_type = "OptInRemoved" if reminder_offset is not None else "ResponseRemoved"
+            return DmSendResult(False, permanent=True, error_type=error_type)
+        if reminder_offset is not None and (
+            current.get("status") not in schema.REMINDER_STATUSES
+            or reminder_offset not in (current.get("reminders") or ())
+        ):
+            return DmSendResult(False, permanent=True, error_type="OptInRemoved")
+        response = schema.normalize_response(current)
+        old_channel_id = current.get("dm_channel_id")
+        old_message_id = current.get("dm_message_id")
+        user_id = response["user_id"]
         try:
-            await bot.rest.delete_message(old_channel_id, old_message_id)
-        except hikari.NotFoundError:
-            pass  # already gone - not an error
+            user = await bot.rest.fetch_user(user_id)
+            channel = await bot.rest.create_dm_channel(user.id)
+            delete_at = dm_delete_time(_start_of(event), datetime.now(timezone.utc))
+            displayed_deadline = delete_at
+            components = dm_container(
+                event, url, response, delete_at=delete_at, delivery_type=delivery_type
+            )
+            message_options = {"nonce": nonce} if nonce is not None else {}
+            message = await bot.rest.create_message(
+                channel=channel, components=components, **message_options
+            )
         except Exception as exc:
-            print(f"[FWA Sync Panel] could not delete previous DM uid={event.get('uid')} "
-                  f"user={user_id}: {type(exc).__name__}: {exc}")
+            return DmSendResult(
+                False, permanent=isinstance(exc, PERMANENT_DM_ERRORS),
+                error_type=type(exc).__name__, detail=_error_detail(exc),
+            )
 
-    delete_at = datetime.now(timezone.utc) + timedelta(seconds=DM_TTL_SECONDS)
-    try:
-        user = await bot.rest.fetch_user(user_id)
-        channel = await bot.rest.create_dm_channel(user.id)
-        components = dm_container(
-            event, url, response, delete_at=delete_at, delivery_type=delivery_type
-        )
-        message = await bot.rest.create_message(channel=channel, components=components)
-    except Exception as exc:
-        return DmSendResult(
-            False,
-            permanent=isinstance(exc, PERMANENT_DM_ERRORS),
-            error_type=type(exc).__name__,
-            detail=_error_detail(exc),
-        )
+        sent_at = normalize_start(getattr(message, "timestamp", None)) or datetime.now(timezone.utc)
+        delete_at = dm_delete_time(_start_of(event), sent_at)
+        channel_id = int(getattr(channel, "id", channel))
+        message_id = int(message.id)
+        if old_message_id == message_id and current.get("dm_delete_at"):
+            _schedule_dm_delete(
+                mongo, bot, response["_id"], channel_id, message_id,
+                normalize_start(current["dm_delete_at"]),
+            )
+            return DmSendResult(True)
+        if old_message_id and message_id < int(old_message_id):
+            # Discord snowflakes increase with creation time. A stable nonce can
+            # recover an earlier reminder after a newer DM already replaced it.
+            await _delete_replaced_dm(bot, channel_id, message_id, event.get("uid"), user_id)
+            return DmSendResult(True)
+        tracking_error = None
+        for attempt in range(2):
+            try:
+                stored = await mongo.fwa_sync_responses.update_one(
+                    {"_id": response["_id"], "event_version": current.get("event_version")},
+                    {"$set": {"dm_channel_id": channel_id, "dm_message_id": message_id,
+                               "dm_delete_at": delete_at}},
+                )
+                if not stored.matched_count:
+                    # A reschedule removed this response or created a newer version
+                    # while Discord was sending. Retire the now-stale accepted DM.
+                    await _delete_replaced_dm(
+                        bot, channel_id, message_id, event.get("uid"), user_id
+                    )
+                    return DmSendResult(True, error_type="ResponseChanged")
+                tracking_error = None
+                break
+            except Exception as exc:
+                tracking_error = exc
+        if tracking_error is not None:
+            print(f"[FWA Sync Panel] DM sent but tracking failed uid={event.get('uid')} "
+                  f"user={user_id} message={message_id} old_message={old_message_id}: "
+                  f"{type(tracking_error).__name__}: {tracking_error}")
+            _schedule_dm_delete(mongo, bot, response["_id"], channel_id, message_id,
+                                delete_at, tracked=False, uid=event["uid"], user_id=user_id)
+            await _correct_dm_footer(
+                bot, channel_id, message_id, event, response, url, delivery_type,
+                displayed_deadline, delete_at,
+            )
+            return DmSendResult(True, error_type="TrackingStoreError",
+                                detail=_error_detail(tracking_error))
 
-    channel_id = int(getattr(channel, "id", channel))
-    message_id = int(message.id)
-    await mongo.fwa_sync_responses.update_one(
-        {"_id": response["_id"]},
-        {"$set": {"dm_channel_id": channel_id, "dm_message_id": message_id,
-                   "dm_delete_at": delete_at}},
-    )
-    _schedule_dm_delete(mongo, bot, response["_id"], channel_id, message_id, delete_at)
-    return DmSendResult(True)
+        _schedule_dm_delete(mongo, bot, response["_id"], channel_id, message_id, delete_at)
+        await _correct_dm_footer(
+            bot, channel_id, message_id, event, response, url, delivery_type,
+            displayed_deadline, delete_at,
+        )
+        if old_channel_id and old_message_id and old_message_id != message_id:
+            await _delete_replaced_dm(
+                bot, old_channel_id, old_message_id, event.get("uid"), user_id
+            )
+        return DmSendResult(True)
 
 
 # ---- Channel panel lifecycle (D003) ----
@@ -639,7 +839,10 @@ async def _apply_status(ctx, mongo, bot, uid, status):
         if existing and existing.get("status") in schema.REMINDER_STATUSES:
             reminders = existing.get("reminders") or []
     # "no" clears reminders - only Yes/Maybe count as attending (DECISIONS.md D007).
-    await upsert_response(mongo, uid, event, user_id, status, reminders)
+    updated = await upsert_response(mongo, uid, event, user_id, status, reminders)
+    if updated is None:
+        await _answer(ctx, MSG_PASSED)
+        return
 
     config = await config_row(mongo)
     url = band_url(event, config)
@@ -703,10 +906,15 @@ async def fwa_sync_dm_once(
     response = await response_row(mongo, uid, user_id)
     if response is None:
         response = await upsert_dm_only(mongo, uid, event, user_id)
+        if response is None:
+            await _answer(ctx, MSG_PASSED)
+            return
 
     config = await config_row(mongo)
     url = band_url(event, config)
     result = await send_dm(mongo, bot, event, response, url, "once")
+    outcome = "sent" if result.sent else result.error_type
+    print(f"[FWA Sync Panel] button DM uid={uid} user={user_id} result={outcome}")
     if result.sent:
         await _answer(ctx, "Sent - check your DMs.")
     else:
@@ -739,7 +947,10 @@ async def fwa_sync_reminders(
         reminders = [60, 10, 0]
     else:
         reminders = sorted({int(v) for v in values if v != "all"}, reverse=True)
-    await upsert_response(mongo, uid, event, user_id, response["status"], reminders)
+    updated = await upsert_response(mongo, uid, event, user_id, response["status"], reminders)
+    if updated is None:
+        await _answer(ctx, MSG_PASSED)
+        return
 
     config = await config_row(mongo)
     url = band_url(event, config)
