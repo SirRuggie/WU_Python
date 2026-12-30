@@ -35,6 +35,20 @@ export function supportsHistory(target: string) {
     /\/manage\/text-commands\/[^/]+$/.test(target)
   );
 }
+export function historyRestoreCopy(target: string) {
+  if (/\/manage\/content\/decision--(?:approval|denial)$/.test(target))
+    return {
+      description: "Restoring applies to the next decision.",
+      confirm:
+        "Restore this saved text? It replaces the current text and applies to the next decision.",
+    };
+  return {
+    description:
+      "Saved edits from the dashboard and connected /manage editors appear here. Restoring does not publish a Discord post.",
+    confirm:
+      "Restore these saved settings? This replaces the current saved version. It does not send a Discord message.",
+  };
+}
 const display = (value: unknown) =>
   value === undefined || value === null || value === ""
     ? "Empty"
@@ -76,6 +90,7 @@ export default function ChangeHistory({
   const requestId = useRef(""),
     checking = useRef(false);
   const query = "?target=" + encodeURIComponent(target);
+  const restoreCopy = historyRestoreCopy(target);
   const removedPointsField = (row: Entry) =>
     /\/operations\/fwa_points(?:\/settings)?$/.test(target) &&
     (Object.hasOwn(row.before, "watch_list") ||
@@ -190,10 +205,7 @@ export default function ChangeHistory({
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
         <summary>History</summary>
-        <p className="small">
-          Saved edits from the dashboard and connected /manage editors appear
-          here. Restoring does not publish a Discord post.
-        </p>
+        <p className="small">{restoreCopy.description}</p>
         {loading && <p role="status">Loading history…</p>}
         <LoadError
           message={error}
@@ -332,7 +344,7 @@ export default function ChangeHistory({
       </details>
       {confirmSide && (
         <ConfirmDialog
-          text="Restore these saved settings? This replaces the current saved version. It does not send a Discord message."
+          text={restoreCopy.confirm}
           confirmLabel="Restore"
           onCancel={() => setConfirmSide(null)}
           onConfirm={() => {

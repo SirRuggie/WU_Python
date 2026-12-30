@@ -22,6 +22,7 @@ def test_decision_schema_preview_and_lifetime(kind, count):
         document = await content.editor_document(item, loaded, mongo=mongo)
         assert document['description'] == 'Changes apply to the next decision.'
         assert len(document['fields']) == count
+        assert all(field['required'] for field in document['fields'])
         assert all(field['type'] == 'textarea' and field['key'].endswith('.body') and field['max_length'] for field in document['fields'])
         assert not document['publish_endpoint']
         assert [action['id'] for action in document['actions']] == ['reset']

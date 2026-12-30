@@ -11,7 +11,12 @@ import { X } from "lucide-react";
 import { previewUrl } from "./previewFormatting";
 import { apiUpload } from "./api";
 import { apiPath, message } from "./managementRequests";
-import type { ManagementField, ManagementValue } from "./serverManagement";
+import {
+  managementFieldId,
+  textareaLimitError,
+  type ManagementField,
+  type ManagementValue,
+} from "./serverManagement";
 
 export default function Field({
   field,
@@ -35,7 +40,12 @@ export default function Field({
   const [search, setSearch] = useState(""),
     [uploading, setUploading] = useState(false),
     [uploadError, setUploadError] = useState("");
-  const id = `manage-${field.key.replace(/[^a-z0-9]/gi, "-")}`;
+  const id = managementFieldId(field.key);
+  const error = field.error || textareaLimitError(field, value);
+  const describedBy =
+    [field.description && `${id}-help`, error && `${id}-error`]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const [remoteOptions, setRemoteOptions] = useState(field.options || []);
   useEffect(() => {
     setRemoteOptions(field.options || []);
@@ -171,7 +181,7 @@ export default function Field({
           <small id={`${id}-help`}>{field.description}</small>
         )}
         {field.error && (
-          <small id={`${id}-error`} role="alert">
+          <small className="manage-field-error" id={`${id}-error`} role="alert">
             {field.error}
           </small>
         )}
@@ -215,8 +225,8 @@ export default function Field({
               rows={String(field.value ?? "").length < 160 ? 3 : 5}
               value={String(value ?? "")}
               disabled={disabled || field.readonly}
-              maxLength={field.max_length}
-              aria-describedby={field.description ? `${id}-help` : undefined}
+              aria-invalid={field.error ? true : undefined}
+              aria-describedby={describedBy}
               onChange={(event) => onChange(event.target.value)}
             />
           ) : multiple ? (
@@ -386,6 +396,15 @@ export default function Field({
       {uploadError && <p role="alert">{uploadError}</p>}
       {field.description && (
         <small id={`${id}-help`}>{field.description}</small>
+      )}
+      {error && (
+        <small
+          className="manage-field-error"
+          id={`${id}-error`}
+          role={field.error ? "alert" : undefined}
+        >
+          {error}
+        </small>
       )}
     </div>
   );

@@ -83,7 +83,7 @@ def schema(item, template):
     elif prefix == 'decision':
         from utils import ticket_decision_content as decisions
         for slot in decisions.FIELDS[key]:
-            field(f'sections.{slot}.body', decisions.LABELS[slot], template['sections'][slot]['body'], max_length=decisions.LIMITS[slot])
+            field(f'sections.{slot}.body', decisions.LABELS[slot], template['sections'][slot]['body'], max_length=decisions.LIMITS[slot], required=True)
     elif prefix == 'staff':
         for slot, section in template['sections'].items():
             label = staff.section_label(slot, section)

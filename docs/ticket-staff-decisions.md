@@ -4,6 +4,9 @@ New ticket approvals and denials also post a red/green decision card in the
 linked staff thread. It includes the recruit, ticket number/type, decision maker,
 decision time, and the custom or standard denial reason. All mentions are disabled:
 recording the recruit's identity never pings or adds them to the staff thread.
+Application approvals say “Warriors United accepted the recruit.” New-account
+approvals say “Staff approved the account.” Editing the applicant's approval
+message leaves these staff lines fixed.
 
 The normal decision transition creates a `resolution_effects.staff_notification`
 obligation on the existing ticket document. Its state and Discord message ID are

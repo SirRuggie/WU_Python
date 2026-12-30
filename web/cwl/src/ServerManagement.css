@@ -42,6 +42,14 @@
   line-height: 1.5;
   color: var(--wu-text-muted);
 }
+/* Shared field errors include the role/channel picker error branch. */
+.manage-field small.manage-field-error {
+  color: var(--wu-danger);
+  font-size: var(--wu-text-sm);
+}
+.manage-field textarea[aria-invalid="true"] {
+  border-color: var(--wu-danger);
+}
 .manage-field textarea {
   resize: vertical;
   line-height: 1.6;

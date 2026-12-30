@@ -286,9 +286,18 @@
     color: #fff;
     border-color: #91bcff;
   }
-  .manage-editor-layout.mobile-preview > form,
+  .manage-editor-layout.mobile-preview:not(.manage-preview-save) > form,
+  .manage-editor-layout.mobile-preview.manage-preview-save
+    > form
+    > :not(.manage-save),
   .manage-editor-layout.mobile-edit > .discord-preview {
     display: none;
+  }
+  .manage-editor-layout.mobile-preview.manage-preview-save > .discord-preview {
+    grid-row: 1;
+  }
+  .manage-editor-layout.mobile-preview.manage-preview-save > form {
+    grid-row: 2;
   }
   .discord-chat {
     padding: 12px;

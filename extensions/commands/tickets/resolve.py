@@ -695,13 +695,9 @@ def _staff_decision_components(ticket: dict, kind: str, *, template=None) -> lis
     body = ("Staff approved the account." if account else "Warriors United accepted the recruit.") if approved else (
         ticket.get("denial_reason") if kind == KIND_DENY_CUSTOM else _DENIAL_BODY[kind]
     )
-    if template is not None and not testing_service.is_test_ticket(ticket):
-        sections = template["sections"]
-        if approved:
-            field = "account_approved" if account else "application_approved"
-            if sections[field]["body"] != ticket_decision_content.defaults("approval")["sections"][field]["body"]:
-                body = sections[field]["body"]
-        elif kind != KIND_DENY_CUSTOM:
+    if template is not None and not approved and not testing_service.is_test_ticket(ticket):
+        if kind != KIND_DENY_CUSTOM:
+            sections = template["sections"]
             body = sections["fwa_reason" if kind == KIND_DENY_FWA else "main_reason"]["body"]
     if account and not approved and kind == KIND_DENY_CUSTOM:
         body = f"Staff denied the account.\n{body}"

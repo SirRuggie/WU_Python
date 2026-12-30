@@ -86,3 +86,21 @@ it("keeps a descriptive header outside the title/help sizing row", () => {
     '<div class="cwl-page-header-heading"><h1>Ticket settings</h1><button class="page-help-trigger">?</button></div><p class="cwl-page-header-description">',
   );
 });
+
+it("left-aligns and constrains shared phone actions while keeping the refresh pair atomic", () => {
+  const css = readFileSync("src/CwlPageHeader.css", "utf8");
+  const phone = css.slice(
+    css.indexOf("@media (max-width: 650px)"),
+    css.indexOf("@media (max-width: 480px)"),
+  );
+  expect(phone).toMatch(
+    /\.cwl-page-header > \.cwl-page-header-actions\s*\{[^}]*justify-content:\s*flex-start/,
+  );
+  expect(phone).toMatch(
+    /\.cwl-page-header > \.cwl-page-header-actions\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%/,
+  );
+  expect(phone).toMatch(
+    /\.cwl-page-header-actions > \.refresh-control\s*\{[^}]*flex:\s*none;[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap/,
+  );
+  expect(phone).not.toMatch(/refresh-control[^}]*display:\s*none/);
+});
