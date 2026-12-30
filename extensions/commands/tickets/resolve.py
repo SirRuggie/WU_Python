@@ -27,6 +27,7 @@ import uuid
 import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Mapping
+from urllib.parse import unquote, urlsplit
 from utils.component_state import delete_state, get_state, insert_state
 
 from hikari.impl import (
@@ -52,6 +53,7 @@ from extensions.commands.tickets import (
 from extensions.components import register_action
 from utils.constants import WU_GREEN, WU_RED
 from utils.mongo import MongoClient
+from utils import ticket_decision_content, ticket_decision_cards
 
 DENIED_THUMB = "assets/tickets/static/Denied.png"
 APPROVAL_THUMB = "assets/tickets/static/Approved.png"
@@ -71,21 +73,31 @@ KIND_DENY_FWA = "deny_fwa"
 KIND_DENY_MAIN = "deny_main"
 KIND_DENY_CUSTOM = "deny_custom"
 
-# Kept verbatim from the original handlers - this is copy the applicant reads.
+# Compatibility aliases for historical-card recognition and existing callers.
+# The storage owner is the only source of standard decision wording.
 _DENIAL_BODY = {
-    KIND_DENY_FWA: (
-        "We are sorry, but you do not meet the criteria for Warriors United. "
-        "This link lists other FWA clans that may have a spot for you.\n\n"
-        "https://band.us/@reqfwa\n\n"
-        "Good luck!"
-    ),
-    KIND_DENY_MAIN: (
-        "We are sorry, but you do not meet the criteria for Warriors United. "
-        "This link lists other clans that may have a spot for you.\n\n"
-        "https://discord.com/invite/clashofclans\n\n"
-        "Good luck!"
-    ),
+    KIND_DENY_FWA: ticket_decision_content.defaults("denial")["sections"]["fwa_reason"]["body"],
+    KIND_DENY_MAIN: ticket_decision_content.defaults("denial")["sections"]["main_reason"]["body"],
 }
+DECISION_TEMPLATE_TIMEOUT = 1.0
+
+
+async def _decision_template(mongo, ticket, kind):
+    item = "approval" if kind == KIND_APPROVE else "denial"
+    fallback = ticket_decision_content.defaults(item)
+    if testing_service.is_test_ticket(ticket) or kind in {"close", "reopen"}:
+        return fallback
+    try:
+        template = await asyncio.wait_for(
+            ticket_decision_content.load(mongo, ticket.get("guild_id"), item),
+            timeout=DECISION_TEMPLATE_TIMEOUT,
+        )
+        ticket_decision_content.validate(item, template)
+        return template
+    except Exception:
+        # Do not expose applicant text, database exceptions or saved copy.
+        _log.warning("decision template unavailable ticket=%s kind=%s; using defaults", ticket.get("_id"), item)
+        return fallback
 
 DENIAL_TYPE = {
     KIND_DENY_FWA: "fwa_default",
@@ -117,9 +129,8 @@ def _thread_identity(ticket: dict) -> tuple[int, int]:
         raise RuntimeError("ticket is missing its thread or applicant identity")
     return channel_id, user_id
 
-# Fixed card text used to identify a decision notification structurally,
-# instead of a hidden marker line. Kept independent of the applicant mention
-# and (for denial) the reason, both of which vary per ticket.
+# Historical fixed copy remains the last recognition fallback for old cards.
+# New edited cards are recognized by applicant identity and fixed thumbnail.
 APPROVAL_CARD_TITLE = "Warriors United accepted you."
 _PREVIOUS_APPROVAL_CARD_TITLE = "You have been accepted to Warriors United."
 # The approval card's copy changed from a plain-text message to a matching
@@ -146,6 +157,7 @@ async def apply_denial(
         ticket: dict,
         reason: str | None = None,
         marker: str | None = None,
+        template=None,
 ):
     """Message the applicant in the candidate thread. WON transitions only.
 
@@ -153,41 +165,17 @@ async def apply_denial(
     marker-free recovery.
     """
     channel_id, user_id = _thread_identity(ticket)
-    body = reason if kind == KIND_DENY_CUSTOM else _DENIAL_BODY[kind]
-    if testing_service.is_test_ticket(ticket):
-        body = reason or "This is a simulated decision."
-    denied_text = (
-        ACCOUNT_DENIAL_CARD_TITLE
-        if ticket.get("ticket_type") == "account"
-        else "we are sorry to tell you that we denied your application."
+    components = ticket_decision_cards.components(
+        kind, user_id=user_id, ticket_type=ticket.get("ticket_type"),
+        template=template, reason=reason, testing=testing_service.is_test_ticket(ticket),
     )
-    components = [
-        Container(
-            accent_color=WU_RED,
-            components=[
-                Section(
-                    components=[
-                        Text(content=(
-                            f"{TEST_DENIAL_CARD_TITLE}\n<@{user_id}> "
-                            f"This decision affects only the test ticket.\n\n"
-                            f"## **Reason:**\n{body}"
-                            if testing_service.is_test_ticket(ticket) else
-                            f"<@{user_id}>, {denied_text}\n\n"
-                            f"## **Reason:**\n{body}"
-                        ))
-                    ],
-                    accessory=Thumbnail(media=DENIED_THUMB),
-                ),
-                Media(items=[MediaItem(media="assets/Red_Footer.png")]),
-            ],
-        )
-    ]
     return await bot.rest.create_message(
         channel=channel_id,
         components=components,
         mentions_everyone=False,
         user_mentions=[int(user_id)],
         role_mentions=False,
+        **({"nonce": hashlib.sha256(f"candidate:{marker}".encode()).hexdigest()[:24]} if marker else {}),
     )
 
 
@@ -197,68 +185,49 @@ async def apply_approval(
         *,
         ticket: dict,
         marker: str | None = None,
+        template=None,
 ):
     """Congratulate the applicant. Thread tickets are never renamed.
 
-    Matches ``apply_denial``'s card layout (a green accent instead of red,
-    and the club logo standing in for the missing dedicated approval image
-    -- see ``APPROVAL_THUMB``), in plain English for non-native speakers.
+    Uses the same shared card renderer as denial and dashboard preview,
+    retaining the fixed green frame and approval stamp.
 
     Returns the created message -- callers checkpoint its id for durable,
     marker-free recovery.
     """
     channel_id, user_id = _thread_identity(ticket)
-    components = [
-        Container(
-            accent_color=WU_GREEN,
-            components=[
-                Section(
-                    components=[
-                        Text(content=(
-                            f"{TEST_APPROVAL_CARD_TITLE}\n<@{user_id}> "
-                            "No role, membership, invitation, or permanent history was changed."
-                            if testing_service.is_test_ticket(ticket) else
-                            f"<@{user_id}> {ACCOUNT_APPROVAL_CARD_TITLE}"
-                            if ticket.get("ticket_type") == "account" else
-                            f"<@{user_id}> **Congratulations!** Warriors United accepted you. "
-                            f"A recruiter will send you your clan invite. This ticket "
-                            f"stays open, so you can ask questions here. To find it "
-                            f"again, use the **My ticket** button on the panel."
-                        ))
-                    ],
-                    accessory=Thumbnail(media=APPROVAL_THUMB),
-                ),
-                Media(items=[MediaItem(media="assets/Green_Footer.png")]),
-            ],
-        )
-    ]
+    components = ticket_decision_cards.components(
+        KIND_APPROVE, user_id=user_id, ticket_type=ticket.get("ticket_type"),
+        template=template, testing=testing_service.is_test_ticket(ticket),
+    )
     return await bot.rest.create_message(
         channel=channel_id,
         components=components,
         mentions_everyone=False,
         user_mentions=[int(user_id)],
         role_mentions=False,
+        **({"nonce": hashlib.sha256(f"candidate:{marker}".encode()).hexdigest()[:24]} if marker else {}),
     )
 
 
 async def run_side_effects(
         bot, mongo, *, kind: str, ticket: dict,
-        reason=None, marker: str | None = None,
+        reason=None, marker: str | None = None, template=None,
 ):
     """Send the applicant's decision card. Returns the created message.
 
-    ``marker`` is no longer rendered into the card -- it stays only as the
-    resolution-effects idempotency key threaded through Mongo checkpoints.
+    ``marker`` stays out of visible text. It supplies the stable candidate
+    nonce as well as the resolution-effects Mongo checkpoint identity.
     """
     if kind in {"close", "reopen"}:
         from . import lifecycle
         return await lifecycle.deliver_candidate(bot, ticket, kind, marker)
     if kind == KIND_APPROVE:
         return await apply_approval(
-            bot, mongo, ticket=ticket, marker=marker,
+            bot, mongo, ticket=ticket, marker=marker, template=template,
         )
     return await apply_denial(
-        bot, mongo, kind=kind, ticket=ticket, reason=reason, marker=marker,
+        bot, mongo, kind=kind, ticket=ticket, reason=reason, marker=marker, template=template,
     )
 
 
@@ -285,15 +254,75 @@ def _component_contains_text(component, text: str) -> bool:
     )
 
 
-def _is_notification_card(message, kind: str) -> bool:
-    """True if this message is the applicant's own decision card.
+def _notification_parts(message):
+    texts = []
+    pictures = set()
 
-    Identified by its fixed card text -- no bookkeeping text is posted to
-    Discord for it -- rather than a hidden marker line. An approval checks
-    current and historical titles so cards posted before a wording change
-    remain recognisable.
+    def visit(component):
+        content = str(getattr(component, "content", "") or "")
+        if content:
+            texts.append(content)
+        accessory = getattr(component, "accessory", None)
+        media = getattr(accessory, "media", None)
+        url = str(getattr(media, "url", media) or "")
+        if url:
+            pictures.add(unquote(urlsplit(url).path.rsplit("/", 1)[-1]))
+        for child in getattr(component, "components", ()) or ():
+            visit(child)
+
+    content = str(getattr(message, "content", "") or "")
+    if content:
+        texts.append(content)
+    for component in getattr(message, "components", ()) or ():
+        visit(component)
+    return texts, pictures
+
+
+def _has_notification_shape(message, filename, mention):
+    def visit(component):
+        accessory = getattr(component, "accessory", None)
+        media = getattr(accessory, "media", None)
+        url = str(getattr(media, "url", media) or "")
+        picture = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        children = getattr(component, "components", ()) or ()
+        if picture == filename and any(
+            str(getattr(child, "content", "") or "").startswith((
+                mention + " ", mention + ", ",
+                TEST_APPROVAL_CARD_TITLE + "\n" + mention + " ",
+                TEST_DENIAL_CARD_TITLE + "\n" + mention + " ",
+            ))
+            for child in children
+        ):
+            return True
+        return any(visit(child) for child in children)
+
+    return any(visit(component) for component in getattr(message, "components", ()) or ())
+
+
+def _is_notification_card(message, kind: str, *, user_id=None) -> bool:
+    """Applicant + fixed thumbnail first, historical fixed wording last.
+
+    Author ownership is checked by both callers before this content matcher.
+    REST history may omit nonce, so recognition never depends on it.
     """
-
+    texts, pictures = _notification_parts(message)
+    approved = kind == KIND_APPROVE
+    expected, opposite = ("Approved.png", "Denied.png") if approved else ("Denied.png", "Approved.png")
+    if opposite in pictures:
+        return False
+    if user_id is not None:
+        mention = f"<@{int(user_id)}>"
+        applicant_texts = [text for text in texts if text.startswith((mention + " ", mention + ", "))
+                           or text.startswith((TEST_APPROVAL_CARD_TITLE + "\n" + mention + " ",
+                                               TEST_DENIAL_CARD_TITLE + "\n" + mention + " "))]
+        if applicant_texts:
+            texts = applicant_texts
+            if _has_notification_shape(message, expected, mention):
+                return True
+        elif any("<@" in text for text in texts) or pictures:
+            return False
+        # Historical fixed-word cards may predate applicant mentions. Retain
+        # that final fallback only when no other applicant or stamp is present.
     titles = (
         (APPROVAL_CARD_TITLE, _PREVIOUS_APPROVAL_CARD_TITLE,
          _LEGACY_APPROVAL_CARD_TITLE, ACCOUNT_APPROVAL_CARD_TITLE,
@@ -302,14 +331,7 @@ def _is_notification_card(message, kind: str) -> bool:
         else (DENIAL_CARD_TITLE, _LEGACY_DENIAL_CARD_TITLE, ACCOUNT_DENIAL_CARD_TITLE,
               TEST_DENIAL_CARD_TITLE)
     )
-    content = str(getattr(message, "content", "") or "")
-    if any(title in content for title in titles):
-        return True
-    return any(
-        _component_contains_text(component, title)
-        for component in (getattr(message, "components", ()) or ())
-        for title in titles
-    )
+    return any(title in text.split("\n", 1)[0] for text in texts for title in titles)
 
 
 async def _all_messages(rest, channel_id: int) -> list:
@@ -331,6 +353,7 @@ async def _notification_exists(
     bot_user_id: int,
     kind: str = "",
     message_id: int = 0,
+    user_id: int | None = None,
 ) -> bool:
     """True if the applicant's decision notification was already delivered.
 
@@ -338,9 +361,9 @@ async def _notification_exists(
     checkpoint, when there is one. Otherwise this walks the full candidate
     thread -- so a crash followed by heavy activity cannot push the
     notification beyond a fixed recent-message window and cause a duplicate
-    -- matching it structurally by ``kind``'s fixed card text (see
-    `_is_notification_card`). A message from before this change that still
-    carries the old ``-# {marker}`` line is still recognised.
+    -- matching the candidate nonce when exposed, then the exact applicant
+    and fixed thumbnail shape, finally historical fixed words. An opposite
+    decision stamp cannot match. Old ``-# {marker}`` cards remain recognised.
     """
 
     if kind in {"close", "reopen"}:
@@ -357,10 +380,27 @@ async def _notification_exists(
             getattr(getattr(message, "author", None), "id", 0)
         ) == int(bot_user_id):
             return True
+    nonce = hashlib.sha256(f"candidate:{marker}".encode()).hexdigest()[:24]
     messages = await _all_messages(rest, channel_id)
     for message in messages:
         if int(getattr(getattr(message, "author", None), "id", 0)) != int(bot_user_id):
             continue
+        if getattr(message, "webhook_id", None):
+            continue
+        _, pictures = _notification_parts(message)
+        opposite = "Denied.png" if kind == KIND_APPROVE else "Approved.png"
+        if kind and opposite in pictures:
+            continue
+        if str(getattr(message, "nonce", None)) == nonce:
+            # A nonce is usable only for this applicant, never a neighbouring
+            # staff, lifecycle or welcome message with coincidental metadata.
+            texts, _ = _notification_parts(message)
+            mention = f"<@{int(user_id)}>" if user_id is not None else None
+            if mention is None or any(text.startswith((mention + " ", mention + ", "))
+                                      or text.startswith((TEST_APPROVAL_CARD_TITLE + "\n" + mention + " ",
+                                                          TEST_DENIAL_CARD_TITLE + "\n" + mention + " "))
+                                      for text in texts):
+                return True
         content = str(getattr(message, "content", "") or "")
         if any(
             line.strip() in {marker, f"-# {marker}"}
@@ -372,7 +412,7 @@ async def _notification_exists(
             for component in (getattr(message, "components", ()) or ())
         ):
             return True
-        if kind and _is_notification_card(message, kind):
+        if kind and _is_notification_card(message, kind, user_id=user_id):
             return True
     return False
 
@@ -553,9 +593,10 @@ async def _delete_previous_decision_card(
         candidates = [
             message for message in messages
             if int(getattr(getattr(message, "author", None), "id", 0)) == int(me.id)
+            and not getattr(message, "webhook_id", None)
             and (
-                _is_notification_card(message, KIND_APPROVE)
-                or _is_notification_card(message, KIND_DENY_CUSTOM)
+                _is_notification_card(message, KIND_APPROVE, user_id=_user_id)
+                or _is_notification_card(message, KIND_DENY_CUSTOM, user_id=_user_id)
             )
         ]
         if not candidates:
@@ -642,7 +683,7 @@ async def _release_resolution_effect_lease(
         _log.exception("resolution effect lease release failed ticket=%s", ticket_id)
 
 
-def _staff_decision_components(ticket: dict, kind: str) -> list:
+def _staff_decision_components(ticket: dict, kind: str, *, template=None) -> list:
     if kind in {"close", "reopen"}:
         from . import lifecycle
         return lifecycle.components(ticket, kind, staff=True)
@@ -654,6 +695,14 @@ def _staff_decision_components(ticket: dict, kind: str) -> list:
     body = ("Staff approved the account." if account else "Warriors United accepted the recruit.") if approved else (
         ticket.get("denial_reason") if kind == KIND_DENY_CUSTOM else _DENIAL_BODY[kind]
     )
+    if template is not None and not testing_service.is_test_ticket(ticket):
+        sections = template["sections"]
+        if approved:
+            field = "account_approved" if account else "application_approved"
+            if sections[field]["body"] != ticket_decision_content.defaults("approval")["sections"][field]["body"]:
+                body = sections[field]["body"]
+        elif kind != KIND_DENY_CUSTOM:
+            body = sections["fwa_reason" if kind == KIND_DENY_FWA else "main_reason"]["body"]
     if account and not approved and kind == KIND_DENY_CUSTOM:
         body = f"Staff denied the account.\n{body}"
     if testing_service.is_test_ticket(ticket):
@@ -674,7 +723,7 @@ def _staff_decision_components(ticket: dict, kind: str) -> list:
     )]
 
 
-async def _deliver_staff_decision(bot, ticket: dict, kind: str, marker: str, *, skip_history=False):
+async def _deliver_staff_decision(bot, ticket: dict, kind: str, marker: str, *, skip_history=False, template=None):
     """Keep an append-only staff record, identified per resolution, without pings."""
     staff_id = int((ticket.get("location") or {}).get("staff_space_id") or 0)
     nonce = hashlib.sha256(f"staff:{marker}".encode()).hexdigest()[:24]
@@ -689,7 +738,7 @@ async def _deliver_staff_decision(bot, ticket: dict, kind: str, marker: str, *, 
         bot.rest, {**ticket, "location": {**ticket['location'], "id": staff_id}}
     )
     return await bot.rest.create_message(
-        channel=staff_id, components=_staff_decision_components(ticket, kind),
+        channel=staff_id, components=_staff_decision_components(ticket, kind, template=template),
         mentions_everyone=False, user_mentions=False, role_mentions=False,
         nonce=nonce,
     )
@@ -704,6 +753,7 @@ async def _process_resolution_effects_owned(
     effects = ticket.get("resolution_effects") or {}
     marker = str(effects.get("marker") or "")
     kind = _resolution_kind(ticket)
+    template = await _decision_template(mongo, ticket, kind)
     location_id = int((ticket.get("location") or {}).get("id") or 0)
     pending: list[tuple[str, Exception]] = []
     # Set by the GuildThreadDeleteEvent listener in handlers.py. A step that
@@ -795,6 +845,7 @@ async def _process_resolution_effects_owned(
                         bot_user_id=int(me.id),
                         kind=kind,
                         message_id=notification_message_id,
+                        user_id=int(ticket["user_id"]),
                     ):
                         await _ensure_notification_thread_writable(bot.rest, ticket)
                         if effects.get("overturn"):
@@ -806,6 +857,7 @@ async def _process_resolution_effects_owned(
                             ticket=ticket,
                             reason=ticket.get("denial_reason"),
                             marker=marker,
+                            template=template,
                         )
                     notification_message_id = (
                         store.as_int(getattr(sent_message, "id", 0))
@@ -837,7 +889,7 @@ async def _process_resolution_effects_owned(
                         mongo, ticket["_id"], marker, step="staff_notification", state="sending"
                     ):
                         raise RuntimeError("staff notification send checkpoint failed")
-                    sent = await _deliver_staff_decision(bot, ticket, kind, marker, **({"skip_history": True} if fresh else {}))
+                    sent = await _deliver_staff_decision(bot, ticket, kind, marker, template=template, **({"skip_history": True} if fresh else {}))
                     if not await _checkpoint_effect(mongo, ticket["_id"], marker,
                         step="staff_notification", state="delivered", message_id=int(sent.id)):
                         raise RuntimeError("staff decision checkpoint failed")

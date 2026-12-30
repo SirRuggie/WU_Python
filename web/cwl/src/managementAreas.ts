@@ -40,7 +40,7 @@ export function sectionArea(section: ManagementSection): ManagementArea | null {
     return "fwa-settings";
   if (
     section.id.startsWith("ticket_") ||
-    /^(gauntlet|destination|question|staff|publish)--/.test(section.id)
+    /^(gauntlet|destination|question|staff|decision|publish)--/.test(section.id)
   )
     return "applications-settings";
   return null;
@@ -67,7 +67,8 @@ export function areaSections(
               ? "Channels & roles"
               : section.id.startsWith("question--")
                 ? "Questions"
-                : section.id.startsWith("staff--")
+                : section.id.startsWith("staff--") ||
+                    section.id.startsWith("decision--")
                   ? "Staff messages"
                   : "Messages";
       if (area === "fwa-settings")

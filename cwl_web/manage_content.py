@@ -34,6 +34,11 @@ def catalog():
             add('question', key, questions.VARIANT_LABELS[key], 'recruitment_questions', group['label'], 'Changes apply the next time this question is sent.')
     for key in ('main', 'fwa'):
         add('staff', key, f'{key.upper()} staff messages', 'recruitment_staff_thread', 'Recruitment staff', 'Changes apply to new tickets. Existing threads keep their messages.')
+    for key, label, description in (
+        ('approval', 'Approval messages', 'Sent when staff approve a ticket.'),
+        ('denial', 'Denial messages', 'Sent when staff deny a ticket.'),
+    ):
+        add('decision', key, label, 'recruitment_staff_thread', 'Recruitment staff', description)
     for key in war.VARIANTS:
         add('war', key, f'{key.title()} war message', 'fwa_war_messages', 'FWA war messages', 'Changes apply to the next war plan post.')
     return result
@@ -59,6 +64,9 @@ async def load(db, item):
     if prefix == 'destination':
         row = await db.bot_config.find_one({'_id': gauntlet.destination_key(GUILD_ID, key)})
         return {'channel_id': str(row['channel_id']) if row and row.get('channel_id') else '', 'revision': fingerprint(row), '_row': row}
+    if prefix == 'decision':
+        from utils import ticket_decision_content as decisions
+        return await decisions.load(db, GUILD_ID, key)
     if prefix == 'staff':
         return await staff.load(db, GUILD_ID, key)
     return await (questions if prefix == 'question' else war).load_template(db, GUILD_ID, key)
@@ -72,6 +80,10 @@ def schema(item, template):
         fields.append(dict(key=key, label=label, value=value, type=type, **extra))
     if prefix == 'destination':
         field('channel_id', 'Posting channel', template['channel_id'], 'channel')
+    elif prefix == 'decision':
+        from utils import ticket_decision_content as decisions
+        for slot in decisions.FIELDS[key]:
+            field(f'sections.{slot}.body', decisions.LABELS[slot], template['sections'][slot]['body'], max_length=decisions.LIMITS[slot])
     elif prefix == 'staff':
         for slot, section in template['sections'].items():
             label = staff.section_label(slot, section)
@@ -115,7 +127,7 @@ def schema(item, template):
     if prefix == 'gauntlet' and not gauntlet.is_template_only(key):
         actions.append(dict(id='load-published', label='Copy from Discord', advanced=True, description='Copy the current Discord post into this draft. Save to keep it.', confirm='Replace the editor draft with the published copy? Nothing is saved yet.', endpoint=API + '/manage/content/' + item['id'] + '/load-published'))
     if prefix != 'destination':
-        actions.append(dict(id='reset', label='Reset to default', advanced=True, description='Replace saved text and artwork with the default message.', confirm='Reset saved text and artwork to the default message? Your saved edits will be replaced. This does not update the Discord post.', endpoint=API + '/manage/content/' + item['id'] + '/reset'))
+        actions.append(dict(id='reset', label='Reset to default', advanced=True, description='Replace saved text with the default message.' if prefix == 'decision' else 'Replace saved text and artwork with the default message.', confirm='Reset saved text to the default message? Your saved edits will be replaced. Changes apply to the next decision.' if prefix == 'decision' else 'Reset saved text and artwork to the default message? Your saved edits will be replaced. This does not update the Discord post.', endpoint=API + '/manage/content/' + item['id'] + '/reset'))
     if prefix == 'staff':
         actions.append(dict(id='add', label='Add staff message', endpoint=API + '/manage/content/' + item['id'] + '/add'))
         for slot, section in template['sections'].items():
@@ -124,6 +136,8 @@ def schema(item, template):
     result = {**{k: v for k, v in item.items() if k != 'permission'}, 'endpoint': API + '/manage/content/' + item['id'], 'revision': template['revision'], 'fields': fields, 'preview_supported': prefix != 'destination', 'publish_endpoint': API + '/manage/publish/' + key if prefix == 'gauntlet' and not gauntlet.is_template_only(key) else None, 'actions': actions}
 
 
+    if prefix == 'decision':
+        result['description'] = 'Changes apply to the next decision.'
     if prefix == 'gauntlet':
         from utils.gauntlet_content import layout_for, layout_notice
         layout = layout_for(key, template['sections'])
@@ -145,7 +159,13 @@ def candidate(item, loaded, body, *, preview_only=False):
         raise ValueError('Provide the fields to save and their revision')
     document = schema(item, loaded)
     expected_revision = document['revision']
-    if type(body.get('revision')) is not type(expected_revision) or body['revision'] != expected_revision:
+    revision = body.get('revision')
+    if item['id'].startswith('decision--'):
+        from utils.ints import strict_int
+        same_revision_type = strict_int(revision) and strict_int(expected_revision)
+    else:
+        same_revision_type = type(revision) is type(expected_revision)
+    if not same_revision_type or revision != expected_revision:
         raise web.HTTPConflict(text='Someone changed this message. Reload it before saving.')
     allowed = {field['key'] for field in document['fields']}
     if set(body['values']) - allowed:
@@ -307,6 +327,22 @@ async def preview(item, template, *, mongo=None):
     prefix, key = item['id'].split('--', 1)
     if prefix == 'destination':
         return [{'type': 'text', 'text': f"Posting channel: {template['channel_id']}"}]
+    if prefix == 'decision':
+        from utils import ticket_decision_content as decisions
+        from utils.ticket_decision_cards import components as decision_components
+        decisions.validate(key, template)
+        cases = (
+            [('Application approved', 'approve', 'main', None), ('New account approved', 'approve', 'account', None)]
+            if key == 'approval' else
+            [('Application denied: FWA', 'deny_fwa', 'fwa', None), ('Application denied: Main', 'deny_main', 'main', None),
+             ('Application denied: custom reason', 'deny_custom', 'main', 'Your reason goes here.'),
+             ('New account denied', 'deny_custom', 'account', 'Your reason goes here.')]
+        )
+        rendered = []
+        for label, kind, ticket_type, reason in cases:
+            rendered.append({'type': 'text', 'text': label})
+            rendered.extend(serialize_components(decision_components(kind, user_id=None, ticket_type=ticket_type, template=template, reason=reason, testing=False), item['id']))
+        return rendered
     if prefix == 'staff':
         staff.validate(key, template)
         return [{'type': 'container', 'children': [{'type': 'text', 'text': text}]} for _, text in staff.messages(key, template, recruiter_role=1)]
@@ -410,7 +446,11 @@ async def item_handler(request):
                     components = await gauntlet.baseline(gauntlet.DOCUMENTS[key])
                     updated = dict(sections=[node.content for node in gauntlet.editable_text_nodes(gauntlet.DOCUMENTS[key], components)], media={}, revision=loaded['revision'])
                 else:
-                    updated = (staff.defaults(key) if prefix == 'staff' else (questions if prefix == 'question' else war).default_template(key))
+                    if prefix == 'decision':
+                        from utils import ticket_decision_content as decisions
+                        updated = decisions.defaults(key)
+                    else:
+                        updated = (staff.defaults(key) if prefix == 'staff' else (questions if prefix == 'question' else war).default_template(key))
                     updated['revision'] = loaded['revision']
             elif action == 'add' and prefix == 'staff':
                 from uuid import uuid4
@@ -431,6 +471,9 @@ async def item_handler(request):
                 ctx = SimpleNamespace(user=SimpleNamespace(id=int(actor['user_id'])))
                 if not await gauntlet._save(ctx, dict(updated, document=key, guild_id=GUILD_ID), db, dashboard=True):
                     raise web.HTTPConflict(text='Someone changed this message. Reload it before saving.')
+            elif prefix == 'decision':
+                from utils import ticket_decision_content as decisions
+                await decisions.save(db, GUILD_ID, key, updated, int(actor['user_id']))
             elif prefix == 'staff':
                 await staff.save(db, GUILD_ID, key, updated, int(actor['user_id']))
             elif prefix == 'destination':

@@ -11,9 +11,19 @@ def run(value):
     return asyncio.run(value)
 
 
+class DecisionCollection(ConfigCollection):
+    async def update_one(self, query, update, upsert=False):
+        if query['_id'] not in self.rows and upsert:
+            self.rows[query['_id']] = {'_id': query['_id'], **update['$set']}
+            return SimpleNamespace(matched_count=0, upserted_id=query['_id'])
+        result = await super().update_one(query, update)
+        result.upserted_id = None
+        return result
+
+
 def db():
     from test_info_channel_content import Clans
-    return SimpleNamespace(bot_config=ConfigCollection(), ticket_staff_templates=ConfigCollection(), clans=Clans())
+    return SimpleNamespace(bot_config=ConfigCollection(), ticket_staff_templates=ConfigCollection(), ticket_decision_templates=DecisionCollection(), clans=Clans())
 
 
 @pytest.mark.parametrize('item', content.catalog(), ids=lambda item: item['id'])
