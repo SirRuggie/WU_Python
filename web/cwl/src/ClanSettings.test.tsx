@@ -222,6 +222,10 @@ it("requires both setup fields and preserves stale edits", async () => {
   const conflict = document.querySelector(".clan-settings-panel [role=alert]");
   expect(document.activeElement).toBe(conflict);
   expect(button("Set up clan").disabled).toBe(true);
+  await act(async () => button("Use latest settings").click());
+  expect(document.activeElement).toBe(
+    document.querySelector(".clan-settings-panel h2"),
+  );
 });
 it("explains disabled pool choices and never submits via a disabled option", async () => {
   const save = vi.fn();
@@ -662,6 +666,8 @@ it("keeps the archived-clan notice focused inside the read-only editor", async (
     root.render(
       <ClanSettingsEditor
         clan={clan}
+        onArchiveChanged={async () => {}}
+        onArchiveBusy={() => {}}
         archived={false}
         clanUnavailable
         busy={false}
@@ -676,6 +682,10 @@ it("keeps the archived-clan notice focused inside the read-only editor", async (
   expect(alert?.textContent).toContain("archived or removed by another person");
   expect(document.activeElement).toBe(alert);
   expect(button("Save settings")).toBeUndefined();
+  expect(button("Archive hosting clan")).toBeUndefined();
+  expect(document.body.textContent).not.toContain(
+    "Assign them elsewhere first",
+  );
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -782,4 +792,37 @@ it("retains an invalidated pending save when its draft is reverted before a 409 
   expect(
     document.querySelectorAll(".clan-settings-panel [role=alert]"),
   ).toHaveLength(1);
+});
+
+it("closes an invalidated read-only editor without the unsaved settings guard", async () => {
+  const leave = vi.fn(() => true);
+  const render = (clans: RosterClan[]) =>
+    act(async () =>
+      root.render(
+        <ClanSettings
+          clans={clans}
+          pool="main"
+          archived={false}
+          busy={false}
+          onPoolChange={() => {}}
+          onDirty={() => {}}
+          onLeave={leave}
+          onSave={async () => true}
+        />,
+      ),
+    );
+  await render([clan]);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-clan]")!.click(),
+  );
+  await type("Minimum weight", "155");
+  await render([]);
+  leave.mockReturnValue(false);
+  leave.mockClear();
+  const dialog = document.querySelector(".clan-settings-panel")!;
+  await act(async () =>
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true })),
+  );
+  expect(document.querySelector(".clan-settings-panel")).toBeNull();
+  expect(leave).not.toHaveBeenCalled();
 });

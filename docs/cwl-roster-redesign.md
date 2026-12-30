@@ -3076,4 +3076,31 @@ Balance actions to two rows and the Signup error fully visible above its
 buttons. Compare performance uses the throttled fixture result to decide
 whether a code change is warranted.
 
+#### Part F phone and Finalize rework (December 29, 2026)
+
+When the phone header displays Show signups to members, its settings control
+stays beside that action. Otherwise settings shares the pill's status row.
+Short publication status and Review fit on that same line, with Review last.
+Long publication status keeps the full-width row. Keyboard order follows the
+visible controls. At zero attention items the disclosure takes no space.
+Wait for the roster and signup activity reads before announcing the count,
+and announce again only when the count changes.
+
+First-publish clan and Unplaced disclosures show a state arrow. An expanded
+list shows every player with 8 px breathing room after the summary. A
+successful Hide roster returns focus to the Finalize title. Cancel returns
+focus to the opener when available.
+
+Keep the current location separator between inline values and remove it
+where the text starts its own cell or line. The compact accounts count has
+a space on each side of the sort separator. Use the same gap below all four
+Build tabs and leave space between Hosting controls and the clan list.
+
+Review all selected accounts uses the disclosure arrow and singular wording
+for one account. On short phones, scroll the Signup review error fully clear
+of the action buttons. Use latest settings focuses the settings panel title.
+An archived or removed clan displays read-only settings, with no archive
+action. Escape closes that read-only panel without a discard prompt.
+
 Later: reconcile the Schedule tab’s paused status with its night marks.
+The last Compare clan on a phone still needs a separate keyboard review.

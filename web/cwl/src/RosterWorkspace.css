@@ -483,6 +483,7 @@ body:has(.roster-workspace)
 }
 .roster-count-sort {
   column-gap: 0.25em;
+  margin-inline-start: 0.25em;
 }
 .roster-account-column-titles {
   display: none;
@@ -498,4 +499,13 @@ body:has(.roster-workspace)
     color: var(--wu-text-muted);
     font-size: var(--wu-text-sm);
   }
+}
+
+/* Each Build tab owns one shared gap after its tab strip. */
+.roster-workspace-tab-panel > .compare-workspace,
+.roster-workspace-tab-panel > .weight-queue {
+  margin-top: 0;
+}
+.roster-workspace-tab-panel .roster-filters-toolbar {
+  margin-top: 0;
 }

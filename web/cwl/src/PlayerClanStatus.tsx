@@ -122,7 +122,7 @@ export default function PlayerClanStatus({
                 </span>
               </>
             ) : (
-              `${showAssigned ? " " : ""}${unknown}`
+              `${showAssigned ? " · " : ""}${unknown}`
             )
           ) : status.inClan && !currentOnly ? (
             `· ${status.age}`

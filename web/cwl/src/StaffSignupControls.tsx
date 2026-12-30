@@ -31,6 +31,7 @@ type Props = {
   compactHeader?: boolean;
   addTarget?: HTMLElement | null;
   headerActionsTarget?: HTMLElement | null;
+  onHeaderShowActionChange?: (shown: boolean) => void;
 };
 
 export default function StaffSignupControls({
@@ -45,6 +46,7 @@ export default function StaffSignupControls({
   compactHeader = false,
   addTarget = null,
   headerActionsTarget = null,
+  onHeaderShowActionChange,
 }: Props) {
   const canSignups = useDashboardPermission("cwl_signups");
   const signup = useSignupAction(season, () => onChanged(false), {
@@ -75,6 +77,11 @@ export default function StaffSignupControls({
     editorDirty ||
     (open && (!!uid || !!pool || selected.length > 0 || tagDirty));
   const archived = season.status === "archived";
+  const showSignupAction = signup.hiddenOpen && canSettings && !archived;
+  useEffect(() => {
+    onHeaderShowActionChange?.(showSignupAction);
+  }, [onHeaderShowActionChange, showSignupAction]);
+
   const addButton = useRef<HTMLButtonElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
 
@@ -244,7 +251,7 @@ export default function StaffSignupControls({
 
   const signupActions = (
     <>
-      {signup.hiddenOpen && canSettings && !archived && (
+      {showSignupAction && (
         <Button
           disabled={working || disabled}
           onClick={() => void signup.begin("fix")}

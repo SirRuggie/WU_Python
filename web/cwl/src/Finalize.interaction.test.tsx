@@ -237,6 +237,7 @@ it("uses a danger confirmation for Hide, Cancel sends no write, and a successful
     "Hidden from members · last published version 3",
   );
   expect(button("Hide roster from members")).toBeUndefined();
+  expect(document.activeElement).toBe(host.querySelector("h1"));
 });
 
 it("uses the roster season menu, capacity preview and roster-styled Details", async () => {

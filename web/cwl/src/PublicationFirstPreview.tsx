@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import type { PublicationDraft } from "./publication";
 import type { RosterAccount } from "./roster";
 import { countLabel } from "./countLabel";
@@ -82,7 +83,15 @@ export default function PublicationFirstPreview({
                 data-account-count={group.accounts.length}
               >
                 <summary>
-                  {group.name} · {countLabel(group.accounts.length, "account")}
+                  <ChevronRight
+                    className="publication-first-chevron"
+                    size={16}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {group.name} ·{" "}
+                    {countLabel(group.accounts.length, "account")}
+                  </span>
                 </summary>
                 <Players accounts={group.accounts} />
               </details>
@@ -91,7 +100,14 @@ export default function PublicationFirstPreview({
         </section>
       ))}
       <details data-account-count={unplaced.length}>
-        <summary>Unplaced · {countLabel(unplaced.length, "account")}</summary>
+        <summary>
+          <ChevronRight
+            className="publication-first-chevron"
+            size={16}
+            aria-hidden="true"
+          />
+          <span>Unplaced · {countLabel(unplaced.length, "account")}</span>
+        </summary>
         <Players accounts={unplaced} />
       </details>
     </div>

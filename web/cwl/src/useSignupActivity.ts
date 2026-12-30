@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { SignupChange } from "./signupActivityModel";
 export default function useSignupActivity(seasonId: string) {
+  const [settledSeason, setSettledSeason] = useState<string | null>(null);
   const [items, setItems] = useState<SignupChange[]>([]);
   const [error, setError] = useState(false);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
@@ -39,6 +40,7 @@ export default function useSignupActivity(seasonId: string) {
       } catch {
         if (active) setError(true);
       } finally {
+        if (active) setSettledSeason(seasonId);
         fetching = false;
       }
     }
@@ -92,6 +94,7 @@ export default function useSignupActivity(seasonId: string) {
     }
   }
   return {
+    loaded: settledSeason === seasonId,
     items,
     error,
     rowErrors,

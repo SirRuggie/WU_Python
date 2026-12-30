@@ -477,7 +477,8 @@ export default function ClanSettings(props: Props) {
     };
   }, [highlight, props.pool, props.focusClanRequest]);
   const close = () => {
-    if (!props.onLeave(() => setTag(null))) return false;
+    if (liveClan && !props.archived && !props.onLeave(() => setTag(null)))
+      return false;
     setTag(null);
     return true;
   };
@@ -857,10 +858,19 @@ export function ClanSettingsEditor({
     if (error || clanUnavailable || settingsConflict)
       errorFocus.current?.focus();
   }, [error, clanUnavailable, settingsConflict]);
-  const latest = () => {
+  const latest = (focusTitle = false) => {
     setBase(values());
     setDraft(values());
     setError("");
+    if (focusTitle) {
+      const title = errorFocus.current
+        ?.closest("dialog")
+        ?.querySelector<HTMLElement>(".action-panel-heading h2");
+      if (title) {
+        title.tabIndex = -1;
+        title.focus();
+      }
+    }
   };
   useEffect(() => {
     if (!changed && stale) latest();
@@ -1090,14 +1100,14 @@ export function ClanSettingsEditor({
             >
               Hosting clans changed elsewhere. Select Use latest settings to
               replace your edits.{" "}
-              <Button disabled={busy} onClick={latest}>
+              <Button disabled={busy} onClick={() => latest(true)}>
                 Use latest settings
               </Button>
             </p>
           )}
         </>
       )}
-      {!archived && onArchiveChanged && onArchiveBusy && (
+      {!archived && !clanUnavailable && onArchiveChanged && onArchiveBusy && (
         <ArchiveHostingClan
           clan={clan}
           disabled={busy || changed}

@@ -145,6 +145,7 @@ export default function RosterWorkspace({
   const canSettings = useDashboardPermission("cwl_settings");
   const canPublish = useDashboardPermission("cwl_publish");
   const comparisonMemory = useMemo(createComparisonMemory, [seasonId]);
+  const [headerShowAction, setHeaderShowAction] = useState(false);
   const [headerActionsTarget, setHeaderActionsTarget] =
     useState<HTMLDivElement | null>(null);
   const [signupActionTarget, setSignupActionTarget] =
@@ -1699,6 +1700,7 @@ export default function RosterWorkspace({
       <RosterHeader
         steps={steps}
         onSignupActionsTarget={setHeaderActionsTarget}
+        headerShowAction={headerShowAction}
         refreshBusy={loading}
         refreshUpdatedAt={refreshUpdatedAt}
         refreshError={
@@ -1813,6 +1815,7 @@ export default function RosterWorkspace({
           (canSignups || canSettings) && (
             <StaffSignupControls
               headerActionsTarget={headerActionsTarget}
+              onHeaderShowActionChange={setHeaderShowAction}
               compactHeader
               primaryAction={mode === "assign"}
               addTarget={signupActionTarget}

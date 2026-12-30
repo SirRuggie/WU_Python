@@ -4,7 +4,10 @@
 .publication-first-preview summary {
   cursor: pointer;
   min-height: 44px;
-  align-content: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
 }
 @media (max-width: 480px) {
   .shell .cwl-page-header.publication-page-header > .roster-menu {
@@ -25,4 +28,24 @@
     font-size: var(--wu-text-xs);
     line-height: 1.2;
   }
+}
+
+.publication-first-preview summary::-webkit-details-marker {
+  display: none;
+}
+.publication-first-chevron {
+  flex: none;
+}
+.publication-first-preview details[open] > summary .publication-first-chevron {
+  transform: rotate(90deg);
+}
+.publication-change-list .publication-first-preview ul {
+  max-height: none;
+  overflow: visible;
+}
+.publication-first-preview details[open] > :is(ul, p) {
+  margin-block: 8px 0;
+}
+.publication-first-preview li:first-child {
+  padding-top: 0;
 }

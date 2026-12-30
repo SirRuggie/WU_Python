@@ -505,7 +505,8 @@ export default function RosterAssignPanel({
             open={hiddenTags.length > 0 ? true : undefined}
           >
             <summary>
-              Review all {selectedAccounts.length} selected accounts
+              Review all {selectedAccounts.length} selected{" "}
+              {selectedAccounts.length === 1 ? "account" : "accounts"}
             </summary>
             <ul>
               {reviewAccounts.map((account) => (

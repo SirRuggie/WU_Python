@@ -3,6 +3,9 @@
   display: grid;
   gap: 12px;
 }
+.hosting-list-toolbar + .clan-settings-list {
+  margin-block-start: var(--wu-space-2);
+}
 .clan-settings-group h3 {
   margin: var(--wu-space-1) 0;
   font-size: var(--wu-text-lg);

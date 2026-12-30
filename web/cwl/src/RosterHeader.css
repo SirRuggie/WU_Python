@@ -415,3 +415,48 @@
 .roster-header-signup-actions > .staff-signup-bar-actions {
   order: 3;
 }
+
+.roster-header .roster-header-disclosures > .roster-header-disclosure[hidden] {
+  display: none;
+}
+@media (max-width: 650px) {
+  .roster-header[data-inline-settings="true"] .roster-header-overview {
+    column-gap: 4px;
+  }
+  .roster-header[data-inline-settings="true"]
+    .roster-header-signup-actions
+    > .staff-signup-bar-actions {
+    order: 0;
+  }
+  .roster-header-publication[data-settings-inline="true"],
+  .roster-header-publication[data-settings-inline="true"]
+    .publication-awareness {
+    display: contents;
+  }
+  .roster-header-publication[data-settings-inline="true"]
+    .publication-awareness
+    > button {
+    order: 0;
+    margin-inline-start: auto;
+  }
+  .roster-header[data-inline-settings="true"] .roster-header-overview::after,
+  .roster-header[data-inline-settings="true"] .roster-header-overview::before {
+    content: none;
+  }
+  .roster-header[data-inline-settings="true"] .roster-header-auto,
+  .roster-header[data-inline-settings="true"] .roster-header-disclosure-toggle {
+    order: 5;
+  }
+  .roster-header[data-inline-settings="true"]
+    .roster-header-disclosures::before {
+    content: "";
+    flex-basis: 100%;
+    order: 4;
+  }
+  .roster-header[data-inline-settings="true"]
+    .roster-header-disclosures:not(:has(.roster-header-auto)):not(
+      :has(.roster-header-attention:not([hidden]))
+    )::before {
+    content: none;
+  }
+}

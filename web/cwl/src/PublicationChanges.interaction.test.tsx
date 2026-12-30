@@ -261,3 +261,48 @@ it("does not take focus back if it moved while Show all was handled", async () =
   outside.remove();
   api.mockReset();
 });
+
+it.each([16, 30, 50])(
+  "renders every player in an expandable %s-account first-publish clan",
+  async (count) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const draft = {
+      published: null,
+      preview: {
+        clans: [{ tag: "#M", name: "Host", pool: "main" }],
+        accounts: Array.from({ length: count }, (_, i) => ({
+          tag: `#${i}`,
+          player_name: `Player ${i}`,
+          pool: "main",
+          assigned_clan_tag: "#M",
+        })),
+      },
+    } as unknown as PublicationDraft;
+    api.mockReset();
+    await act(async () =>
+      root.render(
+        <PublicationChanges seasonId="1" draft={draft} onReady={() => {}} />,
+      ),
+    );
+    const disclosure = host.querySelector<HTMLDetailsElement>(
+      `details[data-account-count="${count}"]`,
+    )!;
+    expect(disclosure.open).toBe(false);
+    expect(
+      disclosure
+        .querySelector("summary .publication-first-chevron")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    disclosure.open = true;
+    expect(disclosure.querySelectorAll("li")).toHaveLength(count);
+    expect(disclosure.querySelector("li:last-child")?.textContent).toContain(
+      `Player ${count - 1}`,
+    );
+    expect(api).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    host.remove();
+  },
+);

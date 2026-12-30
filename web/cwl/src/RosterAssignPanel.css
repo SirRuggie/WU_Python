@@ -248,3 +248,12 @@
   display: flex;
   align-items: center;
 }
+
+.roster-assign-accounts > summary::after {
+  content: "⌄";
+  margin-inline-start: auto;
+  padding-inline-start: var(--wu-space-2);
+}
+.roster-assign-accounts[open] > summary::after {
+  content: "⌃";
+}

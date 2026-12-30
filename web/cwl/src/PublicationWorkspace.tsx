@@ -27,6 +27,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -127,6 +128,19 @@ export default function PublicationWorkspace({
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const publishOpener = useRef<HTMLElement | null>(null);
   const hideOpener = useRef<HTMLElement | null>(null);
+  const [hideFocusSeason, setHideFocusSeason] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (hideFocusSeason === null) return;
+    setHideFocusSeason(null);
+    if (
+      hideFocusSeason === seasonId &&
+      (document.activeElement === document.body ||
+        document.activeElement === hideOpener.current ||
+        document.activeElement === pageHeading.current)
+    ) {
+      pageHeading.current?.focus({ preventScroll: true });
+    }
+  }, [hideFocusSeason, seasonId]);
   const previousStep = useRef(step);
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -390,6 +404,7 @@ export default function PublicationWorkspace({
         "Roster hidden. Members will see assignments only after you publish again.",
       );
       await load();
+      if (currentSeason.current === sid) setHideFocusSeason(sid);
     } catch (cause) {
       if (currentSeason.current === sid) {
         if (cause instanceof ApiError && cause.status === 403) setDraft(null);

@@ -1391,3 +1391,15 @@ if the opener disappears. On Show all and Load more, focus the first new
 row only while the triggering control still has focus. Keep Escape working
 after a Details result and align header tab order with visual order.
 Announce the Needs attention count at load and when it changes.
+
+The phone header shares Signup settings with the status pill unless Show
+signups is visible and can carry settings beside it. A long publication state
+uses a full-width line. Hide the zero-count disclosure completely. Announce
+attention after both reads settle, then update the live text only when the
+count changes.
+
+Use a disclosure arrow, complete player list and 8 px summary-to-list gap
+for first publish. After Hide roster succeeds, focus the Finalize title.
+For read-only hosting settings, close without a discard prompt and omit
+archive controls. Use latest settings returns focus to the panel title.
+Short-phone Signup errors scroll clear of the action footer.
