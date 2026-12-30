@@ -157,7 +157,7 @@
 .roster-workspace .roster-filters-toolbar > .roster-ui-input input {
   margin-top: 0;
 }
-.roster-workspace .publication-awareness button,
+.roster-workspace .publication-awareness button:not(.is-icon),
 .shell .roster-workspace :is(button.active, button[aria-pressed="true"]) {
   color: var(--wu-accent);
   -webkit-text-fill-color: currentColor;

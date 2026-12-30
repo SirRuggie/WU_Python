@@ -376,3 +376,16 @@
 .player-card-compact .player-clan-status {
   margin-top: 6px;
 }
+
+@media (max-width: 720px) {
+  :is(.roster-player-card, .compare-account)
+    .roster-player-placement:not(.is-in-clan)
+    .roster-player-current:not(:has(*)) {
+    white-space: pre;
+  }
+  :is(.roster-player-card, .compare-account)
+    .roster-player-placement:not(.is-in-clan)
+    .roster-player-current:not(:has(*))::before {
+    content: none;
+  }
+}
