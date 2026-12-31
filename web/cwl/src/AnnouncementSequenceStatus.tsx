@@ -283,6 +283,7 @@ export default function AnnouncementSequenceStatus({
       {resumeReview && (
         <ConfirmDialog
           heading="Resume clan images"
+          disabled={busy || statusUnavailable}
           text={`Continue with ${stopped?.name || "the closing note"}? The announcement will not be posted or pinged again.`}
           confirmLabel="Resume"
           onCancel={() => setResumeReview(false)}
@@ -295,6 +296,7 @@ export default function AnnouncementSequenceStatus({
       {confirm && (
         <ConfirmDialog
           heading="Check Discord first"
+          disabled={busy || statusUnavailable}
           text={`${confirm.name} may already have posted. Check the channel before continuing. Posting again may create a duplicate.`}
           confirmLabel="Post again anyway"
           onCancel={() => setConfirm(null)}

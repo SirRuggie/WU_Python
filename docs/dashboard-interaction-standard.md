@@ -1439,3 +1439,9 @@ pool, cycle, publication, sequence and destination. New scopes use their own
 progress. Incoming stopped and complete states still update the dialog.
 Transient read failures retain drafts. Authentication or permission loss clears
 privileged data and drafts through the existing access-change boundary.
+
+Status reads have a 30-second deadline and cancel when their season scope ends.
+A new season starts its own read immediately. A healthy read leaves recovery
+actions usable. A failed read disables recovery buttons and open confirmations.
+Retain a clan's posted progress only for the same request identifier, and preserve
+server statuses uncertain, failed and deleted_confirmed for staff review.

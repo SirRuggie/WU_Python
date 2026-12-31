@@ -44,6 +44,7 @@ const bridge = (count = 0, status = "ready"): ManageBridge => {
           clans: ["Alpha", "Bravo"].map((name, index) => ({
             tag: `#${name}`,
             name,
+            request_id: `${name}-request`,
             pages: 1,
             status: index < count ? "posted" : "not_started",
           })),
@@ -216,7 +217,7 @@ it("discards a late old-season result and serializes the new-season read", async
   await mount();
   await tick(5000);
   await mount("2");
-  expect(reads).toHaveBeenCalledTimes(2);
+  expect(reads).toHaveBeenCalledTimes(3);
   await act(async () => finish(bridge(2, "complete")));
   expect(reads).toHaveBeenCalledTimes(3);
   expect(reads.mock.calls[2][0]).toBe("/seasons/2/manage-bridge");
@@ -424,3 +425,125 @@ it.each(["stopped", "complete"])(
     expect(reads).toHaveBeenCalledTimes(2);
   },
 );
+
+function recovering(kind: string) {
+  const value = bridge(0, "stopped");
+  value.pools.lazy.sequence = {
+    ...bridge().pools.main.sequence!,
+    sequence_id: "lazy",
+  };
+  if (kind === "Check first") {
+    value.pools.main.sequence!.clans[0].status = "uncertain";
+    value.pools.main.sequence!.clans[0].request_id = "uncertain-request";
+  }
+  if (kind === "Post clan images now") {
+    value.pools.main.sequence!.announcement_confirmed = false;
+    value.pools.main.delivery = { status: "sent" };
+  }
+  return value;
+}
+const namedButton = (name: string, scope: ParentNode = document) =>
+  [...scope.querySelectorAll<HTMLButtonElement>("button")]
+    .reverse()
+    .find((button) => button.textContent === name)!;
+
+it.each(["Resume", "Check first", "Post clan images now"])(
+  "%s stays usable during a healthy read",
+  async (kind) => {
+    let finish!: (value: ManageBridge) => void;
+    reads.mockResolvedValueOnce(recovering(kind)).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await mount();
+    await tick(5000);
+    expect(namedButton(kind).disabled).toBe(false);
+    await act(async () => namedButton(kind).click());
+    const confirm = kind === "Check first" ? "Post again anyway" : kind;
+    expect(
+      namedButton(confirm, document.querySelector("dialog")!).disabled,
+    ).toBe(false);
+    await act(async () =>
+      namedButton(confirm, document.querySelector("dialog")!).click(),
+    );
+    expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(1);
+    await act(async () => finish(recovering(kind)));
+  },
+);
+
+it.each(["Resume", "Check first", "Post clan images now"])(
+  "%s and its open confirmation disable after a read failure",
+  async (kind) => {
+    reads
+      .mockResolvedValueOnce(recovering(kind))
+      .mockRejectedValueOnce(new ApiError("down", 503));
+    await mount();
+    await act(async () => namedButton(kind).click());
+    await tick(5000);
+    expect(namedButton(kind, host).disabled).toBe(true);
+    const confirm = kind === "Check first" ? "Post again anyway" : kind;
+    const button = namedButton(confirm, document.querySelector("dialog")!);
+    expect(button.disabled).toBe(true);
+    await act(async () => button.click());
+    expect(api.mock.calls.filter((call) => call[1] === "POST")).toHaveLength(0);
+  },
+);
+
+it.each(["uncertain", "failed", "deleted_confirmed"])(
+  "retains a server %s exception instead of a posted receipt",
+  async (status) => {
+    const before = bridge(1);
+    before.pools.main.sequence!.clans[0].request_id = "same";
+    const after = bridge(0, "stopped");
+    after.pools.main.sequence!.clans[0].request_id = "same";
+    after.pools.main.sequence!.clans[0].status = status;
+    reads.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+    await mount();
+    await tick(5000);
+    expect(host.textContent).toContain("Stopped at Alpha");
+    if (status === "uncertain")
+      expect(namedButton("Check first")).toBeDefined();
+  },
+);
+
+it("does not carry a receipt into a different request", async () => {
+  const before = bridge(1);
+  before.pools.main.sequence!.clans[0].request_id = "old";
+  const after = bridge(0);
+  after.pools.main.sequence!.clans[0].request_id = "new";
+  reads.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+  await mount();
+  await tick(5000);
+  expect(host.textContent).toContain("Posting clan images · 0 of 2");
+});
+
+it("aborts a hung read at thirty seconds and permits manual refresh", async () => {
+  let signal: AbortSignal | undefined;
+  reads
+    .mockResolvedValueOnce(bridge())
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(bridge(1));
+  const implementation = api.getMockImplementation()!;
+  api.mockImplementation((...args: Parameters<typeof api>) => {
+    if (args[0].endsWith("/manage-bridge")) signal = args[3]?.signal;
+    return implementation(...args);
+  });
+  await mount();
+  await tick(5000);
+  await tick(29999);
+  expect(signal?.aborted).toBe(false);
+  await tick(1);
+  expect(signal?.aborted).toBe(true);
+  expect(host.textContent).toContain("Status read timed out");
+  const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) =>
+      /Retry|Refresh|Try again/.test(
+        button.getAttribute("aria-label") || button.textContent || "",
+      ),
+  )!;
+  await act(async () => retry.click());
+  expect(reads).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toContain("Posting clan images · 1 of 2");
+});

@@ -147,10 +147,10 @@ export function retainSequenceProgress(
       before.channel_id !== after.channel_id
     )
       continue;
-    const posted = new Set(
+    const posted = new Map(
       before.clans
         .filter((clan) => clan.status === "posted")
-        .map((clan) => clan.tag),
+        .map((clan) => [clan.tag, clan.request_id]),
     );
     next = {
       ...next,
@@ -161,7 +161,14 @@ export function retainSequenceProgress(
           sequence: {
             ...after,
             clans: after.clans.map((clan) =>
-              posted.has(clan.tag) ? { ...clan, status: "posted" } : clan,
+              !!clan.request_id &&
+              posted.has(clan.tag) &&
+              posted.get(clan.tag) === clan.request_id &&
+              !["uncertain", "failed", "deleted_confirmed"].includes(
+                clan.status,
+              )
+                ? { ...clan, status: "posted" }
+                : clan,
             ),
           },
         },

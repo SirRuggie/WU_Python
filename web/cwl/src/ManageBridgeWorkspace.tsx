@@ -129,6 +129,7 @@ export default function ManageBridgeWorkspace({
   const readQueue = useRef(Promise.resolve());
   const queuedReads = useRef(0);
   const readScope = useRef(0);
+  const activeRead = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const requestId = useRef(0);
   const latestBridge = useRef(bridge);
@@ -150,11 +151,31 @@ export default function ManageBridgeWorkspace({
             return;
           const id = ++requestId.current;
           setLoading(true);
+          const controller = new AbortController();
+          activeRead.current = controller;
+          const deadline = window.setTimeout(() => controller.abort(), 30000);
           try {
             const result = normalizeManageBridge(
-              await api<ManageBridge>(
-                `/seasons/${encodeURIComponent(sid)}/manage-bridge`,
-              ),
+              await Promise.race([
+                api<ManageBridge>(
+                  `/seasons/${encodeURIComponent(sid)}/manage-bridge`,
+                  undefined,
+                  undefined,
+                  { signal: controller.signal },
+                ),
+                new Promise<never>((_, reject) => {
+                  controller.signal.addEventListener(
+                    "abort",
+                    () =>
+                      reject(
+                        new Error(
+                          "Status read timed out. Try refreshing again.",
+                        ),
+                      ),
+                    { once: true },
+                  );
+                }),
+              ]),
             );
             if (id !== requestId.current || activeSeason.current !== sid)
               return;
@@ -202,12 +223,14 @@ export default function ManageBridgeWorkspace({
               }
             }
           } finally {
+            window.clearTimeout(deadline);
+            if (activeRead.current === controller) activeRead.current = null;
             if (id === requestId.current && activeSeason.current === sid)
               setLoading(false);
           }
         })
         .finally(() => {
-          queuedReads.current -= 1;
+          if (readScope.current === scope) queuedReads.current -= 1;
         });
       readQueue.current = read;
       return read;
@@ -256,6 +279,10 @@ export default function ManageBridgeWorkspace({
     return () => {
       requestId.current++;
       readScope.current++;
+      activeRead.current?.abort();
+      activeRead.current = null;
+      readQueue.current = Promise.resolve();
+      queuedReads.current = 0;
       activeSeason.current = "";
     };
   }, [seasonId, load, loadChannels]);
@@ -660,7 +687,6 @@ export default function ManageBridgeWorkspace({
       busy={loading}
       disabled={busy}
       onRefresh={reviewRefresh}
-      showRefresh={!bridgeError}
     />
   );
   return (
@@ -778,7 +804,7 @@ export default function ManageBridgeWorkspace({
                                   : "the reviewed channel"
                               }
                               canSend={canManage && !busy}
-                              statusUnavailable={loading || !!bridgeError}
+                              statusUnavailable={!!bridgeError}
                               statusStale={!!bridgeError && !pollStopped}
                               onRefresh={() => load(false)}
                             />
