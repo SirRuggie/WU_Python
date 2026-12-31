@@ -490,7 +490,9 @@ def test_complete_mongo_export_requires_routed_head(tmp_path, monkeypatch, failu
             for row in rows:
                 file.write(BSON.encode(row))
     monkeypatch.setattr(backup, 'dump_database', lambda credentials, name, output, **kwargs: None)
-    monkeypatch.setattr(backup, 'dashboard_dump_query', lambda *args: {})
+    monkeypatch.setattr(backup, 'dashboard_dump_query', lambda *args: {
+        '$or': [{}, {}, {'last_used_at': {'$gte': backup.datetime.now(backup.timezone.utc)}}],
+    })
     monkeypatch.setattr(backup, 'command', lambda args: dump(None, 'routedsettings404', args[-1]))
     with pytest.raises(DashboardDurabilityError, match='missing'):
         backup.dump_complete_databases(tmp_path / 'fixture-config', ['routedsettings404'], tmp_path / 'dump')
@@ -505,36 +507,45 @@ def test_complete_mongo_export_preserves_other_database_scope(tmp_path, monkeypa
     assert backup.dump_complete_databases(tmp_path / 'fixture-config', ['other_database'], tmp_path / 'dump') == 0
 
 
-@pytest.mark.parametrize('retry_result', [
-    'complete', 'extra-parts', 'still-missing', 'no-metadata', 'bad-gzip', 'bad-metadata', 'corrupt-image',
+@pytest.mark.parametrize('case', [
+    'complete', 'recent-extra', 'rollover', 'still-missing', 'no-metadata',
+    'bad-gzip', 'bad-metadata', 'corrupt-image', 'absent-options', 'wrong-options',
+    'old-extra', 'corrupt-extra',
 ])
-def test_dashboard_export_filters_and_retries_only_routed_collection(tmp_path, monkeypatch, retry_result):
+def test_dashboard_export_filters_and_retries_only_routed_collection(tmp_path, monkeypatch, case):
     import gzip
     import hashlib
     import json
+    import zlib
     from copy import deepcopy
+    from datetime import datetime, timedelta, timezone
 
-    from bson import BSON
+    from bson import BSON, json_util
     from test_dashboard_changed_parts404 import leased_image
     from tools.backup.dashboard_image import documents
     from utils.cwl_dashboard_state import DashboardDurabilityError, DashboardPartMissing
     from utils.mongo_routes import Namespace
 
     namespace = Namespace('dashboard-fixture', 'routed-image')
-    output = tmp_path / 'dump'
-    config = tmp_path / 'fixture-config'
-    database_calls, collection_calls, head_reads = [], [], []
+    output, config = tmp_path / 'dump', tmp_path / 'fixture-config'
+    database_calls, collection_calls, cutoffs = [], [], []
     head, parts = leased_image()
-    refreshed_head = deepcopy(head)
-    refreshed_head['revision'] += 1
-    unused = [{'_id': hashlib.sha256(f'unused-{index}'.encode()).hexdigest(),
-               'payload': b'old', 'raw_bytes': 3, 'last_used_at': next(iter(parts.values()))['last_used_at']} for index in range(2000)]
+    now = datetime(2026, 12, 31, 23, 0, 0, 123456, tzinfo=timezone.utc)
+    for part in parts.values():
+        part['last_used_at'] = now - timedelta(hours=2)
+    raw_extra = b'\n-- fixture during export\n'
+    extra = {'_id': hashlib.sha256(raw_extra).hexdigest(), 'payload': zlib.compress(raw_extra),
+             'raw_bytes': len(raw_extra),
+             'last_used_at': (now - timedelta(minutes=5)).replace(microsecond=123000)}
+    newer_head = deepcopy(head)
+    newer_head['revision'] += 1
+    newer_head['parts'] = [*head['parts'], extra['_id']]
+    raw = b''.join(zlib.decompress(parts[key]['payload']) for key in head['parts']) + raw_extra
+    newer_head.update(sha256=hashlib.sha256(raw).hexdigest(), raw_bytes=len(raw))
     role = {'_id': 'pool-role-progress', 'members': [1, 2]}
     hash_role = {'_id': 'a' * 64, 'kind': 'role-progress'}
     document_role = {'_id': {'scope': 'role-progress'}, 'kind': 'document-id'}
-    source_rows = [head, *parts.values(), *unused, role, hash_role, document_role]
-    image = namespace.collection + '.bson.gz'
-    metadata = namespace.collection + '.metadata.json.gz'
+    image, metadata = namespace.collection + '.bson.gz', namespace.collection + '.metadata.json.gz'
 
     def dump_database(credentials, name, destination, **kwargs):
         assert credentials == config and destination == output
@@ -546,87 +557,105 @@ def test_dashboard_export_filters_and_retries_only_routed_collection(tmp_path, m
 
     def query(credentials, route):
         assert credentials == config and route == namespace
-        head_reads.append(True)
+        cutoff = (now - timedelta(minutes=5)).replace(microsecond=123000) + timedelta(seconds=len(cutoffs))
+        cutoffs.append(cutoff)
         return {'$or': [
             {'$nor': [{'_id': {'$regex': '^[a-f0-9]{64}$'},
                        'payload': {'$exists': True}, 'raw_bytes': {'$exists': True},
                        'last_used_at': {'$exists': True}}]},
             {'_id': {'$in': list(parts)}},
+            {'last_used_at': {'$gte': cutoff}},
         ]}
 
     def dump_collection(args):
-        assert args[:9] == [
+        assert args[:8] == [
             backup.MONGO_TOOLS / 'mongodump', '--config', config,
             '--db', namespace.database, '--collection', namespace.collection, '--queryFile',
-            args[8],
         ]
         assert args[9:-1] == ['--gzip', '--out']
         destination = args[-1]
         assert destination.parent == tmp_path and destination != output
-        selected = json.loads(args[8].read_text())
+        selected = json_util.loads(args[8].read_text(), json_options=json_util.JSONOptions(tz_aware=True))
         assert selected['$or'][1]['_id']['$in'] == list(parts)
+        assert selected['$or'][2]['last_used_at']['$gte'] == cutoffs[-1]
+        assert '$date' in args[8].read_text()
         assert args[8].stat().st_mode & 0o777 == 0o600
         collection_calls.append(args)
         folder = destination / namespace.database
         folder.mkdir()
         first = len(collection_calls) == 1
-        selected_head = deepcopy(head if first else refreshed_head)
-        if retry_result == 'corrupt-image':
+        selected_head = deepcopy(newer_head if case == 'rollover' else head)
+        if case == 'corrupt-image':
             selected_head['sha256'] = 'f' * 64
         rows = [selected_head, role, hash_role, document_role]
-        if retry_result in {'corrupt-image', 'extra-parts'} or (not first and retry_result != 'still-missing'):
+        complete_initial = case != 'complete' and case != 'still-missing'
+        if complete_initial or (not first and case != 'still-missing'):
             rows += list(parts.values())
-        if retry_result == 'extra-parts' and first:
-            rows.append(unused[0])
+        if case in {'recent-extra', 'rollover', 'old-extra', 'corrupt-extra'}:
+            exported_extra = deepcopy(extra)
+            if case == 'old-extra':
+                exported_extra['last_used_at'] -= timedelta(seconds=1)
+            if case == 'corrupt-extra':
+                exported_extra['payload'] = b'not compressed'
+            rows.append(exported_extra)
         with gzip.open(folder / image, 'wb') as file:
             for row in rows:
                 file.write(BSON.encode(row))
-        if retry_result == 'bad-gzip' and not first:
+        if case == 'bad-gzip':
             (folder / metadata).write_bytes(b'not gzip')
-        elif retry_result != 'no-metadata' or first:
+        elif case != 'no-metadata':
+            value = {'options': {'validator': {}}, 'indexes': [{'name': '_id_'}]}
+            if case == 'absent-options':
+                del value['options']
+            if case == 'wrong-options':
+                value['options'] = []
             with gzip.open(folder / metadata, 'wt', encoding='utf-8') as file:
-                json.dump([] if retry_result == 'bad-metadata' and not first
-                          else {'options': {'validator': {}}, 'indexes': [{'name': '_id_'}]}, file)
-        assert len(source_rows) > 2000
+                json.dump([] if case == 'bad-metadata' else value, file)
 
     monkeypatch.setattr(backup, 'dump_database', dump_database)
     monkeypatch.setattr(backup, 'dashboard_dump_query', query)
     monkeypatch.setattr(backup, 'command', dump_collection)
     names = ['settings-fixture', namespace.database]
-
-    if retry_result in {'complete', 'extra-parts'}:
+    success = case in {'complete', 'recent-extra', 'rollover', 'absent-options'}
+    if success:
         assert backup.dump_complete_databases(config, names, output, namespace=namespace) == 1
     else:
-        exception = DashboardPartMissing if retry_result == 'still-missing' else (
-            DashboardDurabilityError if retry_result == 'corrupt-image' else RuntimeError)
+        exception = DashboardPartMissing if case == 'still-missing' else (
+            DashboardDurabilityError if case in {'corrupt-image', 'old-extra', 'corrupt-extra'} else RuntimeError)
         with pytest.raises(exception):
             backup.dump_complete_databases(config, names, output, namespace=namespace)
 
     assert database_calls == [
-        ('settings-fixture', {}),
-        (namespace.database, {'exclude_collection': namespace.collection}),
+        ('settings-fixture', {}), (namespace.database, {'exclude_collection': namespace.collection}),
     ]
-    expected_attempts = 1 if retry_result == 'corrupt-image' else 2
-    assert len(collection_calls) == len(head_reads) == expected_attempts
+    expected_attempts = 2 if case in {'complete', 'still-missing'} else 1
+    assert len(collection_calls) == len(cutoffs) == expected_attempts
+    if expected_attempts == 2:
+        assert cutoffs[1] > cutoffs[0]
+        assert collection_calls[0][-1] != collection_calls[1][-1]
     for name in names:
         assert (output / name / 'other.bson.gz').read_bytes() == name.encode()
-    if retry_result in {'complete', 'extra-parts'}:
+    if success:
         exported = list(documents(output / namespace.database / image))
         assert document_role in exported
-        assert {row['_id'] for row in exported if isinstance(row['_id'], str)} == {
-            head['_id'], role['_id'], hash_role['_id'], *parts,
-        }
-        assert next(row for row in exported if row['_id'] == head['_id'])['revision'] == refreshed_head['revision']
+        ids = {row['_id'] for row in exported if isinstance(row['_id'], str)}
+        expected_ids = {head['_id'], role['_id'], hash_role['_id'], *parts}
+        if case in {'recent-extra', 'rollover'}:
+            expected_ids.add(extra['_id'])
+        assert ids == expected_ids
         with gzip.open(output / namespace.database / metadata, 'rt') as file:
-            assert json.load(file) == {'options': {'validator': {}}, 'indexes': [{'name': '_id_'}]}
+            restored_metadata = json.load(file)
+        assert restored_metadata.get('options', {}) == ({} if case == 'absent-options' else {'validator': {}})
     else:
         assert not (output / namespace.database / image).exists()
         assert not (output / namespace.database / metadata).exists()
     assert not list(tmp_path.glob('dashboard-export-*'))
 
 
-def test_dashboard_query_uses_current_head_and_keeps_nonpart_documents(tmp_path, monkeypatch):
+def test_dashboard_query_uses_cutoff_before_current_head_read(tmp_path, monkeypatch):
     import json
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
     from unittest.mock import MagicMock
     from test_dashboard_changed_parts404 import leased_image
     from utils.mongo_routes import Namespace
@@ -635,22 +664,86 @@ def test_dashboard_query_uses_current_head_and_keeps_nonpart_documents(tmp_path,
     head, parts = leased_image()
     config = tmp_path / 'private-config'
     config.write_text(json.dumps({'uri': 'mongodb://fixture.invalid/'}))
+    now = datetime(2026, 12, 31, 23, 0, 0, 123456, tzinfo=timezone.utc)
+    events = []
+    def clock(zone):
+        assert zone == timezone.utc
+        events.append('clock')
+        return now
     client = MagicMock()
     collection = client.__enter__.return_value.__getitem__.return_value.__getitem__.return_value.with_options.return_value
-    collection.find_one.return_value = head
+    def read_head(query):
+        events.append('head')
+        assert query == {'_id': 'warriors-united-dashboard'}
+        return head
+    collection.find_one.side_effect = read_head
     monkeypatch.setattr('pymongo.MongoClient', lambda *args, **kwargs: client)
+    monkeypatch.setattr(backup, 'datetime', SimpleNamespace(now=clock))
     query = backup.dashboard_dump_query(config, namespace)
     assert query == {'$or': [
         {'$nor': [{'_id': {'$regex': '^[a-f0-9]{64}$'},
-                       'payload': {'$exists': True}, 'raw_bytes': {'$exists': True},
-                       'last_used_at': {'$exists': True}}]},
+                   'payload': {'$exists': True}, 'raw_bytes': {'$exists': True},
+                   'last_used_at': {'$exists': True}}]},
         {'_id': {'$in': list(parts)}},
+        {'last_used_at': {'$gte': (now - timedelta(minutes=5)).replace(microsecond=123000)}},
     ]}
-    collection.find_one.assert_called_once_with({'_id': 'warriors-united-dashboard'})
+    assert events == ['clock', 'head']
+    cutoff = query['$or'][2]['last_used_at']['$gte']
+    assert cutoff.microsecond == 123000
+    from bson import json_util
+    encoded = json_util.dumps(query)
+    decoded = json_util.loads(encoded, json_options=json_util.JSONOptions(tz_aware=True))
+    assert decoded['$or'][2]['last_used_at']['$gte'] == cutoff
     concern = client.__enter__.return_value.__getitem__.return_value.__getitem__.return_value.with_options.call_args.kwargs
     assert concern['read_concern'].level == 'majority'
     assert concern['read_preference'].name == 'Primary'
-    collection.find_one.return_value = None
+    head['format'] = 1
+    assert backup.dashboard_dump_query(config, namespace)['$or'][1] == {'_id': {'$in': []}}
+    collection.find_one.side_effect = lambda query: None
     from utils.cwl_dashboard_state import DashboardDurabilityError
     with pytest.raises(DashboardDurabilityError, match='missing'):
         backup.dashboard_dump_query(config, namespace)
+
+
+@pytest.mark.parametrize('failures', [1, 2, 3])
+def test_dashboard_command_errors_retry_three_fresh_exports(tmp_path, monkeypatch, failures):
+    import gzip
+    import json
+    from datetime import datetime, timezone
+    from bson import BSON
+    from test_dashboard_changed_parts404 import leased_image
+    from utils.mongo_routes import Namespace
+
+    head, parts = leased_image()
+    calls, sleeps, queries = [], [], []
+    namespace = Namespace('fixture-db', 'image')
+    output = tmp_path / 'dump'
+    def query(*args):
+        queries.append(True)
+        return {'$or': [{}, {}, {'last_used_at': {'$gte': datetime.now(timezone.utc)}}]}
+    def command(args):
+        destination = args[-1]
+        assert not destination.exists() or not (destination / namespace.database).exists()
+        calls.append(destination)
+        folder = destination / namespace.database
+        folder.mkdir()
+        if len(calls) <= failures:
+            (folder / 'partial').write_bytes(b'partial')
+            raise RuntimeError('synthetic transport failure')
+        with gzip.open(folder / 'image.bson.gz', 'wb') as file:
+            for row in [head, *parts.values()]:
+                file.write(BSON.encode(row))
+        with gzip.open(folder / 'image.metadata.json.gz', 'wt') as file:
+            json.dump({'indexes': []}, file)
+    monkeypatch.setattr(backup, 'dashboard_dump_query', query)
+    monkeypatch.setattr(backup, 'command', command)
+    monkeypatch.setattr(backup.time, 'sleep', sleeps.append)
+    if failures == 3:
+        with pytest.raises(RuntimeError, match='transport'):
+            backup.dump_dashboard_collection(tmp_path / 'config', namespace, output)
+    else:
+        assert backup.dump_dashboard_collection(tmp_path / 'config', namespace, output) == 1
+    assert len(calls) == len(queries) == min(failures + 1, 3)
+    assert len(set(calls)) == len(calls)
+    assert sleeps == [2, 5][:min(failures, 2)]
+    assert not list(tmp_path.glob('dashboard-export-*'))
