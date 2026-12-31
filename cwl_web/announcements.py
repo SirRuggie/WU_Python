@@ -161,7 +161,7 @@ async def announcement_status(request):
                 "preview": preview,
                 "delivery": _delivery(delivery),
             }
-    await _store(request).run_tx(_announcement_status_transaction_1)
+    await _store(request).run_read(_announcement_status_transaction_1)
     return web.json_response({
         "latest_publication": {"version": latest["version"],
                                "published_at": latest["published_at"]} if latest else None,

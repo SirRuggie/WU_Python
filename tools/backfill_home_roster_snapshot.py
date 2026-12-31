@@ -36,9 +36,10 @@ async def run(path, season_id, providers, *, apply=False, durability=None, all_w
             db.execute('BEGIN IMMEDIATE')
             try:
                 if durability is not None:
-                    from utils.cwl_dashboard_state import encode
+                    from utils.cwl_dashboard_state import encode, canonical_image_sha256
                     document = durability.acquire()
-                    if encode(db)['sha256'] != document['sha256']:
+                    if encode(db)['sha256'] != canonical_image_sha256(
+                            document, getattr(durability, 'collection', None)):
                         raise ValueError('Local dashboard differs from its current recovery checkpoint')
                 storage.backfill(db, season_id, rows)
                 if storage.summary(storage.players(db, season_id)) != storage.summary(rows):

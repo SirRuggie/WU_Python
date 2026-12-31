@@ -1,5 +1,20 @@
 # Dashboard backend releases
 
+## Dashboard image formats — 404 release order
+
+Release PR 1, the dual-format reader, to both WU Wizard and the dashboard backend
+before releasing PR 2, the changed-part writer. Record both runtime revisions
+and list other merged changes picked up by each restart. PR 1 keeps writing
+format 1. PR 2 requires the owner's explicit “release part 2”, a verified backup,
+and the existing exact protected-count checks.
+
+Do not roll back past PR 1 while the recovery head is format 2. Rollback from
+PR 2 uses the PR 1 build on both services. PR 1 reads the existing parts and
+writes format 1 through normal startup publishing. Never restore a database to
+roll back code. Verify the head and all its parts in the exported Mongo backup;
+a missing part requires a fresh export, with one retry before reporting failure.
+The backup timer and monitor remain under their existing configuration.
+
 ## Dependency installation step (239 Part D)
 
 For an authorized dependency-changing backend/bot release, install the generated

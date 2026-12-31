@@ -1,5 +1,6 @@
 """Preview authorization, spreadsheet safety and historical accuracy."""
 import unittest
+from unittest.mock import AsyncMock, patch
 import test_cwl_web_bonuses as fixtures
 from cwl_web.exports import csv_cell
 
@@ -287,7 +288,10 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             self.assertEqual(list(db.iterdump()), dump)
 
-    async def test_old_failed_get_retains_scoped_failure_fact_without_fresh_failure_claim(self):
+    @patch('cwl_web.home_roster.advance', new_callable=AsyncMock, return_value=True)
+    async def test_old_failed_get_retains_scoped_failure_fact_without_fresh_failure_claim(self, _home_snapshot_worker):
+        # Publication wakes a separate snapshot writer. Isolate it so the
+        # full-table comparison measures only the participation GET.
         from datetime import datetime, timedelta, timezone
         await self.setup_published()
         await self.seed_complete_source(attacks=2, stars=5)

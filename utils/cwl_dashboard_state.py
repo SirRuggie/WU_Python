@@ -27,6 +27,7 @@ from utils.mongo_routes import collection_for
 
 MAX_RAW = 64 * 1024 * 1024
 MAX_COMPRESSED = 12 * 1024 * 1024
+MAX_PART_RAW = 256 * 1024
 LEASE_SECONDS = 90
 
 
@@ -77,21 +78,75 @@ def table_counts(db):
     }
 
 
-def decode(document):
-    if document.get("format") != 1:
-        raise DashboardDurabilityError("Unsupported dashboard recovery format.")
+class DashboardPartMissing(DashboardDurabilityError):
+    """A snapshot raced collection export or removal of an obsolete part."""
+
+
+def _unpack_image(payload, raw_bytes, checksum, *, limit=MAX_RAW):
+    if (not isinstance(payload, bytes) or len(payload) > MAX_COMPRESSED
+            or not strict_int(raw_bytes) or not 0 <= raw_bytes <= limit
+            or not isinstance(checksum, str) or len(checksum) != 64):
+        raise DashboardDurabilityError("Dashboard recovery checksum or size check failed.")
     unpacker = zlib.decompressobj()
-    raw = unpacker.decompress(document["payload"], MAX_RAW + 1)
-    if (
-        len(raw) > MAX_RAW
-        or not unpacker.eof
-        or unpacker.unused_data
-        or len(raw) != document["raw_bytes"]
-        or hashlib.sha256(raw).hexdigest() != document["sha256"]
-    ):
-        raise DashboardDurabilityError(
-            "Dashboard recovery checksum or size check failed."
-        )
+    raw = unpacker.decompress(payload, limit + 1)
+    if (len(raw) > limit or not unpacker.eof or unpacker.unused_data
+            or len(raw) != raw_bytes or hashlib.sha256(raw).hexdigest() != checksum):
+        raise DashboardDurabilityError("Dashboard recovery checksum or size check failed.")
+    return raw
+
+
+def image_part_hashes(document):
+    """Validate the ordered manifest before loading any part documents."""
+    parts = document.get("parts")
+    if (not isinstance(parts, list) or not parts or len(parts) > MAX_RAW
+            or any(not isinstance(value, str) or len(value) != 64
+                   or any(char not in "0123456789abcdef" for char in value)
+                   for value in parts)
+            or len(set(parts)) != len(parts)):
+        raise DashboardDurabilityError("Invalid dashboard recovery part manifest.")
+    return parts
+
+
+def decode(document, parts=None):
+    """Decode either recovery format using already fetched immutable parts.
+
+    Format 2 stores SQL fragments in manifest order. Their raw hashes and the
+    complete ordered image hash are verified before SQLite executes any SQL.
+    """
+    if not strict_int(document.get("format")):
+        raise DashboardDurabilityError("Unsupported dashboard recovery format.")
+    if document.get("format") == 1:
+        raw = _unpack_image(document["payload"], document["raw_bytes"], document["sha256"])
+    elif document.get("format") == 2:
+        hashes = image_part_hashes(document)
+        if not isinstance(parts, dict):
+            raise DashboardPartMissing("Dashboard recovery parts are unavailable.")
+        if set(parts) - set(hashes):
+            raise DashboardDurabilityError("Unexpected dashboard recovery part.")
+        chunks = []
+        raw_size = compressed_size = 0
+        for digest in hashes:
+            part = parts.get(digest)
+            if part is None:
+                raise DashboardPartMissing("Dashboard recovery part is missing.")
+            if not isinstance(part, dict) or part.get("_id") != digest:
+                raise DashboardDurabilityError("Dashboard recovery part identity check failed.")
+            if not strict_int(part.get("raw_bytes")) or part["raw_bytes"] <= 0:
+                raise DashboardDurabilityError("Dashboard recovery part must contain data.")
+            payload = part.get("payload")
+            chunk = _unpack_image(payload, part["raw_bytes"], digest,
+                                  limit=min(MAX_PART_RAW, MAX_RAW - raw_size))
+            raw_size += len(chunk)
+            compressed_size += len(payload)
+            if compressed_size > MAX_COMPRESSED:
+                raise DashboardDurabilityError("Dashboard recovery image exceeds its Mongo document limit.")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        if (not strict_int(document.get("raw_bytes")) or len(raw) != document["raw_bytes"]
+                or hashlib.sha256(raw).hexdigest() != document.get("sha256")):
+            raise DashboardDurabilityError("Dashboard recovery checksum or size check failed.")
+    else:
+        raise DashboardDurabilityError("Unsupported dashboard recovery format.")
     db = sqlite3.connect(":memory:")
     try:
         db.executescript(raw.decode("utf-8"))
@@ -106,6 +161,73 @@ def decode(document):
     except Exception:
         db.close()
         raise
+
+
+def read_image(collection, key="warriors-united-dashboard", *, document=None):
+    """Read a complete image, rereading the head once if a part is missing."""
+    for attempt in range(2):
+        head = document if attempt == 0 and document is not None else collection.find_one({"_id": key})
+        if not head:
+            raise DashboardDurabilityError("Dashboard recovery state is missing.")
+        if head.get("format") != 2:
+            return head, decode(head)
+        parts = {digest: collection.find_one({"_id": digest}) for digest in image_part_hashes(head)}
+        try:
+            return head, decode(head, parts)
+        except DashboardPartMissing:
+            if attempt:
+                raise
+    raise DashboardPartMissing("Dashboard recovery parts are unavailable.")
+
+
+def canonical_image_sha256(document, collection=None):
+    """Compare local SQL with either format without depending on fragment order."""
+    if document.get("format", 1) == 1:
+        return document["sha256"]
+    _, db = read_image(collection, document=document)
+    try:
+        return encode(db)["sha256"]
+    finally:
+        db.close()
+
+
+def _current_snapshot(document):
+    lease = document.get("lease_until") if document else None
+    return bool(document and strict_int(document.get("revision"))
+                and document["revision"] >= 0 and document.get("owner")
+                and isinstance(lease, datetime)
+                and (lease.replace(tzinfo=timezone.utc) if lease.tzinfo is None
+                     else lease.astimezone(timezone.utc)) > utcnow())
+
+
+async def _snapshot_documents(collection, document):
+    """Fetch complete immutable parts, rereading a missing manifest once."""
+    for attempt in range(2):
+        if not _current_snapshot(document):
+            raise DashboardDurabilityError("CWL season hosting state unavailable.")
+        if document.get("format") != 2:
+            return document, None
+        hashes = image_part_hashes(document)
+        cursor = collection.find({"_id": {"$in": hashes}})
+        try:
+            rows = await cursor.to_list(length=len(hashes) + 1)
+        finally:
+            await cursor.close()
+        parts = {}
+        expected = set(hashes)
+        for part in rows:
+            if (not isinstance(part, dict) or not isinstance(part.get("_id"), str)
+                    or part["_id"] not in expected or part["_id"] in parts):
+                raise DashboardDurabilityError("Unexpected or duplicate dashboard recovery part.")
+            parts[part["_id"]] = part
+        if len(parts) == len(hashes):
+            return document, parts
+        if attempt:
+            raise DashboardPartMissing("Dashboard recovery part is missing.")
+        document = await collection.find_one({"_id": "warriors-united-dashboard"})
+        if not document:
+            raise DashboardDurabilityError("Dashboard recovery state is missing.")
+    raise DashboardPartMissing("Dashboard recovery parts are unavailable.")
 
 
 def reconcile_sqlite(target, recovered):
@@ -307,9 +429,21 @@ class MongoDashboardState:
         self._known_head = self._fingerprint(document)
         return document
 
+    def decode_image(self, document):
+        """Decode one exact receipt, rejecting a head change during missing-part recovery."""
+        head, recovered = read_image(self.collection, self.key, document=document)
+        if self._fingerprint(head) != self._fingerprint(document):
+            recovered.close()
+            raise DashboardDurabilityError("Dashboard recovery head changed while reading its parts.")
+        return recovered
+
+    def read_image(self):
+        """Read and verify the latest image without acquiring the writer lease."""
+        return read_image(self.collection, self.key)
+
     def restore(self, path):
         document = self.acquire()
-        recovered = decode(document)
+        recovered = self.decode_image(document)
         target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
@@ -560,7 +694,7 @@ class MongoDashboardState:
             ):
                 raise self.require_attention("Recovery head is not a known writer receipt.")
             try:
-                checked = decode(head)
+                checked = self.decode_image(head)
             except (DashboardDurabilityError, sqlite3.DatabaseError, ValueError, KeyError, TypeError, zlib.error):
                 raise self.require_attention("Authoritative recovery image is corrupt or unsupported.") from None
             checked.close()
@@ -719,16 +853,12 @@ async def read_member_signup_state(mongo):
         read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
     )
     document = await collection.find_one({"_id": "warriors-united-dashboard"})
-    if (not document or not strict_int(document.get("revision"))
-            or document["revision"] < 0 or not document.get("owner")
-            or not isinstance(document.get("lease_until"), datetime)
-            or (document["lease_until"].replace(tzinfo=timezone.utc) if document["lease_until"].tzinfo is None else document["lease_until"].astimezone(timezone.utc)) <= utcnow()
-            or not isinstance(document.get("payload"), bytes)
-            or len(document["payload"]) > MAX_COMPRESSED):
+    if not _current_snapshot(document):
         raise DashboardDurabilityError("Member season state unavailable.")
 
+    document, parts = await _snapshot_documents(collection, document)
     def read():
-        db = decode(document)
+        db = decode(document) if parts is None else decode(document, parts)
         try:
             return {**member_signup_state(db), "snapshot_revision": int(document["revision"])}
         finally:
@@ -766,18 +896,12 @@ async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False):
         document = await collection.find_one({'_id': 'warriors-united-dashboard'})
         if document is None and missing_as_empty:
             return {}
-        if (not document or not strict_int(document.get('revision'))
-                or document['revision'] < 0 or not document.get('owner')
-                or not isinstance(document.get('lease_until'), datetime)
-                or (document['lease_until'].replace(tzinfo=timezone.utc)
-                    if document['lease_until'].tzinfo is None
-                    else document['lease_until'].astimezone(timezone.utc)) <= utcnow()
-                or not isinstance(document.get('payload'), bytes)
-                or len(document['payload']) > MAX_COMPRESSED):
+        if not _current_snapshot(document):
             raise DashboardDurabilityError('CWL season hosting state unavailable.')
 
+        document, parts = await _snapshot_documents(collection, document)
         def read():
-            db = decode(document)
+            db = decode(document) if parts is None else decode(document, parts)
             try:
                 return read_rows(db)
             finally:

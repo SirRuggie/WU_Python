@@ -532,7 +532,6 @@ class Store:
         from utils.cwl_dashboard_state import (
             DashboardDurabilityError,
             DashboardDurabilityAttention,
-            decode,
             reconcile_sqlite,
         )
         from utils import cwl_pool_roles as roles
@@ -547,7 +546,7 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             local_progress = roles.progress_image(db)
             image = owner.recovery_image()
-            recovered = decode(image)
+            recovered = owner.decode_image(image)
             # decode returns a private in-memory image. Exclude only migrated
             # tables there before strict reconciliation; keep the original
             # authoritative receipt and the running schema unchanged.
@@ -650,6 +649,13 @@ class Store:
                 after_commit()
             return result
         return await self.run_writer(write)
+
+    async def run_read(self, operation):
+        """Run a query-only snapshot off the event loop and outside the writer queue."""
+        def read():
+            with self.read() as db:
+                return operation(db)
+        return await asyncio.to_thread(read)
 
     async def run_role_tx(self, operation, *, track=True):
         """Execute a complete role-progress transaction on the same writer."""

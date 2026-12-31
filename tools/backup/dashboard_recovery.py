@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from dotenv import dotenv_values
-from utils.cwl_dashboard_state import MongoDashboardState, database_lock, decode
+from utils.cwl_dashboard_state import MongoDashboardState, database_lock
 from utils.mongo_routes import load_routes
 
 
@@ -32,10 +32,7 @@ def main():
                 counts = owner.seed(path)
             print('Initialized Mongo recovery state:', counts)
         else:
-            doc = owner.collection.find_one({'_id': owner.key})
-            if not doc:
-                raise RuntimeError('Mongo recovery state is missing')
-            db = decode(doc)
+            doc, db = owner.read_image()
             try:
                 if args.action == 'export':
                     if not args.output:

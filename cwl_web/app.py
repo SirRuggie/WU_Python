@@ -562,7 +562,7 @@ async def seasons(request):
         nonlocal months, ended
         months = resolved_cwl_months(db, [row['id'] for row in rows])
         ended = cwl_ended_seasons(db, months)
-    await _store(request).run_tx(_seasons_transaction_1)
+    await _store(request).run_read(_seasons_transaction_1)
     from .member_timing import seasons_timing
     timing = await seasons_timing(request, [row['id'] for row in rows])
     snapshots = {}
@@ -955,7 +955,7 @@ async def signups(request):
             rows = db.execute("SELECT * FROM signups WHERE season_id=? ORDER BY user_id,tag", (sid,)).fetchall()
         else:
             rows = db.execute("SELECT * FROM signups WHERE season_id=? AND user_id=? ORDER BY tag", (sid, session["user_id"])).fetchall()
-    await _store(request).run_tx(_signups_transaction_1)
+    await _store(request).run_read(_signups_transaction_1)
     directory = await _family_directory(request)
     approved = None if directory is None else set(directory)
     result = []
@@ -1269,7 +1269,7 @@ async def roster(request):
     session = _require(request, "editor")
     sid = _sid(request)
     excluded_clan_tags, clan_eligibility_stale = await _roster_awaiting_hosts(request)
-    leader_clans = await _store(request).run_tx(lambda db: _rule_rows(db, sid))
+    leader_clans = await _store(request).run_read(lambda db: _rule_rows(db, sid))
     leader_data = roster_leaders.cached_only(request, leader_clans)
     from .clan_metadata import cached_leagues
     hint_leagues = cached_leagues(request, leader_clans)
@@ -1303,7 +1303,7 @@ async def roster(request):
                     note = "Leader check unavailable for " + ", ".join(clan["name"] for clan in unchecked)
             account["auto_placement_reason"] = reason
             account["auto_placement_note"] = note
-    await _store(request).run_tx(_roster_transaction_1)
+    await _store(request).run_read(_roster_transaction_1)
     if request.query.get("background") == "1":
         from .roster_metadata import enrich as enrich_metadata
         family = await enrich_metadata(request, result)
@@ -1324,8 +1324,10 @@ async def roster(request):
             fwa_tags = {clan['tag'] for clan in await weight_family(request)}
         except ProviderUnavailable:
             fwa_tags = None
-    lineup_clans = request.app["clan_weight_trial"].lineup_assignments(
-        [account["tag"] for account in result["accounts"]], fwa_tags
+    lineup_clans = await _store(request).run_read(
+        lambda db: request.app["clan_weight_trial"].lineup_assignments(
+            [account["tag"] for account in result["accounts"]], fwa_tags, db=db
+        )
     )
     for account in result['accounts']:
         known = account.get('current_clan_status') == 'current' and fwa_tags is not None
@@ -1392,7 +1394,7 @@ async def arrival_snapshot(request, *, source=None, force=None):
                 'FROM participation_group_observations o '
                 'JOIN lineup l ON l.season_id=o.season_id AND l.tag=o.clan_tag '
                 'WHERE o.season_id=? AND o.cycle=? ORDER BY o.clan_tag', (sid, cycle))]
-    await _store(request).run_tx(_arrival_snapshot_transaction_1)
+    await _store(request).run_read(_arrival_snapshot_transaction_1)
     from .roster_locations import enrich, background_enrich
     from utils.cwl_location_rules import outside_family, arrival_status
     hosts = _store(request).active_hosting_tags()
@@ -1956,7 +1958,7 @@ async def auto_preview(request):
         placements, unassigned, split, leader_notes = _requested_plan(db, sid, body, pool, leader_data["leaders"], excluded_clan_tags=excluded_clan_tags, leagues=leader_data["leagues"])
         unranked = _unranked_summary(db, sid, pool, leader_data["leagues"], placements, excluded_clan_tags)
         revision = _revision(db, sid)
-    await _store(request).run_tx(_auto_preview_transaction_1)
+    await _store(request).run_read(_auto_preview_transaction_1)
     return web.json_response({"revision": revision, "placements": placements, "unassigned": unassigned, "split": split,
                               "leader_unavailable": leader_data["unavailable"], "leader_notes": leader_notes,
                               "unranked": unranked, "league_revision": leader_data["league_revision"]})
@@ -2189,7 +2191,7 @@ async def publication_preview(request):
             },
             "published": _publication_meta(latest),
         }
-    await _store(request).run_tx(_publication_preview_transaction_1)
+    await _store(request).run_read(_publication_preview_transaction_1)
     return web.json_response(result)
 
 

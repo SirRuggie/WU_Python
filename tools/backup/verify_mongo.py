@@ -16,7 +16,11 @@ from bson.raw_bson import RawBSONDocument
 from pymongo import MongoClient
 
 
-def verify_dump(dump: Path, scratch: Path, tools: Path, run):
+def verify_dump(dump: Path, scratch: Path, tools: Path, run, *, namespace=None, databases=None):
+    from tools.backup.dashboard_image import verify_dashboard_dump
+    from utils.mongo_routes import load_routes
+    namespace = namespace or load_routes()['cwl_dashboard_state']
+    dashboard_images = verify_dashboard_dump(dump, namespace=namespace, databases=databases)
     scratch.mkdir(mode=0o700)
     data = scratch / 'data'
     data.mkdir(mode=0o700)
@@ -82,7 +86,8 @@ def verify_dump(dump: Path, scratch: Path, tools: Path, run):
                         raise RuntimeError('Restored Mongo collection options mismatch')
                     collections += 1
                     documents += len(actual)
-            return {'collections': collections, 'documents': documents}
+            return {'collections': collections, 'documents': documents,
+                    'dashboard_images': dashboard_images}
         finally:
             config.unlink(missing_ok=True)
             if local is not None:

@@ -150,6 +150,20 @@ def dump_database(credentials, name, output):
             time.sleep((2, 5)[attempt])
 
 
+def dump_complete_databases(credentials, names, output, *, namespace=None):
+    """Retry an incomplete image once before publishing a logical backup."""
+    from tools.backup.dashboard_image import verify_export
+    from utils.mongo_routes import load_routes
+    namespace = namespace or load_routes()['cwl_dashboard_state']
+
+    def export():
+        for name in names:
+            shutil.rmtree(output / name, ignore_errors=True)
+            dump_database(credentials, name, output)
+        return output
+    return verify_export(export, namespace=namespace, databases=names)
+
+
 def restic_env(remote=False):
     env = os.environ.copy()
     # Do not inherit a shell's unrelated Restic repository or credentials.
@@ -273,22 +287,26 @@ def backup(kind):
         paths = [stage, ROOT, CONFIG]
     else:
         from pymongo import MongoClient
-        uri = dotenv_values(ROOT / '.env')['MONGODB_URI']
+        from utils.mongo_routes import load_routes
+        settings = dotenv_values(ROOT / '.env')
+        uri = settings['MONGODB_URI']
+        route_settings = os.environ.get('MONGODB_ROUTES', settings.get('MONGODB_ROUTES'))
+        namespace = load_routes(json.loads(route_settings or '{}'))['cwl_dashboard_state']
         with MongoClient(uri, serverSelectionTimeoutMS=10000) as client:
             names = sorted(n for n in client.list_database_names() if n not in {'admin', 'local', 'config'})
-        if not {'settings', 'database'}.issubset(names):
+        if not {'settings', 'database', namespace.database}.issubset(names):
             raise RuntimeError('Expected production Mongo databases missing')
         # Fresh directory avoids retaining dropped collections in later dumps.
         with tempfile.TemporaryDirectory(dir=STATE, prefix='mongo-') as temporary:
             tmp = Path(temporary)
             credentials = tmp / 'config.yml'
             credentials.write_text(json.dumps({'uri': uri}))
-            for name in names:
-                dump_database(credentials, name, tmp / 'dump')
+            dump_complete_databases(credentials, names, tmp / 'dump', namespace=namespace)
             if (stage / 'dump').exists():
                 shutil.rmtree(stage / 'dump')
             shutil.move(str(tmp / 'dump'), stage / 'dump')
         (stage / 'manifest.json').write_text(json.dumps({'databases': names,
+            'dashboard_namespace': {'database': namespace.database, 'collection': namespace.collection},
             'created_at': datetime.now(timezone.utc).isoformat(),
             'consistency': 'Logical collection backups; not a cross-database point-in-time snapshot.'}, indent=2))
         paths = [stage]
@@ -337,7 +355,17 @@ def verify(remote=False):
         stage = STATE / 'mongo'
         restic('restore', mongo_snapshots[0]['id'] + ':' + str(stage), '--target', tmp, remote=remote)
         recovered = Path(tmp)
-        result = verify_dump(recovered / 'dump', Path(tmp) / 'scratch', MONGO_TOOLS, command)
+        from utils.mongo_routes import load_routes
+        manifest = json.loads((recovered / 'manifest.json').read_text())
+        if 'dashboard_namespace' in manifest:
+            namespace = load_routes({'cwl_dashboard_state': manifest['dashboard_namespace']})['cwl_dashboard_state']
+        else:
+            route_settings = os.environ.get('MONGODB_ROUTES', dotenv_values(ROOT / '.env').get('MONGODB_ROUTES'))
+            namespace = load_routes(json.loads(route_settings or '{}'))['cwl_dashboard_state']
+        if namespace.database not in manifest['databases']:
+            raise RuntimeError('Dashboard database is missing from backup manifest')
+        result = verify_dump(recovered / 'dump', Path(tmp) / 'scratch', MONGO_TOOLS, command,
+                             namespace=namespace, databases=manifest['databases'])
         print(f"Mongo restore verified: {result['collections']} collections, {result['documents']} documents", flush=True)
     status('verification', **{('remote_success' if remote else 'local_success'): datetime.now(timezone.utc).isoformat()})
     print('Full repository check and isolated SQLite/Mongo restores verified', flush=True)
