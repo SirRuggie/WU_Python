@@ -1,4 +1,5 @@
 export type RosterUndoState =
+  | { status: "saving"; label: string; startedAt: number }
   | { status: "available"; label: string; message?: string }
   | { status: "pending"; label: string }
   | { status: "unavailable"; message: string }
@@ -13,6 +14,13 @@ export type UndoPresentation = {
 
 export function undoPresentation(state: RosterUndoState): UndoPresentation {
   switch (state.status) {
+    case "saving":
+      return {
+        message: `Saving… ${state.label}`,
+        actionLabel: "",
+        canUndo: false,
+        live: "polite",
+      };
     case "available":
       return {
         message: state.message ?? `Undo available: ${state.label}`,

@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { identifierInputProps } from "./inputProps";
 import DiscordIdentity from "./DiscordIdentity";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +21,7 @@ type Props = {
   onSaved: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
+  savingFeedback?: boolean;
 };
 
 const poolOptions = [
@@ -33,6 +35,7 @@ export default function StaffTagSignup({
   onSaved,
   onDirty,
   onBusy,
+  savingFeedback = false,
 }: Props) {
   const [tag, setTag] = useState("");
   const [result, setResult] = useState<Lookup | null>(null);
@@ -44,6 +47,7 @@ export default function StaffTagSignup({
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const sequence = useRef(0);
+  const savePending = useRef(false);
 
   useUnsavedWork(!saved && !!tag.trim(), onDirty);
   useEffect(() => {
@@ -81,7 +85,8 @@ export default function StaffTagSignup({
   }
 
   async function add() {
-    if (!result || !pool || busy) return;
+    if (!result || !pool || busy || savePending.current) return;
+    savePending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -93,10 +98,12 @@ export default function StaffTagSignup({
         user_id: hasDiscord ? uid.trim() : "",
         expected_linked_user_id: result.linked_user_id,
       });
-      setSaved(true);
+      if (!savingFeedback) setSaved(true);
       try {
         await onSaved();
+        if (savingFeedback) setSaved(true);
       } catch {
+        if (savingFeedback) setSaved(true);
         setError("Signup saved. Refresh the page to update the roster.");
       }
     } catch (cause) {
@@ -104,12 +111,16 @@ export default function StaffTagSignup({
         cause instanceof Error ? cause.message : "Could not add signup.",
       );
     } finally {
+      savePending.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <div className="staff-tag-signup">
+    <div
+      className="staff-tag-signup"
+      aria-busy={(savingFeedback && busy && !!result) || undefined}
+    >
       <p>
         Enter a player tag. The dashboard checks for a linked Discord account.
       </p>
@@ -247,7 +258,7 @@ export default function StaffTagSignup({
               />
               <Button
                 variant="primary"
-                icon={Plus}
+                icon={busy && savingFeedback ? undefined : Plus}
                 disabled={
                   busy ||
                   !pool ||
@@ -255,7 +266,15 @@ export default function StaffTagSignup({
                 }
                 onClick={() => void add()}
               >
-                {busy ? "Saving…" : "Add signup"}
+                {busy ? (
+                  savingFeedback ? (
+                    <RosterSavingStatus />
+                  ) : (
+                    "Saving…"
+                  )
+                ) : (
+                  "Add signup"
+                )}
               </Button>
             </fieldset>
           )}

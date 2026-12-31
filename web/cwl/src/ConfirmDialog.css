@@ -42,3 +42,8 @@
 .confirm-dialog-error {
   color: var(--wu-danger);
 }
+
+.confirm-dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -30,6 +30,7 @@ export default function RosterSignupPanel({
       title="Change signups"
       trigger={trigger}
       busy={busy}
+      ariaBusy={busy}
       onClose={onClose}
       className="roster-ui"
       footer={
@@ -39,24 +40,26 @@ export default function RosterSignupPanel({
         />
       }
     >
-      <p>
-        <StatusPill>{accounts.length} selected</StatusPill> Review changes
-        before saving.
-      </p>
-      <RosterSignupActions
-        accounts={accounts}
-        clans={clans}
-        hiddenTags={hiddenTags}
-        busy={busy}
-        error={error}
-        footerTarget={footerTarget}
-        onReviewChange={onReviewChange}
-        onApply={async (action, tags) => {
-          const success = await onApply(action, tags);
-          if (success) onClose();
-          return success;
-        }}
-      />
+      <div aria-busy={busy || undefined}>
+        <p>
+          <StatusPill>{accounts.length} selected</StatusPill> Review changes
+          before saving.
+        </p>
+        <RosterSignupActions
+          accounts={accounts}
+          clans={clans}
+          hiddenTags={hiddenTags}
+          busy={busy}
+          error={error}
+          footerTarget={footerTarget}
+          onReviewChange={onReviewChange}
+          onApply={async (action, tags) => {
+            const success = await onApply(action, tags);
+            if (success) onClose();
+            return success;
+          }}
+        />
+      </div>
     </ActionPanel>
   );
 }

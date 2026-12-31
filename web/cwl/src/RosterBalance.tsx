@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { rosterEligibilityUnavailable } from "./roster";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
@@ -228,9 +229,11 @@ export default function RosterBalance({
     else errorElement.current?.focus({ preventScroll: true });
   }, [error, retryPreview]);
   const [planNotice, setPlanNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   async function run(apply: boolean, lockedOverride?: boolean) {
     if (pending.current || !allowed || (apply && !applyAllowed.current)) return;
     pending.current = true;
+    setSaving(apply);
     setBusy(true);
     onBusy(true);
     setError("");
@@ -305,7 +308,10 @@ export default function RosterBalance({
       }
     } finally {
       pending.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setBusy(false);
+        setSaving(false);
+      }
       onBusy(false);
     }
   }
@@ -315,6 +321,7 @@ export default function RosterBalance({
       title={automatic ? "Auto-place unplaced" : "Balance across clans"}
       trigger={trigger}
       busy={busy}
+      ariaBusy={saving}
       onClose={close}
       footer={
         preview ? (
@@ -332,7 +339,7 @@ export default function RosterBalance({
             </Button>
             <Button
               type="button"
-              icon={Check}
+              icon={saving ? undefined : Check}
               variant="primary"
               disabled={
                 busy ||
@@ -343,9 +350,15 @@ export default function RosterBalance({
               }
               onClick={() => void run(true)}
             >
-              {busy
-                ? "Applying…"
-                : `Apply ${countLabel(preview.placements.length, "move")}`}
+              {busy ? (
+                saving ? (
+                  <RosterSavingStatus />
+                ) : (
+                  "Preparing…"
+                )
+              ) : (
+                `Apply ${countLabel(preview.placements.length, "move")}`
+              )}
             </Button>
           </>
         ) : (
@@ -371,7 +384,7 @@ export default function RosterBalance({
       }
       expandOnSearchFocus
     >
-      <div className="roster-balance-panel">
+      <div className="roster-balance-panel" aria-busy={saving || undefined}>
         {error && (
           <p
             role="alert"

@@ -1403,3 +1403,41 @@ for first publish. After Hide roster succeeds, focus the Finalize title.
 For read-only hosting settings, close without a discard prompt and omit
 archive controls. Use latest settings returns focus to the panel title.
 Short-phone Signup errors scroll clear of the action footer.
+
+### Build roster saving feedback (December 31, 2026; batch 403)
+
+Use the shared LoaderCircle saving indicator for roster writes. The selected
+Assign or Unassign row replaces its arrow with “Saving…” and keeps the other
+rows disabled. Open editors announce their own save once and mark the saving
+panel aria-busy. With no editor open, use the existing result/Undo toast with
+its saving state and a short account, clan or action label; do not add another
+message area. Details, Filler, lock, signup changes/removal/addition, clan rules
+and Apply use “Saving…”. Undo keeps “Undoing…” and Preview keeps “Preparing…”.
+After ten seconds, a save says “Still saving…” without retrying. Retain the
+indicator until both the write and confirmed roster reload finish. Never show
+an early placement or a result from a previous season. Errors stop the saving
+indicator and retain the existing error/recovery wording. Keep scrolling,
+search, filters and selection available under their existing rules, retain the
+toast’s selection-bar bottom offset, and do not move focus for a status update.
+Under prefers-reduced-motion, the LoaderCircle remains still and the text stays.
+
+Keep the one live saving region outside every aria-busy work ancestor, while
+remaining inside the active native modal. A selected control inside busy work
+keeps its visual indicator; the shared status helper places only its clipped
+live carrier beside that work region. Footer status can remain directly live.
+Mark the work content busy rather than the modal that owns the announcement.
+This DOM arrangement is regression-tested; a real screen-reader test is not
+claimed.
+
+Build roster Details also keeps its native Back/Close and Previous/Next controls
+busy while the child Filler save and confirmed reload run. That child retains
+the single indicator; the frame does not add another status or a save path.
+
+403 review rework: keep Assign/Unassign progress in a reserved arrow slot so a
+save cannot change row height. A front Details confirmation owns its saving
+indicator and sole error; hide the inert Details result behind it and disable
+Cancel through the reload. Change signups uses only its confirm-button status.
+Hide action icons while the shared spinner runs. Removal replaces prior result
+wording while preserving server-provided Undo eligibility. Review captures must
+come from the final head, including all three confirmations during save/error,
+Change signups, Balance and Add signup at both required widths.

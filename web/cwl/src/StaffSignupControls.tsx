@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { createPortal } from "react-dom";
 import { RefreshButton } from "./RefreshControl";
 import { countLabel } from "./countLabel";
@@ -24,6 +25,7 @@ type Props = {
   onChanged: (added: boolean) => Promise<void>;
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
+  savingFeedback?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   onAttentionChange?: (attention: boolean) => void;
@@ -39,6 +41,7 @@ export default function StaffSignupControls({
   onChanged,
   onDirty,
   onBusy,
+  savingFeedback = false,
   onOpenChange,
   disabled = false,
   onAttentionChange,
@@ -57,6 +60,7 @@ export default function StaffSignupControls({
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const savePending = useRef(false);
   const [uid, setUid] = useState("");
   const [pool, setPool] = useState<Pool | "">("");
   const [accounts, setAccounts] = useState<Choice[]>([]);
@@ -182,6 +186,7 @@ export default function StaffSignupControls({
   async function add() {
     if (
       working ||
+      savePending.current ||
       disabled ||
       loading ||
       error ||
@@ -191,13 +196,16 @@ export default function StaffSignupControls({
       archived
     )
       return;
+    savePending.current = true;
     if (
       !(await confirm(
         `Add ${countLabel(selected.length, "account")} to ${pool === "main" ? "Main" : "Lazy"} CWL for the selected member?`,
         "Add accounts",
       ))
-    )
+    ) {
+      savePending.current = false;
       return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -214,21 +222,26 @@ export default function StaffSignupControls({
           })),
         },
       );
-      reset();
-      setNotice(
-        `${countLabel(result.count, "account")} added to ${pool === "main" ? "Main" : "Lazy"} CWL. Assign a host in the roster below.`,
-      );
+      const showResult = () => {
+        reset();
+        setNotice(
+          `${countLabel(result.count, "account")} added to ${pool === "main" ? "Main" : "Lazy"} CWL. Assign a host in the roster below.`,
+        );
+      };
+      if (!savingFeedback) showResult();
       try {
         await onChanged(true);
       } catch {
         setError("Signup saved. Refresh the page to see the latest list.");
       }
+      if (savingFeedback) showResult();
       restoreAddFocus();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not add signup.",
       );
     } finally {
+      savePending.current = false;
       setBusy(false);
     }
   }
@@ -376,6 +389,7 @@ export default function StaffSignupControls({
           className="roster-ui"
           trigger={addButton.current}
           busy={working || editorOpen}
+          ariaBusy={savingFeedback && (busy || tagBusy)}
           expandOnSearchFocus
           onClose={() => {
             if (!working && !dirty) {
@@ -388,7 +402,10 @@ export default function StaffSignupControls({
             return false;
           }}
         >
-          <div className="staff-signup-form">
+          <div
+            className="staff-signup-form"
+            aria-busy={(savingFeedback && busy) || undefined}
+          >
             <div className="section-heading">
               <h3>Select how to add</h3>
             </div>
@@ -429,6 +446,7 @@ export default function StaffSignupControls({
             <SectionTabPanel id="add-signup-method" value={mode}>
               {mode === "tag" ? (
                 <StaffTagSignup
+                  savingFeedback={savingFeedback}
                   seasonId={String(season.id)}
                   onSaved={() => onChanged(true)}
                   onDirty={setTagDirty}
@@ -629,7 +647,7 @@ export default function StaffSignupControls({
                           </strong>
                           <Button
                             variant="primary"
-                            icon={Plus}
+                            icon={busy && savingFeedback ? undefined : Plus}
                             disabled={
                               busy ||
                               loading ||
@@ -639,9 +657,15 @@ export default function StaffSignupControls({
                             }
                             onClick={() => void add()}
                           >
-                            {busy
-                              ? "Saving…"
-                              : `Add ${selected.length ? countLabel(selected.length, "account") : "accounts"}`}
+                            {busy ? (
+                              savingFeedback ? (
+                                <RosterSavingStatus />
+                              ) : (
+                                "Saving…"
+                              )
+                            ) : (
+                              `Add ${selected.length ? countLabel(selected.length, "account") : "accounts"}`
+                            )}
                           </Button>
                         </div>
                       </>

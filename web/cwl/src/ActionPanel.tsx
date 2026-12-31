@@ -29,6 +29,7 @@ type Props = {
   /** Optional immediate Back path for a panel with an explicit-dismiss exit. */
   onHistoryClose?: () => void | boolean;
   busy?: boolean;
+  ariaBusy?: boolean;
   trigger: HTMLElement | null;
   expandOnSearchFocus?: boolean;
   variant?: "default" | "side";
@@ -62,6 +63,7 @@ export default function ActionPanel({
   onClose,
   onHistoryClose,
   busy = false,
+  ariaBusy,
   trigger,
   expandOnSearchFocus = false,
   variant = "default",
@@ -209,7 +211,9 @@ export default function ActionPanel({
             Close
           </button>
         </header>
-        <div className="action-panel-content">{children}</div>
+        <div className="action-panel-content" aria-busy={ariaBusy || undefined}>
+          {children}
+        </div>
         {footer != null && (
           <footer className="action-panel-footer">{footer}</footer>
         )}

@@ -7,6 +7,8 @@ export default function ConfirmDialog({
   onConfirm,
   heading = "Confirm change",
   confirmLabel = "Confirm",
+  confirmContent,
+  cancelDisabled = false,
   disabled = false,
   danger = false,
   preserveLines = false,
@@ -22,6 +24,8 @@ export default function ConfirmDialog({
   text: string;
   heading?: string;
   confirmLabel?: string;
+  confirmContent?: ReactNode;
+  cancelDisabled?: boolean;
   disabled?: boolean;
   danger?: boolean;
   preserveLines?: boolean;
@@ -92,11 +96,16 @@ export default function ConfirmDialog({
           : description
       }
       onClick={(event) => {
-        if (cancelOnBackdrop && event.target === dialog.current) onCancel();
+        if (
+          !cancelDisabled &&
+          cancelOnBackdrop &&
+          event.target === dialog.current
+        )
+          onCancel();
       }}
       onCancel={(event) => {
         event.preventDefault();
-        onCancel();
+        if (!cancelDisabled) onCancel();
       }}
     >
       <h2 id={title}>{heading}</h2>
@@ -123,7 +132,7 @@ export default function ConfirmDialog({
       )}
       <div className="confirm-dialog-actions">
         {!hideCancel && (
-          <button autoFocus onClick={onCancel}>
+          <button autoFocus disabled={cancelDisabled} onClick={onCancel}>
             {cancelLabel}
           </button>
         )}
@@ -146,7 +155,7 @@ export default function ConfirmDialog({
               );
           }}
         >
-          {confirmLabel}
+          {confirmContent ?? confirmLabel}
         </button>
       </div>
     </dialog>,

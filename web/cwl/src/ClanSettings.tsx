@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { rosterCapacity } from "./rosterCapacity";
 import HostingClanControls, {
   ArchiveHostingClan,
@@ -14,6 +15,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -83,6 +85,8 @@ type Props = {
   accounts?: RosterAccount[];
   pool: Pool;
   busy: boolean;
+  saving?: boolean;
+  onEditorOpenChange?: (open: boolean) => void;
   archived: boolean;
   onPoolChange: (pool: Pool) => void;
   onDirty: (dirty: boolean) => void;
@@ -476,6 +480,10 @@ export default function ClanSettings(props: Props) {
       cancelAnimationFrame(secondFrame);
     };
   }, [highlight, props.pool, props.focusClanRequest]);
+  useLayoutEffect(() => {
+    props.onEditorOpenChange?.(!!clan);
+    return () => props.onEditorOpenChange?.(false);
+  }, [!!clan, props.onEditorOpenChange]);
   const close = () => {
     if (liveClan && !props.archived && !props.onLeave(() => setTag(null)))
       return false;
@@ -786,6 +794,7 @@ export default function ClanSettings(props: Props) {
           clans={props.clans}
           accounts={props.accounts || []}
           busy={props.busy}
+          saving={props.saving}
           archived={props.archived}
           clanUnavailable={!liveClan}
           trigger={trigger}
@@ -824,6 +833,7 @@ export function ClanSettingsEditor({
   clans = [],
   accounts = [],
   busy,
+  saving,
   archived,
   clanUnavailable = false,
   trigger,
@@ -838,6 +848,7 @@ export function ClanSettingsEditor({
   clans?: RosterClan[];
   accounts?: RosterAccount[];
   busy: boolean;
+  saving?: boolean;
   archived: boolean;
   clanUnavailable?: boolean;
   trigger: HTMLElement | null;
@@ -845,6 +856,7 @@ export function ClanSettingsEditor({
   onDirty: (dirty: boolean) => void;
   onSave: (rules: ClanRules) => Promise<boolean>;
 }) {
+  const savingNow = saving ?? false;
   const values = () => clanRulesDraft(clan);
   const [base, setBase] = useState(values);
   const [draft, setDraft] = useState(values);
@@ -985,13 +997,14 @@ export function ClanSettingsEditor({
       trigger={trigger}
       onClose={onClose}
       busy={busy}
+      ariaBusy={savingNow}
       className="roster-ui clan-settings-panel"
       footer={
         !archived &&
         !clanUnavailable && (
           <Button
             variant="primary"
-            icon={Check}
+            icon={savingNow ? undefined : Check}
             disabled={
               busy ||
               stale ||
@@ -1003,7 +1016,13 @@ export function ClanSettingsEditor({
             }
             onClick={() => void submit()}
           >
-            {clan.pool && clan.capacity ? "Save settings" : "Set up clan"}
+            {savingNow ? (
+              <RosterSavingStatus label={clan.name} />
+            ) : clan.pool && clan.capacity ? (
+              "Save settings"
+            ) : (
+              "Set up clan"
+            )}
           </Button>
         )
       }
@@ -1048,6 +1067,7 @@ export function ClanSettingsEditor({
             draft={draft}
             onChange={setDraft}
             busy={busy}
+            saving={saving === undefined ? undefined : false}
           />
           {count}
           {(impact.length > 0 || inside.length > 0) && (

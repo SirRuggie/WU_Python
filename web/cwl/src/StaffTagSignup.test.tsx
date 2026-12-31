@@ -128,3 +128,124 @@ it("marks only lookup Checking, preserves disabled duplicate guards and leaves s
     host.remove();
   }
 });
+
+it.each([null, "reload", 400, 401, 403, 404, 409, 500, 0])(
+  "403 Add signup preserves one saving status through reload, ending on outcome %s",
+  async (status) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    let accept!: (value: unknown) => void;
+    let reject!: (error: unknown) => void;
+    let reload!: () => void;
+    let rejectReload!: (error: unknown) => void;
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockImplementation((_path, method) =>
+      method === "POST"
+        ? new Promise((yes, no) => {
+            accept = yes;
+            reject = no;
+          })
+        : Promise.resolve({
+            account: { tag: "#PYY", name: "Fixture", town_hall: 16 },
+            linked_user_id: null,
+            signed_up_pool: null,
+          }),
+    );
+    const saved = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          reload = resolve;
+          rejectReload = reject;
+        }),
+    );
+    try {
+      await act(async () =>
+        root.render(
+          <StaffTagSignup
+            seasonId="1"
+            savingFeedback
+            onSaved={saved}
+            onDirty={vi.fn()}
+            onBusy={vi.fn()}
+          />,
+        ),
+      );
+      const input = host.querySelector<HTMLInputElement>("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "#PYY");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(".staff-tag-lookup button")!
+          .click(),
+      );
+      const select = host.querySelector<HTMLSelectElement>(
+        'select[aria-label="CWL type"]',
+      )!;
+      await act(async () => {
+        select.value = "main";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const button = [
+        ...host.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((row) => row.textContent === "Add signup")!;
+      await act(async () => {
+        button.click();
+        button.click();
+      });
+      expect(
+        host.querySelectorAll('[data-roster-save-announcement][role="status"]'),
+      ).toHaveLength(1);
+      expect(
+        host
+          .querySelector("[data-roster-save-announcement]")
+          ?.closest('[aria-busy="true"]'),
+      ).toBeNull();
+      expect(
+        vi.mocked(api).mock.calls.filter(([, method]) => method === "POST"),
+      ).toHaveLength(1);
+      if (status === null || status === "reload") {
+        await act(async () => accept({}));
+        expect(host.textContent).toContain("Saving…");
+        expect(host.textContent).not.toContain("Signup added.");
+        await act(async () =>
+          status === "reload"
+            ? rejectReload(new TypeError("Reload failed"))
+            : reload(),
+        );
+        expect(host.textContent).toContain("Signup added.");
+        if (status === "reload") {
+          expect(host.textContent).toContain(
+            "Signup saved. Refresh the page to update the roster.",
+          );
+          expect(
+            [...host.querySelectorAll("button")].some(
+              (row) => row.textContent === "Add signup",
+            ),
+          ).toBe(false);
+        }
+      } else {
+        const { ApiError } = await import("./api");
+        await act(async () =>
+          reject(
+            typeof status === "number" && status !== 0
+              ? new ApiError("Original signup failure", status)
+              : new TypeError("Original signup failure"),
+          ),
+        );
+        expect(host.textContent).toContain("Original signup failure");
+        expect(saved).not.toHaveBeenCalled();
+      }
+      expect(host.querySelector(".roster-saving-status")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);

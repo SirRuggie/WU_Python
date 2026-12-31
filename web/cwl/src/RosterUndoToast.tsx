@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { useEffect, useRef } from "react";
 import { TriangleAlert, Undo2, X } from "lucide-react";
 import { Button, StatusPill } from "./rosterUi/primitives";
@@ -24,6 +25,7 @@ export default function RosterUndoToast({
   onDismiss?: () => void;
 }) {
   const presentation = undoPresentation(state);
+  const progress = state.status === "saving" || state.status === "pending";
   const announcement = useRef({ state, announce });
   if (announcement.current.state !== state)
     announcement.current = { state, announce };
@@ -35,20 +37,29 @@ export default function RosterUndoToast({
     <div
       className={`roster-ui roster-undo-toast is-${state.status}`}
       role={
-        shouldAnnounce
+        !progress && shouldAnnounce
           ? presentation.live === "assertive"
             ? "alert"
             : "status"
           : undefined
       }
-      aria-live={shouldAnnounce ? presentation.live : "off"}
+      aria-live={
+        progress ? undefined : shouldAnnounce ? presentation.live : "off"
+      }
       style={
         {
           "--roster-undo-offset": `${Math.max(0, bottomOffset)}px`,
         } as React.CSSProperties
       }
     >
-      {state.status === "error" ? (
+      {state.status === "saving" || state.status === "pending" ? (
+        <RosterSavingStatus
+          label={state.status === "saving" ? state.label : ""}
+          startedAt={state.status === "saving" ? state.startedAt : undefined}
+          undo={state.status === "pending"}
+          announce={shouldAnnounce}
+        />
+      ) : state.status === "error" ? (
         <span className="roster-undo-error">
           <TriangleAlert aria-hidden="true" />
           <span>{presentation.message}</span>
@@ -67,7 +78,7 @@ export default function RosterUndoToast({
           {presentation.actionLabel}
         </Button>
       )}
-      {onDismiss && (
+      {onDismiss && state.status !== "saving" && state.status !== "pending" && (
         <Button
           variant="icon"
           icon={X}

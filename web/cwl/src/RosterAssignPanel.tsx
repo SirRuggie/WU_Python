@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { rosterEligibilityUnavailable } from "./roster";
 import { countLabel } from "./countLabel";
 import { rosterCapacity } from "./rosterCapacity";
@@ -19,6 +20,8 @@ type Props = {
   selectedAccounts: RosterAccount[];
   hiddenTags: string[];
   busy: boolean;
+  saving?: boolean;
+  savingFeedback?: boolean;
   trigger: HTMLElement | null;
   onClose: () => void;
   onAssign: (destination: string | null) => Promise<boolean>;
@@ -76,6 +79,8 @@ export default function RosterAssignPanel({
   selectedAccounts,
   hiddenTags,
   busy,
+  saving,
+  savingFeedback = false,
   trigger,
   onClose,
   onAssign,
@@ -98,6 +103,9 @@ export default function RosterAssignPanel({
     }
   }, [error]);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDestination, setSavingDestination] = useState<
+    string | null | undefined
+  >(undefined);
   const [search, setSearch] = useState("");
   const hidden = new Set(hiddenTags);
   const reviewAccounts = [...selectedAccounts].sort(
@@ -155,6 +163,7 @@ export default function RosterAssignPanel({
     : selectedAccounts.length === 1
       ? "no weight"
       : "no weights";
+  const showSaving = savingFeedback && submitting && (saving ?? true);
   const unavailable =
     busy ||
     recoveryRequired ||
@@ -172,6 +181,7 @@ export default function RosterAssignPanel({
       return;
     pending.current = true;
     setSubmitting(true);
+    setSavingDestination(destination);
     setError("");
     try {
       if (await onAssign(destination)) onClose();
@@ -188,6 +198,7 @@ export default function RosterAssignPanel({
     } finally {
       pending.current = false;
       setSubmitting(false);
+      setSavingDestination(undefined);
     }
   };
 
@@ -197,6 +208,7 @@ export default function RosterAssignPanel({
       title="Assign selected accounts"
       trigger={trigger}
       busy={busy || submitting}
+      ariaBusy={showSaving}
       expandOnSearchFocus
       footer={
         error ? (
@@ -223,7 +235,11 @@ export default function RosterAssignPanel({
         if (!pending.current) onClose();
       }}
     >
-      <div ref={panel} className="roster-assign-panel">
+      <div
+        ref={panel}
+        aria-busy={showSaving || undefined}
+        className="roster-assign-panel"
+      >
         <span className="sr-only" role="status" aria-live="polite">
           {selectionAnnouncement}
         </span>
@@ -379,12 +395,17 @@ export default function RosterAssignPanel({
                         onClick={() => void assign(clan.tag)}
                       >
                         <span className="roster-assign-clan-head">
-                          <span className="roster-assign-clan-name">
+                          <span
+                            className={`roster-assign-clan-name${showSaving && savingDestination === clan.tag ? " is-saving" : ""}`}
+                          >
                             <span className="roster-assign-visually-hidden">
                               Assign selected accounts to{" "}
                             </span>
                             <strong>{clan.name}</strong>{" "}
                             <small>{clan.tag}</small>
+                            {showSaving && savingDestination === clan.tag && (
+                              <RosterSavingStatus />
+                            )}
                           </span>
                           <span
                             className={`roster-assign-clan-count${projectedCapacity.over ? " is-over" : ""}`}
@@ -463,10 +484,14 @@ export default function RosterAssignPanel({
                             valueText={`${projectedCount} of ${clan.effective_capacity}`}
                           />
                         )}
-                        <ChevronRight
-                          className="roster-assign-chevron"
-                          aria-hidden="true"
-                        />
+                        <span className="roster-assign-progress-slot">
+                          {!(showSaving && savingDestination === clan.tag) && (
+                            <ChevronRight
+                              className="roster-assign-chevron"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
                       </button>
                     </li>
                   );
@@ -485,13 +510,28 @@ export default function RosterAssignPanel({
                         <Unlink aria-hidden="true" />
                         <strong>Unassign selected accounts</strong>
                       </span>
-                      <ChevronRight
-                        className="roster-assign-chevron"
-                        aria-hidden="true"
-                      />
+                      <span className="roster-assign-progress-slot">
+                        {!(showSaving && savingDestination === null) && (
+                          <ChevronRight
+                            className="roster-assign-chevron"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
                     </span>
-                    <span className="roster-assign-clan-meta">
-                      Keeps signups and clears placement locks.
+                    <span className="roster-assign-clan-meta roster-assign-unassign-copy">
+                      <span
+                        className={
+                          showSaving && savingDestination === null
+                            ? "is-saving"
+                            : undefined
+                        }
+                      >
+                        Keeps signups and clears placement locks.
+                      </span>
+                      {showSaving && savingDestination === null && (
+                        <RosterSavingStatus />
+                      )}
                     </span>
                   </button>
                 </li>

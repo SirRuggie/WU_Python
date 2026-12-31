@@ -17,7 +17,7 @@ afterEach(async () => {
   root = undefined;
   transport.mockReset();
 });
-async function mount(onChanged = vi.fn()) {
+async function mount(onChanged = vi.fn(), savingFeedback = false) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement("div");
   document.body.append(host);
@@ -25,6 +25,7 @@ async function mount(onChanged = vi.fn()) {
   await act(async () =>
     root!.render(
       <RosterFillerCheckbox
+        savingFeedback={savingFeedback}
         seasonId="3"
         tag="#P2Y"
         name="Player"
@@ -79,3 +80,58 @@ it("disables further writes and refreshes protected parent state on permission l
   expect(changed).toHaveBeenCalledTimes(1);
   expect(transport).toHaveBeenCalledTimes(1);
 });
+
+it("403 keeps Filler saving through the confirmed roster reload without an early check mark", async () => {
+  let finish!: (value: unknown) => void;
+  let reload!: () => void;
+  transport.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const changed = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        reload = resolve;
+      }),
+  );
+  const box = await mount(changed as never, true);
+  await act(async () => {
+    box.click();
+    box.click();
+  });
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
+  expect(box.checked).toBe(false);
+  await act(async () => finish({ revision: 10 }));
+  expect(host.textContent).toContain("Saving…");
+  await act(async () => reload());
+  expect(host.querySelector(".roster-saving-status")).toBeNull();
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it.each([400, 401, 403, 404, 409, 500, 0])(
+  "403 Filler stops the indicator on error %s",
+  async (status) => {
+    let reject!: (error: unknown) => void;
+    transport.mockImplementation(
+      () =>
+        new Promise((_yes, no) => {
+          reject = no;
+        }),
+    );
+    const box = await mount(vi.fn(), true);
+    await act(async () => box.click());
+    expect(host.textContent).toContain("Saving…");
+    await act(async () =>
+      reject(
+        status
+          ? new ApiError("Original filler failure", status)
+          : new TypeError("Original filler failure"),
+      ),
+    );
+    expect(host.querySelector(".roster-saving-status")).toBeNull();
+    expect(host.textContent).toContain("Original filler failure");
+    expect(transport).toHaveBeenCalledTimes(1);
+  },
+);
