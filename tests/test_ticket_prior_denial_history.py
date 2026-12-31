@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from tests.test_cwl_dashboard_integration import MemoryCollection
 from extensions.commands import ticket_runtime
 from extensions.commands.tickets import schema, store
 
@@ -52,12 +53,12 @@ class _Tickets:
         self.documents = list(documents)
         self.calls = []
 
-    async def find_one(self, query, *, sort):
+    async def find_one(self, query, *, sort, projection=None):
         self.calls.append((deepcopy(query), list(sort)))
         matches = [document for document in self.documents if _matches(document, query)]
         for key, direction in reversed(sort):
             matches.sort(key=lambda document, key=key: document[key], reverse=direction < 0)
-        return deepcopy(matches[0]) if matches else None
+        return MemoryCollection._project(matches[0], projection) if matches else None
 
 
 def _ticket(identifier, *, created_at, status="open", user_id=100, tags=("#ABC123",)):

@@ -166,6 +166,24 @@ thread-v2 runtime filter, so channel rows and the historical `closed` value are
 outside the console. A migration preview must stop for manual approved/denied
 classification instead of inventing a fourth v2 state.
 
+## Opening lifecycle and linked-account review forms
+
+The Close/Done/Reopen form and the linked-account review reason form respond
+with their modal before any database read. Contact staff detail buttons encode
+`done` in their custom ID to select the Done title and member-note label. The
+Done form submits the existing `close` action. Older Contact staff panels using
+`close` remain valid until their normal 24-hour expiry and may display the
+Close without a decision wording.
+
+Submission remains the authorization boundary. It validates the session,
+owner, server, current permissions, ticket status and decision revision. The
+linked-account review also compares current conflict identities and rejects a
+second review. A duplicate Close submission cannot commit a second transition.
+Applicant activity while the form is open is preserved through the field-based
+status compare-and-swap. Durable background checkpoints continue recovery after
+a restart, including each notice, thread rename and lifecycle archive/access
+step.
+
 ## Related
 
 - [Ticket pilot and console operations](ticket-console-operations.md) — current

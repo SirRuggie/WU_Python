@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 import hikari
 
+from tests.test_cwl_dashboard_integration import MemoryCollection
 from extensions.commands import ticket_runtime
 from extensions.commands.tickets import store, thread_service
 
@@ -382,8 +383,10 @@ def test_terminal_transition_retires_the_creation_state_row(monkeypatch):
     monkeypatch.setattr(store, "_conditional", conditional)
 
     class SourceTickets:
-        async def find_one(self, _query):
-            return {"_id": "ticket_101", "status": "open", "rev": 0, "venue": "thread"}
+        async def find_one(self, _query, projection=None):
+            return MemoryCollection._project(
+                {"_id": "ticket_101", "status": "open", "rev": 0, "venue": "thread"}, projection
+            )
 
     mongo = SimpleNamespace(tickets=SourceTickets())
     outcome = asyncio.run(store.transition(
@@ -420,8 +423,10 @@ def test_legacy_venue_terminal_transition_writes_no_creation_state(monkeypatch):
     monkeypatch.setattr(store, "_conditional", conditional)
 
     class SourceTickets:
-        async def find_one(self, _query):
-            return {"_id": "ticket-legacy-1", "status": "open", "rev": 0, "venue": "channel"}
+        async def find_one(self, _query, projection=None):
+            return MemoryCollection._project(
+                {"_id": "ticket-legacy-1", "status": "open", "rev": 0, "venue": "channel"}, projection
+            )
 
     mongo = SimpleNamespace(tickets=SourceTickets())
     outcome = asyncio.run(store.transition(

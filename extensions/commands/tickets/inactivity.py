@@ -122,12 +122,12 @@ async def verify_baseline(bot, mongo, ticket):
         changed = await record_human_activity(mongo, ticket, SimpleMessage(latest))
         if changed and (ticket.get("inactivity") or {}).get("prompt"):
             await retire_prompt(bot, ticket, "New conversation activity reset the inactivity timer.")
-        return await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER, "status": "open"})
+        return await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER, "status": "open"}, projection=store.RUNTIME_PROJECTION)
     revision = int(ticket.get("activity_revision") or 0)
     return await mongo.tickets.find_one_and_update({"_id": ticket["_id"], **store.RUNTIME_FILTER,
         "status": "open", "activity_revision": store._rev_filter(revision)},
         {"$max": {"inactivity.last_human_at": latest}, "$set": {"inactivity.baseline_verified": True}},
-        return_document=ReturnDocument.AFTER)
+        return_document=ReturnDocument.AFTER, projection=store.RUNTIME_PROJECTION)
 
 
 class SimpleMessage:
@@ -170,7 +170,7 @@ async def publish_prompt(bot, mongo, ticket, config):
         query["inactivity.prompt"] = {"$exists": False}
     claimed = await mongo.tickets.find_one_and_update(query, {"$set": {"inactivity.prompt": {
         "token": token, "state": "sending", "owner": owner, "lease_until": stamp + LEASE,
-        "started_at": prompt.get("started_at") or stamp, "activity_revision": revision}}}, return_document=ReturnDocument.AFTER)
+        "started_at": prompt.get("started_at") or stamp, "activity_revision": revision}}}, return_document=ReturnDocument.AFTER, projection=store.RUNTIME_PROJECTION)
     if not claimed:
         return
     # A crashed send is recovered from the exact durable token, never guessed
@@ -193,7 +193,7 @@ async def publish_prompt(bot, mongo, ticket, config):
             if scanned >= 100:
                 return
     # query contained the pre-claim prompt; use the claim identity after mutation.
-    current = await mongo.tickets.find_one({"_id": ticket["_id"], "status": "open", "inactivity.prompt.owner": owner})
+    current = await mongo.tickets.find_one({"_id": ticket["_id"], "status": "open", "inactivity.prompt.owner": owner}, projection=store.RUNTIME_PROJECTION)
     if current is None:
         return
     if message is None:
@@ -350,7 +350,7 @@ async def _handle_inactivity_decision(ctx, action_id, *, bot, mongo, reason=None
     if (reason is not None and choice != "yes") or (choice == "yes" and (reason is None or not 5 <= len(reason) <= 1000)):
         await ctx.interaction.edit_initial_response(content="Enter a closing reason between 5 and 1,000 characters. No decision was made.")
         return
-    ticket = await mongo.tickets.find_one({"_id": ticket_id, **store.RUNTIME_FILTER})
+    ticket = await mongo.tickets.find_one({"_id": ticket_id, **store.RUNTIME_FILTER}, projection=store.RUNTIME_PROJECTION)
     if eligible(ticket):
         ticket = await verify_baseline(bot, mongo, ticket)
     prompt = ((ticket or {}).get("inactivity") or {}).get("prompt") or {}
@@ -378,7 +378,7 @@ async def _handle_inactivity_decision(ctx, action_id, *, bot, mongo, reason=None
             "inactivity.prompt.actor_id": int(ctx.user.id), "inactivity.prompt.actor_name": actor_name,
             "inactivity.prompt.reason": reason,
             "inactivity.prompt.expected_rev": int(ticket.get("rev") or 0),
-            "inactivity.prompt.lease_until": now() + LEASE}}, return_document=ReturnDocument.AFTER)
+            "inactivity.prompt.lease_until": now() + LEASE}}, return_document=ReturnDocument.AFTER, projection=store.RUNTIME_PROJECTION)
         if not claimed:
             wording = "This inactivity prompt is out of date."
         else:
@@ -406,7 +406,7 @@ async def sweep(bot, mongo, *, after=None, limit=50):
     query = {**store.RUNTIME_FILTER, "guild_id": store.as_int(config.get("ticket_target_guild_id")), "$or": [{"status": "open"}, {"inactivity.prompt.state": {"$in": ["yes", "ready"]}}]}
     if after is not None:
         query["_id"] = {"$gt": after}
-    tickets = await mongo.tickets.find(query).sort("_id", 1).limit(limit).to_list(length=limit)
+    tickets = await mongo.tickets.find(query, projection=store.RUNTIME_PROJECTION).sort("_id", 1).limit(limit).to_list(length=limit)
     for ticket in tickets:
         try:
             if testing_service.is_test_ticket(ticket):

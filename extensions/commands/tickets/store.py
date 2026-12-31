@@ -23,6 +23,7 @@ from pymongo.errors import (
 from extensions.commands import ticket_runtime
 from extensions.commands.tickets import schema
 from utils.mongo import MongoClient
+from utils.ticket_projection import RUNTIME_PROJECTION
 
 
 _log = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ def _normalized_many(documents: Iterable[Mapping]) -> list[dict]:
 
 
 async def find_one(mongo: MongoClient, filt: dict):
-    raw = await (await _reader(mongo)).find_one({**dict(filt), **RUNTIME_FILTER})
+    raw = await (await _reader(mongo)).find_one({**dict(filt), **RUNTIME_FILTER}, projection=RUNTIME_PROJECTION)
     return _normalized(raw)
 
 
@@ -187,7 +188,7 @@ async def find(
     any read whose match count can grow with the collection.
     """
     base = TICKET_FILTER if include_legacy else RUNTIME_FILTER
-    cursor = (await _reader(mongo)).find({**dict(filt), **base})
+    cursor = (await _reader(mongo)).find({**dict(filt), **base}, projection=None if include_legacy else RUNTIME_PROJECTION)
     if sort:
         cursor = cursor.sort(sort)
     if limit:
@@ -250,7 +251,7 @@ async def list_open(mongo: MongoClient, *, limit: int = 25) -> list[dict]:
     the first `limit`, and it must be the longest-waiting applicants that
     stay visible, not the ones who just opened a ticket."""
     amount = max(1, min(int(limit), 25))
-    cursor = (await _reader(mongo)).find({**RUNTIME_FILTER, "status": "open"})
+    cursor = (await _reader(mongo)).find({**RUNTIME_FILTER, "status": "open"}, projection=RUNTIME_PROJECTION)
     raw = await cursor.sort([("created_at", 1), ("_id", 1)]).limit(amount).to_list(
         length=amount
     )
@@ -264,7 +265,8 @@ async def list_open_by_types(
     amount = max(1, min(int(limit), 25))
     kinds = [schema.ticket_type(kind) for kind in types]
     cursor = (await _reader(mongo)).find(
-        {**RUNTIME_FILTER, "status": "open", "ticket_type": {"$in": kinds}}
+        {**RUNTIME_FILTER, "status": "open", "ticket_type": {"$in": kinds}},
+        projection=RUNTIME_PROJECTION,
     )
     raw = await cursor.sort([("created_at", 1), ("_id", 1)]).limit(amount).to_list(
         length=amount
@@ -348,7 +350,7 @@ async def search(
 ) -> list[dict]:
     filt = _search_filter(query, statuses, ticket_types)
     amount = max(1, min(int(limit), 10))
-    cursor = (await _reader(mongo)).find(filt)
+    cursor = (await _reader(mongo)).find(filt, projection=RUNTIME_PROJECTION)
     raw = await cursor.sort([("created_at", -1), ("_id", -1)]).limit(amount).to_list(
         length=amount
     )
@@ -504,7 +506,7 @@ async def history_for(
     if exclude_id is not None:
         filt["_id"] = {"$ne": exclude_id}
     amount = max(1, min(int(limit), 10))
-    cursor = (await _reader(mongo)).find(filt)
+    cursor = (await _reader(mongo)).find(filt, projection=RUNTIME_PROJECTION)
     raw = await cursor.sort([("created_at", -1), ("_id", -1)]).limit(amount).to_list(
         length=amount
     )
@@ -530,6 +532,7 @@ async def denial_history_pair_for(
         {**RUNTIME_FILTER, "status": "denied", "created_at": {"$type": "date"},
          "$or": identities},
         sort=[("created_at", 1), ("_id", 1)],
+        projection=RUNTIME_PROJECTION,
     )
     if not denied or not isinstance(denied.get("created_at"), datetime):
         return None
@@ -538,7 +541,7 @@ async def denial_history_pair_for(
         "_id": {"$ne": denied.get("_id")},
         "created_at": {"$gt": denied["created_at"]},
         "$or": identities,
-    }, sort=[("created_at", 1), ("_id", 1)])
+    }, sort=[("created_at", 1), ("_id", 1)], projection=RUNTIME_PROJECTION)
     if not later:
         return None
     return normalize_ticket_document(denied), normalize_ticket_document(later)
@@ -616,16 +619,17 @@ async def insert_one(mongo: MongoClient, doc: dict) -> dict:
             "user_id": normalized.get("user_id"),
             "ticket_type": normalized.get("ticket_type"),
             "status": "open",
-        })
+        }, projection=RUNTIME_PROJECTION)
         if existing is not None:
             raise OpenTicketExistsError(existing) from exc
         raise TicketConflictError("a unique ticket identity is already in use") from exc
 
     committed = await primary.find_one(
-        {"_id": normalized["_id"], **RUNTIME_FILTER}
+        {"_id": normalized["_id"], **RUNTIME_FILTER},
+        projection=RUNTIME_PROJECTION,
     )
     if committed is None:
-        if await primary.find_one({"_id": normalized["_id"]}) is not None:
+        if await primary.find_one({"_id": normalized["_id"]}, projection=RUNTIME_PROJECTION) is not None:
             raise TicketConflictError(
                 f"ticket id {normalized['_id']} belongs to another runtime"
             )
@@ -764,7 +768,7 @@ async def finish_opening_delivery(mongo, ticket):
     if changed.matched_count:
         ticket["opening_delivery"] = complete
         return True
-    durable = await mongo.tickets.find_one(identity)
+    durable = await mongo.tickets.find_one(identity, projection=RUNTIME_PROJECTION)
     if durable and opening_delivery_proven(durable):
         ticket["opening_delivery"] = durable["opening_delivery"]
         return True
@@ -795,11 +799,12 @@ async def _conditional(
     ticket_id,
 ) -> Transition:
     doc = await mongo.tickets.find_one_and_update(
-        filt, update, return_document=ReturnDocument.AFTER
+        filt, update, return_document=ReturnDocument.AFTER,
+        projection=RUNTIME_PROJECTION,
     )
     if doc is not None:
         return Transition(WON, doc)
-    current = await mongo.tickets.find_one({"_id": ticket_id, **RUNTIME_FILTER})
+    current = await mongo.tickets.find_one({"_id": ticket_id, **RUNTIME_FILTER}, projection=RUNTIME_PROJECTION)
     return Transition(LOST, current) if current is not None else Transition(MISSING, None)
 
 
@@ -884,7 +889,7 @@ async def transition(
     name = str(actor_name or "").strip() or str(actor)
 
     primary = mongo.tickets
-    current = await primary.find_one({"_id": ticket_id, **RUNTIME_FILTER})
+    current = await primary.find_one({"_id": ticket_id, **RUNTIME_FILTER}, projection=RUNTIME_PROJECTION)
     if current is None:
         return Transition(MISSING, None)
 
@@ -1229,9 +1234,10 @@ async def append_candidate_activity(
         },
         update,
         return_document=ReturnDocument.AFTER,
+        projection=RUNTIME_PROJECTION,
     )
     if updated is None:
-        current = await primary.find_one({"_id": ticket_id, **RUNTIME_FILTER})
+        current = await primary.find_one({"_id": ticket_id, **RUNTIME_FILTER}, projection=RUNTIME_PROJECTION)
         if current is None:
             return Transition(MISSING, None)
         if any(as_int(item.get("message_id")) == message for item in current.get("answers", [])):
@@ -1282,6 +1288,7 @@ async def mark_thread_missing(
             "$set": {"thread_missing.detected_at": now, "updated_at": now},
         },
         return_document=ReturnDocument.AFTER,
+        projection=RUNTIME_PROJECTION,
     )
     if updated is None:
         return Transition(MISSING, None)
@@ -1292,6 +1299,7 @@ async def mark_thread_missing(
             "thread_missing.thread_role": {"$exists": False},
         },
         {"$set": {"thread_missing.thread_role": role}},
+        projection=RUNTIME_PROJECTION,
     )
     updated.setdefault("thread_missing", {}).setdefault("thread_role", role)
     return Transition(WON, updated)
@@ -1309,6 +1317,7 @@ async def claim_creation_dm(mongo: MongoClient, ticket_id) -> bool:
         {"_id": ticket_id, **RUNTIME_FILTER, "creation_dm_sent_at": {"$exists": False}},
         {"$set": {"creation_dm_sent_at": utcnow()}},
         return_document=ReturnDocument.AFTER,
+        projection=RUNTIME_PROJECTION,
     )
     return updated is not None
 
@@ -1635,7 +1644,7 @@ async def member_visible_tickets(mongo, *, user_id, guild_id, at, limit=10):
             "$gte": at - timedelta(days=MEMBER_DECIDED_TICKET_DAYS), "$lte": at,
         }},
     ]}
-    raw = await (await _reader(mongo)).find(query).sort([
+    raw = await (await _reader(mongo)).find(query, projection=RUNTIME_PROJECTION).sort([
         ("created_at", -1), ("_id", -1),
     ]).limit(amount).to_list(length=amount)
     return _normalized_many(raw)
@@ -1702,7 +1711,7 @@ async def claim_manual_ghosted(mongo, ticket, *, actor_id, actor_name, reason, t
         "status": "open", "rev": _rev_filter(int(ticket.get("rev") or 0)),
         "activity_revision": _rev_filter(int(ticket.get("activity_revision") or 0)),
         "inactivity.prompt.state": {"$ne": "yes"},
-    }, {"$set": {"inactivity.prompt": prompt}}, return_document=ReturnDocument.AFTER)
+    }, {"$set": {"inactivity.prompt": prompt}}, return_document=ReturnDocument.AFTER, projection=RUNTIME_PROJECTION)
 
 
 async def claim_member_opening_notification(mongo, ticket, *, legacy_message_id=None):

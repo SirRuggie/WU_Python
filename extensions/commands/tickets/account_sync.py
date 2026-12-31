@@ -340,6 +340,16 @@ def _success_update(
             },
         },
     }
+    history_changed = (
+        prior.state != state
+        or set(prior.current_tags) != set(current_tags)
+        or set(prior.unavailable_sources) != set(unavailable)
+        or set(prior.conflicting_tags) != set(conflicts)
+        or bool(added or no_longer_linked)
+        or prior.last_attempt_at is None
+    )
+    if not history_changed:
+        update.pop("$push")
     prior_review = (ticket.get("linked_accounts") or {}).get("conflict_review") or {}
     if not unavailable and prior_review and prior_review.get("conflict_key") != conflict_key:
         update["$unset"]["linked_accounts.conflict_review"] = ""

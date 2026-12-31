@@ -11,6 +11,7 @@ import hikari
 import pytest
 
 from extensions import components as dispatcher
+from tests.test_cwl_dashboard_integration import MemoryCollection
 from extensions.commands.tickets import console, resolve
 
 
@@ -163,7 +164,7 @@ class _ContextRecoveryTickets:
         self.documents = {item["_id"]: copy.deepcopy(item) for item in documents}
         self.query = None
 
-    async def find_one(self, query):
+    async def find_one(self, query, projection=None):
         document = self.documents.get(query.get("_id"))
         if (
             document
@@ -174,16 +175,18 @@ class _ContextRecoveryTickets:
                 or document.get("status") == query.get("status")
             )
         ):
-            return copy.deepcopy(document)
+            return MemoryCollection._project(document, projection)
         return None
 
-    def find(self, query):
+    def find(self, query, projection=None):
         self.query = copy.deepcopy(query)
-        return _ContextRecoveryCursor(self.documents.values())
+        return _ContextRecoveryCursor(
+            MemoryCollection._project(item, projection) for item in self.documents.values()
+        )
 
 
 class _OpenContextSweepTickets(_ContextRecoveryTickets):
-    def find(self, query):
+    def find(self, query, projection=None):
         self.query = copy.deepcopy(query)
         after = (query.get("_id") or {}).get("$gt")
         documents = [
@@ -194,7 +197,9 @@ class _OpenContextSweepTickets(_ContextRecoveryTickets):
             and item.get("status") == query.get("status")
             and (after is None or item.get("_id", "") > after)
         ]
-        return _ContextRecoveryCursor(documents)
+        return _ContextRecoveryCursor(
+            MemoryCollection._project(item, projection) for item in documents
+        )
 
 
 def _assert_component_limits(view):
@@ -5241,7 +5246,8 @@ def test_open_by_types_filters_types_oldest_first_and_caps_at_25():
             return []
 
     class Collection:
-        def find(self, query):
+        def find(self, query, projection=None):
+            assert projection == console.store.RUNTIME_PROJECTION
             calls.append(("find", query))
             return Cursor()
 

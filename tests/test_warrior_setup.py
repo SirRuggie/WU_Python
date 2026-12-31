@@ -6,6 +6,7 @@ import hikari
 import pytest
 from extensions.commands import warrior as ui
 from extensions.warrior import core, walkthrough
+from tests.test_cwl_dashboard_integration import MemoryCollection
 
 @pytest.fixture(autouse=True)
 def registry_roles_fixture(monkeypatch):
@@ -76,8 +77,8 @@ def mongo():
 
 
 class Cursor:
-    def __init__(self, rows):
-        self.rows = rows
+    def __init__(self, rows, projection=None):
+        self.rows = [MemoryCollection._project(row, projection) for row in rows]
 
     async def to_list(self, **kw):
         return self.rows
@@ -149,7 +150,7 @@ def test_protected_targets_are_not_mutated(target):
 
 @pytest.mark.parametrize("rows", [[], [{"_id": "one"}, {"_id": "two"}]])
 def test_walkthrough_requires_exactly_one_open_ticket(rows):
-    m = S(tickets=S(find=lambda query: Cursor(rows)))
+    m = S(tickets=S(find=lambda query, projection=None: Cursor(rows, projection)))
     with pytest.raises(core.SetupError):
         run(core.open_ticket(m, 10, 30))
 
@@ -157,9 +158,9 @@ def test_walkthrough_requires_exactly_one_open_ticket(rows):
 def test_ticket_query_excludes_legacy_closed_and_other_servers():
     captured = []
 
-    def find(query):
+    def find(query, projection=None):
         captured.append(query)
-        return Cursor([{"_id": "ticket_1"}])
+        return Cursor([{"_id": "ticket_1"}], projection)
 
     assert run(core.open_ticket(S(tickets=S(find=find)), 10, 30))["_id"] == "ticket_1"
     assert (
@@ -476,7 +477,7 @@ def test_new_walkthrough_falls_back_to_latest_approved_ticket():
             sorts.append(spec)
             return self
 
-    def find(query):
+    def find(query, projection=None):
         queries.append(query)
         return ApprovedCursor(
             []
@@ -484,7 +485,8 @@ def test_new_walkthrough_falls_back_to_latest_approved_ticket():
             else [
                 {"_id": "approved_latest", "status": "approved"},
                 {"_id": "approved_older", "status": "approved"},
-            ]
+            ],
+            projection,
         )
 
     selected = run(core.open_ticket(S(tickets=S(find=find)), 10, 30))
@@ -500,14 +502,15 @@ def test_new_walkthrough_falls_back_to_latest_approved_ticket():
 def test_existing_walkthrough_validates_its_original_ticket_status(status):
     queries = []
 
-    def find(query):
+    def find(query, projection=None):
         queries.append(query)
         assert query["_id"] == "original"
         assert query["status"] == {"$in": ["open", "approved"]}
         return Cursor(
             [{"_id": "original", "status": status}]
             if status in query["status"]["$in"]
-            else []
+            else [],
+            projection,
         )
 
     call = core.open_ticket(S(tickets=S(find=find)), 10, 30, ticket_id="original")

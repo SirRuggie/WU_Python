@@ -393,9 +393,11 @@ async def open_ticket(mongo, guild_id, user_id, *, ticket_id=None):
     }
     if ticket_id is not None:
         query.update(_id=ticket_id, status={"$in": ["open", "approved"]})
-        rows = await mongo.tickets.find(query).to_list(length=1)
+        rows = await mongo.tickets.find(query, projection=store.RUNTIME_PROJECTION).to_list(length=1)
     else:
-        rows = await mongo.tickets.find({**query, "status": "open"}).to_list(length=3)
+        rows = await mongo.tickets.find(
+            {**query, "status": "open"}, projection=store.RUNTIME_PROJECTION
+        ).to_list(length=3)
         rows = [
             r
             for r in rows
@@ -417,7 +419,8 @@ async def open_ticket(mongo, guild_id, user_id, *, ticket_id=None):
                             {"thread_missing": False},
                             {"thread_missing": {}},
                         ],
-                    }
+                    },
+                    projection=store.RUNTIME_PROJECTION,
                 )
                 .sort([("handled_at", -1), ("created_at", -1), ("_id", -1)])
                 .to_list(length=3)
