@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import type { FillerMarkQueue } from "./fillerMarkQueue";
 import { useFillerQueueVersion } from "./useFillerMarkQueue";
 import type { RosterUndo } from "./roster";
@@ -8,7 +9,7 @@ export type FillerSaveResult = {
   revision: number;
   undo?: RosterUndo | null;
 };
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 
 /** An explicit staff mark, separate from placement and weight edits. */
@@ -23,7 +24,11 @@ export default function RosterFillerCheckbox({
   onChanged,
   queue,
   label = "Filler",
+  savingFeedback = false,
+  onBusy,
 }: {
+  savingFeedback?: boolean;
+  onBusy?: (busy: boolean) => void;
   label?: "Filler" | "Didn't join";
   queue?: FillerMarkQueue;
   seasonId: string;
@@ -41,6 +46,7 @@ export default function RosterFillerCheckbox({
   const [accessLost, setAccessLost] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  useEffect(() => () => onBusy?.(false), [onBusy]);
   async function change(next: boolean) {
     if (queue) {
       if (!disabled) queue.enqueue({ tag, name, value, markRevision }, next);
@@ -49,6 +55,7 @@ export default function RosterFillerCheckbox({
     if (disabled || accessLost || pending.current) return;
     pending.current = true;
     setBusy(true);
+    onBusy?.(true);
     setError("");
     try {
       const saved = await api<FillerSaveResult>(
@@ -79,10 +86,14 @@ export default function RosterFillerCheckbox({
     } finally {
       pending.current = false;
       setBusy(false);
+      onBusy?.(false);
     }
   }
   return (
-    <div className="roster-filler-control">
+    <div
+      className="roster-filler-control"
+      aria-busy={(savingFeedback && busy) || undefined}
+    >
       <label
         style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 8 }}
       >
@@ -100,11 +111,17 @@ export default function RosterFillerCheckbox({
           onChange={(e) => void change(e.target.checked)}
         />
         {label}
-        {queue?.notSaved.some((row) => row.tag === tag)
-          ? " · Not saved"
-          : (queue ? queued?.pending : busy)
-            ? " · Saving…"
-            : ""}
+        {queue?.notSaved.some((row) => row.tag === tag) ? (
+          " · Not saved"
+        ) : (queue ? queued?.pending : busy) ? (
+          savingFeedback ? (
+            <RosterSavingStatus />
+          ) : (
+            " · Saving…"
+          )
+        ) : (
+          ""
+        )}
       </label>
       {(error ||
         (queue?.notSaved.some((row) => row.tag === tag) &&

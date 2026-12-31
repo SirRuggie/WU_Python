@@ -3165,3 +3165,14 @@ part of PR 1. The 402 changes merge first and are integrated by rebase.
 
 Later — PR 2 changed-part writer, guarded cleanup, latency and upload benchmarks,
 and the full old/PR 1/PR 2/PR 1/PR 2 isolated Mongo rehearsal.
+
+#### Build roster saving status (December 31, 2026; batch 403)
+
+Decision: “Each roster save shows Saving… immediately. No early result.”
+Implementation status: implemented for review; frontend only. The selected
+Assign/Unassign row and each open save panel use the shared indicator; the
+existing result/Undo toast owns saving feedback outside a panel. Feedback
+continues through the confirmed reload, changes to Still saving… at ten
+seconds without a retry, and ends on success or error. Undo and Preview retain
+their existing Undoing… and Preparing… wording. No request, revision check,
+permission, undo policy, endpoint or schema change is part of this batch.

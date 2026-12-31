@@ -144,6 +144,14 @@ vi.mock("./RosterPlayerDialog", () => ({
       </button>
       <button onClick={() => void onPoolChange("lazy")}>Details switch</button>
       <button onClick={() => void onRemove()}>Details remove</button>
+      <button
+        onClick={() =>
+          void onSave({ manual_weight: 149000, manual_note: "Fixture" })
+        }
+      >
+        Details save
+      </button>
+      <button onClick={() => void onSave({ kept: true })}>Details lock</button>
       <button onClick={() => void onReload()}>Details refresh</button>
       {assignmentRecoveryRequired && (
         <button onClick={() => void onCheckAssignment?.()}>
@@ -1552,3 +1560,111 @@ it.each([400, 404, 422])(
     expect(writes()).toHaveLength(2);
   },
 );
+
+it.each([
+  "Details assign",
+  "Details unassign",
+  "Details switch",
+  "Details remove",
+  "Details save",
+  "Details lock",
+])(
+  "403 %s shows saving before response and through the roster reload",
+  async (action) => {
+    await mount();
+    await click("Details #P00");
+    const original = state.api.getMockImplementation()!;
+    let finishWrite!: () => void;
+    let finishReload!: () => void;
+    let saving = false;
+    state.api.mockImplementation(async (path, method = "GET", body) => {
+      if (method !== "GET") {
+        saving = true;
+        await new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        });
+        return original(path, method, body);
+      }
+      if (saving && path.includes("/roster"))
+        await new Promise<void>((resolve) => {
+          finishReload = resolve;
+        });
+      return original(path, method, body);
+    });
+    await act(async () => button(action).click());
+    expect(
+      host.querySelectorAll('.roster-undo-toast.is-saving [role="status"]'),
+    ).toHaveLength(1);
+    expect(host.textContent).toContain("Saving…");
+    await act(async () => finishWrite());
+    expect(finishReload).toBeTypeOf("function");
+    expect(host.querySelector(".roster-undo-toast.is-saving")).not.toBeNull();
+    expect(host.textContent).not.toContain("1 assigned");
+    await act(async () => finishReload());
+    expect(host.querySelector(".roster-undo-toast.is-saving")).toBeNull();
+    expect(
+      state.api.mock.calls.filter(([, method]) => method && method !== "GET"),
+    ).toHaveLength(1);
+  },
+);
+
+it.each(
+  [
+    "Details unassign",
+    "Details switch",
+    "Details remove",
+    "Details save",
+    "Details lock",
+  ].flatMap((action) =>
+    [400, 401, 403, 404, 409, 500, 0].map((status) => ({ action, status })),
+  ),
+)(
+  "403 $action removes saving feedback on error $status without another write",
+  async ({ action, status }) => {
+    await mount();
+    await click("Details #P00");
+    const original = state.api.getMockImplementation()!;
+    let reject!: (error: unknown) => void;
+    state.api.mockImplementation((path, method = "GET", body) =>
+      method !== "GET"
+        ? new Promise((_yes, no) => {
+            reject = no;
+          })
+        : original(path, method, body),
+    );
+    await act(async () => button(action).click());
+    expect(host.querySelector(".roster-undo-toast.is-saving")).not.toBeNull();
+    await act(async () =>
+      reject(
+        status
+          ? new ApiError("Original save error", status)
+          : new TypeError("Original save error"),
+      ),
+    );
+    expect(host.querySelector(".roster-undo-toast.is-saving")).toBeNull();
+    expect(
+      state.api.mock.calls.filter(([, method]) => method && method !== "GET"),
+    ).toHaveLength(1);
+  },
+);
+
+it("403 a season change during the save reload cannot publish the old status or result", async () => {
+  await mount();
+  await click("Details #P00");
+  const original = state.api.getMockImplementation()!;
+  let releaseOldReload!: () => void;
+  state.api.mockImplementation(async (path, method = "GET", body) => {
+    if (method === "GET" && path.startsWith("/seasons/1/roster"))
+      await new Promise<void>((resolve) => {
+        releaseOldReload = resolve;
+      });
+    return original(path, method, body);
+  });
+  await act(async () => button("Details unassign").click());
+  expect(host.querySelector(".roster-undo-toast.is-saving")).not.toBeNull();
+  await mount({ seasonId: "2" });
+  expect(host.querySelector(".roster-undo-toast.is-saving")).toBeNull();
+  await act(async () => releaseOldReload());
+  expect(host.querySelector(".roster-undo-toast")).toBeNull();
+  expect(host.textContent).not.toContain("1 unplaced");
+});

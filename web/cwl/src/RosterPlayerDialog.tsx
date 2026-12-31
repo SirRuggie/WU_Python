@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import DeclarationMisses from "./DeclarationMisses";
 import type { DeclarationMisses as DeclarationSummary } from "./declarationMisses";
 import type { FillerMarkQueue } from "./fillerMarkQueue";
@@ -50,6 +51,8 @@ type Props = {
   undo?: ReactNode;
   locations?: LocationRecords;
   busy: boolean;
+  saving?: boolean;
+  savingFeedback?: boolean;
   error?: string;
   assignmentRecoveryRequired?: boolean;
   onCheckAssignment?: () => Promise<boolean>;
@@ -106,7 +109,9 @@ export default function RosterPlayerDialog({
   roster,
   undo,
   locations,
-  busy,
+  busy: parentBusy,
+  saving,
+  savingFeedback = false,
   error,
   assignmentRecoveryRequired,
   onCheckAssignment,
@@ -120,6 +125,8 @@ export default function RosterPlayerDialog({
   viewOnly,
   publicationNote,
 }: Props) {
+  const [fillerBusy, setFillerBusy] = useState(false);
+  const busy = parentBusy || (savingFeedback && fillerBusy);
   useFillerQueueVersion(fillerQueue);
   useFillerQueueVersion(absenceQueue);
   const [now] = useLocationNow();
@@ -309,6 +316,8 @@ export default function RosterPlayerDialog({
         {seasonId && roster && rosterPermission && !archived && (
           <RosterFillerCheckbox
             queue={fillerQueue}
+            savingFeedback={savingFeedback}
+            onBusy={savingFeedback ? setFillerBusy : undefined}
             seasonId={seasonId}
             tag={account.tag}
             name={account.player_name}
@@ -530,15 +539,23 @@ export default function RosterPlayerDialog({
               Refresh
             </Button>
           )}
-        {busy && <p role="status">Saving account changes…</p>}
+        {parentBusy &&
+          !undo &&
+          (savingFeedback ? (
+            <RosterSavingStatus label={account.player_name} />
+          ) : (
+            <p role="status">Saving account changes…</p>
+          ))}
         <footer>Signed up {detailsDate(account.signed_up_at)}</footer>
-        {undo}
+        {!assignOpen && !fillerBusy && undo}
         {assignOpen && roster && (
           <RosterAssignPanel
             roster={roster}
             selectedAccounts={[account]}
             hiddenTags={[]}
             busy={busy}
+            saving={saving}
+            savingFeedback={savingFeedback}
             trigger={assignTrigger.current}
             error={error || localError}
             recoveryRequired={assignmentRecoveryRequired}

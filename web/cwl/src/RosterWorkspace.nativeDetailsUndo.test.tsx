@@ -395,3 +395,93 @@ it("395 preserves a connected Details opener on an ordinary close", async () => 
   });
   expect(document.activeElement).toBe(opener);
 });
+
+it("403 Filler keeps native Details Back, Close and account navigation off through PATCH and reload", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  await mount();
+  await click("Details #P01");
+  const dialog = document.querySelector<HTMLDialogElement>(
+    "dialog.details-frame",
+  )!;
+  const name = dialog.getAttribute("aria-label");
+  const original = state.api.getMockImplementation()!;
+  let finishPatch!: () => void;
+  let finishReload!: () => void;
+  let saved = false;
+  state.api.mockImplementation(async (path, method = "GET", body) => {
+    if (method === "PATCH" && path.includes("/roster-filler/")) {
+      await new Promise<void>((resolve) => {
+        finishPatch = resolve;
+      });
+      saved = true;
+      snapshot = {
+        ...snapshot,
+        revision: 2,
+        accounts: snapshot.accounts.map((account) =>
+          account.tag === "#P01"
+            ? { ...account, roster_filler: true }
+            : account,
+        ),
+      };
+      return { revision: 2, roster_filler: true, mark_revision: 1 };
+    }
+    if (saved && method === "GET" && path.includes("/roster?"))
+      await new Promise<void>((resolve) => {
+        finishReload = resolve;
+      });
+    return original(path, method, body);
+  });
+  const checkbox = dialog.querySelector<HTMLInputElement>(
+    ".roster-filler-control input",
+  )!;
+  await act(async () => {
+    checkbox.click();
+    checkbox.click();
+  });
+  const navigation = [
+    ...dialog.querySelectorAll<HTMLButtonElement>(
+      ".details-frame-navigation button",
+    ),
+  ];
+  expect(navigation).toHaveLength(3);
+  expect(navigation.every((row) => row.disabled)).toBe(true);
+  await act(async () => {
+    navigation.forEach((row) => row.click());
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    dialog.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(dialog.open).toBe(true);
+  expect(dialog.getAttribute("aria-label")).toBe(name);
+  expect(document.querySelectorAll(".roster-saving-status")).toHaveLength(1);
+  const live = dialog.querySelector("[data-roster-save-announcement]")!;
+  expect(live.closest('[aria-busy="true"]')).toBeNull();
+  expect(live.closest("dialog")).toBe(dialog);
+  await act(async () => finishPatch());
+  expect(navigation.every((row) => row.disabled)).toBe(true);
+  expect(dialog.querySelector(".roster-saving-status")).not.toBeNull();
+  await act(async () => finishReload());
+  expect(document.querySelector(".roster-saving-status")).toBeNull();
+  expect(navigation.every((row) => !row.disabled)).toBe(true);
+  expect(
+    state.api.mock.calls.filter(
+      ([path, method]) =>
+        method === "PATCH" && path.includes("/roster-filler/"),
+    ),
+  ).toHaveLength(1);
+  await act(async () => navigation[2].click());
+  expect(dialog.getAttribute("aria-label")).not.toBe(name);
+});

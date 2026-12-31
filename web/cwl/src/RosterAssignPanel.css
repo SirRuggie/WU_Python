@@ -257,3 +257,9 @@
 .roster-assign-accounts[open] > summary::after {
   content: "⌃";
 }
+
+.roster-assign-clan .roster-saving-status {
+  height: 18px;
+  line-height: 18px;
+  font-size: var(--wu-text-xs);
+}
