@@ -9,6 +9,8 @@ export default function AnnouncementSequenceStatus({
   pool,
   sequence,
   canSend,
+  statusUnavailable = false,
+  statusStale = false,
   announcementSent = false,
   channelName = "the reviewed channel",
   onRefresh,
@@ -20,6 +22,8 @@ export default function AnnouncementSequenceStatus({
   pool: Pool;
   sequence?: ImageSequence;
   canSend: boolean;
+  statusUnavailable?: boolean;
+  statusStale?: boolean;
   announcementSent?: boolean;
   channelName?: string;
   onRefresh: () => Promise<void>;
@@ -48,7 +52,7 @@ export default function AnnouncementSequenceStatus({
   const running = useRef(false);
   const mounted = useRef(true);
   const permission = useRef(canSend);
-  permission.current = canSend;
+  permission.current = canSend && !statusUnavailable;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -161,6 +165,11 @@ export default function AnnouncementSequenceStatus({
           onCancel={closeResult}
           onConfirm={closeResult}
         >
+          {statusStale && (
+            <p role="status" aria-live="polite">
+              Status is not up to date. Trying again…
+            </p>
+          )}
           {messageUrl &&
             /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
               messageUrl,
@@ -176,6 +185,7 @@ export default function AnnouncementSequenceStatus({
             )}
           {sequence.status === "stopped" && sequence.announcement_confirmed && (
             <Button
+              disabled={busy || statusUnavailable}
               onClick={() => {
                 closeResult();
                 unknown
@@ -218,7 +228,7 @@ export default function AnnouncementSequenceStatus({
         sequence.announcement_confirmed &&
         (unknown ? (
           <Button
-            disabled={busy}
+            disabled={busy || statusUnavailable}
             onClick={() =>
               setConfirm({ sequenceId: sequence.sequence_id!, ...unknown })
             }
@@ -226,7 +236,10 @@ export default function AnnouncementSequenceStatus({
             Check first
           </Button>
         ) : (
-          <Button disabled={busy} onClick={() => setResumeReview(true)}>
+          <Button
+            disabled={busy || statusUnavailable}
+            onClick={() => setResumeReview(true)}
+          >
             Resume
           </Button>
         ))}
@@ -237,9 +250,13 @@ export default function AnnouncementSequenceStatus({
           (sequence.status === "awaiting_announcement" && waitExpired)) && (
           <>
             <p>
-              Announcement shows as sent, but its message could not be confirmed.
+              Announcement shows as sent, but its message could not be
+              confirmed.
             </p>
-            <Button disabled={busy} onClick={() => setAssumeReview(true)}>
+            <Button
+              disabled={busy || statusUnavailable}
+              onClick={() => setAssumeReview(true)}
+            >
               Post clan images now
             </Button>
           </>
@@ -249,7 +266,7 @@ export default function AnnouncementSequenceStatus({
           heading="Post clan images now"
           text={`Posts to ${channelName}: ${sequence.clans.length} clan images then the closing note · No pings. The announcement will not be sent again.`}
           confirmLabel="Post clan images now"
-          disabled={busy}
+          disabled={busy || statusUnavailable}
           onCancel={() => setAssumeReview(false)}
           onConfirm={() => {
             setAssumeReview(false);
@@ -266,6 +283,7 @@ export default function AnnouncementSequenceStatus({
       {resumeReview && (
         <ConfirmDialog
           heading="Resume clan images"
+          disabled={busy || statusUnavailable}
           text={`Continue with ${stopped?.name || "the closing note"}? The announcement will not be posted or pinged again.`}
           confirmLabel="Resume"
           onCancel={() => setResumeReview(false)}
@@ -278,6 +296,7 @@ export default function AnnouncementSequenceStatus({
       {confirm && (
         <ConfirmDialog
           heading="Check Discord first"
+          disabled={busy || statusUnavailable}
           text={`${confirm.name} may already have posted. Check the channel before continuing. Posting again may create a duplicate.`}
           confirmLabel="Post again anyway"
           onCancel={() => setConfirm(null)}
