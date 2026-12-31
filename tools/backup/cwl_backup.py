@@ -188,6 +188,7 @@ def dashboard_dump_query(credentials, namespace):
 def dump_dashboard_collection(credentials, namespace, output):
     """Keep a current image plus recent parts through concurrent logical exports."""
     from bson import json_util
+    from pymongo.errors import PyMongoError
     from tools.backup.dashboard_image import documents, verify_dashboard_dump
     from utils.cwl_dashboard_state import DashboardDurabilityError, DashboardPartMissing, MAX_PART_RAW, image_part_hashes
 
@@ -195,7 +196,15 @@ def dump_dashboard_collection(credentials, namespace, output):
         for command_attempt in range(3):
             with tempfile.TemporaryDirectory(dir=output.parent, prefix='dashboard-export-') as retry:
                 replacement = Path(retry)
-                query_filter = dashboard_dump_query(credentials, namespace)
+                try:
+                    query_filter = dashboard_dump_query(credentials, namespace)
+                except PyMongoError:
+                    if command_attempt == 2:
+                        raise
+                    print('Dashboard head read retry after temporary failure', flush=True)
+                    time.sleep((2, 5)[command_attempt])
+                    continue
+                requested = set(query_filter['$or'][1]['_id']['$in'])
                 cutoff = query_filter['$or'][2]['last_used_at']['$gte']
                 query = replacement / 'query.json'
                 query.write_text(json_util.dumps(query_filter))
@@ -230,7 +239,8 @@ def dump_dashboard_collection(credentials, namespace, output):
                     if isinstance(stamp, datetime) and stamp.tzinfo is None:
                         stamp = stamp.replace(tzinfo=timezone.utc)
                     raw_bytes = row['raw_bytes']
-                    if (not isinstance(stamp, datetime) or stamp < cutoff
+                    if (not isinstance(stamp, datetime)
+                            or (identity not in requested and stamp < cutoff)
                             or type(raw_bytes) is not int or not 0 < raw_bytes <= MAX_PART_RAW
                             or not isinstance(row['payload'], bytes)):
                         raise DashboardDurabilityError('Invalid extra dashboard recovery part in export.')
