@@ -23,6 +23,7 @@ from pymongo.errors import (
 from extensions.commands import ticket_runtime
 from extensions.commands.tickets import schema
 from utils.mongo import MongoClient
+from utils.ticket_projection import RUNTIME_PROJECTION
 
 
 _log = logging.getLogger(__name__)
@@ -33,9 +34,6 @@ RUNTIME_FILTER = {
     "runtime": ticket_runtime.THREAD_RUNTIME,
 }
 TICKET_FILTER = {"type": "ticket"}
-# Runtime mutations use field updates, so omitting this write-only history
-# preserves stored entries while keeping interaction reads small.
-RUNTIME_PROJECTION = {"account_identity_audit": 0}
 ACCOUNT_RECOVERY_BOOLEAN_FIELDS = (
     "linked_accounts.retry_required",
     "linked_accounts.context_refresh_required",

@@ -174,9 +174,12 @@ not be interleaved with TTL-backed UI state.
 
 ## Runtime account-history reads
 
-Normal thread-ticket reads and mutation post-images use the store's shared
-`RUNTIME_PROJECTION` to omit `account_identity_audit`. Resolution, reopening,
-inactivity, staff-context recovery and thread renaming use the same projection.
+Normal ticket reads and mutation post-images share `RUNTIME_PROJECTION` from
+`utils/ticket_projection.py` to omit `account_identity_audit`. Thread-ticket
+resolution, reopening, inactivity, staff-context recovery and thread renaming,
+the generic `ticket_runtime` authority scans and slot-release proofs, and
+Warrior onboarding ticket selection all use this same definition. Shared slot
+helpers apply it to both `tickets` and `button_store` authorities.
 Every compared status, revision, identity and durable receipt field remains
 available. Field updates preserve the stored history, including concurrent
 entries. The history keeps its 200-entry bound and is never cleaned up by this
@@ -196,6 +199,22 @@ destination preflight, copy verification and activation verification, and
 `tickets_legacy/migrate.py` and `tickets_legacy/store.py` also keep full reads
 for their complete-document transformations and `replace_one` mirrors. A full
 replacement must always retain the stored `account_identity_audit` field.
+
+Other deliberate read boundaries are:
+
+- `ticket_runtime._bounded_document_ids` reads complete automation-state and
+  open-slot records only, to report bounded blocker IDs. Neither collection is a
+  ticket authority. `ticket_runtime._maximum_field` already reads only its
+  requested counter field through an inclusion projection.
+- `tickets/testing_service.py` keeps complete reads in `claim_test_slot`
+  and `cleanup_due`. Both require the isolated marked test scope and preserve
+  its existing reservation and cleanup inspection behavior.
+- `extensions/components.py` keeps its complete read of a marked test ticket
+  for test-prefixed controls in that isolated scope. The dispatcher is outside
+  this change's writable scope.
+- `tools/rename_ticket_threads.py` keeps complete operator-controlled
+  maintenance reads for its preview and guarded pre-edit status/lease
+  verification. These reads are outside normal interaction execution.
 
 ## Related
 

@@ -18,6 +18,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import pymongo
 from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from utils.ticket_projection import RUNTIME_PROJECTION
 from utils.ticket_rollout import (
     IntakeSource,
     PHASE_LEGACY_ONLY,
@@ -1265,7 +1266,8 @@ async def _open_authoritative_tickets(
         cursor = collection.find(
             _authority_query(
                 route=route, user_id=user_id, ticket_type=ticket_type
-            )
+            ),
+            projection=RUNTIME_PROJECTION,
         )
         rows = await cursor.sort([("_id", ASCENDING)]).limit(limit).to_list(
             length=limit
@@ -1658,11 +1660,14 @@ async def _ticket_for_slot(mongo: Any, slot: Mapping[str, Any]) -> Mapping[str, 
     }
     if slot.get("ticket_id") is not None:
         ticket = await collection.find_one(
-            {**authority, **binding, "_id": slot["ticket_id"]}
+            {**authority, **binding, "_id": slot["ticket_id"]},
+            projection=RUNTIME_PROJECTION,
         )
         if ticket is not None:
             return ticket
-    return await collection.find_one({**authority, **binding})
+    return await collection.find_one(
+        {**authority, **binding}, projection=RUNTIME_PROJECTION
+    )
 
 
 async def _release_terminal_slot_collision(
@@ -1716,7 +1721,7 @@ async def _all_conflict_refs_terminal(
         collection = mongo.tickets if route == ROUTE_THREAD else mongo.button_store
         query = _authority_query(route=route, status=None)
         query["_id"] = ticket_id
-        ticket = await collection.find_one(query)
+        ticket = await collection.find_one(query, projection=RUNTIME_PROJECTION)
         if str((ticket or {}).get("status") or "").strip().lower() not in {
             "approved",
             "denied",

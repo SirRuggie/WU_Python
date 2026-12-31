@@ -55,6 +55,27 @@ class ProjectedTickets(Collection):
         return self.project(document, projection)
 
 
+
+class BoundSlots(Collection):
+    def __init__(self):
+        super().__init__()
+        self.transitions = []
+        self.released = []
+
+    async def find_one_and_update(self, query, update, **kwargs):
+        result = await super().find_one_and_update(query, update, **kwargs)
+        if result is not None:
+            self.transitions.append(deepcopy(result))
+        return result
+
+    async def delete_one(self, query):
+        result = await self.find_one(query)
+        if result is None:
+            return NS(deleted_count=0)
+        self.released.append(deepcopy(result))
+        del self.documents[result["_id"]]
+        return NS(deleted_count=1)
+
 def modal_context(*, user=99, guild=10):
     return NS(
         user=NS(id=user, username="Staff"), member=NS(id=user, guild_id=guild),
@@ -177,9 +198,14 @@ def test_large_ticket_completes_decision_and_effects_without_loading_history(mon
     if restart:
         kind = "close"
     ticket, entries = large_ticket()
+    if kind == "close":
+        ticket["ticket_type"] = "staff"
+    ticket["open_slot_id"] = f"ticket-open:{ticket['user_id']}:{ticket['ticket_type']}"
+    ticket["creation_workflow_id"] = f"thread:{ticket['user_id']}:{ticket['ticket_type']}"
     audit = deepcopy(ticket["account_identity_audit"])
     mongo = _mongo()
     mongo.tickets = ProjectedTickets([ticket])
+    mongo.ticket_open_slots = BoundSlots()
     rest = EffectRest()
     edit_channel = rest.edit_channel
     interrupted = False
@@ -203,8 +229,6 @@ def test_large_ticket_completes_decision_and_effects_without_loading_history(mon
     monkeypatch.setattr(lifecycle.perms, "is_ticket_staff", AsyncMock(return_value=True))
     monkeypatch.setattr(lifecycle.perms, "is_recruiter", AsyncMock(return_value=True))
     monkeypatch.setattr(lifecycle.perms, "can_handle", AsyncMock(return_value=True))
-    monkeypatch.setattr(ticket_runtime, "mark_slot_release_pending", AsyncMock())
-    monkeypatch.setattr(ticket_runtime, "release_open_slot", AsyncMock())
     monkeypatch.setattr(thread_service, "mark_creation_complete_for_terminal_ticket", AsyncMock())
     monkeypatch.setattr(account_sync, "configured_coc_client", lambda: object())
     monkeypatch.setattr(account_sync, "load_accounts", AsyncMock(return_value=AccountsData(entries=entries)))
@@ -225,9 +249,20 @@ def test_large_ticket_completes_decision_and_effects_without_loading_history(mon
     monkeypatch.setattr(console, "_modal_value", lambda *_: "Request complete")
 
     async def run():
+        claim = await ticket_runtime._insert_open_slot(
+            mongo, user_id=ticket["user_id"], ticket_type=ticket["ticket_type"],
+            route=ticket_runtime.ROUTE_THREAD, guild_id=ticket["guild_id"],
+            workflow_id=ticket["creation_workflow_id"], rollout_revision=1,
+            ticket_number=ticket["ticket_number"], now=NOW,
+        )
+        assert claim.won
+        bound = await ticket_runtime.bind_open_slot(
+            mongo, slot_id=ticket["open_slot_id"], owner_token=claim.owner_token,
+            ticket_id=ticket["_id"], location_id=ticket["location"]["id"], now=NOW,
+        )
+        assert bound["state"] == ticket_runtime.SLOT_OPEN
         if kind == "close":
             # Exercise the older Close button on a Contact staff request too.
-            mongo.tickets.documents[ticket["_id"]]["ticket_type"] = "staff"
             ctx = modal_context()
             await console.ticket_lifecycle_open(ctx, "close|state", mongo=mongo)
             assert ctx.respond_with_modal.call_args.kwargs["title"] == "Close without a decision"
@@ -264,6 +299,12 @@ def test_large_ticket_completes_decision_and_effects_without_loading_history(mon
         assert saved["answer_count"] == 1
     else:
         assert all(not channel.is_archived and not channel.is_locked for channel in rest.channels.values())
+    assert mongo.ticket_open_slots.documents == {}
+    assert [row["state"] for row in mongo.ticket_open_slots.transitions] == [
+        ticket_runtime.SLOT_OPEN, ticket_runtime.SLOT_RELEASE_PENDING,
+    ]
+    assert len(mongo.ticket_open_slots.released) == 1
+    assert mongo.ticket_open_slots.released[0]["ticket_id"] == ticket["_id"]
     assert saved["account_identity_audit"] == audit
     assert mongo.tickets.reads
     assert all("account_identity_audit" not in row for row in mongo.tickets.reads if row)
