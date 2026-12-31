@@ -3156,15 +3156,14 @@ preview and announcement status reads use query-only snapshots off the event
 loop and outside the save queue. Checks that decide writes retain the existing
 writer transaction.
 
-PR 2 remains pending. It uploads immutable changed SQL parts before the existing
-owner/revision head compare-and-set and SQLite commit. Cleanup and cached-part
-recovery belong to PR 2. Its review follows PR 1 approval, and its release follows
-PR 1 running on both services plus Ruggie's own “release part 2”. Never roll back
-past PR 1 while the head is format 2. No schema or application-row migration is
-part of PR 1. The 402 changes merge first and are integrated by rebase.
-
-Later — PR 2 changed-part writer, guarded cleanup, latency and upload benchmarks,
-and the full old/PR 1/PR 2/PR 1/PR 2 isolated Mongo rehearsal.
+The PR 2 candidate writes format 2 in the existing collection. Fixed rowid
+ranges keep unchanged parts stable. It uploads missing parts and refreshes their
+last-used timestamps before publishing the head. Recovery verifies the known
+receipt and downloads only parts missing from its verified cache. The guarded
+maintenance job removes old unused parts in a bounded transaction. The release
+requires PR 1 live on both services and Ruggie's explicit “release part 2”.
+Rollback uses PR 1 and its normal startup publish. The exact-head verification
+and rehearsal accompany the PR 2 review.
 
 #### Build roster saving status (December 31, 2026; batch 403)
 

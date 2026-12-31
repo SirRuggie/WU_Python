@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -151,17 +152,47 @@ def dump_database(credentials, name, output):
 
 
 def dump_complete_databases(credentials, names, output, *, namespace=None):
-    """Retry an incomplete image once before publishing a logical backup."""
-    from tools.backup.dashboard_image import verify_export
+    """Retry only the routed collection when a complete dump is missing a part."""
+    from tools.backup.dashboard_image import verify_dashboard_dump
+    from utils.cwl_dashboard_state import DashboardPartMissing
     from utils.mongo_routes import load_routes
-    namespace = namespace or load_routes()['cwl_dashboard_state']
 
-    def export():
-        for name in names:
-            shutil.rmtree(output / name, ignore_errors=True)
-            dump_database(credentials, name, output)
-        return output
-    return verify_export(export, namespace=namespace, databases=names)
+    namespace = namespace or load_routes()['cwl_dashboard_state']
+    databases = tuple(names)
+    for name in databases:
+        shutil.rmtree(output / name, ignore_errors=True)
+        dump_database(credentials, name, output)
+
+    try:
+        return verify_dashboard_dump(output, namespace=namespace, databases=databases)
+    except DashboardPartMissing:
+        # This staging directory is private and unpublished. Keep other exports
+        # from the first pass and validate the replacement before moving files.
+        with tempfile.TemporaryDirectory(dir=output.parent, prefix='dashboard-export-') as retry:
+            replacement = Path(retry)
+            command([MONGO_TOOLS / 'mongodump', '--config', credentials,
+                     '--db', namespace.database, '--collection', namespace.collection,
+                     '--gzip', '--out', replacement])
+            count = verify_dashboard_dump(replacement, namespace=namespace)
+            source = replacement / namespace.database
+            target = output / namespace.database
+            files = [
+                source / (namespace.collection + suffix)
+                for suffix in ('.bson.gz', '.metadata.json.gz')
+            ]
+            if not all(file.is_file() for file in files):
+                raise RuntimeError('Incomplete dashboard collection retry output')
+            try:
+                with gzip.open(files[1], 'rt', encoding='utf-8') as stream:
+                    metadata = json.load(stream)
+            except (OSError, EOFError, ValueError) as error:
+                raise RuntimeError('Invalid dashboard collection retry metadata') from error
+            if (not isinstance(metadata, dict) or not isinstance(metadata.get('options'), dict)
+                    or not isinstance(metadata.get('indexes'), list)):
+                raise RuntimeError('Invalid dashboard collection retry metadata')
+            for file in files:
+                os.replace(file, target / file.name)
+            return count
 
 
 def restic_env(remote=False):

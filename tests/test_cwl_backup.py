@@ -501,3 +501,79 @@ def test_complete_mongo_export_preserves_other_database_scope(tmp_path, monkeypa
     }))
     monkeypatch.setattr(backup, 'dump_database', lambda credentials, name, output: (output / name).mkdir(parents=True))
     assert backup.dump_complete_databases(tmp_path / 'fixture-config', ['other_database'], tmp_path / 'dump') == 0
+
+
+@pytest.mark.parametrize('retry_result', ['complete', 'still-missing', 'no-metadata', 'bad-gzip', 'bad-metadata'])
+def test_dashboard_export_retries_only_the_routed_collection(tmp_path, monkeypatch, retry_result):
+    import gzip
+
+    from bson import BSON
+    from test_dashboard_changed_parts404 import leased_image
+    from utils.cwl_dashboard_state import DashboardPartMissing
+    from utils.mongo_routes import Namespace
+
+    namespace = Namespace('dashboard-fixture', 'routed-image')
+    output = tmp_path / 'dump'
+    config = tmp_path / 'fixture-config'
+    full_attempts = []
+    retry_attempts = []
+    head, parts = leased_image()
+    image = namespace.collection + '.bson.gz'
+    metadata = namespace.collection + '.metadata.json.gz'
+
+    def write_documents(directory, rows):
+        with gzip.open(directory / image, 'wb') as file:
+            for row in rows:
+                file.write(BSON.encode(row))
+
+    def dump_database(credentials, name, destination):
+        assert credentials == config and destination == output
+        full_attempts.append(name)
+        folder = destination / name
+        folder.mkdir(parents=True)
+        (folder / 'other.bson.gz').write_bytes(name.encode())
+        if name == namespace.database:
+            write_documents(folder, [head])
+            (folder / metadata).write_bytes(b'original metadata')
+
+    def retry_collection(args):
+        assert args[:-1] == [
+            backup.MONGO_TOOLS / 'mongodump', '--config', config,
+            '--db', namespace.database, '--collection', namespace.collection,
+            '--gzip', '--out',
+        ]
+        retry_attempts.append(args)
+        destination = args[-1]
+        assert destination.parent == tmp_path and destination != output
+        folder = destination / namespace.database
+        folder.mkdir()
+        write_documents(folder, [head, *parts.values()] if retry_result != 'still-missing' else [head])
+        if retry_result == 'bad-gzip':
+            (folder / metadata).write_bytes(b'not gzip')
+        elif retry_result != 'no-metadata':
+            with gzip.open(folder / metadata, 'wt', encoding='utf-8') as file:
+                file.write('{"options":{},"indexes":[]}' if retry_result != 'bad-metadata' else '[]')
+
+    monkeypatch.setattr(backup, 'dump_database', dump_database)
+    monkeypatch.setattr(backup, 'command', retry_collection)
+
+    databases = ['settings-fixture', namespace.database]
+    def call():
+        return backup.dump_complete_databases(config, databases, output, namespace=namespace)
+    if retry_result == 'complete':
+        assert call() == 1
+    else:
+        exception = DashboardPartMissing if retry_result == 'still-missing' else RuntimeError
+        with pytest.raises(exception):
+            call()
+
+    assert full_attempts == databases
+    assert len(retry_attempts) == 1
+    for database in databases:
+        assert (output / database / 'other.bson.gz').read_bytes() == database.encode()
+    published_metadata = output / namespace.database / metadata
+    if retry_result == 'complete':
+        assert gzip.decompress(published_metadata.read_bytes()) == b'{"options":{},"indexes":[]}'
+    else:
+        assert published_metadata.read_bytes() == b'original metadata'
+    assert not list(tmp_path.glob('dashboard-export-*'))

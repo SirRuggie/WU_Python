@@ -46,7 +46,20 @@ async def lifecycle(app):
                     )
                 degraded = True
 
+    async def maintain_parts():
+        while True:
+            await asyncio.sleep(300)
+            # A separate ordered job runs between whole save/recovery operations.
+            # Cleanup owns its bounded deadline and never fences a failed pass.
+            try:
+                await app["store"].run_writer(durability.cleanup_parts)
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Dashboard part maintenance unavailable (%s)", type(error).__name__
+                )
+
     worker = asyncio.create_task(renew())
+    maintenance = asyncio.create_task(maintain_parts())
     try:
         yield
     finally:
@@ -54,6 +67,9 @@ async def lifecycle(app):
         if role_backup is not None:
             with suppress(Exception):
                 await role_backup
+        maintenance.cancel()
+        with suppress(asyncio.CancelledError):
+            await maintenance
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker

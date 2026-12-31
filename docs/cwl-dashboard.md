@@ -89,23 +89,30 @@ image. A part is bounded to 256 KiB raw. Whole-image bounds remain 64 MiB raw an
 12 MiB compressed across all parts. Readers verify every part and the ordered
 image before executing SQL, then check integrity, foreign keys and table counts.
 
-The writer release (PR 2) is pending. Its encoder will split table rows by fixed
-rowid ranges and raw size, with explicit handling for tables without rowid.
-Schema, indexes, triggers and `sqlite_sequence` remain part of the image. It
-uploads missing parts with majority+journal acknowledgement, then performs the
-existing owner/revision head compare-and-set, then commits SQLite and returns
-success. Any uncertain result keeps the existing writer fence. Recovery accepts
-only a known writer receipt. It never automatically retries an application save
-or an uncertain external delivery.
+The writer release (PR 2) groups rows by fixed rowid ranges and raw part size.
+It retains observable rowids for rowid tables, including sparse rowids, and
+handles tables without rowids. The image also retains schema, indexes, triggers
+and SQLite sequences. The publisher verifies reusable parts, uploads missing
+parts with majority and journal acknowledgement, refreshes the last-used time
+of the parts in the new manifest, and changes the head with the existing
+owner, lease and revision compare-and-set. The application commits SQLite and
+returns success after Mongo confirms the head. Uncertain results fence the
+writer. Recovery accepts a known receipt and uses a bounded process-local cache
+of verified parts to fetch only missing hashes. A fresh process verifies and
+downloads all referenced parts. Recovery never retries an application save.
 
-Part cleanup belongs to PR 2. The lease owner may delete only parts unused by the
-confirmed head and last used more than 48 hours ago, in small batches outside the
-save path. Reusing an old part must renew its use time under a guard that prevents
-cleanup racing the head update. Cleanup failure must not fail or fence a save.
+Each maintenance pass enters the serialized writer queue as a separate job.
+Under the local operation lock, it renews the confirmed owner's lease and
+deletes at most 20 unreferenced parts older than 48 hours in one Mongo
+transaction. The transaction matches the exact head receipt and each part's
+prior last-used timestamp. The cleanup operation has a two-second deadline.
+A cleanup failure leaves save state intact. If PyMongo resends a commit, it
+resends the same transaction commit without replaying the callback.
+
 Readers reread the head once when a part is missing and then fail closed.
-Async snapshot readers fetch the manifest in one bounded cursor request, validate
-missing, unexpected and duplicate part identities, and retain majority/primary
-read concerns. This avoids one round trip per part within existing call timeouts.
+Async snapshot readers use one bounded cursor to fetch parts with
+majority/primary read concerns and reject missing, unexpected and duplicate
+part identities.
 
 The recovery CLI verifies and exports both formats. Apply tools compare local
 SQL with the decoded canonical image when the current head uses format 2. The
@@ -115,12 +122,29 @@ head are required whenever its database belongs to the export scope. Other
 database-only exports retain their explicit scope. The backup manifest records
 the namespace so restore verification uses the same route. Legacy manifests
 without namespace metadata use the current configured route and fail closed
-when the expected historical head is unavailable. An export missing parts gets one fresh
-export attempt before failure. The isolated restore verifier decodes the same
+when the expected historical head is unavailable. If a part is missing from the initial export, retry only the routed dashboard
+collection once. Verify both the replacement image and its metadata before
+replacing the staged collection files. Other collections keep their first
+export. If the replacement is incomplete or corrupt, fail the backup. The isolated restore verifier decodes the same
 export before declaring it recoverable. This establishes image completeness
 within the logical backup; it does not make a cross-collection snapshot.
 
 Release PR 1 to both WU Wizard and the dashboard backend before enabling PR 2.
+Format 2 preserves complete typed SQLite values, including TEXT that contains
+an embedded U+0000. Format 1 truncates that TEXT at its first U+0000 during
+encoding. The format 1 writer and input validation stay as they are.
+
+The normal rollback fixture checks exact rows, types and schema at every phase.
+A separate synthetic U+0000 fixture checks that PR 1 starts on format 2 and
+publishes format 1 without fencing or failing. It records the TEXT value cut
+by the format 1 publish.
+
+The dashboard uses SQLite's default DELETE journal. In the 125-account
+fixture, a five-player save and full publication allowed a read of the prior
+revision during a held publish. A separate synthetic transaction that modified
+more data than the page-cache size blocked the read until the publisher
+finished. The review report records both normal timings and the stress result.
+
 A PR 2 rollback uses PR 1, which reads format 2 and publishes format 1 during its
 normal startup. Never roll back past PR 1 while the head is format 2. Code
 rollback never restores a database.

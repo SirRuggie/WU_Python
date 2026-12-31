@@ -12,8 +12,17 @@ Do not roll back past PR 1 while the recovery head is format 2. Rollback from
 PR 2 uses the PR 1 build on both services. PR 1 reads the existing parts and
 writes format 1 through normal startup publishing. Never restore a database to
 roll back code. Verify the head and all its parts in the exported Mongo backup;
-a missing part requires a fresh export, with one retry before reporting failure.
-The backup timer and monitor remain under their existing configuration.
+a missing part requires one fresh export of the routed dashboard collection.
+Before releasing PR 2, verify that the workspace checkout used by the hourly
+backup has the scoped-retry backup tool. Coordinate that workspace update
+through the release owner. The backup timer and monitor use their existing
+configuration.
+
+For PR 2, capture the pre-release image format and the exact protected counts.
+After the normal switch, verify the writer revision, confirm that the head and
+all referenced parts decode successfully, and compare the protected counts.
+Measure existing saves through read-only observations. Roll back code to PR 1
+if readiness, recovery verification or a protected-count check fails.
 
 ## Dependency installation step (239 Part D)
 

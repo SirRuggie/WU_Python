@@ -115,6 +115,15 @@ def test_malformed_parts_fail_closed(failure):
         state.decode(head, parts)
 
 
+class SyncCursor:
+    def __init__(self, rows, close):
+        self.rows = rows
+        self.close = close
+
+    def __iter__(self):
+        return iter(self.rows)
+
+
 class PartsCollection(Collection):
     def __init__(self, head, parts):
         super().__init__()
@@ -122,6 +131,21 @@ class PartsCollection(Collection):
         self.parts = deepcopy(parts)
         self.reads = []
         self.missing_once = None
+        self.batches = []
+        self.closed_cursors = 0
+
+    def find(self, query, projection=None):
+        hashes = query['_id']['$in']
+        self.batches.append(list(hashes))
+        rows = [deepcopy(self.parts[digest]) for digest in hashes if digest in self.parts]
+        if self.missing_once in hashes:
+            rows = [part for part in rows if part['_id'] != self.missing_once]
+            self.missing_once = None
+        def close():
+            self.closed_cursors += 1
+        if projection:
+            rows = [{'_id': part['_id']} for part in rows]
+        return SyncCursor(rows, close)
 
     def find_one(self, query):
         key = query['_id']
@@ -148,6 +172,8 @@ def test_missing_part_rereads_head_once_and_can_recover():
     db.close()
     assert read == head
     assert collection.reads.count(head['_id']) == 2
+    assert collection.batches == [head['parts'], head['parts']]
+    assert collection.closed_cursors == 2
     collection.parts.clear()
     collection.reads.clear()
     with pytest.raises(state.DashboardPartMissing):
@@ -155,7 +181,7 @@ def test_missing_part_rereads_head_once_and_can_recover():
     assert collection.reads.count(head['_id']) == 2
 
 
-def test_restore_recovery_and_writer_keep_format_one(tmp_path):
+def test_restore_recovery_and_writer_publish_format_two(tmp_path):
     head, parts = leased_image()
     head.update(owner=None, lease_until=state.utcnow() - timedelta(seconds=1))
     collection = PartsCollection(head, parts)
@@ -166,8 +192,15 @@ def test_restore_recovery_and_writer_keep_format_one(tmp_path):
         assert state.encode(db)['sha256'] == state.canonical_image_sha256(head, collection)
         assert state.encode(db)['format'] == 1
         owner.publish(db)
-    assert collection.doc['format'] == 1
-    assert collection.parts == parts
+    assert collection.doc['format'] == 2
+    assert 'payload' not in collection.doc
+    assert {digest: collection.parts[digest] for digest in parts} == parts
+    decoded = owner.decode_image(collection.doc)
+    try:
+        with sqlite3.connect(path) as local:
+            assert list(decoded.iterdump()) == list(local.iterdump())
+    finally:
+        decoded.close()
     owner.poisoned = True
     recovery = owner.recovery_image()
     db = owner.decode_image(recovery)
@@ -466,3 +499,83 @@ def test_async_part_batch_checks_manifest_and_rereads_missing_head(failure):
             asyncio.run(state.read_saved_weights(mongo, WARRIORS_UNITED_GUILD_ID))
     assert len(attempts) == (2 if failure.startswith('missing') else 1)
     assert collection.find_one.await_count == (2 if failure.startswith('missing') else 1)
+
+
+def test_normal_format_two_image_can_convert_to_legacy_codec():
+    """Synthetic codec compatibility only; actual PR1 startup is rehearsed separately."""
+    head, parts = split_image(image_with_schema())
+    recovered = state.decode(head, parts)
+    try:
+        legacy = state.encode(recovered)
+        assert legacy['format'] == 1
+        old_decoded = state.decode(legacy)
+        try:
+            assert list(old_decoded.iterdump()) == list(recovered.iterdump())
+            assert state.table_counts(old_decoded) == head['tables']
+        finally:
+            old_decoded.close()
+    finally:
+        recovered.close()
+
+
+def test_sync_130_part_image_uses_one_batch_and_closes_cursor():
+    one = saved_weights_snapshot()
+    chunks = [f'-- synchronous immutable fragment {index}\n'.encode() for index in range(129)]
+    chunks.append(zlib.decompress(one['payload']))
+    raw = b''.join(chunks)
+    parts = {hashlib.sha256(value).hexdigest(): {'_id': hashlib.sha256(value).hexdigest(),
+             'payload': zlib.compress(value), 'raw_bytes': len(value)} for value in chunks}
+    head = {key: value for key, value in one.items() if key != 'payload'}
+    head.update(_id='warriors-united-dashboard', format=2, parts=list(parts),
+                raw_bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    assert len(parts) == 130
+    collection = PartsCollection(head, parts)
+    document, db = state.read_image(collection)
+    try:
+        assert document == head
+        assert db.execute("SELECT weight FROM player_weights WHERE tag='#SAVED'").fetchone() == (140000,)
+    finally:
+        db.close()
+    assert collection.reads == [head['_id']]
+    assert collection.batches == [head['parts']]
+    assert collection.closed_cursors == 1
+
+
+@pytest.mark.parametrize('failure', ['duplicate', 'extra', 'malformed', 'iteration'])
+def test_sync_part_batch_rejects_invalid_rows_and_closes_cursor(failure):
+    head, parts = leased_image()
+    rows = list(deepcopy(parts).values())
+    closed = []
+    if failure == 'duplicate':
+        rows.append(deepcopy(rows[0]))
+    elif failure == 'extra':
+        rows.append({'_id': 'f' * 64})
+    elif failure == 'malformed':
+        rows.append(None)
+
+    class FailingCursor(SyncCursor):
+        def __iter__(self):
+            yield from self.rows
+            raise TimeoutError('isolated interrupted part cursor')
+
+    cursor_type = FailingCursor if failure == 'iteration' else SyncCursor
+    cursor = cursor_type(rows, lambda: closed.append(True))
+    collection = SimpleNamespace(find=Mock(return_value=cursor), find_one=Mock(return_value=head))
+    expected = TimeoutError if failure == 'iteration' else state.DashboardDurabilityError
+    with pytest.raises(expected):
+        state.read_image(collection)
+    collection.find.assert_called_once_with({'_id': {'$in': head['parts']}})
+    collection.find_one.assert_called_once_with({'_id': head['_id']})
+    assert closed == [True]
+
+
+@pytest.mark.parametrize('field', ['payload', 'sha256', 'raw_bytes'])
+def test_member_signup_format_one_missing_integrity_fields_fails_as_durability_error(field):
+    document = saved_weights_snapshot()
+    document.pop(field)
+    read = AsyncMock(return_value=document)
+    collection = SimpleNamespace(find_one=read)
+    mongo = SimpleNamespace(cwl_dashboard_state=SimpleNamespace(with_options=lambda **_: collection))
+    with pytest.raises(state.DashboardDurabilityError, match='checksum or size'):
+        asyncio.run(state.read_member_signup_state(mongo))
+    read.assert_awaited_once_with({'_id': 'warriors-united-dashboard'})

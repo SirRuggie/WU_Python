@@ -6,6 +6,8 @@ publish. Ambiguous writes fence this process until authoritative recovery from M
 """
 
 from contextlib import contextmanager
+from collections import OrderedDict
+import threading
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -19,7 +21,7 @@ import uuid
 import zlib
 from utils.ints import strict_int
 
-from pymongo import MongoClient, ReturnDocument, ReadPreference
+from pymongo import MongoClient, ReturnDocument, ReadPreference, UpdateOne, timeout
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
@@ -116,7 +118,7 @@ def decode(document, parts=None):
     if not strict_int(document.get("format")):
         raise DashboardDurabilityError("Unsupported dashboard recovery format.")
     if document.get("format") == 1:
-        raw = _unpack_image(document["payload"], document["raw_bytes"], document["sha256"])
+        raw = _unpack_image(document.get("payload"), document.get("raw_bytes"), document.get("sha256"))
     elif document.get("format") == 2:
         hashes = image_part_hashes(document)
         if not isinstance(parts, dict):
@@ -163,6 +165,24 @@ def decode(document, parts=None):
         raise
 
 
+def _read_part_documents(collection, hashes):
+    """Fetch one bounded manifest batch and always close its cursor."""
+    if not hashes:
+        return {}
+    expected = set(hashes)
+    cursor = collection.find({"_id": {"$in": hashes}})
+    try:
+        parts = {}
+        for part in cursor:
+            if (not isinstance(part, dict) or not isinstance(part.get("_id"), str)
+                    or part["_id"] not in expected or part["_id"] in parts):
+                raise DashboardDurabilityError("Unexpected or duplicate dashboard recovery part.")
+            parts[part["_id"]] = part
+        return parts
+    finally:
+        cursor.close()
+
+
 def read_image(collection, key="warriors-united-dashboard", *, document=None):
     """Read a complete image, rereading the head once if a part is missing."""
     for attempt in range(2):
@@ -171,7 +191,7 @@ def read_image(collection, key="warriors-united-dashboard", *, document=None):
             raise DashboardDurabilityError("Dashboard recovery state is missing.")
         if head.get("format") != 2:
             return head, decode(head)
-        parts = {digest: collection.find_one({"_id": digest}) for digest in image_part_hashes(head)}
+        parts = _read_part_documents(collection, image_part_hashes(head))
         try:
             return head, decode(head, parts)
         except DashboardPartMissing:
@@ -266,6 +286,8 @@ def reconcile_sqlite(target, recovered):
     def quoted(name):
         return '"' + name.replace('"', '""') + '"'
 
+    from utils.cwl_dashboard_parts import rowid_column
+
     columns = {}
     for name in names:
         current = [
@@ -281,6 +303,9 @@ def reconcile_sqlite(target, recovered):
                 "Recovery columns differ from the running dashboard."
             )
         columns[name] = [row[1] for row in current]
+        identity = rowid_column(recovered, name)
+        if identity is not None and identity not in columns[name]:
+            columns[name].insert(0, identity)
 
     def sequences(db):
         exists = db.execute(
@@ -358,6 +383,11 @@ class MongoDashboardState:
         self.local_recovery_interrupted = False
         self._known_head = None
         self._receipts = {}
+        self.operation_lock = threading.RLock()
+        self._part_cache = OrderedDict()
+        self._part_cache_bytes = 0
+        self.last_part_read = {}
+        self._publishing = False
 
     @classmethod
     def open(cls, uri, *, routes=None):
@@ -409,6 +439,10 @@ class MongoDashboardState:
         return document["tables"]
 
     def acquire(self):
+        with self.operation_lock:
+            return self._acquire()
+
+    def _acquire(self):
         now = utcnow()
         document = self.collection.find_one_and_update(
             {"_id": self.key, "$or": [{"owner": None}, {"lease_until": {"$lte": now}}]},
@@ -429,13 +463,49 @@ class MongoDashboardState:
         self._known_head = self._fingerprint(document)
         return document
 
+    def _remember_part(self, part):
+        digest = part.get("_id")
+        if not strict_int(part.get("raw_bytes")) or part["raw_bytes"] <= 0:
+            raise DashboardDurabilityError("Dashboard recovery part must contain data.")
+        _unpack_image(part.get("payload"), part["raw_bytes"], digest, limit=MAX_PART_RAW)
+        saved = {"_id": digest, "payload": bytes(part["payload"]), "raw_bytes": part["raw_bytes"]}
+        prior = self._part_cache.pop(digest, None)
+        if prior:
+            self._part_cache_bytes -= len(prior["payload"])
+        self._part_cache[digest] = saved
+        self._part_cache_bytes += len(saved["payload"])
+        while self._part_cache_bytes > MAX_COMPRESSED or len(self._part_cache) > 4096:
+            _, removed = self._part_cache.popitem(last=False)
+            self._part_cache_bytes -= len(removed["payload"])
+
+    def _fetch_parts(self, hashes):
+        parts = _read_part_documents(self.collection, hashes)
+        for part in parts.values():
+            self._remember_part(part)
+        return parts
+
     def decode_image(self, document):
-        """Decode one exact receipt, rejecting a head change during missing-part recovery."""
-        head, recovered = read_image(self.collection, self.key, document=document)
-        if self._fingerprint(head) != self._fingerprint(document):
-            recovered.close()
-            raise DashboardDurabilityError("Dashboard recovery head changed while reading its parts.")
-        return recovered
+        """Decode an exact receipt, using only this process's verified parts."""
+        with self.operation_lock:
+            if document.get("format") != 2:
+                head, recovered = read_image(self.collection, self.key, document=document)
+                if self._fingerprint(head) != self._fingerprint(document):
+                    recovered.close()
+                    raise DashboardDurabilityError("Dashboard recovery head changed while reading its parts.")
+                return recovered
+            hashes = image_part_hashes(document)
+            held = {digest: self._part_cache[digest] for digest in hashes if digest in self._part_cache}
+            missing = [digest for digest in hashes if digest not in held]
+            fetched = self._fetch_parts(missing)
+            if len(fetched) != len(missing):
+                head = self.collection.find_one({"_id": self.key})
+                if self._fingerprint(head or {}) != self._fingerprint(document):
+                    raise DashboardDurabilityError("Dashboard recovery head changed while reading its parts.")
+                absent = [digest for digest in missing if digest not in fetched]
+                fetched.update(self._fetch_parts(absent))
+            self.last_part_read = {"cache_hits": len(held), "downloaded_parts": len(fetched),
+                                   "part_payload_bytes": sum(len(part["payload"]) for part in fetched.values())}
+            return decode(document, {**held, **fetched})
 
     def read_image(self):
         """Read and verify the latest image without acquiring the writer lease."""
@@ -611,6 +681,10 @@ class MongoDashboardState:
             )
 
     def heartbeat(self):
+        with self.operation_lock:
+            return self._heartbeat()
+
+    def _heartbeat(self):
         self.check()
         try:
             result = self.collection.update_one(
@@ -628,23 +702,51 @@ class MongoDashboardState:
             ) from None
 
     def publish(self, db):
+        with self.operation_lock:
+            self._publishing = True
+            try:
+                self._publish_parts(db)
+            finally:
+                self._publishing = False
+
+    def _publish_parts(self, db):
+        from utils.cwl_dashboard_parts import encode_parts
+
         self.check()
-        document = encode(db)
+        document, parts = encode_parts(db)
         token = uuid.uuid4().hex
         receipt = (self.revision + 1, document["sha256"], token)
         self._receipts[token] = receipt
         try:
+            hashes = document["parts"]
+            cursor = self.collection.find({"_id": {"$in": hashes}}, {"_id": 1})
+            try:
+                present = {part["_id"] for part in cursor}
+            finally:
+                cursor.close()
+            unknown = [digest for digest in hashes if digest in present and digest not in self._part_cache]
+            existing = self._fetch_parts(unknown)
+            if len(existing) != len(unknown):
+                raise DashboardPartMissing("Dashboard recovery part disappeared before reuse.")
+            missing = [digest for digest in hashes if digest not in present]
+            now = utcnow()
+            if missing:
+                self.collection.bulk_write([
+                    UpdateOne({"_id": digest}, {"$setOnInsert": {**parts[digest], "last_used_at": now}}, upsert=True)
+                    for digest in missing
+                ], ordered=True)
+            result = self.collection.update_many(
+                {"_id": {"$in": hashes}}, {"$set": {"last_used_at": now}})
+            if result.matched_count != len(hashes):
+                raise DashboardPartMissing("Dashboard recovery part disappeared before publication.")
+            for part in parts.values():
+                self._remember_part(part)
             result = self.collection.update_one(
-                {"_id": self.key, "owner": self.owner, "revision": self.revision},
-                {
-                    "$set": {
-                        **document,
-                        "write_token": token,
-                        "saved_at": utcnow(),
-                        "lease_until": utcnow() + timedelta(seconds=LEASE_SECONDS),
-                    },
-                    "$inc": {"revision": 1},
-                },
+                {"_id": self.key, "owner": self.owner, "revision": self.revision,
+                 "lease_until": {"$gt": utcnow()}},
+                {"$set": {**document, "write_token": token, "saved_at": now,
+                          "lease_until": now + timedelta(seconds=LEASE_SECONDS)},
+                 "$unset": {"payload": ""}, "$inc": {"revision": 1}},
             )
             if result.matched_count != 1:
                 raise self.require_attention("Dashboard writer lease or revision was lost.")
@@ -654,12 +756,80 @@ class MongoDashboardState:
         except DashboardDurabilityAttention:
             raise
         except Exception:
-            # Mongo may have accepted the write. Never retry using the stale
-            # local copy, and never let a notification silently retry either.
             self.poisoned = True
             raise DashboardDurabilityError(
                 "Mongo could not confirm this save. Changes may have reached recovery storage. Wait for storage recovery, then check the saved result before retrying."
             ) from None
+
+    def cleanup_parts(self, *, limit=20):
+        """Delete one guarded old-unused batch between complete writer jobs.
+
+        One Python commit call may be resent internally by PyMongo. There is no
+        transaction callback retry and no application-save retry here.
+        """
+        if not strict_int(limit) or not 1 <= limit <= 20:
+            raise ValueError("Cleanup batch must contain 1 to 20 parts.")
+        if not self.operation_lock.acquire(blocking=False):
+            return {"status": "busy", "deleted": 0}
+        try:
+            if self.poisoned or not self.acquired or self._publishing:
+                return {"status": "inactive", "deleted": 0}
+            now = utcnow()
+            cutoff = now - timedelta(hours=48)
+            client = self.collection.database.client
+            with timeout(2):
+                with client.start_session() as session:
+                    session.start_transaction(
+                        read_concern=ReadConcern("snapshot"),
+                        write_concern=WriteConcern(w="majority", j=True),
+                        read_preference=ReadPreference.PRIMARY,
+                        max_commit_time_ms=250,
+                    )
+                    head = self.collection.find_one({"_id": self.key}, session=session)
+                    if (not head or head.get("owner") != self.owner
+                            or self._fingerprint(head) != self._known_head):
+                        return {"status": "lost_owner", "deleted": 0}
+                    revision, digest, token = self._known_head
+                    guarded = self.collection.update_one(
+                        {"_id": self.key, "owner": self.owner, "revision": revision,
+                         "sha256": digest, "write_token": token,
+                         "lease_until": {"$gt": now}},
+                        {"$set": {"lease_until": now + timedelta(seconds=LEASE_SECONDS)}},
+                        session=session,
+                    )
+                    if guarded.matched_count != 1:
+                        return {"status": "lost_owner", "deleted": 0}
+                    referenced = image_part_hashes(head) if head.get("format") == 2 else []
+                    cursor = self.collection.find(
+                        {"_id": {"$regex": "^[a-f0-9]{64}$", "$nin": referenced},
+                         "last_used_at": {"$lt": cutoff}},
+                        {"_id": 1, "last_used_at": 1}, session=session,
+                    ).limit(limit).max_time_ms(500)
+                    try:
+                        candidates = list(cursor)
+                    finally:
+                        cursor.close()
+                    selectors = []
+                    for part in candidates:
+                        stamp = part.get("last_used_at")
+                        if (part.get("_id") in referenced or not isinstance(stamp, datetime)
+                                or stamp >= cutoff):
+                            raise DashboardDurabilityError("Invalid cleanup candidate.")
+                        selectors.append({"_id": part["_id"], "last_used_at": stamp})
+                    deleted = 0
+                    if selectors:
+                        result = self.collection.delete_many({"$or": selectors}, session=session)
+                        deleted = result.deleted_count
+                    session.commit_transaction()
+                    return {"status": "complete", "deleted": deleted}
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Dashboard part cleanup did not finish (%s); save state retained",
+                type(error).__name__,
+            )
+            return {"status": "failed", "deleted": 0}
+        finally:
+            self.operation_lock.release()
 
     @staticmethod
     def _fingerprint(document):
@@ -670,6 +840,10 @@ class MongoDashboardState:
         )
 
     def recovery_image(self):
+        with self.operation_lock:
+            return self._recovery_image()
+
+    def _recovery_image(self):
         """Fence every late uncertain CAS before returning authoritative SQLite.
 
         This does not clear poison or mutate the local working copy. The caller
@@ -753,6 +927,10 @@ class MongoDashboardState:
             ) from None
 
     def confirm_recovery(self, document):
+        with self.operation_lock:
+            return self._confirm_recovery(document)
+
+    def _confirm_recovery(self, document):
         """Renew only the exact fenced receipt before local FULL commit."""
         fingerprint = self._fingerprint(document)
         if fingerprint != self._known_head:
@@ -771,6 +949,10 @@ class MongoDashboardState:
             raise self.require_attention("Recovery writer lease was lost.")
 
     def finish_recovery(self, document):
+        with self.operation_lock:
+            return self._finish_recovery(document)
+
+    def _finish_recovery(self, document):
         """Called only after the caller has committed the reconciled local copy."""
         if self._fingerprint(document) != self._known_head:
             raise DashboardDurabilityError("Cannot complete an obsolete recovery.")

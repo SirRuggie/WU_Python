@@ -45,7 +45,7 @@ def test_recovery_uses_only_majority_known_receipt(owner, failure, expected):
     collection.fail = None
     image = state.recovery_image()
     assert state.poisoned
-    with decode(image) as recovered:
+    with decode(image, collection.parts) as recovered:
         assert (
             recovered.execute("SELECT state FROM deliveries").fetchone()[0] == expected
         )
@@ -70,7 +70,7 @@ def test_recovery_fences_original_write_that_arrives_late(owner):
     image = state.recovery_image()
     assert original_update(*delayed[0]).matched_count == 0
     assert collection.doc["revision"] == image["revision"]
-    with decode(collection.doc) as db:
+    with decode(collection.doc, collection.parts) as db:
         assert db.execute("SELECT state FROM deliveries").fetchone()[0] == "sending"
 
 
@@ -136,7 +136,7 @@ def test_original_cas_winning_between_read_and_fence_is_not_lost(owner):
     with pytest.raises(DashboardDurabilityError):
         state.recovery_image()
     image = state.recovery_image()
-    with decode(image) as db:
+    with decode(image, collection.parts) as db:
         assert db.execute("SELECT state FROM deliveries").fetchone()[0] == "done"
 
 
@@ -333,6 +333,8 @@ def test_lifecycle_retries_recovery_and_keeps_heartbeat_alive(monkeypatch, caplo
 
         async def tick(seconds):
             nonlocal sleeps
+            if seconds != 20:
+                await asyncio.Future()
             sleeps += 1
             if sleeps >= 4:
                 finished.set()
@@ -591,6 +593,8 @@ def test_actual_renew_loop_keeps_permanent_attention_alive_without_downgrade(
 
         async def tick(delay):
             nonlocal calls
+            if delay != 20:
+                await asyncio.Future()
             calls += 1
             if calls > 3:
                 completed.set()
