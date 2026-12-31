@@ -395,12 +395,17 @@ export default function RosterAssignPanel({
                         onClick={() => void assign(clan.tag)}
                       >
                         <span className="roster-assign-clan-head">
-                          <span className="roster-assign-clan-name">
+                          <span
+                            className={`roster-assign-clan-name${showSaving && savingDestination === clan.tag ? " is-saving" : ""}`}
+                          >
                             <span className="roster-assign-visually-hidden">
                               Assign selected accounts to{" "}
                             </span>
                             <strong>{clan.name}</strong>{" "}
                             <small>{clan.tag}</small>
+                            {showSaving && savingDestination === clan.tag && (
+                              <RosterSavingStatus />
+                            )}
                           </span>
                           <span
                             className={`roster-assign-clan-count${projectedCapacity.over ? " is-over" : ""}`}
@@ -480,9 +485,7 @@ export default function RosterAssignPanel({
                           />
                         )}
                         <span className="roster-assign-progress-slot">
-                          {showSaving && savingDestination === clan.tag ? (
-                            <RosterSavingStatus />
-                          ) : (
+                          {!(showSaving && savingDestination === clan.tag) && (
                             <ChevronRight
                               className="roster-assign-chevron"
                               aria-hidden="true"
@@ -508,9 +511,7 @@ export default function RosterAssignPanel({
                         <strong>Unassign selected accounts</strong>
                       </span>
                       <span className="roster-assign-progress-slot">
-                        {showSaving && savingDestination === null ? (
-                          <RosterSavingStatus />
-                        ) : (
+                        {!(showSaving && savingDestination === null) && (
                           <ChevronRight
                             className="roster-assign-chevron"
                             aria-hidden="true"
@@ -518,8 +519,19 @@ export default function RosterAssignPanel({
                         )}
                       </span>
                     </span>
-                    <span className="roster-assign-clan-meta">
-                      Keeps signups and clears placement locks.
+                    <span className="roster-assign-clan-meta roster-assign-unassign-copy">
+                      <span
+                        className={
+                          showSaving && savingDestination === null
+                            ? "is-saving"
+                            : undefined
+                        }
+                      >
+                        Keeps signups and clears placement locks.
+                      </span>
+                      {showSaving && savingDestination === null && (
+                        <RosterSavingStatus />
+                      )}
                     </span>
                   </button>
                 </li>

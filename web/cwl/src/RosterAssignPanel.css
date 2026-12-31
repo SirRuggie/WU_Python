@@ -264,9 +264,6 @@
   font-size: var(--wu-text-xs);
 }
 
-.roster-ui .roster-assign-clan {
-  padding-right: 7.5rem;
-}
 .roster-assign-progress-slot {
   position: absolute;
   right: 12px;
@@ -283,4 +280,42 @@
 }
 .roster-assign-progress-slot .roster-saving-status {
   height: auto;
+}
+
+.roster-assign-clan-name.is-saving {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1;
+}
+.roster-assign-clan-name.is-saving strong,
+.roster-assign-clan-name.is-saving .roster-saving-status {
+  flex: none;
+  white-space: nowrap;
+}
+.roster-assign-clan-name.is-saving .roster-saving-status {
+  gap: 4px;
+}
+.roster-assign-clan-name.is-saving .roster-saving-status svg {
+  width: 14px;
+  height: 14px;
+}
+.roster-assign-unassign-copy {
+  position: relative;
+}
+.roster-assign-unassign-copy > .is-saving {
+  visibility: hidden;
+}
+.roster-assign-unassign-copy > .roster-saving-status {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .roster-assign-clan-name.is-saving {
+    width: calc(100% + 24px);
+  }
 }
