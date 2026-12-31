@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -136,12 +137,15 @@ def command(args, env=None, capture=False):
             item.unlink(missing_ok=True)
 
 
-def dump_database(credentials, name, output):
+def dump_database(credentials, name, output, *, exclude_collection=None):
     """Retry a failed logical dump in fresh staging; never publish a partial dump."""
     for attempt in range(3):
         try:
-            command([MONGO_TOOLS / 'mongodump', '--config', credentials, '--db', name,
-                     '--gzip', '--out', output])
+            args = [MONGO_TOOLS / 'mongodump', '--config', credentials, '--db', name,
+                    '--gzip', '--out', output]
+            if exclude_collection is not None:
+                args += ['--excludeCollection', exclude_collection]
+            command(args)
             return
         except RuntimeError:
             if attempt == 2:
@@ -151,29 +155,63 @@ def dump_database(credentials, name, output):
             time.sleep((2, 5)[attempt])
 
 
-def dump_complete_databases(credentials, names, output, *, namespace=None):
-    """Retry only the routed collection when a complete dump is missing a part."""
-    from tools.backup.dashboard_image import verify_dashboard_dump
-    from utils.cwl_dashboard_state import DashboardPartMissing
-    from utils.mongo_routes import load_routes
+def dashboard_dump_query(credentials, namespace):
+    """Read the current manifest and retain every document outside part storage."""
+    from pymongo import MongoClient, ReadPreference
+    from pymongo.read_concern import ReadConcern
+    from utils.cwl_dashboard_state import DashboardDurabilityError, image_part_hashes
 
-    namespace = namespace or load_routes()['cwl_dashboard_state']
-    databases = tuple(names)
-    for name in databases:
-        shutil.rmtree(output / name, ignore_errors=True)
-        dump_database(credentials, name, output)
+    # backup() creates this private JSON Mongo tools configuration itself.
+    settings = json.loads(credentials.read_text())
+    with MongoClient(settings['uri'], serverSelectionTimeoutMS=10000,
+                     connectTimeoutMS=10000, socketTimeoutMS=10000) as client:
+        collection = client[namespace.database][namespace.collection].with_options(
+            read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
+        head = collection.find_one({'_id': 'warriors-united-dashboard'})
+    if head is None:
+        raise DashboardDurabilityError('Dashboard recovery head is missing before export.')
+    hashes = image_part_hashes(head) if head.get('format') == 2 else []
+    return {'$or': [
+        {'$nor': [{'_id': {'$regex': '^[a-f0-9]{64}$'},
+                   'payload': {'$exists': True}, 'raw_bytes': {'$exists': True},
+                   'last_used_at': {'$exists': True}}]},
+        {'_id': {'$in': hashes}},
+    ]}
 
-    try:
-        return verify_dashboard_dump(output, namespace=namespace, databases=databases)
-    except DashboardPartMissing:
-        # This staging directory is private and unpublished. Keep other exports
-        # from the first pass and validate the replacement before moving files.
+
+def dump_dashboard_collection(credentials, namespace, output):
+    """Validate one filtered collection before replacing its private staged files."""
+    from tools.backup.dashboard_image import documents, verify_dashboard_dump
+    from utils.cwl_dashboard_state import DashboardPartMissing, image_part_hashes
+
+    for attempt in range(2):
         with tempfile.TemporaryDirectory(dir=output.parent, prefix='dashboard-export-') as retry:
             replacement = Path(retry)
+            query = replacement / 'query.json'
+            query.write_text(json.dumps(dashboard_dump_query(credentials, namespace)))
+            os.chmod(query, 0o600)
             command([MONGO_TOOLS / 'mongodump', '--config', credentials,
                      '--db', namespace.database, '--collection', namespace.collection,
-                     '--gzip', '--out', replacement])
-            count = verify_dashboard_dump(replacement, namespace=namespace)
+                     '--queryFile', query, '--gzip', '--out', replacement])
+            try:
+                count = verify_dashboard_dump(replacement, namespace=namespace)
+                exported = replacement / namespace.database / (namespace.collection + '.bson.gz')
+                rows = list(documents(exported))
+                head = next(row for row in rows if row.get('_id') == 'warriors-united-dashboard')
+                referenced = set(image_part_hashes(head)) if head.get('format') == 2 else set()
+                exported_parts = {
+                    row['_id'] for row in rows
+                    if (isinstance(row.get('_id'), str)
+                        and (row['_id'] in referenced
+                             or (re.fullmatch('[a-f0-9]{64}', row['_id'])
+                                 and all(field in row for field in ('payload', 'raw_bytes', 'last_used_at')))))
+                }
+                if exported_parts != referenced:
+                    raise DashboardPartMissing('Dashboard head changed during filtered export.')
+            except DashboardPartMissing:
+                if attempt:
+                    raise
+                continue
             source = replacement / namespace.database
             target = output / namespace.database
             files = [
@@ -181,18 +219,36 @@ def dump_complete_databases(credentials, names, output, *, namespace=None):
                 for suffix in ('.bson.gz', '.metadata.json.gz')
             ]
             if not all(file.is_file() for file in files):
-                raise RuntimeError('Incomplete dashboard collection retry output')
+                raise RuntimeError('Incomplete dashboard collection export output')
             try:
                 with gzip.open(files[1], 'rt', encoding='utf-8') as stream:
                     metadata = json.load(stream)
             except (OSError, EOFError, ValueError) as error:
-                raise RuntimeError('Invalid dashboard collection retry metadata') from error
+                raise RuntimeError('Invalid dashboard collection export metadata') from error
             if (not isinstance(metadata, dict) or not isinstance(metadata.get('options'), dict)
                     or not isinstance(metadata.get('indexes'), list)):
-                raise RuntimeError('Invalid dashboard collection retry metadata')
+                raise RuntimeError('Invalid dashboard collection export metadata')
+            target.mkdir(parents=True, exist_ok=True)
             for file in files:
                 os.replace(file, target / file.name)
             return count
+
+
+def dump_complete_databases(credentials, names, output, *, namespace=None):
+    """Dump each database while filtering old recovery parts at the source."""
+    from utils.mongo_routes import load_routes
+
+    namespace = namespace or load_routes()['cwl_dashboard_state']
+    databases = tuple(names)
+    for name in databases:
+        shutil.rmtree(output / name, ignore_errors=True)
+        if name == namespace.database:
+            dump_database(credentials, name, output, exclude_collection=namespace.collection)
+        else:
+            dump_database(credentials, name, output)
+    if namespace.database not in databases:
+        return 0
+    return dump_dashboard_collection(credentials, namespace, output)
 
 
 def restic_env(remote=False):

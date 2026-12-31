@@ -21,6 +21,8 @@ import uuid
 import zlib
 from utils.ints import strict_int
 
+from bson import BSON
+
 from pymongo import MongoClient, ReturnDocument, ReadPreference, UpdateOne, timeout
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
@@ -31,6 +33,8 @@ MAX_RAW = 64 * 1024 * 1024
 MAX_COMPRESSED = 12 * 1024 * 1024
 MAX_PART_RAW = 256 * 1024
 LEASE_SECONDS = 90
+UPLOAD_BATCH_BYTES = 64 * 1024
+UPLOAD_BATCH_COUNT = 100
 
 
 class DashboardDurabilityError(RuntimeError):
@@ -386,6 +390,8 @@ class MongoDashboardState:
         self.operation_lock = threading.RLock()
         self._part_cache = OrderedDict()
         self._part_cache_bytes = 0
+        self._confirmed_parts = frozenset()
+        self._maintenance_refreshed = None
         self.last_part_read = {}
         self._publishing = False
 
@@ -460,6 +466,7 @@ class MongoDashboardState:
             )
         self.revision = document["revision"]
         self.acquired = True
+        self._confirmed_parts = frozenset()
         self._known_head = self._fingerprint(document)
         return document
 
@@ -514,6 +521,7 @@ class MongoDashboardState:
     def restore(self, path):
         document = self.acquire()
         recovered = self.decode_image(document)
+        self._confirmed_parts = frozenset(image_part_hashes(document)) if document.get("format") == 2 else frozenset()
         target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
@@ -719,31 +727,44 @@ class MongoDashboardState:
         self._receipts[token] = receipt
         try:
             hashes = document["parts"]
-            cursor = self.collection.find({"_id": {"$in": hashes}}, {"_id": 1})
-            try:
-                present = {part["_id"] for part in cursor}
-            finally:
-                cursor.close()
-            unknown = [digest for digest in hashes if digest in present and digest not in self._part_cache]
+            changed = [digest for digest in hashes if digest not in self._confirmed_parts]
+            present = set()
+            if changed:
+                cursor = self.collection.find({"_id": {"$in": changed}}, {"_id": 1})
+                try:
+                    present = {part["_id"] for part in cursor}
+                finally:
+                    cursor.close()
+            unknown = [digest for digest in changed if digest in present and digest not in self._part_cache]
             existing = self._fetch_parts(unknown)
             if len(existing) != len(unknown):
                 raise DashboardPartMissing("Dashboard recovery part disappeared before reuse.")
-            missing = [digest for digest in hashes if digest not in present]
+            missing = [digest for digest in changed if digest not in present]
             now = utcnow()
-            if missing:
-                self.collection.bulk_write([
-                    UpdateOne({"_id": digest}, {"$setOnInsert": {**parts[digest], "last_used_at": now}}, upsert=True)
-                    for digest in missing
-                ], ordered=True)
-            result = self.collection.update_many(
-                {"_id": {"$in": hashes}}, {"$set": {"last_used_at": now}})
-            if result.matched_count != len(hashes):
-                raise DashboardPartMissing("Dashboard recovery part disappeared before publication.")
+            # BSON command budget bounds cold-upload calls. One valid part may
+            # exceed this target (up to MAX_PART_RAW); send it alone, never split
+            # an immutable compressed payload or silently reject valid images.
+            batch, batch_bytes = [], 1024
+            for digest in missing:
+                inserted = {**parts[digest], "last_used_at": now}
+                operation = {"q": {"_id": digest}, "u": {"$setOnInsert": inserted}, "upsert": True}
+                size = len(BSON.encode(operation)) + 16
+                if batch and (batch_bytes + size > UPLOAD_BATCH_BYTES or len(batch) >= UPLOAD_BATCH_COUNT):
+                    self.collection.bulk_write(batch, ordered=True)
+                    batch, batch_bytes = [], 1024
+                batch.append(UpdateOne(operation["q"], operation["u"], upsert=True))
+                batch_bytes += size
+            if batch:
+                self.collection.bulk_write(batch, ordered=True)
+            if changed:
+                result = self.collection.update_many(
+                    {"_id": {"$in": changed}}, {"$set": {"last_used_at": now}})
+                if result.matched_count != len(changed):
+                    raise DashboardPartMissing("Dashboard recovery part disappeared before publication.")
             for part in parts.values():
                 self._remember_part(part)
             result = self.collection.update_one(
-                {"_id": self.key, "owner": self.owner, "revision": self.revision,
-                 "lease_until": {"$gt": utcnow()}},
+                {"_id": self.key, "owner": self.owner, "revision": self.revision},
                 {"$set": {**document, "write_token": token, "saved_at": now,
                           "lease_until": now + timedelta(seconds=LEASE_SECONDS)},
                  "$unset": {"payload": ""}, "$inc": {"revision": 1}},
@@ -752,6 +773,7 @@ class MongoDashboardState:
                 raise self.require_attention("Dashboard writer lease or revision was lost.")
             self.revision += 1
             self._known_head = receipt
+            self._confirmed_parts = frozenset(document["parts"])
             self._receipts = {token: receipt}
         except DashboardDurabilityAttention:
             raise
@@ -761,7 +783,7 @@ class MongoDashboardState:
                 "Mongo could not confirm this save. Changes may have reached recovery storage. Wait for storage recovery, then check the saved result before retrying."
             ) from None
 
-    def cleanup_parts(self, *, limit=20):
+    def cleanup_parts(self, *, limit=20, refresh=True):
         """Delete one guarded old-unused batch between complete writer jobs.
 
         One Python commit call may be resent internally by PyMongo. There is no
@@ -800,6 +822,12 @@ class MongoDashboardState:
                     if guarded.matched_count != 1:
                         return {"status": "lost_owner", "deleted": 0}
                     referenced = image_part_hashes(head) if head.get("format") == 2 else []
+                    refresh = refresh or self._maintenance_refreshed != self._known_head
+                    if refresh and referenced:
+                        refreshed = self.collection.update_many(
+                            {"_id": {"$in": referenced}}, {"$set": {"last_used_at": now}}, session=session)
+                        if refreshed.matched_count != len(referenced):
+                            raise DashboardPartMissing("Referenced maintenance part is missing.")
                     cursor = self.collection.find(
                         {"_id": {"$regex": "^[a-f0-9]{64}$", "$nin": referenced},
                          "last_used_at": {"$lt": cutoff}},
@@ -821,6 +849,8 @@ class MongoDashboardState:
                         result = self.collection.delete_many({"$or": selectors}, session=session)
                         deleted = result.deleted_count
                     session.commit_transaction()
+                    if refresh:
+                        self._maintenance_refreshed = self._known_head
                     return {"status": "complete", "deleted": deleted}
         except Exception as error:
             logging.getLogger(__name__).warning(
@@ -916,6 +946,7 @@ class MongoDashboardState:
             head.update(revision=base + 1, write_token=token)
             self.revision = base + 1
             self._known_head = receipt
+            self._confirmed_parts = frozenset(image_part_hashes(head)) if head.get("format") == 2 else frozenset()
             self._receipts = {token: receipt}
             return head
         except Exception as error:

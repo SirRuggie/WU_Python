@@ -183,9 +183,17 @@ def test_new_owner_restores_all_parts_and_rejects_unknown_receipt(setup, tmp_pat
         replacement.recovery_image()
 
 
-def test_expired_or_replaced_writer_cannot_publish(setup):
+def test_expired_same_owner_can_publish(setup):
     db, collection, owner = setup
     collection.documents[owner.key]['lease_until'] = utcnow() - timedelta(seconds=1)
+    owner.publish(db)
+    assert not owner.poisoned
+    assert collection.documents[owner.key]['format'] == 2
+
+
+def test_replaced_owner_cannot_publish(setup):
+    db, collection, owner = setup
+    collection.documents[owner.key]['owner'] = 'replacement'
     with pytest.raises(DashboardDurabilityError):
         owner.publish(db)
     assert owner.poisoned
@@ -199,6 +207,7 @@ def test_corrupt_existing_content_hash_is_not_reused(setup):
     owner._part_cache.clear()
     owner._part_cache_bytes = 0
     collection.documents[digest]['payload'] = b'corrupt'
+    owner._confirmed_parts = frozenset() # Force unconfirmed reuse, not trusted current head.
     with pytest.raises(DashboardDurabilityError):
         owner.publish(db)
     assert owner.poisoned
@@ -300,3 +309,57 @@ def test_recovery_reread_batches_only_parts_still_missing_from_verified_cache(se
     assert batches == [absent, [absent[1]]]
     assert owner.last_part_read['downloaded_parts'] == 0
     owner.finish_recovery(image)
+
+
+def test_confirmed_head_parts_are_not_queried_or_touched(setup, monkeypatch):
+    db, collection, owner = setup
+    owner.publish(db)
+    def unexpected(*args, **kwargs):
+        raise AssertionError("confirmed parts need no lookup or touch")
+    monkeypatch.setattr(collection, 'find', unexpected)
+    monkeypatch.setattr(collection, 'update_many', unexpected)
+    owner._part_cache.clear()  # Membership is confirmed head, not cache contents.
+    owner.publish(db)
+    assert owner.revision == 3
+
+
+def test_startup_and_fenced_recovery_confirm_only_authoritative_manifest(setup, tmp_path, monkeypatch):
+    db, collection, owner = setup
+    owner.publish(db)
+    owner.close()
+    replacement = MongoDashboardState(collection)
+    replacement.restore(tmp_path / 'restart.sqlite')
+    expected = frozenset(collection.documents[owner.key]['parts'])
+    assert replacement._confirmed_parts == expected
+    replacement.poisoned = True
+    image = replacement.recovery_image()
+    replacement.finish_recovery(image)
+    assert replacement._confirmed_parts == expected
+    monkeypatch.setattr(collection, 'find', lambda *a, **k: pytest.fail('confirmed lookup'))
+    monkeypatch.setattr(collection, 'update_many', lambda *a, **k: pytest.fail('confirmed touch'))
+    replacement.publish(db)
+
+
+def test_cold_upload_bson_budget_and_single_oversized_part(setup, monkeypatch):
+    import os
+    from bson import BSON
+    from utils.cwl_dashboard_state import UPLOAD_BATCH_BYTES
+    db, collection, owner = setup
+    db.execute('CREATE TABLE large_data(value BLOB)')
+    # Incompressible blobs force both multiple batches and valid oversized parts.
+    db.executemany('INSERT INTO large_data VALUES(?)', [(os.urandom(45000),) for _ in range(10)])
+    batches = []
+    original = collection.bulk_write
+    def bulk(operations, **kwargs):
+        sizes = [len(BSON.encode({'q': op._filter, 'u': op._doc, 'upsert': True})) + 16 for op in operations]
+        batches.append(sizes)
+        return original(operations, **kwargs)
+    monkeypatch.setattr(collection, 'bulk_write', bulk)
+    owner.publish(db)
+    assert len(batches) > 1
+    assert all(sum(batch) + 1024 <= UPLOAD_BATCH_BYTES or len(batch) == 1 for batch in batches)
+    restored = owner.decode_image(collection.documents[owner.key])
+    try:
+        assert restored.execute('SELECT value FROM large_data').fetchall() == db.execute('SELECT value FROM large_data').fetchall()
+    finally:
+        restored.close()

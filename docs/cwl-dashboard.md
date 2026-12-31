@@ -92,22 +92,27 @@ image before executing SQL, then check integrity, foreign keys and table counts.
 The writer release (PR 2) groups rows by fixed rowid ranges and raw part size.
 It retains observable rowids for rowid tables, including sparse rowids, and
 handles tables without rowids. The image also retains schema, indexes, triggers
-and SQLite sequences. The publisher verifies reusable parts, uploads missing
-parts with majority and journal acknowledgement, refreshes the last-used time
-of the parts in the new manifest, and changes the head with the existing
-owner, lease and revision compare-and-set. The application commits SQLite and
-returns success after Mongo confirms the head. Uncertain results fence the
-writer. Recovery accepts a known receipt and uses a bounded process-local cache
-of verified parts to fetch only missing hashes. A fresh process verifies and
-downloads all referenced parts. Recovery never retries an application save.
+and SQLite sequences. Parts carried forward from the last confirmed head are already verified.
+Before publishing, the writer checks and refreshes only the other referenced
+parts. Missing parts upload in bounded BSON batches with majority and journal
+acknowledgement. The head changes with the existing owner and revision
+compare-and-set. A write from the same owner can renew an expired lease.
+A different owner or revision loses the compare-and-set.
 
-Each maintenance pass enters the serialized writer queue as a separate job.
-Under the local operation lock, it renews the confirmed owner's lease and
-deletes at most 20 unreferenced parts older than 48 hours in one Mongo
-transaction. The transaction matches the exact head receipt and each part's
-prior last-used timestamp. The cleanup operation has a two-second deadline.
-A cleanup failure leaves save state intact. If PyMongo resends a commit, it
-resends the same transaction commit without replaying the callback.
+The application commits SQLite and returns success after Mongo confirms the
+head. Uncertain results fence the writer. Recovery accepts a known receipt and
+uses a bounded process-local cache of verified parts to fetch only missing
+hashes. A fresh process verifies and downloads all referenced parts. Recovery
+never retries an application save.
+
+Maintenance refreshes the current head's referenced parts and removes old unused
+parts in batches of at most 20. Each batch is a separate job on the serialized
+writer queue, so a save can run before the next batch. A pass ends when the
+backlog clears or its time budget expires. The cleanup transaction guards the
+exact head receipt and owner lease and matches each candidate's prior timestamp
+before deleting it. Each transaction has a two-second deadline and a failed
+pass leaves save state intact. If PyMongo resends a commit, it resends the same
+transaction commit without replaying the callback.
 
 Readers reread the head once when a part is missing and then fail closed.
 Async snapshot readers use one bounded cursor to fetch parts with
@@ -116,18 +121,21 @@ part identities.
 
 The recovery CLI verifies and exports both formats. Apply tools compare local
 SQL with the decoded canonical image when the current head uses format 2. The
-standard Mongo backup verifies the exported head using its exported parts,
-including custom collection routes. The configured collection and exactly one
-head are required whenever its database belongs to the export scope. Other
-database-only exports retain their explicit scope. The backup manifest records
-the namespace so restore verification uses the same route. Legacy manifests
-without namespace metadata use the current configured route and fail closed
-when the expected historical head is unavailable. If a part is missing from the initial export, retry only the routed dashboard
-collection once. Verify both the replacement image and its metadata before
-replacing the staged collection files. Other collections keep their first
-export. If the replacement is incomplete or corrupt, fail the backup. The isolated restore verifier decodes the same
-export before declaring it recoverable. This establishes image completeness
-within the logical backup; it does not make a cross-collection snapshot.
+standard Mongo backup excludes the routed dashboard collection from the
+database-wide export. It exports the dashboard head, the parts referenced by
+that head, and non-part documents such as role progress in a filtered
+collection dump. It preserves index and collection options metadata. If the
+export is missing a referenced part, the backup rereads the head and retries
+only the routed collection once. The complete replacement image and metadata
+are verified before staging. Other collections retain their first exports.
+
+The routed collection and exactly one head are required whenever its database
+belongs to the export scope. Other database-only exports retain their explicit
+scope. The backup manifest records the namespace for restore verification.
+Legacy manifests without namespace metadata use the configured route and fail
+closed when the expected head is unavailable. Restore verification decodes the
+exported image. The export remains a logical backup with no cross-collection
+point-in-time guarantee.
 
 Release PR 1 to both WU Wizard and the dashboard backend before enabling PR 2.
 Format 2 preserves complete typed SQLite values, including TEXT that contains

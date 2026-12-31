@@ -78,6 +78,8 @@ class CleanupCollection(Collection):
             self.events.append(('select',))
             return LimitedCursor([deepcopy(row) for row in self.documents.values() if self.matches(row, query)])
         return super().find(query, projection)
+    def update_many(self, query, update, **kwargs):
+        return super().update_many(query, update)
     def delete_many(self, query, **kwargs):
         self.events.append(('delete', deepcopy(query)))
         if self.fault == 'delete':
@@ -192,7 +194,7 @@ def test_lifecycle_runs_maintenance_as_separate_writer_job_and_cancels(monkeypat
             poisoned = False
             def heartbeat(self):
                 observed.append('heartbeat')
-            def cleanup_parts(self):
+            def cleanup_parts(self, **kwargs):
                 observed.append('cleanup')
                 completed.set()
         owner = Owner()
@@ -208,3 +210,97 @@ def test_lifecycle_runs_maintenance_as_separate_writer_job_and_cancels(monkeypat
         await lifecycle.aclose()
         assert observed == ['writer-job', 'cleanup']
     asyncio.run(check())
+
+
+def test_maintenance_refreshes_current_head_and_skips_duplicate_batch_refresh(cleanup_setup, monkeypatch):
+    db, collection, owner = cleanup_setup
+    referenced = collection.documents[owner.key]['parts']
+    for digest in referenced:
+        collection.documents[digest]['last_used_at'] = utcnow() - timedelta(hours=60)
+    refreshes = []
+    original = collection.update_many
+    def update(query, values, **kwargs):
+        refreshes.append(query)
+        return original(query, values, **kwargs)
+    monkeypatch.setattr(collection, 'update_many', update)
+    assert owner.cleanup_parts(limit=2)['deleted'] == 2
+    assert owner.cleanup_parts(limit=2, refresh=False)['deleted'] == 2
+    assert owner.cleanup_parts(limit=2, refresh=False)['deleted'] == 0
+    assert len(refreshes) == 1
+    assert all(collection.documents[d]['last_used_at'] > utcnow() - timedelta(minutes=1) for d in referenced)
+    # A later maintenance pass must refresh even the unchanged head again.
+    owner.cleanup_parts()
+    assert len(refreshes) == 2
+
+
+def test_lifecycle_drains_backlog_in_separate_jobs_with_saves_between(monkeypatch):
+    import asyncio
+    from cwl_web import durability as module
+    async def check():
+        completed = asyncio.Event()
+        original_sleep = asyncio.sleep
+        events = []
+        first_sleep = True
+        async def sleep(seconds):
+            nonlocal first_sleep
+            if seconds == 300 and first_sleep:
+                first_sleep = False
+                return
+            if seconds == 0:
+                await original_sleep(0)
+                return
+            await asyncio.Event().wait()
+        class Owner:
+            poisoned = False
+            remaining = 60
+            def cleanup_parts(self, **kwargs):
+                events.append(('batch', kwargs['refresh']))
+                count = min(20, self.remaining)
+                self.remaining -= count
+                if not count:
+                    completed.set()
+                return {'status': 'complete', 'deleted': count}
+            def heartbeat(self):
+                pass
+        owner = Owner()
+        class Store:
+            durability = owner
+            async def run_writer(self, operation):
+                result = operation()
+                events.append(('save',)) # Queued save admitted before next batch.
+                await original_sleep(0)
+                return result
+        monkeypatch.setattr(module.asyncio, 'sleep', sleep)
+        lifecycle = module.lifecycle({'store': Store()})
+        await anext(lifecycle)
+        await asyncio.wait_for(completed.wait(), 1)
+        await lifecycle.aclose()
+        assert owner.remaining == 0
+        assert events == [('batch', True), ('save',), ('batch', False), ('save',), ('batch', False), ('save',), ('batch', False), ('save',)]
+    asyncio.run(check())
+
+
+def test_backlog_empties_with_actual_saves_interleaved(cleanup_setup):
+    db, collection, owner = cleanup_setup
+    for index in range(60):
+        key = hashlib.sha256(f'backlog-{index}'.encode()).hexdigest()
+        collection.documents[key] = {'_id': key, 'last_used_at': utcnow() - timedelta(hours=49)}
+    deleted = 0
+    saves = 0
+    for index in range(10):
+        result = owner.cleanup_parts(refresh=index == 0)
+        assert result['status'] == 'complete'
+        deleted += result['deleted']
+        if result['deleted'] < 20:
+            break
+        db.execute('INSERT INTO seasons VALUES(?)', (index + 2,))
+        owner.publish(db)
+        saves += 1
+    assert deleted == 64
+    assert saves == 3
+    restored = owner.decode_image(collection.documents[owner.key])
+    try:
+        assert restored.execute('SELECT * FROM seasons').fetchall() == db.execute('SELECT * FROM seasons').fetchall()
+    finally:
+        restored.close()
+    assert owner.cleanup_parts()['deleted'] == 0
