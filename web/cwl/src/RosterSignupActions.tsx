@@ -1,3 +1,4 @@
+import RosterSavingStatus from "./RosterSavingStatus";
 import { formatNumber } from "./format";
 import { countLabel } from "./countLabel";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -77,9 +78,11 @@ export function RosterSignupReview({
         disabled={busy}
         onClick={onConfirm}
       >
-        {busy
-          ? "Saving…"
-          : `Confirm ${action === "remove" ? "remove signups" : `switch to ${action === "main" ? "Main" : "Lazy"} CWL`}`}
+        {busy ? (
+          <RosterSavingStatus />
+        ) : (
+          `Confirm ${action === "remove" ? "remove signups" : `switch to ${action === "main" ? "Main" : "Lazy"} CWL`}`
+        )}
       </Button>
     </div>
   );

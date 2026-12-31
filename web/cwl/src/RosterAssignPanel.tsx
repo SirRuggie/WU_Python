@@ -479,14 +479,16 @@ export default function RosterAssignPanel({
                             valueText={`${projectedCount} of ${clan.effective_capacity}`}
                           />
                         )}
-                        {showSaving && savingDestination === clan.tag ? (
-                          <RosterSavingStatus />
-                        ) : (
-                          <ChevronRight
-                            className="roster-assign-chevron"
-                            aria-hidden="true"
-                          />
-                        )}
+                        <span className="roster-assign-progress-slot">
+                          {showSaving && savingDestination === clan.tag ? (
+                            <RosterSavingStatus />
+                          ) : (
+                            <ChevronRight
+                              className="roster-assign-chevron"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
                       </button>
                     </li>
                   );
@@ -505,14 +507,16 @@ export default function RosterAssignPanel({
                         <Unlink aria-hidden="true" />
                         <strong>Unassign selected accounts</strong>
                       </span>
-                      {showSaving && savingDestination === null ? (
-                        <RosterSavingStatus />
-                      ) : (
-                        <ChevronRight
-                          className="roster-assign-chevron"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <span className="roster-assign-progress-slot">
+                        {showSaving && savingDestination === null ? (
+                          <RosterSavingStatus />
+                        ) : (
+                          <ChevronRight
+                            className="roster-assign-chevron"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
                     </span>
                     <span className="roster-assign-clan-meta">
                       Keeps signups and clears placement locks.

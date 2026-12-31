@@ -1432,3 +1432,12 @@ claimed.
 Build roster Details also keeps its native Back/Close and Previous/Next controls
 busy while the child Filler save and confirmed reload run. That child retains
 the single indicator; the frame does not add another status or a save path.
+
+403 review rework: keep Assign/Unassign progress in a reserved arrow slot so a
+save cannot change row height. A front Details confirmation owns its saving
+indicator and sole error; hide the inert Details result behind it and disable
+Cancel through the reload. Change signups uses only its confirm-button status.
+Hide action icons while the shared spinner runs. Removal replaces prior result
+wording while preserving server-provided Undo eligibility. Review captures must
+come from the final head, including all three confirmations during save/error,
+Change signups, Balance and Add signup at both required widths.

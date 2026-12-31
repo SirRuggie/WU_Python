@@ -1004,7 +1004,7 @@ export function ClanSettingsEditor({
         !clanUnavailable && (
           <Button
             variant="primary"
-            icon={Check}
+            icon={savingNow ? undefined : Check}
             disabled={
               busy ||
               stale ||

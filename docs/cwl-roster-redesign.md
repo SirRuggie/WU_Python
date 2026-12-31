@@ -3176,3 +3176,9 @@ continues through the confirmed reload, changes to Still saving… at ten
 seconds without a retry, and ends on success or error. Undo and Preview retain
 their existing Undoing… and Preparing… wording. No request, revision check,
 permission, undo policy, endpoint or schema change is part of this batch.
+
+403 review rework (2048/2049): reserved Assign/Unassign arrow slot, front-modal
+saving/error ownership and disabled Cancel, no check/plus action glyph beside a
+running spinner, button-only Change signups progress, and removal-specific
+result wording with unchanged server Undo eligibility. Final-head narrow/wide
+fixture review covers all three confirmations, Balance and Add signup too.

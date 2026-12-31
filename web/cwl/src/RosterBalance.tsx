@@ -339,7 +339,7 @@ export default function RosterBalance({
             </Button>
             <Button
               type="button"
-              icon={Check}
+              icon={saving ? undefined : Check}
               variant="primary"
               disabled={
                 busy ||

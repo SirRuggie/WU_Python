@@ -647,7 +647,7 @@ export default function StaffSignupControls({
                           </strong>
                           <Button
                             variant="primary"
-                            icon={Plus}
+                            icon={busy && savingFeedback ? undefined : Plus}
                             disabled={
                               busy ||
                               loading ||

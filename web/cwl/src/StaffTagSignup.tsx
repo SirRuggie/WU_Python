@@ -258,7 +258,7 @@ export default function StaffTagSignup({
               />
               <Button
                 variant="primary"
-                icon={Plus}
+                icon={busy && savingFeedback ? undefined : Plus}
                 disabled={
                   busy ||
                   !pool ||

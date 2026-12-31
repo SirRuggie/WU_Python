@@ -263,3 +263,24 @@
   line-height: 18px;
   font-size: var(--wu-text-xs);
 }
+
+.roster-ui .roster-assign-clan {
+  padding-right: 7.5rem;
+}
+.roster-assign-progress-slot {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 96px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+.roster-ui .roster-assign-progress-slot .roster-assign-chevron {
+  position: static;
+  transform: none;
+}
+.roster-assign-progress-slot .roster-saving-status {
+  height: auto;
+}

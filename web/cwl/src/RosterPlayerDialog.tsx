@@ -540,6 +540,7 @@ export default function RosterPlayerDialog({
             </Button>
           )}
         {parentBusy &&
+          !review &&
           !undo &&
           (savingFeedback ? (
             <RosterSavingStatus label={account.player_name} />
@@ -547,7 +548,7 @@ export default function RosterPlayerDialog({
             <p role="status">Saving account changes…</p>
           ))}
         <footer>Signed up {detailsDate(account.signed_up_at)}</footer>
-        {!assignOpen && !fillerBusy && undo}
+        {!review && !assignOpen && !fillerBusy && undo}
         {assignOpen && roster && (
           <RosterAssignPanel
             roster={roster}
@@ -607,6 +608,8 @@ export default function RosterPlayerDialog({
                   : "Confirm signup change"
             }
             disabled={busy}
+            cancelDisabled={busy}
+            confirmContent={saving ? <RosterSavingStatus /> : undefined}
             retryOnFailure
             error={error || localError}
             onCancel={() => setReview(null)}

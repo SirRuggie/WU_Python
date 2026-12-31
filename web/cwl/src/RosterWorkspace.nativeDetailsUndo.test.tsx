@@ -485,3 +485,138 @@ it("403 Filler keeps native Details Back, Close and account navigation off throu
   await act(async () => navigation[2].click());
   expect(dialog.getAttribute("aria-label")).not.toBe(name);
 });
+
+it.each(["unassign", "pool", "remove"] as const)(
+  "403 rework %s confirm owns saving, Cancel lock and a single failure",
+  async (action) => {
+    HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal =
+      function () {
+        this.open = true;
+      };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    snapshot.accounts = snapshot.accounts.slice(0, 3);
+    snapshot.accounts[0] = {
+      ...snapshot.accounts[0],
+      assigned_clan_tag: "#CLAN",
+      kept: true,
+    };
+    await mount();
+    await click("Details #P00");
+    await click(
+      action === "unassign"
+        ? "Unassign from clan"
+        : action === "remove"
+          ? "Remove signup"
+          : "Switch to Lazy CWL",
+    );
+    const modal = document.querySelector<HTMLDialogElement>(
+      "dialog.confirm-dialog",
+    )!;
+    const original = state.api.getMockImplementation()!;
+    let reject!: (error: unknown) => void;
+    state.api.mockImplementation((path, method, body) =>
+      method && method !== "GET"
+        ? new Promise((_yes, no) => {
+            reject = no;
+          })
+        : original(path, method, body),
+    );
+    const confirm = modal.querySelector<HTMLButtonElement>(
+      ".primary,.confirm-danger",
+    )!;
+    const cancel = [
+      ...modal.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "Cancel")!;
+    await act(async () => {
+      confirm.click();
+      confirm.click();
+    });
+    expect(cancel.disabled).toBe(true);
+    expect(confirm.disabled).toBe(true);
+    expect(document.querySelectorAll(".roster-saving-status")).toHaveLength(1);
+    const live = document.querySelector("[data-roster-save-announcement]")!;
+    expect(live.closest("dialog")).toBe(modal);
+    expect(live.closest('[aria-busy="true"]')).toBeNull();
+    await act(async () => {
+      cancel.click();
+      modal.dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    expect(modal.open).toBe(true);
+    await act(async () => reject(new Error("Only the front error")));
+    expect(document.querySelector(".roster-saving-status")).toBeNull();
+    const alerts = [...document.querySelectorAll('[role="alert"]')].filter(
+      (node) => node.textContent?.includes("Only the front error"),
+    );
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].closest("dialog")).toBe(modal);
+    expect(cancel.disabled).toBe(false);
+    await act(async () => cancel.click());
+    const remaining = [...document.querySelectorAll('[role="alert"]')].filter(
+      (node) => node.textContent?.includes("Only the front error"),
+    );
+    expect(remaining).toHaveLength(1);
+    expect(
+      remaining[0].closest("dialog")?.classList.contains("details-frame"),
+    ).toBe(true);
+    expect(
+      state.api.mock.calls.filter(([, method]) => method && method !== "GET"),
+    ).toHaveLength(1);
+  },
+);
+
+it("403 rework removal replaces an earlier signup-switch result", async () => {
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal =
+    function () {
+      this.open = true;
+    };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const original = state.api.getMockImplementation()!;
+  state.api.mockImplementation(async (path, method, body) => {
+    if (method === "POST" && path.endsWith("/staff-signup-changes")) {
+      snapshot = {
+        ...snapshot,
+        revision: 2,
+        accounts: snapshot.accounts.map((account) =>
+          account.tag === "#P00"
+            ? { ...account, pool: "lazy" as const }
+            : account,
+        ),
+        undo: { id: 99, revision: 2, label: "1 switched to Lazy" },
+      };
+      return { count: 1 };
+    }
+    if (method === "DELETE") {
+      snapshot = {
+        ...snapshot,
+        revision: 3,
+        accounts: snapshot.accounts.filter((account) => account.tag !== "#P00"),
+        undo: null,
+      };
+      return {};
+    }
+    return original(path, method, body);
+  });
+  await mount();
+  await click("Details #P00");
+  await click("Switch to Lazy CWL");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>("dialog.confirm-dialog .primary")!
+      .click(),
+  );
+  expect(document.body.textContent).toContain("1 switched to Lazy");
+  await click("Remove signup");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        "dialog.confirm-dialog .confirm-danger",
+      )!
+      .click(),
+  );
+  expect(document.body.textContent).not.toContain("1 switched to Lazy");
+  expect(document.body.textContent).toContain("Signup removed.");
+});

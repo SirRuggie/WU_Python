@@ -1,4 +1,3 @@
-import RosterSavingStatus from "./RosterSavingStatus";
 import { useState } from "react";
 import ActionPanel from "./ActionPanel";
 import RosterSignupActions, { type SignupAction } from "./RosterSignupActions";
@@ -42,7 +41,6 @@ export default function RosterSignupPanel({
       }
     >
       <div aria-busy={busy || undefined}>
-        {busy && <RosterSavingStatus label="Signups" />}
         <p>
           <StatusPill>{accounts.length} selected</StatusPill> Review changes
           before saving.

@@ -1063,8 +1063,13 @@ export default function RosterWorkspace({
       );
       if (activeSeason.current === sid) {
         setSelectedTags((tags) => tags.filter((value) => value !== tag));
+        setUndoToast(null);
         await afterWrite(
           "Signup removed. Publish again to update the published roster.",
+          false,
+          "Signup removed. Publish again to update the published roster.",
+          true,
+          false,
         );
       }
       return true;
@@ -1393,6 +1398,7 @@ export default function RosterWorkspace({
         { revision: roster.revision, tags: requestedTags, action },
       );
       if (activeSeason.current === sid) {
+        if (action === "remove") setUndoToast(null);
         const fromBulk = selectedTags.length > 0;
         const selectionClosed =
           action !== "remove" && removeActedOnSelection(requestedTags);
@@ -1400,7 +1406,7 @@ export default function RosterWorkspace({
           `${countLabel(result.count, "signup")} ${action === "remove" ? "removed" : `changed to ${action === "main" ? "Main" : "Lazy"} CWL`}. Publish again to update the published roster.`,
           false,
           action === "remove"
-            ? undefined
+            ? `${countLabel(result.count, "signup")} removed. Publish again to update the published roster.`
             : `${result.count} switched to ${action === "main" ? "Main" : "Lazy"}${hasPublication ? " · Publish again" : ""}`,
           action === "remove",
           false,
@@ -2152,7 +2158,8 @@ export default function RosterWorkspace({
                   roster={roster}
                   locations={comparisonMemory.records}
                   undo={
-                    visibleResult && (
+                    visibleResult &&
+                    visibleResult.status !== "error" && (
                       <RosterUndoToast
                         state={visibleResult}
                         announce={announcedUndoToast.current !== visibleResult}
