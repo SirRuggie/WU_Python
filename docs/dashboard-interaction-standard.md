@@ -1419,3 +1419,23 @@ revision checks, result details, safe Discord links and account lists. Warning i
 are decorative; action success has a labelled live status region. Errors retain red
 1px borders. Native review uses isolated fixtures and the reduced Shaka 1307/1308
 AFTER matrix; no live Discord delivery or all-page accessibility claim is implied.
+
+## Posting progress after a temporary read failure (405)
+
+An active progress view keeps reading after a network error or a server failure.
+Retry status reads after 5, 10 and then 30 seconds, retaining the last confirmed
+progress and the unsaved message draft. A successful read resets the delay.
+The open posting dialog says “Status is not up to date. Trying again…” in a
+polite status region until a read succeeds. Permission and other client errors
+stop automatic reads. Unknown status keeps Send, Save and Post unavailable.
+
+Read one status request at a time. Pause automatic reads while the page is hidden
+and read immediately when it becomes visible with work active. Completion and
+stopping update the existing dialog. Closing it does not initiate another post.
+Scope changes and unmount discard late responses.
+
+Confirmed clan receipts keep the displayed count from decreasing for the same
+pool, cycle, publication, sequence and destination. New scopes use their own
+progress. Incoming stopped and complete states still update the dialog.
+Transient read failures retain drafts. Authentication or permission loss clears
+privileged data and drafts through the existing access-change boundary.

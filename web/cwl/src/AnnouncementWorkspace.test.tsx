@@ -492,6 +492,9 @@ it("polls automatic image work every five seconds only while visible and stops a
       configurable: true,
       value: true,
     });
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(reads()).toBe(first + 1);
     bridge.pools.main.image_update = { ...automaticRun, state: "complete" };
@@ -499,7 +502,9 @@ it("polls automatic image work every five seconds only while visible and stops a
       configurable: true,
       value: false,
     });
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     expect(reads()).toBe(first + 2);
     expect(host.textContent).toContain("Discord shows version 4");
     await act(async () => vi.advanceTimersByTimeAsync(15000));

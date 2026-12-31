@@ -39,6 +39,7 @@ import {
   dashboardRosterUrl,
   isSecureOrigin,
   normalizeManageBridge,
+  retainSequenceProgress,
   shouldPollBridge,
   type ManageBridge,
 } from "./manageBridge";
@@ -123,6 +124,11 @@ export default function ManageBridgeWorkspace({
   const [busy, setBusy] = useState(false);
   const [bridgeError, setBridgeError] = useState("");
   const [channelsError, setChannelsError] = useState("");
+  const [pollFailures, setPollFailures] = useState(0);
+  const [pollStopped, setPollStopped] = useState(false);
+  const readQueue = useRef(Promise.resolve());
+  const queuedReads = useRef(0);
+  const readScope = useRef(0);
   const [notice, setNotice] = useState<Notice>(null);
   const requestId = useRef(0);
   const latestBridge = useRef(bridge);
@@ -132,50 +138,79 @@ export default function ManageBridgeWorkspace({
   const activeSeason = useRef(seasonId);
   activeSeason.current = seasonId;
   const load = useCallback(
-    async (resetDraft: boolean | Pool = false) => {
-      if (!seasonId) return;
+    (resetDraft: boolean | Pool = false, automatic = false) => {
+      if (!seasonId || (automatic && queuedReads.current))
+        return Promise.resolve();
       const sid = seasonId;
-      const id = ++requestId.current;
-      setLoading(true);
-      setBridgeError("");
-      try {
-        const result = normalizeManageBridge(
-          await api<ManageBridge>(
-            `/seasons/${encodeURIComponent(sid)}/manage-bridge`,
-          ),
-        );
-        if (id !== requestId.current || activeSeason.current !== sid) return;
-        setBridge(result);
-        const initialize = resetDraft === true || latestBridge.current === null;
-        if (resetDraft || initialize) {
-          const saved = draftFrom(result);
-          const reconciliation =
-            initialize || typeof resetDraft !== "string"
-              ? null
-              : reconcileAnnouncementSave(
-                  resetDraft,
-                  latestDrafts.current,
-                  latestBridge.current ? draftFrom(latestBridge.current) : null,
-                  saved,
-                );
-          setDrafts(reconciliation?.drafts || saved);
-          if (!reconciliation?.conflict) setDraftGeneration(result.generation);
-          if (initialize)
-            setCycleInput(result.cycle || announcementMonth(seasonLabel));
-        }
-      } catch (error) {
-        if (id === requestId.current && activeSeason.current === sid) {
-          setBridgeError(errorText(error));
-          if (error instanceof ApiError && [401, 403].includes(error.status)) {
-            setBridge(null);
-            setDrafts(emptyDraft());
-            setDraftGeneration(null);
+      const scope = readScope.current;
+      queuedReads.current += 1;
+      const read = readQueue.current
+        .then(async () => {
+          if (activeSeason.current !== sid || readScope.current !== scope)
+            return;
+          const id = ++requestId.current;
+          setLoading(true);
+          try {
+            const result = normalizeManageBridge(
+              await api<ManageBridge>(
+                `/seasons/${encodeURIComponent(sid)}/manage-bridge`,
+              ),
+            );
+            if (id !== requestId.current || activeSeason.current !== sid)
+              return;
+            const previous = latestBridge.current;
+            const accepted = retainSequenceProgress(previous, result);
+            latestBridge.current = accepted;
+            setBridge(accepted);
+            setBridgeError("");
+            setPollFailures(0);
+            setPollStopped(false);
+            const initialize = resetDraft === true || previous === null;
+            if (resetDraft || initialize) {
+              const saved = draftFrom(result);
+              const reconciliation =
+                initialize || typeof resetDraft !== "string"
+                  ? null
+                  : reconcileAnnouncementSave(
+                      resetDraft,
+                      latestDrafts.current,
+                      previous ? draftFrom(previous) : null,
+                      saved,
+                    );
+              setDrafts(reconciliation?.drafts || saved);
+              if (!reconciliation?.conflict)
+                setDraftGeneration(result.generation);
+              if (initialize)
+                setCycleInput(result.cycle || announcementMonth(seasonLabel));
+            }
+          } catch (error) {
+            if (id === requestId.current && activeSeason.current === sid) {
+              setBridgeError(errorText(error));
+              setPollFailures((count) => count + 1);
+              setPollStopped(
+                error instanceof ApiError &&
+                  error.status >= 400 &&
+                  error.status < 500,
+              );
+              if (
+                error instanceof ApiError &&
+                [401, 403].includes(error.status)
+              ) {
+                setBridge(null);
+                setDrafts(emptyDraft());
+                setDraftGeneration(null);
+              }
+            }
+          } finally {
+            if (id === requestId.current && activeSeason.current === sid)
+              setLoading(false);
           }
-        }
-      } finally {
-        if (id === requestId.current && activeSeason.current === sid)
-          setLoading(false);
-      }
+        })
+        .finally(() => {
+          queuedReads.current -= 1;
+        });
+      readQueue.current = read;
+      return read;
     },
     [seasonId, seasonLabel],
   );
@@ -212,12 +247,15 @@ export default function ManageBridgeWorkspace({
     setNotice(null);
     setBridgeError("");
     setChannelsError("");
+    setPollFailures(0);
+    setPollStopped(false);
     if (seasonId) {
       void load(true);
       void loadChannels();
     }
     return () => {
       requestId.current++;
+      readScope.current++;
       activeSeason.current = "";
     };
   }, [seasonId, load, loadChannels]);
@@ -241,15 +279,42 @@ export default function ManageBridgeWorkspace({
       busy ||
       sendReview ||
       loading ||
-      bridgeError ||
+      pollStopped ||
       !shouldPollBridge(bridge)
     )
       return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void load(false);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [seasonId, bridge, load, busy, sendReview, loading, bridgeError]);
+    let timer: number | undefined;
+    const clear = () => window.clearTimeout(timer);
+    const schedule = () => {
+      clear();
+      if (document.hidden) return;
+      const delay = [5000, 10000, 30000][
+        Math.min(Math.max(pollFailures - 1, 0), 2)
+      ];
+      timer = window.setTimeout(() => {
+        if (!document.hidden) void load(false, true);
+      }, delay);
+    };
+    const visibilityChanged = () => {
+      clear();
+      if (!document.hidden) void load(false, true);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", visibilityChanged);
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    };
+  }, [
+    seasonId,
+    bridge,
+    load,
+    busy,
+    sendReview,
+    loading,
+    pollStopped,
+    pollFailures,
+  ]);
   const setDraft = (pool: Pool, update: Partial<PoolDraft>) =>
     setDrafts((current) => ({
       ...current,
@@ -693,9 +758,7 @@ export default function ManageBridgeWorkspace({
                               seasonId={seasonId}
                               pool={pool}
                               sequence={entry.sequence}
-                              resultOpen={
-                                !bridgeError && resultPools[0] === pool
-                              }
+                              resultOpen={resultPools[0] === pool}
                               onResultClose={() =>
                                 setResultPools((items) =>
                                   items.filter((item) => item !== pool),
@@ -715,6 +778,8 @@ export default function ManageBridgeWorkspace({
                                   : "the reviewed channel"
                               }
                               canSend={canManage && !busy}
+                              statusUnavailable={loading || !!bridgeError}
+                              statusStale={!!bridgeError && !pollStopped}
                               onRefresh={() => load(false)}
                             />
                           )}

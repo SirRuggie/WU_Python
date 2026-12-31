@@ -13,7 +13,11 @@ export type ManageDelivery = {
 export type ImageSequence = {
   sequence_id: string | null;
   status:
-    "not_started" | "awaiting_announcement" | "ready" | "stopped" | "complete";
+    | "not_started"
+    | "awaiting_announcement"
+    | "ready"
+    | "stopped"
+    | "complete";
   announcement_confirmed: boolean;
   message_url?: string | null;
   version: number | null;
@@ -120,4 +124,49 @@ export function dashboardRosterUrl(origin: string, seasonId: string): string {
 
 export function isSecureOrigin(): boolean {
   return window.location.protocol === "https:";
+}
+
+export function retainSequenceProgress(
+  previous: ManageBridge | null,
+  next: ManageBridge,
+): ManageBridge {
+  if (
+    !previous ||
+    previous.cycle !== next.cycle ||
+    previous.published_version !== next.published_version
+  )
+    return next;
+  for (const pool of ["main", "lazy"] as Pool[]) {
+    const before = previous.pools[pool].sequence;
+    const after = next.pools[pool].sequence;
+    if (
+      !before?.sequence_id ||
+      !after ||
+      before.sequence_id !== after.sequence_id ||
+      before.version !== after.version ||
+      before.channel_id !== after.channel_id
+    )
+      continue;
+    const posted = new Set(
+      before.clans
+        .filter((clan) => clan.status === "posted")
+        .map((clan) => clan.tag),
+    );
+    next = {
+      ...next,
+      pools: {
+        ...next.pools,
+        [pool]: {
+          ...next.pools[pool],
+          sequence: {
+            ...after,
+            clans: after.clans.map((clan) =>
+              posted.has(clan.tag) ? { ...clan, status: "posted" } : clan,
+            ),
+          },
+        },
+      },
+    };
+  }
+  return next;
 }
