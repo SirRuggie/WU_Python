@@ -68,7 +68,7 @@ async def archive_pair(bot, mongo, ticket, config):
     active = [int(ch.id) for ch in channels if not ch.is_archived]
     if not active or not await quiet(bot.rest, ids, cutoff):
         return False
-    current = await mongo.tickets.find_one({'_id': ticket['_id'], **store.RUNTIME_FILTER})
+    current = await mongo.tickets.find_one({'_id': ticket['_id'], **store.RUNTIME_FILTER}, projection=store.RUNTIME_PROJECTION)
     fresh_config = await mongo.ticket_setup.find_one({'_id': 'config'}) or {}
     if (not current or current.get('rev') != ticket.get('rev') or current.get('location') != location
             or not eligible(current, cutoff) or quiet_days(fresh_config) != days
@@ -82,7 +82,7 @@ async def archive_pair(bot, mongo, ticket, config):
                 break
             await bot.rest.edit_channel(cid, archived=True, reason=f'Resolved ticket quiet for {days} days')
             changed.append(cid)
-        current = await mongo.tickets.find_one({'_id': ticket['_id'], **store.RUNTIME_FILTER})
+        current = await mongo.tickets.find_one({'_id': ticket['_id'], **store.RUNTIME_FILTER}, projection=store.RUNTIME_PROJECTION)
         if (len(changed) != len(active) or not current or current.get('rev') != ticket.get('rev')
                 or not eligible(current, cutoff) or not await quiet(bot.rest, ids, cutoff)):
             for cid in changed:

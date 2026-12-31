@@ -65,9 +65,6 @@ async def session(ctx, mongo, token):
 @register_action('ticket_link_review_yes',opens_modal=True,no_return=True,preload_state=False)
 @lightbulb.di.with_di
 async def yes(ctx,action_id:str,mongo:MongoClient=lightbulb.di.INJECTED,**_):
-    if not await session(ctx,mongo,action_id):
-        await ctx.respond('This review expired or is not yours. Select Approve again.',ephemeral=True)
-        return
     await ctx.respond_with_modal(title='Linked-account review',custom_id=f'ticket_link_review_submit:{action_id}',components=[
         ModalActionRowBuilder().add_text_input('reason','Why can these accounts be accepted?',style=hikari.TextInputStyle.PARAGRAPH,required=True,min_length=5,max_length=1000,
             placeholder='Old Discord account. The linking tools are not available. I reviewed all listed accounts.')])

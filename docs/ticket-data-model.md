@@ -172,6 +172,31 @@ creation fails, cleanup does not run.
 Separating component state still stands on its own: durable ticket history must
 not be interleaved with TTL-backed UI state.
 
+## Runtime account-history reads
+
+Normal thread-ticket reads and mutation post-images use the store's shared
+`RUNTIME_PROJECTION` to omit `account_identity_audit`. Resolution, reopening,
+inactivity, staff-context recovery and thread renaming use the same projection.
+Every compared status, revision, identity and durable receipt field remains
+available. Field updates preserve the stored history, including concurrent
+entries. The history keeps its 200-entry bound and is never cleaned up by this
+read optimization.
+
+A `linked_accounts_synced` entry is added for the first sync or a change to the
+state, current tag set, unavailable-source set or conflicting-tag set, including
+added and no-longer-linked tags. Reordering those sets, or changing only a name
+or Town Hall, adds no history entry. Every sync still updates the account
+revision, timestamps, source and pending flag/context markers. Failed syncs,
+staff conflict reviews and other audit events retain their existing entries.
+
+Full reads remain deliberate in `store.find(..., include_legacy=True)` for
+mixed-runtime diagnostics, `tickets/migrate.py` for source preparation,
+destination preflight, copy verification and activation verification, and
+`tickets/legacy_migration.py` for terminal-clone inspection. The legacy
+`tickets_legacy/migrate.py` and `tickets_legacy/store.py` also keep full reads
+for their complete-document transformations and `replace_one` mirrors. A full
+replacement must always retain the stored `account_identity_audit` field.
+
 ## Related
 
 - [ticket-status-lifecycle.md](ticket-status-lifecycle.md) — what the status

@@ -2895,7 +2895,7 @@ def build_ticket_detail(
                 ),
             ]),
             Button(style=hikari.ButtonStyle.SECONDARY,
-                   custom_id=f"ticket_lifecycle_open:close|{action_id}",
+                   custom_id=f"ticket_lifecycle_open:{'done' if is_staff_request else 'close'}|{action_id}",
                    label="Done" if is_staff_request else "Close without a decision",
                    emoji="✅" if is_staff_request else "📁"),
         ]))
@@ -4025,7 +4025,7 @@ async def deliver_staff_identity_context(
             "_id": ticket_id,
             **store.RUNTIME_FILTER,
             "status": "open",
-        })
+        }, projection=store.RUNTIME_PROJECTION)
         if current is None:
             return None
         ticket_doc = current
@@ -4417,7 +4417,7 @@ async def recover_pending_staff_identity_contexts(
             ticket_doc = await mongo.tickets.find_one({
                 "_id": ticket_id,
                 **store.RUNTIME_FILTER,
-            })
+            }, projection=store.RUNTIME_PROJECTION)
         if ticket_doc is None:
             marked = await _mark_staff_context_ticket_missing(
                 mongo, state_id, now=utcnow()
@@ -4486,7 +4486,7 @@ async def recover_open_staff_identity_contexts(
     query: dict = {**store.RUNTIME_FILTER, "status": "open"}
     if after_ticket_id:
         query["_id"] = {"$gt": str(after_ticket_id)}
-    cursor = mongo.tickets.find(query)
+    cursor = mongo.tickets.find(query, projection=store.RUNTIME_PROJECTION)
     tickets = await cursor.sort("_id", 1).limit(amount).to_list(length=amount)
     counts: dict[str, int | str | bool | None] = {
         "processed": 0,
@@ -4527,7 +4527,7 @@ async def recover_open_staff_identity_contexts(
         current_ticket = await mongo.tickets.find_one({
             "_id": ticket_id,
             **store.RUNTIME_FILTER,
-        })
+        }, projection=store.RUNTIME_PROJECTION)
         if current_ticket is None or current_ticket.get("status") != "open":
             # It stopped being eligible after the bounded query. Do not write
             # to a terminal/deleted ticket, and do not strand the sweep here.
@@ -4594,7 +4594,7 @@ async def _queue_open_staff_context_refreshes(
         **store.RUNTIME_FILTER,
         "status": "open",
         "$or": clauses,
-    })
+    }, projection=store.RUNTIME_PROJECTION)
     with pymongo.timeout(30):
         tickets = await cursor.sort("_id", 1).to_list(length=None)
     for ticket_doc in tickets:
@@ -4639,7 +4639,7 @@ async def refresh_open_staff_contexts_for_flag_best_effort(
                 "_id": ticket_doc["_id"],
                 **store.RUNTIME_FILTER,
                 "status": "open",
-            })
+            }, projection=store.RUNTIME_PROJECTION)
             if current is None:
                 await _mark_open_only_context_terminal(
                     mongo,
@@ -7240,14 +7240,11 @@ async def recover_ticket_console(
 async def ticket_lifecycle_open(ctx, action_id: str,
         mongo: MongoClient = lightbulb.di.INJECTED, **_kwargs):
     kind, _, state_id = action_id.partition("|")
-    if kind not in {"close", "reopen"}:
+    if kind not in {"close", "done", "reopen"}:
         return
-    done = False
-    if kind == "close":
-        # Staff requests end with "Done"; the panel state names the ticket.
-        data = await get_state(mongo, state_id)
-        ticket_doc = await store.find_one(mongo, {"_id": (data or {}).get("ticket_id"), "type": "ticket"})
-        done = bool(ticket_doc and ticket_doc.get("ticket_type") == "staff")
+    done = kind == "done"
+    if done:
+        kind = "close"
     await ctx.respond_with_modal(
         title="Done" if done else "Close without a decision" if kind == "close" else "Reopen ticket",
         custom_id=f"ticket_lifecycle_submit:{kind}|{state_id}",

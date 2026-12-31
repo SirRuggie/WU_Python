@@ -148,36 +148,42 @@ class MemoryCollection:
             target = target.get(part, {})
         target.pop(parts[-1], None)
 
+    @classmethod
+    def _project(cls, document, projection=None):
+        if document is None or not projection:
+            return deepcopy(document)
+        included = {name for name, enabled in projection.items() if enabled}
+        if included - {"_id"} or projection == {"_id": 1}:
+            result = {}
+            missing = object()
+            for path in included - {"_id"}:
+                value = cls._path(document, path, missing)
+                if value is not missing:
+                    cls._set_path(result, path, value)
+            if projection.get("_id", 1) and "_id" in document:
+                result["_id"] = deepcopy(document["_id"])
+            return result
+        result = deepcopy(document)
+        for path, enabled in projection.items():
+            if not enabled:
+                cls._unset_path(result, path)
+        return result
+
     async def find_one(self, query, projection=None):
         if "_id" in query:
             document = self.documents.get(query["_id"])
-            result = deepcopy(document) if self._matches(document, query) else None
-            if result is not None and projection:
-                result = {key: value for key, value in result.items() if projection.get(key, key == "_id")}
-            return result
+            return self._project(document, projection) if self._matches(document, query) else None
         for document in self.documents.values():
             if self._matches(document, query):
-                result = deepcopy(document)
-                if projection:
-                    result = {key: value for key, value in result.items() if projection.get(key, key == "_id")}
-                return result
+                return self._project(document, projection)
         return None
 
     def find(self, query=None, projection=None):
-        documents = [
-            deepcopy(document)
+        return MemoryCursor([
+            self._project(document, projection)
             for document in self.documents.values()
             if self._matches(document, query or {})
-        ]
-        if projection:
-            included = {name for name, enabled in projection.items() if enabled}
-            if projection.get("_id", 1):
-                included.add("_id")
-            documents = [
-                {key: value for key, value in row.items() if key in included}
-                for row in documents
-            ]
-        return MemoryCursor(documents)
+        ])
 
     async def update_one(self, query, update, upsert=False):
         document = None
@@ -919,3 +925,23 @@ def test_roster_channels_carry_forward_without_copying_messages():
         october = await cwl_campaign.load_campaign(mongo, 22, '2026-10')
         assert october['campaign']['messages']['roster']['variants']['main']['destination_channel_id'] == 123456789012345678
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("projection,expected", [
+    ({"account_identity_audit": 0}, {"_id": "ticket", "rev": 4, "linked": {"revision": 2}}),
+    ({"rev": 1}, {"_id": "ticket", "rev": 4}),
+    ({"linked.revision": 1, "_id": 0}, {"linked": {"revision": 2}}),
+    ({"_id": 1}, {"_id": "ticket"}),
+    ({"_id": 0, "account_identity_audit": 0}, {"rev": 4, "linked": {"revision": 2}}),
+])
+def test_memory_collection_projects_reads_without_changing_storage(projection, expected):
+    row = {"_id": "ticket", "rev": 4, "linked": {"revision": 2}, "account_identity_audit": ["preserved"]}
+    collection = MemoryCollection({"ticket": row})
+
+    async def run():
+        assert await collection.find_one({"_id": "ticket"}, projection) == expected
+        assert await collection.find_one({"rev": 4}, projection) == expected
+        assert await collection.find({}, projection).to_list(length=None) == [expected]
+
+    asyncio.run(run())
+    assert collection.documents == {"ticket": row}

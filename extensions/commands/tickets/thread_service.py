@@ -2998,7 +2998,7 @@ async def reconcile_thread_names_for_flag(
     if not clauses:
         return
     with pymongo.timeout(30):
-        tickets = await mongo.tickets.find({**store.RUNTIME_FILTER, "$or": clauses}).to_list(length=None)
+        tickets = await mongo.tickets.find({**store.RUNTIME_FILTER, "$or": clauses}, projection=store.RUNTIME_PROJECTION).to_list(length=None)
     for ticket in tickets:
         prior = ticket.get("thread_name_reconcile") or {}
         # Do not replace a checkpoint that may be holding the original
@@ -3026,7 +3026,7 @@ async def reconcile_thread_names_for_flag(
                 # A concurrent caller installed an active generation after
                 # our read.  Preserve its lease and flag baseline; only ask
                 # that generation to converge once more.
-                current = await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER})
+                current = await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER}, projection=store.RUNTIME_PROJECTION)
                 marker = str(((current or {}).get("thread_name_reconcile") or {}).get("marker") or "")
                 if not marker:
                     return
@@ -3045,7 +3045,7 @@ async def reconcile_thread_names_for_flag(
                  "$set": {"thread_name_reconcile.complete": False,
                           "thread_name_reconcile.kind": str(flag_doc.get("kind") or "")}},
             )
-        latest = await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER})
+        latest = await mongo.tickets.find_one({"_id": ticket["_id"], **store.RUNTIME_FILTER}, projection=store.RUNTIME_PROJECTION)
         if latest is not None:
             await _reconcile_ticket_thread_names(bot, mongo, latest, marker)
 
@@ -3075,6 +3075,7 @@ async def _reconcile_ticket_thread_names(
         {"$set": {"thread_name_reconcile.lease_owner": owner,
                   "thread_name_reconcile.lease_until": now + THREAD_NAME_RECONCILE_LEASE}},
         return_document=ReturnDocument.AFTER,
+        projection=store.RUNTIME_PROJECTION,
     )
     if leased is None:
         return
@@ -3110,7 +3111,7 @@ async def _reconcile_ticket_thread_names_owned(
             "_id": ticket["_id"], **store.RUNTIME_FILTER,
             "thread_name_reconcile.marker": marker,
             "thread_name_reconcile.lease_owner": owner,
-        })
+        }, projection=store.RUNTIME_PROJECTION)
         if latest is None:
             return
         canonical = (await thread_names_for_ticket(mongo, latest))[index]
@@ -3146,7 +3147,7 @@ async def _reconcile_ticket_thread_names_owned(
                 "_id": ticket["_id"], **store.RUNTIME_FILTER,
                 "thread_name_reconcile.marker": marker,
                 "thread_name_reconcile.lease_owner": owner,
-            })
+            }, projection=store.RUNTIME_PROJECTION)
             current_canonical = (await thread_names_for_ticket(mongo, current))[index] if current else ""
             current_kind = str(((current or {}).get("thread_name_reconcile") or {}).get("kind") or "")
             if current is None or current_canonical != canonical or current_kind != reconcile_kind:
@@ -3191,7 +3192,7 @@ async def recover_pending_thread_name_reconciles(
         **store.RUNTIME_FILTER,
         "thread_name_reconcile.marker": {"$exists": True},
         "thread_name_reconcile.complete": {"$ne": True},
-    }).limit(limit).to_list(length=limit)
+    }, projection=store.RUNTIME_PROJECTION).limit(limit).to_list(length=limit)
     failed = 0
     for ticket in rows:
         marker = str((ticket.get("thread_name_reconcile") or {}).get("marker") or "")

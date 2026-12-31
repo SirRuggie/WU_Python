@@ -656,6 +656,7 @@ async def _acquire_resolution_effect_lease(
             "resolution_effects.updated_at": now,
         }},
         return_document=store.ReturnDocument.AFTER,
+        projection=store.RUNTIME_PROJECTION,
     )
 
 

@@ -10,6 +10,7 @@ import hikari
 import pytest
 
 from extensions import components as dispatcher
+from tests.test_cwl_dashboard_integration import MemoryCollection
 from extensions.commands import ticket_runtime
 from extensions.commands.tickets import (
     account_sync,
@@ -325,23 +326,26 @@ def test_ghost_reconcile_stale_completed_init_preserves_active_checkpoint(monkey
     }
 
     class Cursor:
+        def __init__(self, projection):
+            self.projection = projection
+
         async def to_list(self, *, length):
-            return [dict(original)]
+            return [MemoryCollection._project(original, self.projection)]
 
     class Tickets:
         def __init__(self):
             self.updates = []
 
-        def find(self, _query):
-            return Cursor()
+        def find(self, _query, projection=None):
+            return Cursor(projection)
 
         async def update_one(self, query, update):
             self.updates.append((query, update))
             # The exact completed-marker CAS lost to the first caller.
             return SimpleNamespace(matched_count=0 if len(self.updates) == 1 else 1)
 
-        async def find_one(self, _query):
-            return dict(active)
+        async def find_one(self, _query, projection=None):
+            return MemoryCollection._project(active, projection)
 
     tickets = Tickets()
     called = []
@@ -4568,8 +4572,8 @@ def test_departure_reconcile_add_remove_preserves_both_custom_titles_and_archive
             channel.is_locked = kwargs.get("locked", channel.is_locked)
 
     class Tickets:
-        async def find_one(self, _query):
-            return ticket
+        async def find_one(self, _query, projection=None):
+            return MemoryCollection._project(ticket, projection)
 
         async def update_one(self, _query, _update):
             return SimpleNamespace(matched_count=1)
