@@ -67,23 +67,32 @@ class SequenceJobs:
             return False
         return await self.authorized(job)
 
+    async def stop(self, job, error, *, bridge_status=None):
+        await self.storage.store.run_writer(
+            lambda: self.storage.stop_sequence(job['sequence_id'], error)
+        )
+        LOG.warning('Roster sequence stopped sequence=%s pool=%s bridge_status=%s error=%r',
+                    job['sequence_id'], job['pool'], bridge_status or 'unavailable', error)
+
     async def advance(self, sequence_id, *, resume=False):
+        bridge_status = None
         if resume:
             (await self.storage.store.run_writer(lambda: self.storage.resume_sequence(sequence_id)))
         job = self.storage.sequence(sequence_id)
         if not job or job['status'] not in ('awaiting_announcement', 'ready'):
             return
         if not await self.authorized(job):
-            (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, 'Send permission was removed')))
+            await self.stop(job, 'Send permission was removed')
             return
         if job['status'] == 'awaiting_announcement':
             async with _mongo(self.request) as mongo:
                 bridge = await get_roster_send_status(mongo, GUILD_ID, job['cycle'], job['pool'])
+                bridge_status = (bridge or {}).get('status')
                 if bridge is None:
                     # Revalidate the saved intent before recovering a missing native queue.
                     publication = self.storage.publication(job['season_id'])
                     if not publication or publication[1]['version'] != job['target_version']:
-                        (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, 'Published roster changed; review again')))
+                        await self.stop(job, 'Published roster changed; review again')
                         return
                     # Recover a crash after SQLite intent but before native queue insertion.
                     try:
@@ -100,17 +109,19 @@ class SequenceJobs:
                             raise
                     return
             if bridge.get('sequence_id') != sequence_id:
-                (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, 'Announcement belongs to another review; refresh')))
+                await self.stop(job, 'Announcement belongs to another review; refresh',
+                                bridge_status=bridge.get('status'))
                 return
             if bridge.get('status') in ('pending', 'sending'):
                 return
             if bridge.get('status') != 'sent':
-                (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, bridge.get('error') or 'Announcement is not confirmed')))
+                await self.stop(job, bridge.get('error') or 'Announcement is not confirmed',
+                                bridge_status=bridge.get('status'))
                 return
             try:
                 (await self.storage.store.run_writer(lambda: self.storage.confirm_sequence_announcement(sequence_id, bridge)))
             except ImageConflict as exc:
-                (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, str(exc))))
+                await self.stop(job, str(exc), bridge_status=bridge.get('status'))
                 return
         async def before_call():
             from utils.cwl_roster_sequence import SequenceRejected
@@ -121,7 +132,8 @@ class SequenceJobs:
         result = await worker.advance(sequence_id, resume=resume)
         if result['status'] in ('stopped', 'uncertain'):
             where = result.get('clan_tag') or result.get('step') or 'sequence'
-            (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, f"Stopped at {where}: {result.get('error') or result['status']}")))
+            await self.stop(job, f"Stopped at {where}: {result.get('error') or result['status']}",
+                            bridge_status=bridge_status)
 
     async def _run(self, sequence_id):
         try:
@@ -129,7 +141,9 @@ class SequenceJobs:
         except asyncio.CancelledError:
             raise
         except BridgeConflict as exc:
-            (await self.storage.store.run_writer(lambda: self.storage.stop_sequence(sequence_id, str(exc))))
+            job = self.storage.sequence(sequence_id)
+            if job:
+                await self.stop(job, str(exc))
         except Exception:
             # Persisted receipts prevent replay of any uncertain external side effect.
             LOG.exception('Roster sequence pass failed for %s', sequence_id)
