@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
 
 from cwl_web.providers import LiveProviders, ProviderUnavailable
 from utils.cwl_bonus_allowance import AllowanceStore
-from utils.cwl_dashboard_state import MongoDashboardState, database_lock, encode
+from utils.cwl_dashboard_state import MongoDashboardState, database_lock, encode, canonical_image_sha256
 
 MONTH = '2026-12'
 
@@ -108,7 +108,9 @@ def _apply_one(path, sid, tag, war, source, original_sources, durability, checkp
                 return False, checkpoint
             if durability is not None:
                 if checkpoint is None:
-                    checkpoint = durability.acquire()['sha256']
+                    document = durability.acquire()
+                    checkpoint = canonical_image_sha256(
+                        document, getattr(durability, 'collection', None))
                 if encode(db)['sha256'] != checkpoint:
                     raise ValueError('Local dashboard differs from its recovery checkpoint')
             inserted = AllowanceStore(db, sid, MONTH).insert_war_details(

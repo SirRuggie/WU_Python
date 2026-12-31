@@ -465,3 +465,39 @@ def test_legacy_backup_removes_stale_local_artifacts(tmp_path):
     assert not local_path(target).exists()
     assert not completion_path(target).exists()
     backup.verify_local(target, None)
+
+
+@pytest.mark.parametrize('failure', ['absent-collection', 'parts-only', 'unrelated-head'])
+def test_complete_mongo_export_requires_routed_head(tmp_path, monkeypatch, failure):
+    import gzip
+    import json
+    from bson import BSON
+    from test_dashboard_changed_parts404 import leased_image
+    from utils.cwl_dashboard_state import DashboardDurabilityError
+
+    monkeypatch.setenv('MONGODB_ROUTES', json.dumps({
+        'cwl_dashboard_state': {'database': 'routedsettings404', 'collection': 'image404'},
+    }))
+    head, parts = leased_image()
+    def dump(credentials, name, output):
+        folder = output / name
+        folder.mkdir(parents=True)
+        if failure == 'absent-collection':
+            return
+        collection = 'unrelated' if failure == 'unrelated-head' else 'image404'
+        rows = [head, *parts.values()] if failure == 'unrelated-head' else list(parts.values())
+        with gzip.open(folder / (collection + '.bson.gz'), 'wb') as file:
+            for row in rows:
+                file.write(BSON.encode(row))
+    monkeypatch.setattr(backup, 'dump_database', dump)
+    with pytest.raises(DashboardDurabilityError, match='missing'):
+        backup.dump_complete_databases(tmp_path / 'fixture-config', ['routedsettings404'], tmp_path / 'dump')
+
+
+def test_complete_mongo_export_preserves_other_database_scope(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv('MONGODB_ROUTES', json.dumps({
+        'cwl_dashboard_state': {'database': 'routedsettings404', 'collection': 'image404'},
+    }))
+    monkeypatch.setattr(backup, 'dump_database', lambda credentials, name, output: (output / name).mkdir(parents=True))
+    assert backup.dump_complete_databases(tmp_path / 'fixture-config', ['other_database'], tmp_path / 'dump') == 0

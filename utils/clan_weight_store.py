@@ -2,7 +2,7 @@
 
 import sqlite3
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 
 SCHEMA = """
@@ -511,7 +511,7 @@ class ClanWeightStore:
                 )
         return list(rows.values())
 
-    def lineup_assignments(self, tags, clan_tags=None):
+    def lineup_assignments(self, tags, clan_tags=None, *, db=None):
         """Resolve saved-war routing; None uses captured clans when family is unknown.
 
         This is display provenance only. Every creation/write still verifies the
@@ -519,7 +519,7 @@ class ClanWeightStore:
         """
         wanted = set(tags)
         candidates = []
-        with self.connect() as db:
+        with self.connect() if db is None else nullcontext(db) as db:
             if clan_tags is None:
                 clan_tags = [
                     row[0]

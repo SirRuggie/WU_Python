@@ -117,18 +117,19 @@ def test_season_route_flags_member_scope_closed_state_and_preserves_all_tables(t
                 )
         before = database_state(store)
         queries = []
-        original_run_tx = store.run_tx
+        original_run_read = store.run_read
 
-        async def trace_transaction(operation):
+        async def trace_read(operation):
             def traced(db):
+                assert db.execute("PRAGMA query_only").fetchone()[0] == 1
                 db.set_trace_callback(queries.append)
                 try:
                     return operation(db)
                 finally:
                     db.set_trace_callback(None)
-            return await original_run_tx(traced)
+            return await original_run_read(traced)
 
-        store.run_tx = trace_transaction
+        store.run_read = trace_read
         try:
             async def listing(role):
                 request = make_mocked_request('GET', '/api/cwl/seasons', app=app,

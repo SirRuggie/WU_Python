@@ -3145,3 +3145,23 @@ The complete fix needs both a dashboard backend restart and a WU Wizard restart.
 Do not post rosters during a mixed-version interval; upgrade both while no roster
 send is active before allowing another posting. No live delivery is proven by
 the synthetic regression tests.
+
+## 2026-12-31 — Saves upload only changed parts; roster reads do not wait for saves (404)
+
+Ruggie approved the two-PR build in “Make Build roster moves faster”. PR 1 is in
+implementation and review. It adds format 2 readers across web recovery, WU
+Wizard snapshots and recovery/backup tools, while the writer still emits format
+1. Pure season metadata, signup, roster, arrival, Auto-place preview, publication
+preview and announcement status reads use query-only snapshots off the event
+loop and outside the save queue. Checks that decide writes retain the existing
+writer transaction.
+
+PR 2 remains pending. It uploads immutable changed SQL parts before the existing
+owner/revision head compare-and-set and SQLite commit. Cleanup and cached-part
+recovery belong to PR 2. Its review follows PR 1 approval, and its release follows
+PR 1 running on both services plus Ruggie's own “release part 2”. Never roll back
+past PR 1 while the head is format 2. No schema or application-row migration is
+part of PR 1. The 402 changes merge first and are integrated by rebase.
+
+Later — PR 2 changed-part writer, guarded cleanup, latency and upload benchmarks,
+and the full old/PR 1/PR 2/PR 1/PR 2 isolated Mongo rehearsal.
