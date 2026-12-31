@@ -3104,3 +3104,44 @@ action. Escape closes that read-only panel without a discard prompt.
 
 Later: reconcile the Schedule tab’s paused status with its night marks.
 The last Compare clan on a phone still needs a separate keyboard review.
+
+
+#### Roster announcement in-progress wait (December 31, 2026; batch 402)
+
+A native roster announcement writes its uncertainty marker before calling Discord
+for crash protection. That marker with the matching guild, CWL month and pool
+request still pending or sending means in progress, not a confirmed failure.
+A saved sent receipt always wins and is still required before clan images start.
+The sequence waits for less than five minutes from the durable sending start
+(or updated time when the start is absent); pending uses its durable updated time.
+Reads never extend the deadline. Missing, malformed, expired or implausibly future
+times stop the sequence with “The send did not finish. Check Discord.” Existing
+claim metadata that clearly conflicts with the request also stays uncertain.
+The wait is at occurrence level, including a competing Manage or scheduled send;
+it does not establish which sender owns the marker and never authorizes a second
+announcement. A stopped sequence stays stopped after a late receipt until staff
+explicitly chooses Post clan images now. Stops log the sequence, pool, observed
+bridge status and error on one physical line. No marker, receipt, retry, frozen
+publication, destination or mention policy changes are part of this fix.
+
+The web worker also treats a competing native marker as a receipt-only wait.
+It claims provisionally in one conditional write using the existing status,
+error and timestamp fields. The live claiming invocation alone may call the
+sender; an interrupted claim is recovered without a sender call. A normal live
+send uses its actual start. Receipt-only recovery preserves the original queue
+time, including when the marker later clears. A definite rejection recorded
+for the occurrence after that queue time permits an explicit staff retry;
+otherwise the five-minute limit ends uncertain. Later passes do not sleep or
+poll inside one request, and pending requests take priority over waiting rows
+at the bounded poll limit. Conditional snapshot checks protect replacement
+reviews and stale completions. The existing worker return count still counts
+pending requests handled, not passive receipt reconciliation.
+
+The supported runtime remains one active WU Wizard worker. A process-local guard
+covers equivalent Mongo clients in that runtime, and durable snapshot checks
+reject a claim converted before sender entry. This is not a distributed leader
+election mechanism for intentionally running multiple active bot processes.
+The complete fix needs both a dashboard backend restart and a WU Wizard restart.
+Do not post rosters during a mixed-version interval; upgrade both while no roster
+send is active before allowing another posting. No live delivery is proven by
+the synthetic regression tests.

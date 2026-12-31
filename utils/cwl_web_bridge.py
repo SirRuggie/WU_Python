@@ -9,7 +9,7 @@ import re
 import logging
 import time
 from utils.manage_poll_cache import timed_step
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
 
 from pymongo.errors import DuplicateKeyError
@@ -24,6 +24,16 @@ _POOLS = frozenset(("main", "lazy"))
 # or durable writes: configuration changes bypass this cooldown immediately.
 _schedule_repair_attempts: dict[int, tuple[str, str, float]] = {}
 SCHEDULE_REPAIR_RETRY_SECONDS = 300
+ROSTER_SEND_WAIT_LIMIT = timedelta(minutes=5)
+ROSTER_SEND_CLOCK_SKEW = timedelta(seconds=5)
+# Existing error field distinguishes receipt-only recovery across worker restarts.
+# It is human-readable if an older dashboard observes a mixed-version row.
+ROSTER_RECEIPT_WAIT = "Waiting for the announcement result."
+ROSTER_SEND_ACTIVE = "Sending the announcement."
+_active_roster_sends: set[str] = set()
+_DEFINITE_SEND_ERRORS = frozenset({
+    "ValueError", "BadRequestError", "UnauthorizedError", "ForbiddenError", "NotFoundError",
+})
 
 
 class ScheduleLoadIncomplete(ValueError):
@@ -218,16 +228,81 @@ async def get_roster_send_status(mongo, guild_id: int, cycle: str, pool: str) ->
         mongo, guild_id, cycle, pool,
     )
     if receipt:
-        return {**(row or {}), "status": "sent", "receipt": receipt}
+        visible = {**(row or {}), "status": "sent", "receipt": receipt}
+        if visible.get("error") in {ROSTER_RECEIPT_WAIT, ROSTER_SEND_ACTIVE}:
+            visible.pop("error")
+        return visible
     occurrence = cwl_campaign.occurrence_id(cycle, "roster", pool)
-    if occurrence in loaded.get("uncertain_occurrences", ()):
+    receipt_only = bool(row and row.get("status") == "sending"
+                        and row.get("error") == ROSTER_RECEIPT_WAIT)
+    if occurrence in loaded.get("uncertain_occurrences", ()) or receipt_only:
+        if row and row.get("status") in {"pending", "sending"}:
+            state = await cwl_campaign.catchup_state(mongo, guild_id, cycle)
+            claims = state.get("claims", {})
+            claim = claims.get(occurrence.replace(".", "_")) if isinstance(claims, dict) else None
+            if claim is None:
+                claim = {} if isinstance(claims, dict) else claims
+            matches = _roster_request_matches(row, key, guild_id, cycle, pool, claim)
+            latest = _latest_native_result(loaded, pool)
+            if matches and receipt_only and latest and latest.get("status") == "failed" and latest.get("error_type") in _DEFINITE_SEND_ERRORS:
+                try:
+                    after_queue = _roster_timestamp(latest.get("at")) >= _roster_timestamp(row.get("started_at"))
+                except (TypeError, ValueError, OverflowError):
+                    after_queue = False
+                if after_queue:
+                    return {**row, "status": "failed", "error": latest.get("error") or "Native send was rejected",
+                            "native_result": latest}
+            if _roster_send_in_progress(row, key, guild_id, cycle, pool, claim):
+                visible = dict(row)
+                if visible.get("error") in {ROSTER_RECEIPT_WAIT, ROSTER_SEND_ACTIVE}:
+                    visible.pop("error", None)
+                return visible
+            return {**row, "status": "uncertain", "error": "The send did not finish. Check Discord."}
         return {**(row or {}), "status": "uncertain"}
     if row and row.get("status") in {"pending", "sending", "stale", "uncertain"}:
+        if row.get("error") in {ROSTER_SEND_ACTIVE, ROSTER_RECEIPT_WAIT}:
+            return {name: value for name, value in row.items() if name != "error"}
         return row
     latest = _latest_native_result(loaded, pool)
     if latest and latest.get("status") in {"failed", "uncertain"}:
         return {**(row or {}), "status": latest["status"], "native_result": latest}
     return row
+
+
+def _roster_timestamp(value):
+    result = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if not isinstance(result, datetime):
+        raise ValueError("Invalid roster send time")
+    return result.replace(tzinfo=timezone.utc) if result.tzinfo is None else result
+
+
+def _roster_request_matches(row, key, guild_id, cycle, pool, claim):
+    if (
+        not isinstance(claim, dict)
+        or row.get("_id") != key
+        or row.get("guild_id") != guild_id
+        or row.get("cycle") != cycle
+        or row.get("pool") != pool
+    ):
+        return False
+    for field in ("channel_id", "revision", "generation"):
+        if field in claim and field in row and str(claim[field]) != str(row[field]):
+            return False
+    return True
+
+
+def _roster_send_in_progress(row, key, guild_id, cycle, pool, claim):
+    """Bound the occurrence-level wait without extending its durable start."""
+    if not _roster_request_matches(row, key, guild_id, cycle, pool, claim):
+        return False
+    stamp = row.get("started_at") if row["status"] == "sending" else row.get("updated_at")
+    if stamp is None and row["status"] == "sending":
+        stamp = row.get("updated_at")
+    try:
+        age = _roster_timestamp(_now()) - _roster_timestamp(stamp)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return -ROSTER_SEND_CLOCK_SKEW <= age < ROSTER_SEND_WAIT_LIMIT
 
 
 async def mark_worker_alive(
@@ -260,33 +335,57 @@ async def mark_worker_alive(
     )
 
 
-async def process_roster_request(
-    mongo,
-    row: dict,
-    sender: Callable[..., Awaitable[bool]],
-    authorize=None,
-) -> dict:
-    """Claim and attempt a pending request once. A crash stays sending."""
+async def process_roster_request(mongo, row: dict, sender: Callable[..., Awaitable[bool]], authorize=None) -> dict:
+    """Only the invocation acquiring pending may send; recovery only reads receipts."""
     key = request_id(row["guild_id"], row["cycle"], row["pool"])
+    active = key
+    if active in _active_roster_sends:
+        return await mongo.bot_config.find_one({"_id": key})
+    if row.get("status") == "sending":
+        if row.get("error") == ROSTER_SEND_ACTIVE:
+            # An interrupted provisional claim retains the original queue time.
+            fields = {"started_at": row.get("updated_at"), "error": ROSTER_RECEIPT_WAIT}
+            changed = await mongo.bot_config.update_one(_roster_row_snapshot(row), {"$set": fields})
+            if not changed.matched_count:
+                return await mongo.bot_config.find_one({"_id": key})
+            row = {**row, **fields}
+        if row.get("error") == ROSTER_RECEIPT_WAIT:
+            return await _advance_roster_receipt_wait(mongo, row)
+        return await mongo.bot_config.find_one({"_id": key})
+    if row.get("status") != "pending":
+        return await mongo.bot_config.find_one({"_id": key})
+    _active_roster_sends.add(active)
+    try:
+        return await _process_roster_request(mongo, row, sender, authorize)
+    finally:
+        _active_roster_sends.discard(active)
+
+
+async def _process_roster_request(mongo, row, sender, authorize):
+    key = request_id(row["guild_id"], row["cycle"], row["pool"])
+    queued_at = row.get("updated_at")
     allowed = True
     if authorize is not None:
         with timed_step(logging.getLogger(__name__), "roster_authorization"):
             allowed = await authorize(row)
     if not allowed:
         await mongo.bot_config.update_one(
-            {'_id': key, 'status': 'pending'},
+            _roster_row_snapshot(row),
             {'$set': {'status': 'failed', 'error': 'Dashboard announcement access was removed. Nothing was sent.', 'updated_at': _now()}},
         )
         return await mongo.bot_config.find_one({"_id": key})
     started = _now()
     claimed = await mongo.bot_config.update_one(
-        {"_id": key, "status": "pending"},
-        {"$set": {"status": "sending", "started_at": started, "updated_at": started}},
+        _roster_row_snapshot(row),
+        {"$set": {"status": "sending", "started_at": started, "updated_at": queued_at,
+                  "error": ROSTER_SEND_ACTIVE}},
     )
     if not claimed.matched_count:
         return await mongo.bot_config.find_one({"_id": key})
 
     row = await mongo.bot_config.find_one({"_id": key})
+    if not row or row.get("error") != ROSTER_SEND_ACTIVE or row.get("started_at") != started:
+        return row
     loaded = await cwl_campaign.load_campaign(mongo, row["guild_id"], row["cycle"])
     receipt = native_receipt(loaded, row["pool"]) or await _pending_ledger_receipt(
         mongo, row["guild_id"], row["cycle"], row["pool"],
@@ -296,7 +395,16 @@ async def process_roster_request(
     elif cwl_campaign.occurrence_id(row["cycle"], "roster", row["pool"]) in loaded.get(
         "uncertain_occurrences", ()
     ):
-        status, detail = "uncertain", {"error": "Native delivery is uncertain; reconcile before retrying"}
+        # A competing native sender owns this occurrence. Persist receipt-only
+        # recovery before returning; never enter the sender path on a later pass.
+        converted = await mongo.bot_config.update_one(
+            _roster_row_snapshot(row),
+            {"$set": {"started_at": queued_at, "updated_at": queued_at, "error": ROSTER_RECEIPT_WAIT}},
+        )
+        if not converted.matched_count:
+            return await mongo.bot_config.find_one({"_id": key})
+        waiting = {**row, "started_at": queued_at, "updated_at": queued_at, "error": ROSTER_RECEIPT_WAIT}
+        return await _advance_roster_receipt_wait(mongo, waiting)
     elif campaign_generation(loaded) != row["generation"]:
         status, detail = "stale", {"error": "The automatic message settings changed."}
     else:
@@ -307,6 +415,11 @@ async def process_roster_request(
         except BridgeConflict as exc:
             status, detail = "stale", {"error": str(exc)}
         else:
+            ownership = await mongo.bot_config.update_one(
+                _roster_row_snapshot(row), {"$set": {"error": ROSTER_SEND_ACTIVE}},
+            )
+            if not ownership.matched_count:
+                return await mongo.bot_config.find_one({"_id": key})
             try:
                 with timed_step(logging.getLogger(__name__), "roster_delivery"):
                     await sender(
@@ -341,10 +454,31 @@ async def process_roster_request(
                     else:
                         status, detail = "uncertain", {"error": "No confirmed native receipt; reconcile before retrying"}
     await mongo.bot_config.update_one(
-        {"_id": key, "status": "sending", "started_at": started},
-        {"$set": {"status": status, "updated_at": _now(), **detail}},
+        _roster_row_snapshot(row),
+        {"$set": {"status": status, "updated_at": _now(), **detail},
+         **({"$unset": {"error": ""}} if "error" not in detail else {})},
     )
     return await mongo.bot_config.find_one({"_id": key})
+
+
+def _roster_row_snapshot(row):
+    fields = ("_id", "status", "updated_at", "started_at", "generation", "sequence_id",
+              "publication_version", "channel_id", "requested_by", "error")
+    return {name: row[name] if name in row else {"$exists": False} for name in fields}
+
+
+async def _advance_roster_receipt_wait(mongo, row):
+    """One nonblocking read pass; a durable overlap row can never call a sender."""
+    observed = await get_roster_send_status(mongo, row["guild_id"], row["cycle"], row["pool"])
+    if observed and observed.get("status") in {"sent", "failed", "uncertain"}:
+        fields = {name: observed[name] for name in ("status", "error", "receipt") if name in observed}
+        if fields.get("error") == ROSTER_RECEIPT_WAIT:
+            fields.pop("error")
+        await mongo.bot_config.update_one(
+            _roster_row_snapshot(row),
+            {"$set": {**fields, "updated_at": _now()}, "$unset": {} if "error" in fields else {"error": ""}},
+        )
+    return await mongo.bot_config.find_one({"_id": row["_id"]})
 
 
 async def process_pending_roster_requests(
@@ -363,15 +497,18 @@ async def process_pending_roster_requests(
         schedule_ready=schedule_ready, post_update_ready=post_update_ready,
     )
     rows = await mongo.bot_config.find(
-        {
-            "kind": REQUEST_KIND,
-            "guild_id": int(guild_id),
-            "status": "pending",
-        }
+        {"kind": REQUEST_KIND, "guild_id": int(guild_id), "status": "pending"}
     ).to_list(length=limit)
+    pending_count = len(rows[:limit])
+    if len(rows) < limit:
+        waiting = await mongo.bot_config.find({
+            "kind": REQUEST_KIND, "guild_id": int(guild_id), "status": "sending",
+            "error": {"$in": [ROSTER_RECEIPT_WAIT, ROSTER_SEND_ACTIVE]},
+        }).to_list(length=limit - len(rows))
+        rows.extend(waiting)
     for row in rows[:limit]:
         await process_roster_request(mongo, row, sender, authorize=authorize)
-    return len(rows[:limit])
+    return pending_count
 
 
 async def reconcile_campaign_changes(
