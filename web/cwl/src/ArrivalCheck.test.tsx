@@ -479,7 +479,9 @@ it("does not turn pending locations into zero ping or in-clan counts, then shows
     },
   };
   await act(async () => root.render(<ArrivalCheck seasonId="1" />));
-  expect(host.textContent).toContain("Checking locations…");
+  expect(host.textContent!.match(/Checking locations…/g)).toHaveLength(1);
+  expect(pingCallbacks.value.locationStatus).toBe("checking");
+  expect(host.querySelector(".declaration-clan.is-ready")).toBeNull();
   expect(host.textContent).not.toContain("Ping 0 missing");
   expect(host.textContent).not.toMatch(/0\/(15|30) in clan/);
   expect(host.textContent).not.toContain("needs 30");
@@ -1436,7 +1438,7 @@ it("withholds ready totals until all clan locations finish checking", async () =
   );
 });
 
-it("states unavailable locations once and keeps only differing clan readiness labels", async () => {
+it("keeps unavailable locations only in the ping action and preserves unknown readiness", async () => {
   const accounts = state.value.data.arrival.accounts;
   state.value.records = Object.fromEntries(
     accounts.map((account: any) => [
@@ -1458,7 +1460,11 @@ it("states unavailable locations once and keeps only differing clan readiness la
   ]
     .map((node) => node.textContent)
     .join(" ");
-  expect(text.match(/Locations unavailable/g)).toHaveLength(3);
+  expect(text).not.toContain("Locations unavailable");
+  expect(host.textContent!.match(/Locations unavailable/g)).toHaveLength(1);
+  expect(pingCallbacks.value.locationStatus).toBe("unavailable");
+  expect(host.querySelector(".declaration-clan.is-ready")).toBeNull();
+  expect(host.textContent).not.toMatch(/0\/(15|30) in clan/);
   expect(host.querySelectorAll(".declaration-clan")).toHaveLength(2);
   expect(host.querySelector(".declaration-clan-toggle")?.textContent).toContain(
     "Amber",

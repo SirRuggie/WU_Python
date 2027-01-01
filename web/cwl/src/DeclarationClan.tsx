@@ -101,9 +101,7 @@ export default function DeclarationClan({
       : fillerStatus
         ? `${group.missingCount} missing`
         : locationStatus
-          ? locationStatus === "checking"
-            ? "Checking…"
-            : "Locations unavailable"
+          ? ""
           : refreshToConfirm
             ? "Refresh to confirm"
             : ready

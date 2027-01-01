@@ -282,7 +282,25 @@
 .shell .cwl-flow-header .announcement-update-failure > summary {
   min-width: 44px;
   min-height: 44px;
-  line-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.2;
+  color: var(--roster-warning);
+  list-style: none;
+}
+.shell
+  .cwl-flow-header
+  .announcement-update-failure
+  > summary::-webkit-details-marker {
+  display: none;
+}
+.shell .cwl-flow-header .announcement-update-failure > summary::after {
+  content: "▾";
+  font-size: 0.85em;
+}
+.shell .cwl-flow-header .announcement-update-failure[open] > summary::after {
+  transform: rotate(180deg);
 }
 .shell .cwl-flow-header .announcement-update-details {
   inset-block-start: calc(100% + 8px);
