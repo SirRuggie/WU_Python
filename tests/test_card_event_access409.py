@@ -223,3 +223,32 @@ def test_partial_link_source_keeps_missing_selected_account_recoverable():
     assert access.owned_account(accounts, "#Q2Y") == {"tag": "#Q2Y"}
     with pytest.raises(CardAccessError):
         access.owned_account(access.LinkedAccounts([{"tag": "#Q2Y"}]), "#P2Y")
+
+
+def test_deleted_linked_profile_is_confirmed_empty_when_both_sources_answered():
+    resolver = AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y": ("ClashPerk",)}))
+    accounts = asyncio.run(access.load_accounts("123", AsyncMock(side_effect=web.HTTPNotFound()), resolver=resolver))
+    assert accounts == [] and not accounts.failed_tags and not accounts.source_failed
+    assert access.account_membership(accounts, {"#G2Y": "Family"}) == []
+
+
+@pytest.mark.parametrize("failure", [web.HTTPForbidden(), web.HTTPTooManyRequests(),
+                                    web.HTTPServiceUnavailable(), TimeoutError(), {"tag": "#Q2Y"}])
+def test_deleted_plus_real_failed_profile_is_unavailable(failure):
+    resolver = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={"#P2Y": ("ClashPerk",), "#Q2Y": ("ClashKing",)}))
+    async def player(tag):
+        if tag == "#P2Y":
+            raise web.HTTPNotFound()
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+    with pytest.raises(access.CardServiceUnavailable):
+        asyncio.run(access.load_accounts("123", player, resolver=resolver))
+
+
+def test_deleted_profile_with_failed_link_source_is_unavailable():
+    resolver = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={"#P2Y": ("ClashPerk",)}, unavailable=("ClashKing",)))
+    with pytest.raises(access.CardServiceUnavailable):
+        asyncio.run(access.load_accounts("123", AsyncMock(side_effect=web.HTTPNotFound()), resolver=resolver))

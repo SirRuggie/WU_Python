@@ -23,12 +23,18 @@ import {
   groupCollected,
   groupValue,
   type CardAccess,
+  type CardAccount,
   type CardsMe,
   type Collection,
   type SavedGroup,
   type MatchPage,
 } from "./types";
 import "./cards.css";
+
+function accountClanLabel(account: CardAccount) {
+  if (!account.clan_tag) return "No clan";
+  return `${account.clan_name || "Clan unavailable"}${account.in_family ? "" : " · Not a family clan"}`;
+}
 
 type Tab = "mine" | "trades" | "everyone";
 export default function CardEventWorkspace({
@@ -43,6 +49,7 @@ export default function CardEventWorkspace({
   const [data, setData] = useState<CardsMe>();
   const [access, setAccess] = useState<CardAccess>();
   const [tag, setTag] = useState("");
+  const [unavailableTag, setUnavailableTag] = useState("");
   const [groupId, setGroupId] = useState("");
   const [tab, setTab] = useState<Tab>(
     () =>
@@ -77,6 +84,10 @@ export default function CardEventWorkspace({
   const sequence = useRef(0);
   const mutation = useRef(false);
   const saveBar = useRef<HTMLDivElement>(null);
+  const account = data?.accounts.find((row) => row.tag === tag);
+  const selectedUnavailable = !!tag && tag === unavailableTag;
+  const loadedAccounts =
+    data?.accounts.filter((row) => row.tag !== unavailableTag) || [];
   const collection = data && tag ? collectionFor(data, tag) : undefined;
   const group =
     data?.groups.find((row) => row.id === groupId) || data?.groups[0];
@@ -147,9 +158,34 @@ export default function CardEventWorkspace({
           activeTag.current &&
           !result.accounts.some((account) => account.tag === activeTag.current)
         ) {
+          const missingTag = activeTag.current;
+          setUnavailableTag(missingTag);
+          setData((old) => {
+            const previous = old?.accounts.find(
+              (row) => row.tag === missingTag,
+            );
+            const previousCollection = old?.collections.find(
+              (row) => row.tag === missingTag,
+            );
+            return {
+              ...result,
+              accounts: previous
+                ? [...result.accounts, previous]
+                : result.accounts,
+              collections: previousCollection
+                ? [
+                    ...result.collections.filter(
+                      (row) => row.tag !== missingTag,
+                    ),
+                    previousCollection,
+                  ]
+                : result.collections,
+            };
+          });
           setPageError("Linked accounts could not be checked. Try again.");
           return;
         }
+        setUnavailableTag("");
         setData(result);
         if (refreshDirectory) setDirectoryRefresh((value) => value + 1);
         setTag((currentTag) =>
@@ -238,15 +274,18 @@ export default function CardEventWorkspace({
     saveAttempted && (groupError || conflictGroups.includes(saveAttempted))
       ? data?.groups.find((row) => row.id === saveAttempted)
       : undefined;
-  const saveGroup =
-    failedSaveGroup ||
-    data?.groups.find((row) => drafts[row.id]) ||
-    data?.groups.find((row) => row.id === saveAttempted) ||
-    group;
+  const saveGroup = group;
+  const recoveryGroup = failedSaveGroup || group;
   const saveConflict = !!saveGroup && conflictGroups.includes(saveGroup.id);
   async function loadLatest() {
-    if (!collection || !saveGroup || mutation.current) return;
-    const id = saveGroup.id;
+    if (
+      !collection ||
+      !recoveryGroup ||
+      mutation.current ||
+      selectedUnavailable
+    )
+      return;
+    const id = recoveryGroup.id;
     mutation.current = true;
     setSaving(true);
     try {
@@ -285,6 +324,7 @@ export default function CardEventWorkspace({
   async function save(target = saveGroup) {
     if (
       !collection ||
+      selectedUnavailable ||
       !target ||
       mutation.current ||
       conflictGroups.includes(target.id)
@@ -339,7 +379,7 @@ export default function CardEventWorkspace({
     }
   }
   async function visible(next: boolean) {
-    if (!collection || mutation.current) return;
+    if (!collection || mutation.current || selectedUnavailable) return;
     mutation.current = true;
     setSaving(true);
     setPageError("");
@@ -395,6 +435,13 @@ export default function CardEventWorkspace({
           disabled={saving || busy}
         />
       )}
+      {!pageError && data?.accounts_incomplete && loadedAccounts.length > 0 && (
+        <LoadError
+          message="Some linked accounts could not be checked. Try again."
+          onRetry={() => void load(true)}
+          disabled={saving || busy}
+        />
+      )}
       {!busy &&
         !pageError &&
         access &&
@@ -434,64 +481,113 @@ export default function CardEventWorkspace({
               setMessage("");
             }}
           />
-          {tab !== "everyone" && data.accounts.length > 1 && (
-            <div className="card-event-toolbar">
-              <RosterMenu
-                label="Account"
-                value={tag}
-                disabled={saving}
-                panelClassName="card-event-account-panel"
-                options={data.accounts.map((account) => {
-                  const duplicates =
-                    data.accounts.filter(
-                      (other) =>
-                        other.name === account.name &&
-                        other.town_hall === account.town_hall &&
-                        other.clan_name === account.clan_name,
-                    ).length > 1;
-                  const clan = account.clan_name || "Clan unavailable";
-                  return {
-                    value: account.tag,
-                    label: account.name,
-                    description: `${clan}${duplicates ? ` · ${account.tag}` : ""}`,
-                    leading: <TownHallIcon level={account.town_hall} />,
-                    spokenName: `${account.name}, Town Hall ${account.town_hall ?? "unknown"}, ${clan}${duplicates ? `, ${account.tag}` : ""}`,
-                  };
-                })}
-                onValueChange={(next) =>
-                  leave(() => {
-                    setTag(next);
-                    setDrafts({});
-                    setConflictGroups([]);
-                    setSaveAttempted("");
-                    setGroupError("");
-                    setPageError("");
-                    setMessage("");
-                  })
-                }
-              />
+          {tab !== "everyone" && selectedUnavailable && account && (
+            <div className="card-event-unavailable-account" role="status">
+              <h2>{account.name}</h2>
+              <p>{accountClanLabel(account)} · Could not load account</p>
             </div>
           )}
+          {tab !== "everyone" &&
+            (loadedAccounts.length > 1 ||
+              (selectedUnavailable && loadedAccounts.length > 0)) && (
+              <div className="card-event-toolbar">
+                <RosterMenu
+                  label="Account"
+                  value={tag}
+                  placeholder="Select an account"
+                  aria-label={
+                    selectedUnavailable
+                      ? "Account: Select an account"
+                      : undefined
+                  }
+                  disabled={saving}
+                  panelClassName="card-event-account-panel"
+                  options={loadedAccounts.map((account) => {
+                    const duplicates =
+                      data.accounts.filter(
+                        (other) =>
+                          other.name === account.name &&
+                          other.town_hall === account.town_hall &&
+                          other.clan_name === account.clan_name,
+                      ).length > 1;
+                    const clan = accountClanLabel(account);
+                    return {
+                      value: account.tag,
+                      label: account.name,
+                      description: `${clan}${duplicates ? ` · ${account.tag}` : ""}`,
+                      leading: <TownHallIcon level={account.town_hall} />,
+                      spokenName: `${account.name}, Town Hall ${account.town_hall ?? "unknown"}, ${clan}${duplicates ? `, ${account.tag}` : ""}`,
+                    };
+                  })}
+                  onValueChange={(next) =>
+                    leave(() => {
+                      setTag(next);
+                      setDrafts({});
+                      setConflictGroups([]);
+                      setSaveAttempted("");
+                      setGroupError("");
+                      setPageError("");
+                      setMessage("");
+                    })
+                  }
+                />
+              </div>
+            )}
+          {tab !== "everyone" &&
+            loadedAccounts.length === 1 &&
+            !selectedUnavailable &&
+            account && (
+              <div className="card-event-single-account">
+                <h2>{account.name}</h2>
+                <p>{accountClanLabel(account)}</p>
+              </div>
+            )}
           {tab !== "everyone" && !data.accounts.length && (
             <EmptyState
-              title="No eligible linked accounts"
-              line="Link an account in a WU family clan, then refresh."
+              title={
+                data.accounts_incomplete
+                  ? "Linked accounts could not be checked"
+                  : "No linked accounts"
+              }
+              line={
+                data.accounts_incomplete
+                  ? "Try refreshing your linked accounts again."
+                  : "Link an account, then refresh."
+              }
             />
           )}
           {tab === "mine" && collection && group && (
             <>
-              {data.accounts.length === 1 && <h2>{data.accounts[0].name}</h2>}
-              <div className="card-event-toolbar">
+              <div className="card-event-toolbar card-event-visibility-toolbar">
                 <Switch
                   label="Show my cards"
                   checked={collection.visible}
-                  disabled={saving || conflict}
+                  disabled={saving || conflict || selectedUnavailable}
                   onChange={(next) => void visible(next)}
                 />
-                {Object.values(collection.groups).some(Boolean) && (
-                  <small>{updatedLabel(collection.updated_at)}</small>
-                )}
+                <small
+                  className={
+                    Object.values(collection.groups).some(Boolean)
+                      ? undefined
+                      : "is-reserved"
+                  }
+                  aria-hidden={
+                    Object.values(collection.groups).some(Boolean)
+                      ? undefined
+                      : true
+                  }
+                >
+                  {Object.values(collection.groups).some(Boolean)
+                    ? updatedLabel(collection.updated_at)
+                    : "Updated just now"}
+                </small>
               </div>
+              {account && !account.in_family && (
+                <p className="card-event-family-note">
+                  Members can see these cards when this account is in a family
+                  clan.
+                </p>
+              )}
               <FilterChips
                 label="Card group"
                 value={group.id}
@@ -514,17 +610,20 @@ export default function CardEventWorkspace({
               />
               <div className="card-event-editor-status">
                 <h2 className="sr-only">{group.name}</h2>
-                {!collection.groups[group.id] && (
-                  <p>
-                    Not entered yet. Select a card once for Have, twice for x2+.
-                  </p>
-                )}
+                <p
+                  aria-hidden={collection.groups[group.id] ? true : undefined}
+                  className={
+                    collection.groups[group.id] ? "is-reserved" : undefined
+                  }
+                >
+                  Not entered yet. Select a card once for Have, twice for x2+.
+                </p>
               </div>
               <CardGrid
                 group={group}
                 collection={draft || savedGroup!}
                 known
-                disabled={saving || conflict}
+                disabled={saving || conflict || selectedUnavailable}
                 onChange={(card) => {
                   setDrafts((old) => ({
                     ...old,
@@ -538,7 +637,15 @@ export default function CardEventWorkspace({
               />
             </>
           )}
+          {tab === "trades" && account && !account.in_family && (
+            <EmptyState
+              title="This account is not in a family clan"
+              line="Find trades works when it joins a family clan."
+            />
+          )}
           {tab === "trades" &&
+            account?.in_family &&
+            !selectedUnavailable &&
             collection &&
             !Object.keys(collection.groups).length && (
               <EmptyState
@@ -547,6 +654,8 @@ export default function CardEventWorkspace({
               />
             )}
           {tab === "trades" &&
+            account?.in_family &&
+            !selectedUnavailable &&
             collection &&
             !!Object.keys(collection.groups).length && (
               <Trades
@@ -586,27 +695,22 @@ export default function CardEventWorkspace({
             {(drafts[saveGroup.id] || !collection.groups[saveGroup.id]) && (
               <Button
                 variant="primary"
-                disabled={saving || saveConflict}
+                disabled={saving || saveConflict || selectedUnavailable}
                 onClick={() => void save()}
               >
                 {saving ? "Saving…" : `Save ${saveGroup.name}`}
               </Button>
             )}
-            {group &&
-              group.id !== saveGroup.id &&
-              !collection.groups[group.id] &&
-              !drafts[group.id] && (
-                <Button
-                  variant="primary"
-                  disabled={saving || conflict}
-                  onClick={() => void save(group)}
-                >
-                  Save {group.name}
-                </Button>
-              )}
-            {groupError && <LoadError message={groupError} />}
-            {saveConflict && (
-              <Button disabled={saving} onClick={() => void loadLatest()}>
+            {groupError && (
+              <LoadError
+                message={`${failedSaveGroup?.name || group?.name}: ${groupError}`}
+              />
+            )}
+            {recoveryGroup && conflictGroups.includes(recoveryGroup.id) && (
+              <Button
+                disabled={saving || selectedUnavailable}
+                onClick={() => void loadLatest()}
+              >
                 Load latest
               </Button>
             )}
@@ -686,7 +790,13 @@ function Trades({
       })
       .catch((cause) => {
         if (!controller.signal.aborted) {
-          onDenied(cause);
+          if (
+            cause instanceof ApiError &&
+            cause.status === 403 &&
+            cause.message === "This account is not in a family clan"
+          ) {
+            setData(undefined);
+          } else onDenied(cause);
           setError(
             cause instanceof Error ? cause.message : "Could not find trades.",
           );
@@ -700,11 +810,18 @@ function Trades({
   return (
     <>
       {busy && <p role="status">Finding trades…</p>}
-      {error && (
-        <LoadError
-          message={error}
-          onRetry={() => setNonce((value) => value + 1)}
+      {error === "This account is not in a family clan" ? (
+        <EmptyState
+          title={error}
+          line="Find trades works when it joins a family clan."
         />
+      ) : (
+        error && (
+          <LoadError
+            message={error}
+            onRetry={() => setNonce((value) => value + 1)}
+          />
+        )
       )}
       {data && (
         <>

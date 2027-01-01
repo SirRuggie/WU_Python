@@ -134,6 +134,20 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
                           failed_tags=failed_tags, source_failed=source_failed)
 
 
+def account_membership(accounts, family):
+    """Keep every owned profile and derive its family flag from the current directory."""
+    return LinkedAccounts(
+        [dict(row, in_family=row["clan_tag"] in family) for row in accounts],
+        failed_tags=getattr(accounts, "failed_tags", ()),
+        source_failed=getattr(accounts, "source_failed", False),
+    )
+
+
+def require_family(account, family, current=None):
+    if account["clan_tag"] not in family or (current is not None and current.get(account["tag"]) not in family):
+        raise CardAccessError("This account is not in a family clan")
+
+
 def eligible_accounts(accounts, family):
     rows = [row for row in accounts if row["clan_tag"] in family]
     failed_tags = getattr(accounts, "failed_tags", ())
@@ -188,5 +202,5 @@ def owned_account(accounts, tag):
     if account is None:
         if tag in getattr(accounts, "failed_tags", ()) or getattr(accounts, "source_failed", False):
             raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
-        raise CardAccessError("Select one of your linked accounts in a family clan.")
+        raise CardAccessError("Select one of your linked accounts.")
     return account

@@ -147,6 +147,7 @@ export default function CardDirectory({
         setNonce((value) => value + 1);
         setBusy(false);
         setMember(undefined);
+        setPage(undefined);
         if (memberOpen.current) setRestoreFocus(true);
         memberOpen.current = false;
       }
@@ -155,7 +156,7 @@ export default function CardDirectory({
     return () => window.removeEventListener("popstate", back);
   }, []);
   useEffect(() => {
-    if (!restoreFocus || member || busy) return;
+    if (!restoreFocus || member || busy || (!page && !error)) return;
     const frame = requestAnimationFrame(() => {
       const target =
         memberRows.current.get(originTag.current)?.querySelector("button") ||
@@ -164,7 +165,7 @@ export default function CardDirectory({
       setRestoreFocus(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [restoreFocus, member, busy, page]);
+  }, [restoreFocus, member, busy, page, error]);
   const group = groups.find((row) => row.id === groupId) || groups[0];
   if (member && group)
     return (
@@ -175,6 +176,7 @@ export default function CardDirectory({
             sequence.current += 1;
             setBusy(false);
             setMember(undefined);
+            setPage(undefined);
             setRestoreFocus(true);
             memberOpen.current = false;
             setNonce((value) => value + 1);

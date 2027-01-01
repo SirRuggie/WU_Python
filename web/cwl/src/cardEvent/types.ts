@@ -12,6 +12,7 @@ export type CardAccount = {
   town_hall?: number | null;
   clan_tag: string | null;
   clan_name: string | null;
+  in_family: boolean;
 };
 export type SavedGroup = {
   missing: string[];
