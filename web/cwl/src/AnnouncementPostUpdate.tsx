@@ -1,3 +1,4 @@
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Pool } from "./api";
 import ActionPanel from "./ActionPanel";
@@ -324,9 +325,11 @@ export default function AnnouncementPostUpdate(props: Props) {
       <button
         type="button"
         ref={opener}
+        className="roster-ui roster-ui-button is-secondary"
         disabled={!props.allowed || denied}
         onClick={show}
       >
+        <Pencil size={16} aria-hidden="true" />
         {props.triggerLabel || "Edit post"}
       </button>
       {open && (

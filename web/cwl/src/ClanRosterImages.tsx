@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
 import { rosterImageDimensions } from "./rosterImageDimensions";
@@ -28,10 +29,16 @@ export default function ClanRosterImages({
   seasonId,
   version,
   recoveryPool,
+  testsTarget,
+  embeddedTests = false,
+  onTestAttentionChange,
 }: {
   seasonId: string;
   version: number | null;
   recoveryPool?: Pool | null;
+  testsTarget?: HTMLElement | null;
+  embeddedTests?: boolean;
+  onTestAttentionChange?: (attention: boolean) => void;
 }) {
   const canSend = useDashboardPermission("cwl_send");
   const [data, setData] = useState<ImageData | null>(null),
@@ -52,6 +59,7 @@ export default function ClanRosterImages({
     test: boolean;
     channel: string;
   } | null>(null);
+  const [singleAttention, setSingleAttention] = useState(false);
   const [singleTest, setSingleTest] = useState(false);
   const [testAll, setTestAll] = useState(false);
   const testActive = useRef(false);
@@ -238,6 +246,84 @@ export default function ClanRosterImages({
               " The closing note will also be checked; if Discord confirms it was deleted, it will be reposted without pings.",
       });
   }
+  const testAttention =
+    singleAttention ||
+    testAll ||
+    !!(
+      result?.test &&
+      (result.status === "posting" || result.status === "stopped")
+    ) ||
+    !!(confirm?.jobs[0]?.operation === "test");
+  useEffect(() => {
+    onTestAttentionChange?.(testAttention);
+  }, [testAttention, onTestAttentionChange]);
+  useEffect(
+    () => () => onTestAttentionChange?.(false),
+    [onTestAttentionChange],
+  );
+  const renderTests = () =>
+    data?.published ? (
+      <>
+        {canSend && (
+          <Button
+            disabled={busy || automaticBusy}
+            onClick={() => {
+              testActive.current = true;
+              setTestAll(true);
+            }}
+          >
+            Test all…
+          </Button>
+        )}
+        {canSend && testAll && (
+          <RosterImagesTestPanel
+            canSend={canSend}
+            data={data}
+            channels={channels}
+            busy={busy || automaticBusy}
+            progress={progress}
+            error={error}
+            onClose={() => {
+              testActive.current = false;
+              setTestAll(false);
+              setConfirm(null);
+              void reload().catch((e) => setError(e.message));
+            }}
+            onConfirm={open}
+          />
+        )}
+        {canSend && (
+          <details
+            open={singleTest || singleAttention}
+            onToggle={(e) => {
+              if (singleAttention) e.currentTarget.open = true;
+              else setSingleTest(e.currentTarget.open);
+            }}
+          >
+            <summary>Single-clan test</summary>
+            {singleTest && (
+              <SingleClanRosterTest
+                onAttentionChange={setSingleAttention}
+                seasonId={seasonId}
+                version={data.published.version}
+                disabled={busy || automaticBusy}
+                acquire={() => {
+                  if (running.current || automaticBusy) return null;
+                  const generation = active.current;
+                  running.current = true;
+                  setBusy(true);
+                  return () => {
+                    if (generation !== active.current) return;
+                    running.current = false;
+                    setBusy(false);
+                  };
+                }}
+              />
+            )}
+          </details>
+        )}
+      </>
+    ) : null;
   return (
     <section className="roster-image-posting roster-ui">
       <h2>Clan roster images</h2>
@@ -477,57 +563,11 @@ export default function ClanRosterImages({
               </section>
             );
           })}
-          {canSend && (
-            <Button
-              disabled={busy || automaticBusy}
-              onClick={() => {
-                testActive.current = true;
-                setTestAll(true);
-              }}
-            >
-              Test all…
-            </Button>
-          )}
-          {canSend && testAll && (
-            <RosterImagesTestPanel
-              canSend={canSend}
-              data={data}
-              channels={channels}
-              busy={busy || automaticBusy}
-              progress={progress}
-              error={error}
-              onClose={() => {
-                testActive.current = false;
-                setTestAll(false);
-                setConfirm(null);
-                void reload().catch((e) => setError(e.message));
-              }}
-              onConfirm={open}
-            />
-          )}
-          {canSend && (
-            <details onToggle={(e) => setSingleTest(e.currentTarget.open)}>
-              <summary>Single-clan test</summary>
-              {singleTest && (
-                <SingleClanRosterTest
-                  seasonId={seasonId}
-                  version={data.published.version}
-                  disabled={busy || automaticBusy}
-                  acquire={() => {
-                    if (running.current || automaticBusy) return null;
-                    const generation = active.current;
-                    running.current = true;
-                    setBusy(true);
-                    return () => {
-                      if (generation !== active.current) return;
-                      running.current = false;
-                      setBusy(false);
-                    };
-                  }}
-                />
-              )}
-            </details>
-          )}
+          {testsTarget
+            ? createPortal(renderTests(), testsTarget)
+            : embeddedTests
+              ? null
+              : renderTests()}
         </>
       )}
       {result && canSend && (

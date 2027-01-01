@@ -53,6 +53,28 @@ export function announcementPoolStatus(
       tone: "danger",
       reason: "Review before sending again.",
     };
+  const announcement = entry.delivery;
+  if (
+    !entry.sequence?.announcement_confirmed &&
+    announcement &&
+    ["uncertain", "failed", "stale"].includes(announcement.status)
+  ) {
+    return announcement.status === "uncertain"
+      ? {
+          label: "Check Discord",
+          tone: "warning",
+          reason: "The announcement may already have posted.",
+        }
+      : {
+          label: "Failed",
+          tone: "danger",
+          reason:
+            announcement.error ||
+            (announcement.status === "stale"
+              ? "Message settings changed. Review before retrying."
+              : undefined),
+        };
+  }
   const run = entry.image_update;
   if (run?.state === "queued" || run?.state === "running")
     return { label: `Posting ${run.step} of ${run.total}`, tone: "info" };

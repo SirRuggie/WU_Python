@@ -634,7 +634,7 @@ it("shows a completed month only after both closing notes and gives the declarat
   bridge.pools.lazy.sequence!.closing!.status = "uncertain";
   await click("Refresh status");
   expect(host.textContent).not.toContain("✓ Main and Lazy sent");
-  expect(host.textContent).toContain("Lazy not sent yet");
+  expect(host.textContent).toContain("Lazy not finished yet");
 });
 
 it("shows just one Edit per card and a closed page Tests section", async () => {
@@ -692,4 +692,75 @@ it("keeps tests unloaded until their disclosure opens and disables editing an in
   const card = host.querySelector(".announcement-pool-card")!;
   expect(button("Edit", card).disabled).toBe(true);
   expect(host.textContent).not.toContain("message is locked");
+});
+
+it.each(["stopped", "awaiting_announcement"])(
+  "prioritizes unresolved announcement delivery over %s images",
+  async (state) => {
+    for (const delivery of ["uncertain", "failed", "stale"] as const) {
+      bridge.pools.main.delivery = {
+        status: delivery,
+        error: "Announcement problem",
+      };
+      bridge.pools.main.sequence = {
+        sequence_id: "seq",
+        error: null,
+        status: state as "stopped",
+        announcement_confirmed: false,
+        version: 2,
+        channel_id: channels[0].id,
+        clans: [
+          {
+            tag: "#A",
+            name: "Alpha",
+            pages: 1,
+            status: "not_started",
+            request_id: "a",
+          },
+        ],
+      };
+      await mount();
+      await click("Refresh status");
+      const card = host.querySelector(".announcement-pool-card")!;
+      expect(card.querySelector("[role=status]")?.textContent).toBe(
+        delivery === "uncertain" ? "Check Discord" : "Failed",
+      );
+      expect(card.textContent).not.toContain("Stopped at");
+      const actions = card.querySelectorAll(
+        ".announcement-status-line button, .announcement-status-line a",
+      );
+      expect(actions).toHaveLength(1);
+      expect(actions[0].textContent).toContain(
+        delivery === "uncertain" ? "Open Discord" : "Review and retry",
+      );
+    }
+  },
+);
+it("does not link to Discord for a neutral unsent announcement", async () => {
+  await mount();
+  for (const card of host.querySelectorAll(".announcement-pool-card"))
+    expect(card.querySelectorAll(".announcement-status-line a")).toHaveLength(
+      0,
+    );
+});
+
+it("keeps Tests open while a portalled image test needs attention", async () => {
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <ManageBridgeWorkspace
+          seasonId="1"
+          publicationVersion={2}
+          imageTestAttention
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  const tests = host.querySelector<HTMLDetailsElement>(".announcement-tests")!;
+  expect(tests.open).toBe(true);
+  await act(async () => {
+    tests.open = false;
+    tests.dispatchEvent(new Event("toggle"));
+  });
+  expect(tests.open).toBe(true);
 });

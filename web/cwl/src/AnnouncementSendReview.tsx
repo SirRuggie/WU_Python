@@ -55,6 +55,9 @@ export default function AnnouncementSendReview({
   useLayoutEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
+    modal
+      .querySelector<HTMLButtonElement>("[data-review-cancel]")
+      ?.focus({ preventScroll: true });
     return () => {
       modal.close();
       if (opener.current instanceof HTMLElement && opener.current.isConnected)
@@ -199,7 +202,12 @@ export default function AnnouncementSendReview({
           <p id={emptyReason}>Select at least one pool to send.</p>
         )}
         <div className="announcement-review-actions">
-          <Button autoFocus disabled={sending} onClick={onCancel}>
+          <Button
+            data-review-cancel
+            autoFocus
+            disabled={sending}
+            onClick={onCancel}
+          >
             Cancel
           </Button>
           <Button

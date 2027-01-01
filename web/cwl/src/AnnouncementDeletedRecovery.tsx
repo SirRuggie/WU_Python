@@ -17,6 +17,7 @@ type Props = {
   roleNames: string[];
   clans: ImageSequence["clans"];
   preview: ReactNode;
+  firstLine?: string;
   allowed: boolean;
   onQueued: () => void;
   onDeleted?: (deleted: boolean) => void;
@@ -180,7 +181,8 @@ export default function AnnouncementDeletedRecovery(props: Props) {
           pools={[
             {
               key: props.pool,
-              label: props.pool === "lazy" ? "Lazy" : "Main",
+              label: props.pool === "lazy" ? "Lazy CWL" : "Main CWL",
+              firstLine: props.firstLine,
               destination: props.channelName,
               roleNames: props.roleNames,
               clans: props.clans,

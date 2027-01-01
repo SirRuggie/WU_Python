@@ -200,3 +200,27 @@ it("traps keyboard focus on selectable pools and restores the opener", async () 
   expect(document.activeElement).toBe(opener);
   opener.remove();
 });
+
+it("focuses Cancel when the modal opens", async () => {
+  await render();
+  expect(document.activeElement).toBe(button("Cancel"));
+});
+
+it("retains a 2,000-character first line in its bounded preview summary", async () => {
+  const firstLine = "Message ".repeat(250);
+  expect(firstLine).toHaveLength(2000);
+  await render([{ ...pools[0], firstLine, resend: true }]);
+  const summary = document.querySelector(
+    ".announcement-review-preview summary",
+  )!;
+  expect(
+    summary.querySelector(".announcement-review-first-line")!.textContent,
+  ).toBe(firstLine);
+  expect(summary.closest("details")!.open).toBe(false);
+  expect(button("Send Main").disabled).toBe(false);
+  expect(
+    document.querySelector(".announcement-review-pool-choice strong")!
+      .textContent,
+  ).toBe("Main CWL");
+  expect(confirm).not.toHaveBeenCalled();
+});

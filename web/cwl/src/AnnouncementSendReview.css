@@ -70,11 +70,34 @@
 }
 
 .announcement-review-preview summary {
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: var(--wu-space-2);
+  overflow: hidden;
+}
+
+.announcement-review-preview summary::before {
+  content: "▸";
+  flex: none;
+}
+
+.announcement-review-preview[open] summary::before {
+  content: "▾";
+}
+
+.announcement-review-preview summary > span:first-of-type {
+  flex: none;
 }
 
 .announcement-review-first-line {
-  margin-inline-start: var(--wu-space-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  min-width: 0;
   color: var(--wu-text-muted);
   font-size: var(--wu-text-sm);
 }
@@ -90,5 +113,28 @@
 
   .announcement-review-actions > .is-primary {
     flex: 1;
+  }
+}
+
+.announcement-send-review.is-pool-selection
+  .announcement-review-actions
+  button {
+  white-space: nowrap;
+}
+
+@media (max-width: 400px) {
+  .announcement-send-review.is-pool-selection .announcement-review-actions {
+    gap: var(--wu-space-2);
+  }
+
+  .announcement-send-review.is-pool-selection
+    .announcement-review-actions
+    button {
+    padding-inline: 10px;
+    font-size: var(--wu-text-sm);
+  }
+
+  .announcement-review-actions > .is-primary .roster-ui-icon {
+    display: none;
   }
 }
