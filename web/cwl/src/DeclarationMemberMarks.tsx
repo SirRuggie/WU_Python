@@ -24,7 +24,13 @@ export default function DeclarationMemberMarks({
   search?: string;
 }) {
   const groups = new Map<string, { userId?: string; accounts: Member[] }>();
-  for (const row of rows) {
+  for (const row of rows.filter(
+    (member) =>
+      !search ||
+      [member.name, member.tag].some((value) =>
+        value.toLowerCase().includes(search),
+      ),
+  )) {
     const userId =
       row.discord_id && /^[0-9]{15,22}$/.test(row.discord_id)
         ? row.discord_id
