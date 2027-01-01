@@ -1116,6 +1116,28 @@ existing retry. Needs, Ready and in-clan totals require a successful filler
 result. A refresh keeps the last good numbers while it runs. Main readiness
 uses arrival data immediately.
 
+Part B searches both pools by player or clan name and tag, including rostered
+players, fillers, low Town Hall accounts, accounts outside the roster,
+unpublished accounts, Didn't join and Unplaced. A matching clan shows its
+full list. Player matches filter the list while the clan totals stay whole.
+Matches in the other pool offer a button to switch pools. Clearing search
+restores the open clans and scroll position. While fillers load, the page
+shows `Checking fillers…` before concluding that there are no matches.
+
+At phone widths the closed row shows the full clan name above its state and
+counts. The open clan puts `Open in game` beside `Copy mentions`. A pool
+with every clan started displays `CWL started` in its tab. `Not ready only`
+uses the shared applied filter and offers Clear when no clans match. The
+header keeps `Updated` and each clan shows its check time only after five
+minutes. A failed Didn't join save identifies the player in the top message
+and offers `Show`.
+
+Declaration pings keep their place after the list. The closed line shows the
+last ping and offers the named review action or its unavailable reason.
+Sending still requires `Send pings`. Posted receipts link to their Discord
+messages. After checking Discord, staff can close an interrupted receipt
+through a confirmation that explains the action sends nothing.
+
 ## Read-only not-on-roster flags
 
 Declaration check separately reads the current official member list for Lazy
@@ -1635,6 +1657,8 @@ headers scroll away rather than sticking.
 Declaration puts its clan list immediately after the compact overview and its
 controls. Declaration pings is closed after the list, with **Last pinged …** in
 its summary. A test receipt is labelled as a no-ping test, not a real ping.
+Ping history and the "again" label are per season. The channel, the cooldown
+and the one-send lock are per pool.
 Errors, active work and an open send review keep the section visible. Settings
 and history retain their existing mount-time read; opening the section performs
 no preview request. Checking counts explicitly show partial confirmed results,

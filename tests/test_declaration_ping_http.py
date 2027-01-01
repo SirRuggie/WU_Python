@@ -389,3 +389,34 @@ class DeclarationPingHTTP(unittest.IsolatedAsyncioTestCase):
         row = (await self.storage.read("lazy"))["history"][0]
         self.assertEqual(row["state"], "uncertain")
         self.assertIn("Destination changed during delivery", row["error"])
+
+    async def test_state_filters_history_per_season_but_keeps_channel_and_active_lock(self):
+        old_sid = self.sid
+        with self.app["store"].tx() as db:
+            cursor = db.execute("INSERT INTO seasons(label) VALUES('January fixture')")
+            january_sid = cursor.lastrowid
+        old = dict(token="a" * 32, season_id=old_sid, actor_id="123456789012345678",
+                   channel=self.channel, posted=[dict(chunk=0, message_id="345678901234567890")],
+                   attempting=None, state="done", finished_at=1001)
+        failed = dict(old, token="b" * 32, season_id=january_sid, posted=[],
+                      state="failed", finished_at=1400)
+        active = dict(old, token="c" * 32, state="sending", runtime="other", posted=[],
+                      next=0, attempting=0, plan=[])
+        await self.db.bot_config.update_one({"_id": self.storage.key("lazy")},
+            {"$set": {"history": [old, failed], "active": active, "last_attempt_at": 1001}})
+        before = await self.storage.read("lazy")
+        response = await self.call("GET", f"/seasons/{january_sid}/declaration-pings/lazy?channels=0", self.owner)
+        self.assertEqual(response.status, 200, await response.text())
+        january = await response.json()
+        self.assertEqual([row["token"] for row in january["history"]], [failed["token"]])
+        self.assertFalse(january["sent_this_season"])
+        self.assertEqual(january["channel"]["id"], CHANNEL)
+        self.assertEqual(january["active"]["season_id"], old_sid)
+        self.assertEqual(january["active"]["state"], "uncertain")
+        self.assertEqual(january["cooldown_until"], 1301)
+        response = await self.call("GET", self.path + "?channels=0", self.owner)
+        december = await response.json()
+        self.assertEqual([row["token"] for row in december["history"]], [old["token"]])
+        self.assertTrue(december["sent_this_season"])
+        self.assertEqual(await self.storage.read("lazy"), before)
+        self.transport.send.assert_not_awaited()
