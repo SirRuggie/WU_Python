@@ -130,15 +130,20 @@ class Session:
         return self.request('POST',url,**kwargs)
     def request(self,method,url,**kwargs):
         assert kwargs['allow_redirects'] is False
-        assert method == ('QUERY' if url.endswith('/links/query') else 'POST')
+        expected = 'QUERY' if url.endswith('/links/query') else 'GET' if '/links/users/' in url else 'POST'
+        assert method == expected
         self.calls.append((method,url,kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 def setup_session(monkeypatch,responses):
     monkeypatch.setenv('CLASHPERK_PASSKEY','test-only-key')
     monkeypatch.setattr(clashperk_links,'_token','')
     monkeypatch.setattr(clashperk_links,'_lock',asyncio.Lock())
+    monkeypatch.setattr(clashperk_links,'_changed_users',{})
     session=Session(responses)
     monkeypatch.setattr(clashperk_links.aiohttp,'ClientSession',lambda **kw:session)
     return session
@@ -161,12 +166,13 @@ def test_failed_second_batch_is_not_partial_success(monkeypatch):
 
 
 @pytest.mark.parametrize('payload',[{},'unexpected',[1]])
-def test_malformed_response_is_unavailable(monkeypatch,payload):
+@pytest.mark.parametrize('argument,values', [('discord_ids', ['123']), ('player_tags', ['#PYY'])])
+def test_malformed_response_is_unavailable(monkeypatch,payload,argument,values):
     setup_session(monkeypatch,[Response(200,{'accessToken':'token'}),Response(200,payload)])
-    assert asyncio.run(clashperk_links.lookup(discord_ids=['123'])) is None
+    assert asyncio.run(clashperk_links.lookup(**{argument:values})) is None
 
 
-@pytest.mark.parametrize('status',[301,302,400,403,429,500,503])
+@pytest.mark.parametrize('status',[301,302,400,403,404,429,500,503])
 def test_query_failure_never_falls_back_to_post_or_empty(monkeypatch,status):
     session=setup_session(monkeypatch,[Response(200,{'accessToken':'fixture-token'}),Response(status,[])])
     assert asyncio.run(clashperk_links.lookup(player_tags=['#PYY'])) is None
@@ -174,44 +180,52 @@ def test_query_failure_never_falls_back_to_post_or_empty(monkeypatch,status):
         ('QUERY',{'playerTags':['#PYY']})]
 
 
-def test_second_401_is_unavailable_without_post_fallback(monkeypatch):
+@pytest.mark.parametrize('argument,values,method', [
+    ('discord_ids', ['123'], 'GET'), ('player_tags', ['#PYY'], 'QUERY'),
+])
+def test_second_401_is_unavailable_without_post_fallback(monkeypatch,argument,values,method):
     session=setup_session(monkeypatch,[Response(200,{'accessToken':'first'}),Response(401,{}),
                                      Response(200,{'accessToken':'second'}),Response(401,{})])
-    assert asyncio.run(clashperk_links.lookup(discord_ids=['123'])) is None
-    assert [method for method,url,_ in session.calls if url.endswith('/links/query')] == ['QUERY','QUERY']
+    assert asyncio.run(clashperk_links.lookup(**{argument:values})) is None
+    assert [actual for actual,url,_ in session.calls if not url.endswith('/auth/login')] == [method,method]
     assert len(session.calls)==4
 
 
-def test_query_timeout_is_unavailable_and_does_not_log_secrets(monkeypatch,caplog,capsys):
+@pytest.mark.parametrize('argument,values', [('discord_ids', ['123']), ('player_tags', ['#PYY'])])
+def test_lookup_timeout_is_unavailable_and_does_not_log_secrets(monkeypatch,caplog,capsys,argument,values):
     class Timeout(Response):
         async def __aenter__(self):
             raise asyncio.TimeoutError('fixture response must stay private')
     session=setup_session(monkeypatch,[Response(200,{'accessToken':'fixture-private-token'}),Timeout(200,[])])
-    assert asyncio.run(clashperk_links.lookup(discord_ids=['123'])) is None
+    assert asyncio.run(clashperk_links.lookup(**{argument:values})) is None
     assert len(session.calls)==2
     output=capsys.readouterr()
     for secret in ('test-only-key','fixture-private-token','fixture response must stay private'):
         assert secret not in caplog.text+output.out+output.err
 
 
-@pytest.mark.parametrize('argument,field,values',[
-    ('discord_ids','userIds',['123','456']),('player_tags','playerTags',['#PYY','#QCC']),
+@pytest.mark.parametrize('argument,field,values,method,path',[
+    ('discord_ids','userIds',['123'],'GET','/links/users/123'),
+    ('discord_ids','userIds',['123','456'],'QUERY','/links/query'),
+    ('player_tags','playerTags',['#PYY','#QCC'],'QUERY','/links/query'),
 ])
-def test_installed_aiohttp_sends_query_method_and_json_unchanged(monkeypatch,argument,field,values):
+def test_installed_aiohttp_sends_lookup_method_and_body(monkeypatch,argument,field,values,method,path):
     calls=[]
     async def login(request):
         calls.append((request.method,request.path,await request.json()))
         assert request.method=='POST'
         return web.json_response({'accessToken':'fixture-local-token'},status=201)
     async def query(request):
-        calls.append((request.method,request.path,await request.json()))
-        assert request.method=='QUERY'
+        body = await request.json() if request.can_read_body else None
+        calls.append((request.method,request.path,body))
+        assert request.method==method
         assert request.headers['Authorization']=='Bearer fixture-local-token'
         return web.json_response([])
     async def run():
         app=web.Application()
         app.router.add_route('*','/auth/login',login)
         app.router.add_route('*','/links/query',query)
+        app.router.add_route('*','/links/users/{user_id}',query)
         server=TestServer(app,host='127.0.0.1')
         await server.start_server()
         try:
@@ -219,12 +233,13 @@ def test_installed_aiohttp_sends_query_method_and_json_unchanged(monkeypatch,arg
             monkeypatch.setenv('CLASHPERK_PASSKEY','fixture-local-passkey')
             monkeypatch.setattr(clashperk_links,'_token','')
             monkeypatch.setattr(clashperk_links,'_lock',asyncio.Lock())
+            monkeypatch.setattr(clashperk_links,'_changed_users',{})
             assert await clashperk_links.lookup(**{argument:values})==[]
         finally:
             await server.close()
     asyncio.run(run())
     assert calls==[('POST','/auth/login',{'passKey':'fixture-local-passkey'}),
-                   ('QUERY','/links/query',{field:values})]
+                   (method,path,None if method=='GET' else {field:values})]
     assert isinstance(aiohttp.__version__,str)
 
 

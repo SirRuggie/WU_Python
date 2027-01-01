@@ -188,11 +188,142 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unlinked_accounts_not_delivered(self):
         await self.save()
-        # Fresh lookup excludes an account after unlinking, regardless of saved preferences.
+        # Once the reminder links cache expires, unlinked accounts are excluded.
+        self.app['push_links_cache']['100'] = (push.monotonic() - 1, {'#P2Y': True})
         with patch('cwl_web.todo.get_clash_client', new=AsyncMock(return_value=object())), patch('cwl_web.todo.load_recent_clans', new=AsyncMock(return_value=({}, ''))), patch('utils.todo_data.fetch_accounts', new=AsyncMock(return_value=([], []))) as fetch, patch('utils.todo_data.build_war_view', new=AsyncMock(return_value=__import__('utils.todo_data', fromlist=['ViewData']).ViewData())), patch('utils.todo_data.build_cwl_view', new=AsyncMock(return_value=__import__('utils.todo_data', fromlist=['ViewData']).ViewData())):
             self.app['providers'].linked_tags = AsyncMock(return_value={'#Q2Y': True})
             await push.fresh(self.app, '100')
             self.assertEqual(fetch.call_args.args[1], ['#Q2Y'])
+
+    async def test_worker_passes_reuse_links_and_keep_war_reads_fresh(self):
+        from utils.todo_data import ViewData
+        await self.save()
+        self.app['push_links_cache'].clear()
+        lookup = self.app['providers'].linked_tags = AsyncMock(return_value={'#P2Y': True})
+        clock = 100.0
+        with patch.object(push, 'monotonic', side_effect=lambda: clock), \
+             patch('cwl_web.todo.get_clash_client', new=AsyncMock(return_value=object())), \
+             patch('cwl_web.todo.load_recent_clans', new=AsyncMock(return_value=({}, ''))), \
+             patch('utils.todo_data.fetch_accounts', new=AsyncMock(return_value=([], []))) as accounts, \
+             patch('utils.todo_data.build_war_view', new=AsyncMock(return_value=ViewData())) as war, \
+             patch('utils.todo_data.build_cwl_view', new=AsyncMock(return_value=ViewData())):
+            await push.process_user(self.app, '100')
+            clock = 699.0
+            await push.process_user(self.app, '100')
+            self.assertEqual(lookup.await_count, 1)
+            self.assertEqual(accounts.await_count, 2)
+            self.assertEqual(war.await_count, 2)
+            clock = 700.0
+            await push.process_user(self.app, '100')
+        self.assertEqual(lookup.await_count, 2)
+        self.assertEqual(war.await_count, 3)
+
+    async def test_empty_links_are_cached_and_failures_are_not(self):
+        await self.save()
+        self.app['push_links_cache'].clear()
+        lookup = self.app['providers'].linked_tags = AsyncMock(side_effect=[TimeoutError(), None, {}, {'#P2Y': True}])
+        with self.assertRaises(TimeoutError):
+            await push.fresh(self.app, '100')
+        self.assertNotIn('100', self.app['push_links_cache'])
+        with self.assertRaises(push.ProviderUnavailable):
+            await push.fresh(self.app, '100')
+        self.assertNotIn('100', self.app['push_links_cache'])
+        self.assertEqual(await push.fresh(self.app, '100'), {'views': {}})
+        self.assertEqual(await push.fresh(self.app, '100'), {'views': {}})
+        self.assertEqual(lookup.await_count, 3)
+
+    async def test_expired_links_fail_closed_without_using_previous_success(self):
+        await self.save()
+        self.app['push_links_cache']['100'] = (push.monotonic() - 1, {'#P2Y': True})
+        self.app['providers'].linked_tags = AsyncMock(side_effect=TimeoutError())
+        with self.assertRaises(TimeoutError):
+            await push.fresh(self.app, '100')
+        self.assertNotIn('100', self.app['push_links_cache'])
+
+    async def test_settings_save_reads_live_and_updates_cached_links(self):
+        _, body = await self.save()
+        lookup = self.app['providers'].linked_tags = AsyncMock(return_value={'#Q2Y': True})
+        response = await self.client.put(push.API+'/subscriptions', json=body | {'tags': ['#Q2Y']}, headers=self.auth())
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.app['push_links_cache']['100'][1], {'#Q2Y': True})
+        lookup.assert_awaited_once_with('100')
+
+    async def test_disabled_users_cache_is_removed(self):
+        _, body = await self.save()
+        response = await self.client.put(push.API+'/subscriptions', json=body | {'enabled': False}, headers=self.auth())
+        self.assertEqual(response.status, 200)
+        self.assertNotIn('100', self.app['push_links_cache'])
+
+    async def test_worker_prunes_cache_for_deleted_users(self):
+        saved, _ = await self.save()
+        await self.client.delete(push.API+'/subscriptions/'+saved['id'], headers=self.auth())
+        self.assertNotIn('100', self.app['push_links_cache'])
+        self.app['push_links_cache']['100'] = (push.monotonic() + 600, {})
+        with patch.object(push.asyncio, 'sleep', new=AsyncMock(side_effect=asyncio.CancelledError())):
+            with self.assertRaises(asyncio.CancelledError):
+                await push.worker(self.app)
+        self.assertNotIn('100', self.app['push_links_cache'])
+
+    async def test_overlapping_worker_and_save_keep_latest_live_links(self):
+        _, body = await self.save()
+        self.app['push_links_cache'].clear()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def read(uid):
+            if lookup.await_count == 1:
+                started.set()
+                await finish.wait()
+                return {}
+            return {'#Q2Y': True}
+
+        lookup = self.app['providers'].linked_tags = AsyncMock(side_effect=read)
+        worker_read = asyncio.create_task(push.fresh(self.app, '100'))
+        await started.wait()
+        save_request = asyncio.create_task(self.client.put(push.API+'/subscriptions', json=body | {'tags': ['#Q2Y']}, headers=self.auth()))
+        finish.set()
+        self.assertEqual(await worker_read, {'views': {}})
+        response = await save_request
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.app['push_links_cache']['100'][1], {'#Q2Y': True})
+        self.assertEqual(lookup.await_count, 2)
+        self.assertNotIn('100', self.app['push_links_locks'])
+
+    async def test_remove_waits_for_inflight_links_and_clears_the_cache(self):
+        saved, _ = await self.save()
+        self.app['push_links_cache'].clear()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def read(uid):
+            started.set()
+            await finish.wait()
+            return {}
+
+        self.app['providers'].linked_tags = read
+        worker_read = asyncio.create_task(push.fresh(self.app, '100'))
+        await started.wait()
+        remove_request = asyncio.create_task(self.client.delete(push.API+'/subscriptions/'+saved['id'], headers=self.auth()))
+        finish.set()
+        await worker_read
+        self.assertEqual((await remove_request).status, 200)
+        self.assertNotIn('100', self.app['push_links_cache'])
+        self.assertEqual(await push.fresh(self.app, '100'), {'views': {}})
+        self.assertNotIn('100', self.app['push_links_cache'])
+
+    async def test_failed_live_save_preserves_unexpired_success(self):
+        _, body = await self.save()
+        cached = self.app['push_links_cache']['100']
+        self.app['providers'].linked_tags = AsyncMock(side_effect=TimeoutError())
+        response = await self.client.put(push.API+'/subscriptions', json=body, headers=self.auth())
+        self.assertEqual(response.status, 503)
+        self.assertEqual(self.app['push_links_cache']['100'], cached)
+
+    async def test_rejected_save_does_not_create_a_cache_entry(self):
+        saved, body = await self.save()
+        await self.client.delete(push.API+'/subscriptions/'+saved['id'], headers=self.auth())
+        self.app['providers'].linked_tags = AsyncMock(return_value={'#OTHER': True})
+        response = await self.client.put(push.API+'/subscriptions', json=body, headers=self.auth())
+        self.assertEqual(response.status, 403)
+        self.assertNotIn('100', self.app['push_links_cache'])
 
     async def test_slow_cwl_keeps_fresh_war_and_cancels_unfinished_read(self):
         from utils.todo_data import ViewData, Row

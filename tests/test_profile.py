@@ -14,7 +14,7 @@ from extensions import components
 from extensions.commands import linked_accounts as accounts
 from extensions.commands import profile
 from extensions.events import new_warrior_alert
-from utils import recruit_links, todo_data
+from utils import clash_links, clashperk_links, recruit_links, todo_data
 from utils.constants import NEW_WARRIOR_ALERT_CHANNEL_ID, WARRIORS_UNITED_GUILD_ID
 
 ROLE = 1151305219079155802
@@ -331,6 +331,31 @@ def test_alert_posts_once_with_only_the_staff_role_ping(monkeypatch):
     assert kwargs["user_mentions"] is False and kwargs["mentions_everyone"] is False
     text = _text(_built(kwargs["components"]))
     assert "# ⛩️ New Warrior at the Gate" in text and "No linked accounts" in text and "<@123>" not in text
+
+
+def test_repeat_joins_and_refresh_each_check_both_link_providers(monkeypatch):
+    king_lookup = AsyncMock(return_value=[])
+    perk_lookup = AsyncMock(side_effect=[[], [], None])
+    monkeypatch.setattr(clash_links, "_lookup_shared_links", king_lookup)
+    monkeypatch.setattr(clashperk_links, "lookup", perk_lookup)
+    bot = _bot()
+    ctx = _button_ctx("profile_refresh:123:0:a")
+
+    async def exercise():
+        event = SimpleNamespace(member=_member())
+        for _ in range(2):
+            await new_warrior_alert.new_warrior_joined(event, bot=bot, coc_client=object())
+        await profile.profile_refresh_handler(ctx=ctx, action_id="123:0:a", coc_client=object())
+
+    asyncio.run(exercise())
+
+    assert bot.rest.create_message.await_count == 2
+    for lookup in (king_lookup, perk_lookup):
+        assert len(lookup.await_args_list) == 3
+        assert all(call.kwargs == {"discord_ids": ["123"]} for call in lookup.await_args_list)
+    text = _text(_built(ctx.respond.call_args.kwargs["components"]))
+    assert "Could not reach ClashPerk" in text
+    assert "No linked accounts" not in text
 
 
 @pytest.mark.parametrize("member", [_member(guild=1), _member(bot=True)])

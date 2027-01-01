@@ -1040,6 +1040,7 @@ and after deployment. Existing signup links remain awaiting explicit launch appr
 
 ### Opt-in phone reminders (2026-10-14)
 - Todo has device-specific Phone reminders with linked-account selection, War/CWL toggles and 6h/2h/30m thresholds. Browser permission is requested only on explicit enable.
+- The reminder worker reuses confirmed linked-account results for up to 10 minutes and checks war data on each pass. Saving subscriptions checks links immediately. Reminders for an unlinked account can continue for up to 10 minutes.
 - Notifications aggregate unfinished selected accounts by clan/war/deadline, never one notification per account. Fresh reads bypass Todo caches. SQLite claims prevent duplicate sends across process restarts; overdue deadlines are skipped rather than replayed.
 - Root service worker handles push and opens Todo; it does not cache authenticated pages/API data. Logout removes the current device subscription. Expired subscriptions are cleaned up.
 - VAPID private identity is stored outside source in `.local/cwl-web-data/push-vapid-private.pem` (0600). Existing encrypted backup staging includes `push-vapid-private.pem` alongside `cwl-web.env`; restore both together to preserve existing subscriptions. Local and R2 backups completed after deployment.

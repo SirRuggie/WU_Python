@@ -39,7 +39,7 @@ configuration checked for this pass. Do not treat our Discord OAuth session as a
 ClashKing user token, or claim access to their write API from lookup access.
 
 [ClashPerk linking guide](https://docs.clashperk.com/overview/link-account) documents
-`/link create` and `/verify`. The existing WU adapter uses read-only `/links/query`.
+`/link create` and `/verify`. The WU adapter reads single Discord users through `GET /links/users/{userId}` and uses read-only `QUERY /links/query` for batches and player-tag owner checks.
 No supported third-party account-creation API for ClashPerk was established in this
 research. This does not prove no such API exists. Direct writes to either provider
 were not attempted and no real accounts were linked or transferred during tests.

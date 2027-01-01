@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import time
+import weakref
+from time import monotonic
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -20,6 +22,7 @@ MAX_REMINDER_TIMES = 5
 FRESH_ACCOUNTS_TIMEOUT = 20
 FRESH_VIEW_TIMEOUT = 20
 FRESH_CHECK_TIMEOUT = 75
+LINKS_CACHE_SECONDS = 10 * 60
 SUBSCRIPTION_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS push_subscriptions (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subscription TEXT NOT NULL,
@@ -113,38 +116,48 @@ async def save(request):
         raise web.HTTPBadRequest(text="Select up to 5 different reminder times, from 1 minute to 24 hours")
     if body['enabled'] and not (body['war'] or body['cwl']):
         raise web.HTTPBadRequest(text='Select War or CWL')
-    try:
-        links = await asyncio.wait_for(request.app['providers'].linked_tags(uid), 10)
-    except Exception as exc:
-        raise ProviderUnavailable('Linked accounts could not be checked; reminder settings were not changed') from exc
-    if not set(tags) <= set(links):
-        raise web.HTTPForbidden(text='Only your linked accounts can receive reminders')
-    sid = hashlib.sha256(sub['endpoint'].encode()).hexdigest()
-    row: object
-    def _save_transaction_1(db):
-        nonlocal row
-        existing = db.execute('SELECT * FROM push_subscriptions WHERE id=?', (sid,)).fetchone()
-        # A browser changing Discord identities must explicitly remove its old subscription first.
-        if existing and existing['user_id'] != uid:
-            raise web.HTTPConflict(text='Unsubscribe this browser before using another Discord account')
-        count = db.execute('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?', (uid,)).fetchone()[0]
-        if not existing and count >= 10:
-            raise web.HTTPBadRequest(text='Remove an old device before adding another')
-        if not existing:
-            request.app['store'].local.delete_subscription_claims(sid)
-        db.execute('INSERT INTO push_subscriptions(id,user_id,subscription,enabled,tags,war,cwl,offsets,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subscription=excluded.subscription,enabled=excluded.enabled,tags=excluded.tags,war=excluded.war,cwl=excluded.cwl,offsets=excluded.offsets,updated_at=excluded.updated_at',
-                   (sid, uid, json.dumps(sub), int(body['enabled']), json.dumps(sorted(set(tags))), int(body['war']), int(body['cwl']), json.dumps(sorted(set(offsets), reverse=True)), int(time.time())))
-        row = db.execute('SELECT * FROM push_subscriptions WHERE id=?', (sid,)).fetchone()
-        if not existing:
-            request.app['store'].subscription_recreated(sid)
-    await request.app['store'].run_tx(_save_transaction_1)
+    async with _links_lock(request.app, uid):
+        try:
+            links = await _load_linked_tags(request.app, uid, live=True)
+            links_expires_at = monotonic() + LINKS_CACHE_SECONDS
+        except Exception as exc:
+            raise ProviderUnavailable('Linked accounts could not be checked; reminder settings were not changed') from exc
+        if not set(tags) <= set(links):
+            raise web.HTTPForbidden(text='Only your linked accounts can receive reminders')
+        sid = hashlib.sha256(sub['endpoint'].encode()).hexdigest()
+        row: object
+        active: bool
+        def _save_transaction_1(db):
+            nonlocal row, active
+            existing = db.execute('SELECT * FROM push_subscriptions WHERE id=?', (sid,)).fetchone()
+            # A browser changing Discord identities must explicitly remove its old subscription first.
+            if existing and existing['user_id'] != uid:
+                raise web.HTTPConflict(text='Unsubscribe this browser before using another Discord account')
+            count = db.execute('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?', (uid,)).fetchone()[0]
+            if not existing and count >= 10:
+                raise web.HTTPBadRequest(text='Remove an old device before adding another')
+            if not existing:
+                request.app['store'].local.delete_subscription_claims(sid)
+            db.execute('INSERT INTO push_subscriptions(id,user_id,subscription,enabled,tags,war,cwl,offsets,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subscription=excluded.subscription,enabled=excluded.enabled,tags=excluded.tags,war=excluded.war,cwl=excluded.cwl,offsets=excluded.offsets,updated_at=excluded.updated_at',
+                       (sid, uid, json.dumps(sub), int(body['enabled']), json.dumps(sorted(set(tags))), int(body['war']), int(body['cwl']), json.dumps(sorted(set(offsets), reverse=True)), int(time.time())))
+            row = db.execute('SELECT * FROM push_subscriptions WHERE id=?', (sid,)).fetchone()
+            active = db.execute('SELECT 1 FROM push_subscriptions WHERE user_id=? AND enabled=1 LIMIT 1', (uid,)).fetchone() is not None
+            if not existing:
+                request.app['store'].subscription_recreated(sid)
+        await request.app['store'].run_tx(_save_transaction_1)
+        if active:
+            request.app['push_links_cache'][uid] = (links_expires_at, links.copy())
+        else:
+            request.app['push_links_cache'].pop(uid, None)
     return web.json_response(_public(row))
 
 
 async def remove(request):
     from .app import _require
     uid = _require(request)['user_id']
-    await request.app['store'].remove_push_subscription(request.match_info['sid'], uid)
+    async with _links_lock(request.app, uid):
+        await request.app['store'].remove_push_subscription(request.match_info['sid'], uid)
+        request.app['push_links_cache'].pop(uid, None)
     return web.json_response({'ok': True})
 
 
@@ -233,15 +246,52 @@ async def _fresh_view(kind, load):
         return _unavailable('Fresh reminder data is unavailable')
 
 
+def _links_lock(app, uid):
+    return app['push_links_locks'].setdefault(uid, asyncio.Lock())
+
+
+async def _has_enabled_subscription(app, uid):
+    def read(db):
+        return db.execute('SELECT 1 FROM push_subscriptions WHERE user_id=? AND enabled=1 LIMIT 1', (uid,)).fetchone() is not None
+    return await app['store'].run_read(read)
+
+
+async def _prune_user_links(app, uid):
+    async with _links_lock(app, uid):
+        if not await _has_enabled_subscription(app, uid):
+            app['push_links_cache'].pop(uid, None)
+
+
+async def _load_linked_tags(app, uid, *, live=False):
+    """Only reminder checks reuse links; settings saves always check live."""
+    cache = app['push_links_cache']
+    cached = cache.get(uid)
+    if cached is not None and monotonic() < cached[0]:
+        if not live:
+            return cached[1].copy()
+    else:
+        cache.pop(uid, None)
+    links = await asyncio.wait_for(app['providers'].linked_tags(uid), 10)
+    if not isinstance(links, dict):
+        raise ProviderUnavailable('Linked accounts could not be checked')
+    if not live:
+        cache[uid] = (monotonic() + LINKS_CACHE_SECONDS, links.copy())
+    return links
+
+
 async def fresh(app, uid):
     from .todo import get_clash_client, load_recent_clans
     from utils import todo_data
-    links = await asyncio.wait_for(app['providers'].linked_tags(uid), 10)
     rows: object
     def _fresh_transaction_1(db):
         nonlocal rows
         rows = db.execute('SELECT tags,war,cwl FROM push_subscriptions WHERE user_id=? AND enabled=1', (uid,)).fetchall()
-    await app['store'].run_tx(_fresh_transaction_1)
+    async with _links_lock(app, uid):
+        await app['store'].run_tx(_fresh_transaction_1)
+        if not rows:
+            app['push_links_cache'].pop(uid, None)
+            return {'views': {}}
+        links = await _load_linked_tags(app, uid)
     selected = {tag for row in rows for tag in json.loads(row['tags'])}
     tags = [tag for tag in links if tag in selected][:100]
     if not tags:
@@ -305,6 +355,7 @@ async def process_user(app, uid):
         active = db.execute('SELECT 1 FROM push_subscriptions WHERE user_id=? AND enabled=1 LIMIT 1', (uid,)).fetchone()
     await app['store'].run_tx(_process_user_transaction_1)
     if not active:
+        await _prune_user_links(app, uid)
         return
     snapshot = await asyncio.wait_for(fresh(app, uid), FRESH_CHECK_TIMEOUT)
     now = int(time.time())
@@ -338,6 +389,11 @@ async def worker(app):
     while True:
         try:
             users = await app['store'].push_worker_users(int(time.time()))
+            active_users = set(users)
+            cache = app['push_links_cache']
+            for uid in list(cache):
+                if uid not in active_users:
+                    await _prune_user_links(app, uid)
             sem = asyncio.Semaphore(3)
             async def one(uid):
                 async with sem:
@@ -352,6 +408,8 @@ async def worker(app):
 
 
 async def lifecycle(app):
+    app['push_links_cache'] = {}
+    app['push_links_locks'] = weakref.WeakValueDictionary()
     task = asyncio.create_task(worker(app)) if available() and not app['dev_fixture'] else None
     yield
     if task:
