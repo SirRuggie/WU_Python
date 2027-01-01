@@ -80,6 +80,15 @@ it("Announcements skips comparison; readiness gates publishing; Cancel and stale
       </DashboardPermissions.Provider>,
     );
   await act(async () => render("announce"));
+  expect(
+    api.mock.calls.some(
+      ([path, method]) =>
+        path === "/seasons/1/publication" && (!method || method === "GET"),
+    ),
+  ).toBe(true);
+  expect(api.mock.calls.some(([path]) => path.includes("images=0"))).toBe(
+    false,
+  );
   expect(api.mock.calls.some(([path]) => path.includes("export-preview"))).toBe(
     false,
   );

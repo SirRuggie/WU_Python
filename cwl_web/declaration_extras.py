@@ -6,9 +6,8 @@ from utils.declaration_extras import extras_for
 from .clan_weights import observations
 
 
-def snapshot(request, source):
+def _snapshot(db, sid, source):
     from .app import (
-        _sid,
         _season,
         _latest_publication,
         _rule_rows,
@@ -16,48 +15,58 @@ def snapshot(request, source):
         _revision,
     )
 
-    sid = _sid(request)
-    with request.app["store"].read() as db:
-        _season(db, sid)
-        if source == "published":
-            publication = _latest_publication(db, sid)
-            if not publication:
-                raise web.HTTPConflict(text="No published roster is available")
-            accounts = [
-                dict(row)
-                for row in db.execute(
-                    "SELECT tag,assigned_clan_tag,assigned_clan_name FROM publication_accounts WHERE publication_id=?",
-                    (publication["id"],),
-                )
-            ]
-            clans = _rule_rows(db, sid)
-            basis = publication["version"]
-        else:
-            accounts = _roster_rows(db, sid)
-            clans = _rule_rows(db, sid)
-            basis = _revision(db, sid)
+    _season(db, sid)
+    if source == "published":
+        publication = _latest_publication(db, sid)
+        if not publication:
+            raise web.HTTPConflict(text="No published roster is available")
+        accounts = [
+            dict(row)
+            for row in db.execute(
+                "SELECT tag,assigned_clan_tag,assigned_clan_name FROM publication_accounts WHERE publication_id=?",
+                (publication["id"],),
+            )
+        ]
+        clans = _rule_rows(db, sid)
+        basis = publication["version"]
+    else:
+        accounts = _roster_rows(db, sid)
+        clans = _rule_rows(db, sid)
+        basis = _revision(db, sid)
     return accounts, clans, basis
 
 
+def snapshot(request, source):
+    from .app import _sid
+
+    with request.app["store"].read() as db:
+        return _snapshot(db, _sid(request), source)
+
+
 async def check(request):
-    from .app import _require
+    from .app import _require, _sid
 
     _require(request, "editor")
     source = request.query.get("source", "published")
     if source not in ("published", "draft"):
         raise web.HTTPBadRequest(text="Select the shown roster source")
-    accounts, clans, basis = snapshot(request, source)
-    current_accounts, _, current_revision = snapshot(request, "draft")
+    from utils.roster_player_marks import marks
+
+    sid = _sid(request)
+    store = request.app["store"]
+
+    def read_basis(db):
+        # Bind marks and both roster versions to the same committed snapshot.
+        accounts, clans, basis = _snapshot(db, sid, source)
+        current_accounts, _, current_revision = _snapshot(db, sid, "draft")
+        return accounts, clans, basis, current_accounts, current_revision, marks(db)
+
+    accounts, clans, basis, current_accounts, current_revision, roster_marks = (
+        await store.run_read(read_basis)
+    )
     expected = request.query.get("basis")
     if expected is not None and expected != str(basis):
         raise web.HTTPConflict(text="Roster changed. Refresh before checking members.")
-    from utils.roster_player_marks import marks
-
-    roster_marks: object
-    def _check_transaction_1(db):
-        nonlocal roster_marks
-        roster_marks = marks(db)
-    await request.app['store'].run_tx(_check_transaction_1)
     assigned = {row.get("assigned_clan_tag") for row in accounts}
     lazy = [
         clan

@@ -423,3 +423,12 @@ it.each([
   expect(value.refreshResult).toEqual({ id, status: "failed" });
   expect(endpointReads("export-preview")).toHaveLength(1);
 });
+
+it("requests publication without announcement images only for Declaration", async () => {
+  await act(async () => root.render(<Probe />));
+  const publication = endpointReads("/publication");
+  expect(publication).toHaveLength(1);
+  expect(String(publication[0][0])).toBe(
+    "/api/cwl/seasons/1/publication?images=0",
+  );
+});

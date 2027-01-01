@@ -53,7 +53,10 @@ export default function useDeclarationData(season: string) {
       const [arrival, roster, publication] = await Promise.all([
         readArrival(season, true, force, signal) as Promise<DeclarationArrival>,
         read<DeclarationData["roster"]>(`${path}/roster?background=1`, signal),
-        read<DeclarationData["publication"]>(`${path}/publication`, signal),
+        read<DeclarationData["publication"]>(
+          `${path}/publication?images=0`,
+          signal,
+        ),
       ]);
       if (signal.aborted) throw signal.reason;
       const coherent = publication.published
