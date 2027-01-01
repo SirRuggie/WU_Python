@@ -3807,19 +3807,26 @@ async def _staff_context_write_window(
     expected_owner_id: int | None,
     renew_lease,
 ):
-    """Temporarily reopen one terminal staff thread only when a write is needed."""
+    """Reopen an eligible staff thread only when a context write is needed."""
     if (
         not reopen_terminal_thread
-        or str(ticket_doc.get("status") or "") not in {"approved", "denied"}
+        or str(ticket_doc.get("status") or "") not in {"open", "approved", "denied"}
     ):
         yield
         return
 
+    thread = None
+    if ticket_doc.get("status") == "open":
+        thread = await rest.fetch_channel(staff_id)
+        if not getattr(thread, "is_archived", False) and not getattr(thread, "is_locked", False):
+            yield
+            return
     thread = await _validated_terminal_staff_thread(
         rest,
         ticket_doc,
         staff_id,
         expected_owner_id=expected_owner_id,
+        thread=thread,
     )
     was_archived = bool(getattr(thread, "is_archived", False))
     was_locked = bool(getattr(thread, "is_locked", False))
@@ -3846,8 +3853,10 @@ async def _validated_terminal_staff_thread(
     staff_id: int,
     *,
     expected_owner_id: int | None,
+    thread=None,
 ):
-    thread = await rest.fetch_channel(staff_id)
+    if thread is None:
+        thread = await rest.fetch_channel(staff_id)
     location = ticket_doc.get("location") or {}
     expected_name = thread_service.thread_names(
         str(ticket_doc.get("ticket_type") or ""),
@@ -4105,7 +4114,7 @@ async def deliver_staff_identity_context(
     expected_owner_id = None
     if (
         reopen_terminal_thread
-        and str(ticket_doc.get("status") or "") in {"approved", "denied"}
+        and str(ticket_doc.get("status") or "") in {"open", "approved", "denied"}
     ):
         get_me = getattr(bot, "get_me", None)
         me = get_me() if callable(get_me) else None
@@ -4392,6 +4401,32 @@ async def _mark_open_only_context_terminal(
     return bool(getattr(result, "matched_count", 0))
 
 
+async def _mark_closed_staff_context_not_needed(
+    mongo: MongoClient,
+    state: Mapping,
+    *,
+    now: datetime,
+) -> bool:
+    generation = max(0, _int(state.get("refresh_generation")))
+    result = await mongo.ticket_automation_state.update_one(
+        {
+            "_id": str(state.get("_id") or ""),
+            "refresh_generation": generation if generation else {"$in": [0, None]},
+            **_pending_staff_context_filter(now),
+        },
+        {
+            "$set": {
+                "delivery_state": "not_needed",
+                "delivery_error": None,
+                "checked_at": now,
+                "updated_at": now,
+            },
+            "$unset": {"lease_owner": "", "lease_until": "", "delivery_failed_at": ""},
+        },
+    )
+    return bool(getattr(result, "matched_count", 0))
+
+
 async def recover_pending_staff_identity_contexts(
     *,
     bot: hikari.GatewayBot,
@@ -4425,6 +4460,13 @@ async def recover_pending_staff_identity_contexts(
             if marked:
                 _log.error("staff context recovery ticket missing state=%s", state_id)
             counts["failed"] += 1
+            continue
+
+        if ticket_doc.get("status") == "closed":
+            if await _mark_closed_staff_context_not_needed(mongo, state, now=utcnow()):
+                counts["completed"] += 1
+            else:
+                counts["failed"] += 1
             continue
 
         canonical_staff_id = _location_id(ticket_doc, staff=True)
@@ -4515,6 +4557,7 @@ async def recover_open_staff_identity_contexts(
                 bot,
                 mongo,
                 ticket_doc,
+                reopen_terminal_thread=True,
                 open_only_refresh=True,
             )
         except asyncio.CancelledError:

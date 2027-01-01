@@ -330,3 +330,44 @@ def test_reopen_preserves_pending_ghosted_flag_recovery(monkeypatch):
         assert result.outcome == store.BLOCKED
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind,status", [("close", "closed"), ("reopen", "open")])
+def test_close_and_reopen_context_effects_deliver_408(monkeypatch, kind, status):
+    async def run():
+        doc = _ticket(status=status)
+        doc["linked_accounts"] = {"version": 1}
+        doc["resolution_effects"] = {
+            "kind": kind,
+            "marker": f"{kind}:408",
+            "complete": False,
+            **{step: {"state": "delivered"} for step in (
+                "notification", "staff_notification", "thread_names_candidate", "thread_names_staff")},
+            "staff_context": {"state": "pending"},
+            "hub": {"state": "requested"},
+        }
+        mongo = _mongo(doc)
+        bot = NS(
+            rest=NS(
+                fetch_channel=AsyncMock(return_value=NS(is_archived=False, is_locked=False)),
+                create_message=AsyncMock(return_value=NS(id=408)),
+                edit_message=AsyncMock(),
+            ),
+            get_me=lambda: NS(id=7, username="Fixture"),
+        )
+        monkeypatch.setattr(console.flag_store, "ensure_prior_denial_flag", AsyncMock(return_value=(None, False)))
+        monkeypatch.setattr(console, "build_staff_identity_context", AsyncMock(return_value=console._notice("Applicant context", "Updated fixture")))
+        monkeypatch.setattr(console, "build_staff_chocolate_checklist", lambda _ticket: None)
+        monkeypatch.setattr(console, "_find_staff_context_message", AsyncMock(return_value=None))
+        monkeypatch.setattr(lifecycle, "finish_effects", AsyncMock())
+        monkeypatch.setattr(resolve, "_finalize_effects", AsyncMock(return_value=True))
+        result = await resolve._process_resolution_effects_owned(bot, mongo, doc)
+        assert result.won
+        state = mongo.ticket_automation_state.documents[f"ticket_staff_context:{doc['_id']}"]
+        assert state["delivery_state"] == "delivered"
+        assert state["message_id"] == 408
+        effects = mongo.tickets.documents[doc["_id"]]["resolution_effects"]
+        assert effects["staff_context"]["state"] == "delivered"
+        bot.rest.create_message.assert_awaited_once()
+
+    asyncio.run(run())

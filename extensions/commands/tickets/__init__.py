@@ -70,80 +70,88 @@ async def recover_ticket_workflows(
     global _staff_context_sweep_after, _staff_context_sweep_complete
     global _thread_intake_ready
 
-    _thread_intake_ready = False
-
-    await store.ensure_indexes(mongo)
-    _slot_backfill, _slot_reconcile = await ticket_runtime.recover_ticket_runtime(mongo)
-    blockers = await ticket_runtime.runtime_blocker_status(mongo)
-    if blockers.blocked:
-        # Legacy in-flight welcome deliveries and legacy-vs-legacy open-ticket
-        # conflicts (duplicate channel tickets are normal, uncleaned legacy
-        # reality) must never block the new thread system. Only a conflict
-        # where the thread runtime itself owns one side of the collision is
-        # unsafe to ignore -- keep raising for that case alone.
-        thread_route_conflicts = 0
-        thread_conflict_query: dict = {}
-        if blockers.unresolved_conflicts:
-            thread_conflict_query = ticket_runtime.thread_open_conflict_query()
-            thread_route_conflicts = await mongo.ticket_open_slots.count_documents(
-                thread_conflict_query
-            )
-        if thread_route_conflicts:
-            thread_conflict_ids = await ticket_runtime._bounded_document_ids(
-                mongo.ticket_open_slots, thread_conflict_query
-            )
-            details: list[str] = []
-            if thread_conflict_ids:
-                details.append(
-                    "open-ticket conflicts=" + ",".join(thread_conflict_ids)
+    try:
+        await store.ensure_indexes(mongo)
+        _slot_backfill, _slot_reconcile = await ticket_runtime.recover_ticket_runtime(mongo)
+        blockers = await ticket_runtime.runtime_blocker_status(mongo)
+        if blockers.blocked:
+            # Legacy in-flight welcome deliveries and legacy-vs-legacy open-ticket
+            # conflicts (duplicate channel tickets are normal, uncleaned legacy
+            # reality) must never block the new thread system. Only a conflict
+            # where the thread runtime itself owns one side of the collision is
+            # unsafe to ignore -- keep raising for that case alone.
+            thread_route_conflicts = 0
+            thread_conflict_query: dict = {}
+            if blockers.unresolved_conflicts:
+                thread_conflict_query = ticket_runtime.thread_open_conflict_query()
+                thread_route_conflicts = await mongo.ticket_open_slots.count_documents(
+                    thread_conflict_query
                 )
-            suffix = f" ({'; '.join(details)})" if details else ""
-            raise RuntimeError(
-                f"shared ticket recovery remains blocked by a thread-route "
-                f"conflict{suffix}"
+            if thread_route_conflicts:
+                thread_conflict_ids = await ticket_runtime._bounded_document_ids(
+                    mongo.ticket_open_slots, thread_conflict_query
+                )
+                details: list[str] = []
+                if thread_conflict_ids:
+                    details.append(
+                        "open-ticket conflicts=" + ",".join(thread_conflict_ids)
+                    )
+                suffix = f" ({'; '.join(details)})" if details else ""
+                raise RuntimeError(
+                    f"shared ticket recovery remains blocked by a thread-route "
+                    f"conflict{suffix}"
+                )
+            ids_parts: list[str] = []
+            if blockers.pending_delivery_ids:
+                ids_parts.append("deliveries:" + ",".join(blockers.pending_delivery_ids))
+            if blockers.conflict_slot_ids:
+                ids_parts.append("conflicts:" + ",".join(blockers.conflict_slot_ids))
+            ids_suffix = f" ids={';'.join(ids_parts)}" if ids_parts else ""
+            print(
+                "[Tickets] legacy_blockers_ignored "
+                f"legacy_deliveries={blockers.legacy_pending_deliveries} "
+                f"open_ticket_conflicts={blockers.unresolved_conflicts}"
+                f"{ids_suffix}"
             )
-        ids_parts: list[str] = []
-        if blockers.pending_delivery_ids:
-            ids_parts.append("deliveries:" + ",".join(blockers.pending_delivery_ids))
-        if blockers.conflict_slot_ids:
-            ids_parts.append("conflicts:" + ",".join(blockers.conflict_slot_ids))
-        ids_suffix = f" ids={';'.join(ids_parts)}" if ids_parts else ""
-        print(
-            "[Tickets] legacy_blockers_ignored "
-            f"legacy_deliveries={blockers.legacy_pending_deliveries} "
-            f"open_ticket_conflicts={blockers.unresolved_conflicts}"
-            f"{ids_suffix}"
+        # Show saved bulk-batch state before recovery and once more after recovery
+        # changes any partial migration checkpoints. This is best-effort only.
+        legacy_bulk.request_migration_overview_startup_verification()
+        await legacy_bulk.refresh_migration_overview(bot, mongo)
+        creation_kwargs = {
+            "bot": bot,
+            "mongo": mongo,
+            "limit": CREATION_RECOVERY_LIMIT,
+        }
+        if coc_client is not None:
+            creation_kwargs["coc_client"] = coc_client
+        creation = await thread_service.recover_pending_thread_ticket_creations(
+            **creation_kwargs
         )
-    # Show saved bulk-batch state before recovery and once more after recovery
-    # changes any partial migration checkpoints. This is best-effort only.
-    legacy_bulk.request_migration_overview_startup_verification()
-    await legacy_bulk.refresh_migration_overview(bot, mongo)
-    creation_kwargs = {
-        "bot": bot,
-        "mongo": mongo,
-        "limit": CREATION_RECOVERY_LIMIT,
-    }
-    if coc_client is not None:
-        creation_kwargs["coc_client"] = coc_client
-    creation = await thread_service.recover_pending_thread_ticket_creations(
-        **creation_kwargs
-    )
-    migration = await legacy_migration.recover_pending_legacy_migrations(
-        bot=bot, mongo=mongo, limit=MIGRATION_RECOVERY_LIMIT
-    )
-    await legacy_bulk.refresh_migration_overview(bot, mongo)
-    async def queue_context_after_account_sync(ticket_doc: dict) -> str | None:
-        return await console.queue_staff_identity_context(mongo, ticket_doc)
+        migration = await legacy_migration.recover_pending_legacy_migrations(
+            bot=bot, mongo=mongo, limit=MIGRATION_RECOVERY_LIMIT
+        )
+        await legacy_bulk.refresh_migration_overview(bot, mongo)
+        async def queue_context_after_account_sync(ticket_doc: dict) -> str | None:
+            return await console.queue_staff_identity_context(mongo, ticket_doc)
 
-    account_identities = (
-        await account_sync.recover_pending_account_syncs(
-            mongo,
-            coc_client,
-            limit=ACCOUNT_SYNC_RECOVERY_LIMIT,
-            after_sync=queue_context_after_account_sync,
+        account_identities = (
+            await account_sync.recover_pending_account_syncs(
+                mongo,
+                coc_client,
+                limit=ACCOUNT_SYNC_RECOVERY_LIMIT,
+                after_sync=queue_context_after_account_sync,
+            )
+            if coc_client is not None
+            else {"processed": 0, "completed": 0, "failed": 0}
         )
-        if coc_client is not None
-        else {"processed": 0, "completed": 0, "failed": 0}
+    except (Exception, asyncio.CancelledError):
+        _thread_intake_ready = False
+        raise
+    _thread_intake_ready = (
+        not any(int(result.get("failed", 0)) for result in (creation, migration, account_identities))
+        and int(creation.get("processed", 0)) < CREATION_RECOVERY_LIMIT
+        and int(migration.get("processed", 0)) < MIGRATION_RECOVERY_LIMIT
+        and int(account_identities.get("processed", 0)) < ACCOUNT_SYNC_RECOVERY_LIMIT
     )
     # Account recovery can change the staff account/Chocolate panels, including
     # for terminal denials. Queue those changes first, then drain the durable
@@ -204,11 +212,10 @@ async def recover_ticket_workflows(
         # Let StartupReconciler schedule another background pass; the final
         # exact-size batch conservatively causes one harmless empty pass.
         raise RuntimeError("ticket workflow recovery has another bounded batch pending")
-    _thread_intake_ready = True
 
 
 def thread_intake_ready() -> bool:
-    """Whether shared durability and all thread workflow recovery completed."""
+    """Whether shared durability and intake-critical recovery completed."""
     return _thread_intake_ready
 
 
