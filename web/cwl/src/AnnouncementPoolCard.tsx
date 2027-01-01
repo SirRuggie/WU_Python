@@ -21,6 +21,7 @@ import type { Pool } from "./api";
 
 export default function AnnouncementPoolCard({
   pool,
+  showMore = true,
   status,
   statusAction,
   channel,
@@ -35,6 +36,7 @@ export default function AnnouncementPoolCard({
   onEdit,
 }: {
   pool: Pool;
+  showMore?: boolean;
   status: AnnouncementStatus;
   statusAction?: ReactNode;
   channel: string;
@@ -100,7 +102,7 @@ export default function AnnouncementPoolCard({
             </Button>
           ))}
       </div>
-      <details className="announcement-more">
+      <details className="announcement-more" hidden={!showMore}>
         <summary>More</summary>
         <div ref={setMoreTarget} />
       </details>

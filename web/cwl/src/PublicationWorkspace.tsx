@@ -89,7 +89,10 @@ export default function PublicationWorkspace({
   const publicationCallback = useRef(onPublication);
   publicationCallback.current = onPublication;
 
+  const [imageTestAttention, setImageTestAttention] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
+  const [imageTestsTarget, setImageTestsTarget] =
+    useState<HTMLDivElement | null>(null);
   const [imageRecoveryPool, setImageRecoveryPool] = useState<Pool | null>(null);
   const imageDetails = useRef<HTMLDetailsElement>(null);
   const [changesReady, setChangesReady] = useState(false);
@@ -896,6 +899,8 @@ export default function PublicationWorkspace({
         <div>
           <ManageBridgeWorkspace
             refreshTarget={announcementRefreshTarget}
+            onTestsTarget={setImageTestsTarget}
+            imageTestAttention={imageTestAttention}
             onImageRecovery={(pool) => {
               setImageRecoveryPool(pool);
               setImagesOpen(true);
@@ -925,12 +930,15 @@ export default function PublicationWorkspace({
             className="card"
             onToggle={(event) => setImagesOpen(event.currentTarget.open)}
           >
-            <summary className="target-summary-44">Testing and images</summary>
-            {imagesOpen && (
+            <summary className="target-summary-44">Clan images</summary>
+            {(imagesOpen || !!imageTestsTarget) && (
               <ClanRosterImages
                 key={seasonId}
                 seasonId={seasonId}
                 version={draft?.published?.version ?? null}
+                embeddedTests
+                testsTarget={imageTestsTarget}
+                onTestAttentionChange={setImageTestAttention}
                 recoveryPool={imageRecoveryPool}
               />
             )}

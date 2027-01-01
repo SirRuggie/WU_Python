@@ -316,8 +316,8 @@
 .announcement-status-details p {
   overflow-wrap: anywhere;
 }
-.announcement-page-action {
-  min-height: 88px;
+.announcement-page-action p:empty {
+  display: none;
 }
 .announcement-tests {
   margin-block: var(--wu-space-4);
@@ -332,10 +332,30 @@
   border-color: var(--wu-accent);
 }
 
-.announcement-read-feedback {
-  height: 4.5em;
-  overflow: auto;
+.announcement-refresh-area {
+  position: relative;
+  padding-bottom: 44px;
 }
-.announcement-read-feedback .notice {
-  margin: 0;
+.announcement-refresh-error {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(300px, 85vw);
+}
+.announcement-refresh-error summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.announcement-refresh-error[open] {
+  background: var(--wu-surface);
+  padding: 8px;
+  border: 1px solid var(--wu-border);
+  border-radius: 8px;
+}
+.announcement-refresh-error p {
+  overflow-wrap: anywhere;
 }

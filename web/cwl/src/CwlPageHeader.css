@@ -207,3 +207,16 @@
     text-wrap: wrap;
   }
 }
+
+/* Announcement feedback is rendered through the header refresh portal. Let its
+   extra wrapper participate in the shared grid while feedback stays overlaid. */
+.shell .cwl-flow-header {
+  position: relative;
+}
+.shell .cwl-flow-header .announcement-refresh-area,
+.shell .cwl-flow-header .announcement-refresh-area > .refresh-control {
+  display: contents;
+}
+.shell .cwl-flow-header .announcement-refresh-error {
+  top: 100%;
+}

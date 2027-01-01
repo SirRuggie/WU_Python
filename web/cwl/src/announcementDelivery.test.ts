@@ -140,3 +140,24 @@ it("reports live image progress and requires the current version for aggregate c
   expect(announcementPoolComplete(entry, false, 4)).toBe(false);
   expect(announcementPoolComplete(entry, false, 2)).toBe(true);
 });
+
+it.each(["stopped", "awaiting_announcement"])(
+  "prioritizes unconfirmed announcement failures over %s",
+  (sequenceState) => {
+    for (const state of ["failed", "stale", "uncertain"] as const) {
+      const entry = completePool();
+      entry.sequence!.status = sequenceState as "stopped";
+      entry.sequence!.announcement_confirmed = false;
+      entry.delivery = { status: state, error: "Delivery failed" };
+      expect(announcementPoolStatus(entry)).toEqual(
+        state === "uncertain"
+          ? {
+              label: "Check Discord",
+              tone: "warning",
+              reason: "The announcement may already have posted.",
+            }
+          : { label: "Failed", tone: "danger", reason: "Delivery failed" },
+      );
+    }
+  },
+);

@@ -50,6 +50,8 @@ import {
 
 type Props = {
   refreshTarget?: HTMLElement | null;
+  imageTestAttention?: boolean;
+  onTestsTarget?: (target: HTMLDivElement | null) => void;
   publication?: Pick<PublicationDraft, "published" | "last_publication">;
   onFinalize?: () => void;
   seasonLabel?: string;
@@ -89,6 +91,8 @@ const safeMessageUrl = (url: string | null | undefined) =>
 
 export default function ManageBridgeWorkspace({
   refreshTarget,
+  onTestsTarget,
+  imageTestAttention = false,
   seasonId,
   seasonLabel = "",
   publication,
@@ -729,17 +733,29 @@ export default function ManageBridgeWorkspace({
     (pool) => bridge?.pools[pool].delivery?.status === "sent",
   );
   const testsNeedAttention =
+    imageTestAttention ||
     Object.values(testAttention).some(Boolean) ||
     !!testUrl ||
     (!!confirmation && confirmation !== "refresh") ||
     (testsOpen && notice?.kind === "error");
   const refreshControl = (
-    <RefreshControl
-      updatedAt={updatedAt}
-      busy={loading}
-      disabled={busy}
-      onRefresh={reviewRefresh}
-    />
+    <div className="announcement-refresh-area">
+      <RefreshControl
+        updatedAt={updatedAt}
+        busy={loading}
+        disabled={busy}
+        onRefresh={reviewRefresh}
+      />
+      {bridgeError && (
+        <details className="announcement-refresh-error">
+          <summary>Status refresh failed · Details</summary>
+          <div role="alert">
+            <p>Last status shown; sending paused.</p>
+            <p>{bridgeError}</p>
+          </div>
+        </details>
+      )}
+    </div>
   );
   return (
     <section
@@ -776,25 +792,6 @@ export default function ManageBridgeWorkspace({
           role={notice.kind === "error" ? "alert" : "status"}
         >
           {notice.text}
-        </div>
-      )}
-      {(bridge || bridgeError) && (
-        <div className="announcement-read-feedback">
-          {bridgeError && (
-            <div className="notice error" role="alert">
-              <p>
-                {bridge
-                  ? "Status refresh failed. Last status shown; sending paused."
-                  : bridgeError}
-              </p>
-              {bridge && (
-                <details>
-                  <summary>Refresh details</summary>
-                  <p>{bridgeError}</p>
-                </details>
-              )}
-            </div>
-          )}
         </div>
       )}
       {channelsError && (
@@ -858,35 +855,42 @@ export default function ManageBridgeWorkspace({
                     <AnnouncementPoolCard
                       key={pool}
                       pool={pool}
+                      showMore={delivery?.status === "sent"}
                       sequence={
                         <>
-                          {!entry.image_update && (
-                            <AnnouncementSequenceStatus
-                              key={`${seasonId}:${pool}`}
-                              seasonId={seasonId}
-                              pool={pool}
-                              sequence={entry.sequence}
-                              compact
-                              channelId={entry.channel_id}
-                              messageUrl={
-                                entry.sequence?.message_url ||
-                                delivery?.message_url
-                              }
-                              announcementSent={delivery?.status === "sent"}
-                              channelName={
-                                channels.find(
-                                  (channel) =>
-                                    channel.id === entry.sequence?.channel_id,
-                                )?.name
-                                  ? `#${channels.find((channel) => channel.id === entry.sequence?.channel_id)!.name}`
-                                  : "the reviewed channel"
-                              }
-                              canSend={canManage && !busy}
-                              statusUnavailable={!!bridgeError}
-                              statusStale={!!bridgeError && !pollStopped}
-                              onRefresh={() => load(false)}
-                            />
-                          )}
+                          {!entry.image_update &&
+                            !(
+                              !entry.sequence?.announcement_confirmed &&
+                              ["failed", "stale", "uncertain"].includes(
+                                delivery?.status || "",
+                              )
+                            ) && (
+                              <AnnouncementSequenceStatus
+                                key={`${seasonId}:${pool}`}
+                                seasonId={seasonId}
+                                pool={pool}
+                                sequence={entry.sequence}
+                                compact
+                                channelId={entry.channel_id}
+                                messageUrl={
+                                  entry.sequence?.message_url ||
+                                  delivery?.message_url
+                                }
+                                announcementSent={delivery?.status === "sent"}
+                                channelName={
+                                  channels.find(
+                                    (channel) =>
+                                      channel.id === entry.sequence?.channel_id,
+                                  )?.name
+                                    ? `#${channels.find((channel) => channel.id === entry.sequence?.channel_id)!.name}`
+                                    : "the reviewed channel"
+                                }
+                                canSend={canManage && !busy}
+                                statusUnavailable={!!bridgeError}
+                                statusStale={!!bridgeError && !pollStopped}
+                                onRefresh={() => load(false)}
+                              />
+                            )}
                           {delivery?.status === "sent" && (
                             <AnnouncementDeletedRecovery
                               compactStatus
@@ -906,8 +910,16 @@ export default function ManageBridgeWorkspace({
                               roleNames={entry.role_ids.map(
                                 (id) =>
                                   roles.items.find((role) => role.id === id)
-                                    ?.name || "Deleted role",
+                                    ?.name ||
+                                  (roles.error
+                                    ? "Deleted role"
+                                    : "Checking role…"),
                               )}
+                              firstLine={
+                                drafts[pool].body
+                                  .split(/\r?\n/)
+                                  .find((line) => line.trim()) || entry.title
+                              }
                               clans={
                                 entry.sequence?.published_clans?.map(
                                   (clan) => ({
@@ -1072,12 +1084,17 @@ export default function ManageBridgeWorkspace({
                                 Check Discord
                               </Button>
                             )}
-                          {!["info", "danger"].includes(status.tone) &&
-                            entry.image_update?.state !== "uncertain" &&
-                            !(
-                              entry.sequence?.sequence_id &&
-                              entry.sequence.status === "stopped"
-                            ) &&
+                          {((status.tone === "warning" &&
+                            delivery?.status === "uncertain" &&
+                            !entry.sequence?.announcement_confirmed) ||
+                            (status.tone === "success" &&
+                              delivery?.status === "sent" &&
+                              entry.image_update?.state !== "uncertain" &&
+                              !(
+                                entry.sequence?.sequence_id &&
+                                entry.sequence.status === "stopped"
+                              ) &&
+                              !!discordDestination)) &&
                             !!discordDestination && (
                               <a
                                 className="target-44"
@@ -1136,7 +1153,7 @@ export default function ManageBridgeWorkspace({
                     </Button>
                     <p className="announcement-muted">
                       {completedPools.length === 1
-                        ? `${completedPools[0] === "main" ? "Lazy" : "Main"} not sent yet`
+                        ? `${completedPools[0] === "main" ? "Lazy" : "Main"} not ${bridge.pools[completedPools[0] === "main" ? "lazy" : "main"].delivery?.status === "sent" ? "finished" : "sent"} yet`
                         : !readyPools.length
                           ? "Check publication, message settings and delivery status above."
                           : ""}
@@ -1148,11 +1165,15 @@ export default function ManageBridgeWorkspace({
                 className="announcement-tests"
                 open={testsOpen || testsNeedAttention}
                 onToggle={(event) => {
+                  if (testsNeedAttention) event.currentTarget.open = true;
                   setTestsOpen(event.currentTarget.open);
                   if (event.currentTarget.open) setTestsOpened(true);
                 }}
               >
                 <summary>Tests</summary>
+                {(testsOpened || testsOpen || testsNeedAttention) && (
+                  <div ref={onTestsTarget} />
+                )}
                 {(testsOpened || testsOpen || testsNeedAttention) &&
                   pools.map((pool) => (
                     <section
@@ -1299,7 +1320,7 @@ export default function ManageBridgeWorkspace({
             roleNames: bridge.pools[pool].role_ids.map(
               (id) =>
                 roles.items.find((role) => role.id === id)?.name ||
-                "Deleted role",
+                (roles.error ? "Deleted role" : "Checking role…"),
             ),
             clans: bridge.pools[pool].sequence?.published_clans,
             firstLine:

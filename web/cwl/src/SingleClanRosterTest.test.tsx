@@ -62,10 +62,10 @@ beforeEach(async () => {
     method === "POST"
       ? { url: "https://discord.com/channels/1/2/3" }
       : path === "/manage/announcement-test-channel"
-        ? {channel_id: "", channel_name: "", revision: 0}
+        ? { channel_id: "", channel_name: "", revision: 0 }
         : path === "/announcement-channels"
-        ? { channels: [] }
-        : { version: 3, season: "Test", clans },
+          ? { channels: [] }
+          : { version: 3, season: "Test", clans },
   );
   host = document.createElement("div");
   document.body.append(host);
@@ -219,4 +219,31 @@ it("confirmation disables the rail and cannot change the reviewed clan", async (
   expect(api.mock.calls.find((call) => call[1] === "POST")?.[0]).toBe(
     "/seasons/1/roster-images/%23AAA/test",
   );
+});
+
+it("reports failed test reads as attention until recovery", async () => {
+  const attention = vi.fn();
+  api.mockRejectedValueOnce(new Error("Test read failed"));
+  await act(async () =>
+    root.render(
+      <SingleClanRosterTest
+        seasonId="1"
+        version={4}
+        acquire={acquire}
+        onAttentionChange={attention}
+      />,
+    ),
+  );
+  expect(attention).toHaveBeenLastCalledWith(true);
+  await act(async () =>
+    root.render(
+      <SingleClanRosterTest
+        seasonId="1"
+        version={5}
+        acquire={acquire}
+        onAttentionChange={attention}
+      />,
+    ),
+  );
+  expect(attention).toHaveBeenLastCalledWith(false);
 });
