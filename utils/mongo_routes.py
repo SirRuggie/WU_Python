@@ -63,6 +63,7 @@ DEFAULT_ROUTES = MappingProxyType({
     'player_clan_watches': Namespace("settings", 'player_clan_watches'),
     'clan_roster_snapshots': Namespace("settings", 'clan_roster_snapshots'),
     'todo_sessions': Namespace("settings", 'todo_sessions'),
+    'card_collections': Namespace("settings", 'card_collections'),
     'card_inventories': Namespace("settings", 'card_inventories'),
     'card_trades': Namespace("settings", 'card_trades'),
     'emoji_registry': Namespace("settings", 'emoji_registry'),

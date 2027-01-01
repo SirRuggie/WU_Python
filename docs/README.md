@@ -76,9 +76,9 @@ before changing durable documentation.
   card layout, merged ClashKing + ClashPerk links, paging, Refresh, failure accounting.
 - [member-roles-card.md](member-roles-card.md) — private member roles, registry groups and account links.
 
-- [clash-of-cards.md](clash-of-cards.md) — `/cards`, the 60-card catalog,
-  exception-only update flow, durable inventory shape, freshness rules,
-  family matching, managed trade reservations, and the guarded scanner preview.
+- [clash-of-cards-2027.md](clash-of-cards-2027.md) — January 2027 card collections,
+  the Events access switch, dashboard matching and Discord `/cards`.
+- [clash-of-cards.md](clash-of-cards.md) — retired August 2026 tracker.
 
 - [todo-dashboard.md](todo-dashboard.md) — `/todo`, as built. Data sources, the
   four views, layout rules and why, the freshness stamp, emoji slots, verified

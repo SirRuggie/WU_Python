@@ -112,6 +112,7 @@ const WeightTrial = lazy(() => import("./weightTrial/WeightTrial"));
 const SeasonsPage = lazy(() => import("./SeasonsPage"));
 const WarsWorkspace = lazy(() => import("./activity/WarsWorkspace"));
 const EventsWorkspace = lazy(() => import("./activity/EventsWorkspace"));
+const CardEventWorkspace = lazy(() => import("./cardEvent/CardEventWorkspace"));
 const BaseBank = lazy(() => import("./BaseBank"));
 const DashboardSearch = lazy(() => import("./DashboardSearch"));
 const ArrivalCheck = lazy(() => import("./ArrivalCheck"));
@@ -814,6 +815,9 @@ function App() {
         return false;
       }
     }
+    if (view === "card-event" && rosterBusy) return false;
+    if (view === "card-event" && cwlDirty)
+      return deferCwlLeave("Discard unsaved cards?", action);
     if (view === "staff" && rosterBusy) return false;
     if (view === "staff" && cwlDirty)
       return deferCwlLeave(
@@ -865,6 +869,7 @@ function App() {
   };
   function allowedView(next: View): View {
     if (!session) return "home";
+    if (next === "card-event") return next;
     return visibleNavigationSections(
       session.can_edit,
       session.is_owner,
@@ -2493,7 +2498,17 @@ function App() {
                 <EventsWorkspace
                   key={session.user.id}
                   canEdit={session.can_edit}
+                  isOwner={session.is_owner}
+                  onCards={() => changeView("card-event")}
                   onWars={() => changeView("wars", "", "cwl")}
+                />
+              )}
+              {view === "card-event" && (
+                <CardEventWorkspace
+                  key={session.user.id}
+                  onBack={() => changeView("events")}
+                  onDirty={setCwlDirty}
+                  onWorking={setRosterBusy}
                 />
               )}
               {view === "home" && (

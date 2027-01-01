@@ -141,6 +141,7 @@ class MongoClient(AsyncMongoClient):
         self.todo_sessions = collection_for(self, "todo_sessions", routes=routes)
         # Durable, member-owned Clash of Cards inventories.  One document per
         # player tag; event cards are not exposed by Supercell's public API.
+        self.card_collections = collection_for(self, "card_collections", routes=routes)
         self.card_inventories = collection_for(self, "card_inventories", routes=routes)
         # Two-party card proposals and their expiring reservations. Completed
         # rows remain as a compact audit trail; no screenshots or tokens live here.

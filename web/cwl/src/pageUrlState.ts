@@ -10,6 +10,9 @@ export const pageParamSpecs: Partial<
   Record<DashboardView, Record<string, ParamSpec>>
 > = {
   "fwa-settings": { points: { values: ["settings", "clans"], fallback: "" } },
+  "card-event": {
+    tab: { values: ["mine", "trades", "everyone"], fallback: "mine" },
+  },
   roster: {
     tab: {
       values: ["assign", "compare", "rules", "weights"],

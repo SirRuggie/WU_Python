@@ -359,6 +359,9 @@ def login_destination(query):
         return "/clan-weights" + ("?" + urlencode(params) if params else "")
     if view == "signups":
         view = "signup"
+    if view == "card-event":
+        tab = query.get("tab")
+        return "/events/cards" + ("?" + urlencode({"tab": tab}) if tab in {"trades", "everyone"} else "")
     if view not in {"home", "search", "wars", "events", "todo", "signup", "assignments", "bases"}:
         return ""
     return {'home':'/', 'todo':'/tasks'}.get(view, '/' + view)
@@ -366,7 +369,7 @@ def login_destination(query):
 
 def saved_login_destination(request):
     value = request.cookies.get(RETURN_COOKIE, "")
-    if value in {'/', '/signup', '/assignments', '/tasks', '/wars', '/events', '/search', '/bases', '/clan-weights', '/my-signups'}:
+    if value in {'/', '/signup', '/assignments', '/tasks', '/wars', '/events', '/events/cards', '/search', '/bases', '/clan-weights', '/my-signups'}:
         return value
     if len(value) <= 2048:
         path, _, query = value.partition('?')
@@ -384,6 +387,10 @@ def saved_login_destination(request):
         if path == '/clan-weights':
             params = {key: values[0] for key, values in parse_qs(query).items()}
             params['view'] = 'weight-trial'
+            return login_destination(params)
+        if path == '/events/cards':
+            params = {key: values[0] for key, values in parse_qs(query).items()}
+            params['view'] = 'card-event'
             return login_destination(params)
         if path in ('/server/members', '/server/member-timezones'):
             params = {key: values[0] for key, values in parse_qs(query).items()}
@@ -2472,6 +2479,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
         with app["store"].tx() as db:
             db.execute("INSERT OR IGNORE INTO seasons(label,signup_open) VALUES ('Development season',1)")
     app["providers"] = providers or LiveProviders()
+    app["card_event_membership_cache"] = {"lock": asyncio.Lock()}
     app["oauth_states"] = OrderedDict()
     app["auth_rate_buckets"] = OrderedDict()
     app["oauth"] = oauth or {"client_id": os.getenv("CWL_DISCORD_CLIENT_ID", ""), "client_secret": os.getenv("CWL_DISCORD_CLIENT_SECRET", ""), "redirect_uri": os.getenv("CWL_DISCORD_REDIRECT_URI", "")}
@@ -2563,6 +2571,8 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     ]
     from .base_bank import routes as base_bank_routes
     routes.extend(base_bank_routes())
+    from .card_event import routes as card_event_routes
+    routes.extend(card_event_routes())
     routes.extend(announcement_routes())
     routes.extend(manage_bridge_routes())
     from .roster_images import routes as roster_image_routes
@@ -2622,7 +2632,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
             return response
         app.router.add_get("/", index_page)
         app.router.add_get("/index.html", index_page)
-        for path in ('signup', 'assignments', 'tasks', 'wars', 'events', 'search', 'bases', 'clan-weights', 'weight', 'weights', 'weight-trial', 'my-signups', *(path.lstrip('/') for path in CWL_PAGE_PATHS.values()), *(path.lstrip('/') for path in MANAGEMENT_PAGE_PATHS.values())):
+        for path in ('signup', 'assignments', 'tasks', 'wars', 'events', 'events/cards', 'search', 'bases', 'clan-weights', 'weight', 'weights', 'weight-trial', 'my-signups', *(path.lstrip('/') for path in CWL_PAGE_PATHS.values()), *(path.lstrip('/') for path in MANAGEMENT_PAGE_PATHS.values())):
             app.router.add_get('/' + path, index_page)
             app.router.add_get('/' + path + '/', index_page)
         async def town_hall_index_page(request):
