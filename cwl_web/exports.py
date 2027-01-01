@@ -282,5 +282,5 @@ async def export_preview(request):
         nonlocal result
         result = _export_snapshot(db, season_id, kind, basis, datetime.now(timezone.utc).isoformat())
         result = decorate_export_snapshot(db, season_id, result)
-    await _store(request).run_tx(_export_preview_transaction_1)
+    await _store(request).run_read(_export_preview_transaction_1)
     return web.json_response(result, headers={"Cache-Control": "no-store"})

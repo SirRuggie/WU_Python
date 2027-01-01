@@ -312,7 +312,10 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             self.assertEqual(list(db.iterdump()), dump)
 
-    async def test_bonus_history_includes_owned_import_source_without_writes(self):
+    @patch('cwl_web.home_roster.advance', new_callable=AsyncMock, return_value=True)
+    async def test_bonus_history_includes_owned_import_source_without_writes(self, _home_snapshot_worker):
+        # Publishing wakes a separate writer; keep the full dump comparison
+        # scoped to the export read rather than an unrelated snapshot retry.
         await self.setup_published()
         with self.app['store'].tx() as db:
             other = db.execute("INSERT INTO seasons(label,status,signup_open,history_only) VALUES ('2026-08','archived',0,1)").lastrowid

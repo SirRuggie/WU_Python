@@ -4,16 +4,17 @@ import {
 } from "./declarationMarks";
 import type { FillerSaveResult } from "./RosterFillerCheckbox";
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { validDeclarationExtraMembers } from "./declarationGroups";
 import type { DeclarationExtraResponse } from "./declarationExtras";
 
-/** A single explicit page-load/Refresh read. No periodic or visibility polling. */
+/** A page-load/Refresh read with one conflict recovery. No polling. */
 export default function useDeclarationExtras(
   season: string,
   source: "draft" | "published",
   basis: number | null,
   enabled: boolean,
+  waitForSaves?: (signal: AbortSignal) => Promise<void>,
 ) {
   const [data, setData] = useState<DeclarationExtraResponse>();
   const [loading, setLoading] = useState(false);
@@ -22,6 +23,9 @@ export default function useDeclarationExtras(
   const sequence = useRef(0);
   const explicitRead = useRef(0);
   const previousScope = useRef("");
+  const waitForSavesRef = useRef(waitForSaves);
+  waitForSavesRef.current = waitForSaves;
+  const activeRead = useRef<AbortController | null>(null);
   const [refreshResult, setRefreshResult] = useState<{
     id: number;
     status: "pending" | "success" | "failed";
@@ -29,6 +33,7 @@ export default function useDeclarationExtras(
   useEffect(() => {
     const current = ++sequence.current;
     const controller = new AbortController();
+    activeRead.current = controller;
     let disposed = false;
     const scope = `${season}:${source}:${basis}:${enabled}`;
     if (previousScope.current !== scope) setData(undefined);
@@ -40,13 +45,51 @@ export default function useDeclarationExtras(
         disposed = true;
         controller.abort();
       };
-    const timer = setTimeout(() => controller.abort(), 45000);
-    void api<DeclarationExtraResponse>(
-      `/seasons/${season}/declaration-extras?source=${source}&basis=${basis}${refreshNonce ? "&refresh=1" : ""}`,
-      "GET",
-      undefined,
-      { signal: controller.signal },
-    )
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const path = `/seasons/${season}/declaration-extras?source=${source}&basis=${basis}`;
+    async function read(force: boolean) {
+      try {
+        return await Promise.race([
+          api<DeclarationExtraResponse>(
+            `${path}${force ? "&refresh=1" : ""}`,
+            "GET",
+            undefined,
+            { signal: controller.signal, retry: false },
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              reject(new DOMException("Read timed out", "TimeoutError"));
+            }, 45000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function check() {
+      try {
+        return await read(!!refreshNonce);
+      } catch (cause) {
+        if (
+          disposed ||
+          controller.signal.aborted ||
+          current !== sequence.current ||
+          !(cause instanceof ApiError) ||
+          cause.status !== 409
+        )
+          throw cause;
+        await waitForSavesRef.current?.(controller.signal);
+        if (
+          disposed ||
+          controller.signal.aborted ||
+          current !== sequence.current
+        )
+          throw new DOMException("Read canceled", "AbortError");
+        return read(false);
+      }
+    }
+    void check()
       .then((result) => {
         if (!disposed && current === sequence.current) {
           if (
@@ -118,6 +161,8 @@ export default function useDeclarationExtras(
       ),
     refreshResult,
     refresh: () => {
+      activeRead.current?.abort();
+      sequence.current++;
       const id = ++explicitRead.current;
       setRefreshResult({ id, status: "pending" });
       setRefreshNonce(id);

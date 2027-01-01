@@ -34,3 +34,27 @@ word. Saved CWL started or ended uses the existing muted surface.
 Staff can select Didn't join on a missing player row or in its profile popup. The card moves that player to the collapsed Didn't join line.
 
 Each clan row has an Open ↗ link to the clan in Clash of Clans (2026-12-02); it does not toggle the card.
+
+## Declaration member check recovery (2027-01-01, batch 413)
+
+The initial Declaration load requests publication state without announcement
+image receipts. Its roster and export data use the displayed draft or
+publication basis, and export previews run outside the writer queue on a
+query-only snapshot. For the Lazy member check, the displayed basis, current
+roster revision and filler marks come from one committed snapshot. The server
+still checks the revision again before returning member results.
+
+A member check that returns 409 repeats once after this page's local mark saves
+end. The second read uses the member data already fetched by the server and
+has its own request timeout. Refresh stays pending until it receives the
+actual result. A changed season, newer refresh or closed page cancels stale
+work. This recovery does not repeat a write or send.
+
+At 360×800, the first clan card appeared after 7.33 s in the baseline and
+0.76 s in the candidate. At 1440×1000, it appeared after 7.37 s and 0.64 s.
+Both isolated browser runs use a 6.4 s full-publication receipt delay and a
+5.5 s synthetic save transaction. The candidate showed the first card before
+the writer finished. Both fixture Refresh checks sent one forced member read
+and then one cached read after 409. The success and failure variants ended
+after the second request. Publish still requested the full publication.
+The fixture counts and filler marks stayed equal. These are fixture timings.

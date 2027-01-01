@@ -6,7 +6,10 @@ const pingCallbacks = vi.hoisted(() => ({ value: null as any }));
 const state = vi.hoisted(() => ({ value: null as any }));
 const extraState = vi.hoisted(() => ({
   useRealPing: false,
+  useRealExtras: false,
+  currentExtras: null as any,
   allowPingDirty: false,
+  waitForSaves: null as null | ((signal: AbortSignal) => Promise<void>),
   value: {
     data: undefined as any,
     loading: true,
@@ -15,7 +18,21 @@ const extraState = vi.hoisted(() => ({
   } as any,
 }));
 vi.mock("./useDeclarationData", () => ({ default: () => state.value }));
-vi.mock("./useDeclarationExtras", () => ({ default: () => extraState.value }));
+vi.mock("./useDeclarationExtras", async () => {
+  const actual = await vi.importActual<typeof import("./useDeclarationExtras")>(
+    "./useDeclarationExtras",
+  );
+  return {
+    default: (...args: Parameters<typeof actual.default>) => {
+      extraState.waitForSaves = args[4] as typeof extraState.waitForSaves;
+      const result = extraState.useRealExtras
+        ? actual.default(...args)
+        : extraState.value;
+      extraState.currentExtras = result;
+      return result;
+    },
+  };
+});
 vi.mock("./DeclarationPingPanel", async () => {
   const actual = await vi.importActual<typeof import("./DeclarationPingPanel")>(
     "./DeclarationPingPanel",
@@ -82,6 +99,8 @@ function makeData() {
   };
 }
 beforeEach(() => {
+  extraState.useRealExtras = false;
+  extraState.currentExtras = null;
   extraState.useRealPing = false;
   extraState.allowPingDirty = false;
   extraState.allowPingDirty = false;
@@ -2853,3 +2872,184 @@ it.each([true, false])(
     expect(host.textContent).not.toMatch(/0\/(15|30) in clan/);
   },
 );
+
+it("413 waits for the last queued filler confirmation before a member repeat", async () => {
+  const finishes: ((saved: unknown) => void)[] = [];
+  const page = await queue148Page(
+    () => new Promise((resolve) => finishes.push(resolve)),
+  );
+  await act(async () => page.box(0).click());
+  await act(async () => page.box(5).click());
+  const controller = new AbortController();
+  const drained = vi.fn();
+  const waiting = extraState.waitForSaves!(controller.signal).then(drained);
+  expect(page.transport).toHaveBeenCalledTimes(1);
+  expect(drained).not.toHaveBeenCalled();
+  await act(async () =>
+    finishes[0]({
+      tag: "#X0",
+      revision: 2,
+      roster_filler: true,
+      mark_revision: 1,
+    }),
+  );
+  expect(page.transport).toHaveBeenCalledTimes(2);
+  expect(drained).not.toHaveBeenCalled();
+  await act(async () =>
+    finishes[1]({
+      tag: "#X5",
+      revision: 3,
+      roster_filler: true,
+      mark_revision: 1,
+    }),
+  );
+  await waiting;
+  expect(drained).toHaveBeenCalledTimes(1);
+  expect(page.box(0).checked).toBe(true);
+  expect(page.box(5).checked).toBe(true);
+  expect(page.transport.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+    [
+      "/seasons/7/roster-filler/%23X0",
+      "PATCH",
+      { revision: 1, roster_filler: true, mark_revision: 0 },
+    ],
+    [
+      "/seasons/7/roster-filler/%23X5",
+      "PATCH",
+      { revision: 2, roster_filler: true, mark_revision: 0 },
+    ],
+  ]);
+});
+
+it("413 cancels waiting for marks without sending or repeating a write", async () => {
+  let finish!: (saved: unknown) => void;
+  const page = await queue148Page(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => page.box(0).click());
+  const controller = new AbortController();
+  const result = extraState.waitForSaves!(controller.signal).catch(
+    (cause) => cause,
+  );
+  controller.abort();
+  expect((await result).name).toBe("AbortError");
+  await act(async () =>
+    finish({
+      tag: "#X0",
+      revision: 2,
+      roster_filler: true,
+      mark_revision: 1,
+    }),
+  );
+  expect(page.transport).toHaveBeenCalledTimes(1);
+});
+
+it.each(["success", "failed"])(
+  "413 keeps a halted queue through the second member read until its %s result",
+  async (status) => {
+    const { ApiError } = await import("./api");
+    const page = await queue148Page(async () => {
+      throw new ApiError("Conflict", 409);
+    });
+    await act(async () => page.box(0).click());
+    expect(host.textContent).toContain("1 not saved");
+    await act(async () => page.refreshButton().click());
+    state.value = {
+      ...state.value,
+      checking: false,
+      refreshResult: { id: 1, status: "success" },
+    };
+    extraState.value = {
+      ...extraState.value,
+      loading: true,
+      refreshResult: { id: 1, status: "pending" },
+    };
+    await act(async () => page.render());
+    expect(host.textContent).toContain("1 not saved");
+    expect(page.refreshButton().disabled).toBe(true);
+    extraState.value = {
+      ...extraState.value,
+      loading: false,
+      error: status === "failed" ? "Could not check clan members" : "",
+      refreshResult: { id: 1, status },
+    };
+    await act(async () => page.render());
+    if (status === "success") {
+      expect(host.textContent).not.toContain("1 not saved");
+      expect(page.box(5).disabled).toBe(false);
+    } else {
+      expect(host.textContent).toContain("1 not saved");
+      expect(page.box(5)).toBeNull();
+    }
+  },
+);
+
+it("413 real member conflict retry waits for both actual filler saves and keeps their receipts", async () => {
+  const { ApiError } = await import("./api");
+  extraState.useRealExtras = true;
+  const finishes: ((saved: unknown) => void)[] = [];
+  let reads = 0;
+  const page = await queue148Page(async (_path, method) => {
+    if (method === "PATCH")
+      return new Promise((resolve) => finishes.push(resolve));
+    reads++;
+    if (reads === 2) throw new ApiError("Roster changed", 409);
+    const result = structuredClone(extraState.value.data);
+    if (reads > 2) {
+      result.revision = 3;
+      result.clans[0].fillers = result.clans[0].extras.map((row: any) => ({
+        ...row,
+        roster_filler: true,
+        roster_filler_revision: 1,
+      }));
+      result.clans[0].extras = [];
+      result.clans[0].count = 0;
+      result.clans[0].filler_count = 2;
+    }
+    return result;
+  });
+  await act(async () => page.box(0).click());
+  await act(async () => page.box(5).click());
+  await act(async () => extraState.currentExtras.refresh());
+  expect(reads).toBe(2);
+  expect(extraState.currentExtras.loading).toBe(true);
+  expect(extraState.currentExtras.error).toBe("");
+  await act(async () =>
+    finishes[0]({
+      tag: "#X0",
+      revision: 2,
+      roster_filler: true,
+      mark_revision: 1,
+    }),
+  );
+  expect(reads).toBe(2);
+  await act(async () =>
+    finishes[1]({
+      tag: "#X5",
+      revision: 3,
+      roster_filler: true,
+      mark_revision: 1,
+    }),
+  );
+  expect(reads).toBe(3);
+  expect(extraState.currentExtras.loading).toBe(false);
+  expect(extraState.currentExtras.data.revision).toBe(3);
+  expect(
+    extraState.currentExtras.data.clans[0].fillers.map((row: any) => row.tag),
+  ).toEqual(["#X0", "#X5"]);
+  expect(
+    page.transport.mock.calls.filter((call) => call[1] === "PATCH"),
+  ).toHaveLength(2);
+  expect(
+    page.transport.mock.calls
+      .filter((call) => call[1] === "GET")
+      .map((call) => call[0]),
+  ).toEqual([
+    "/seasons/7/declaration-extras?source=published&basis=1",
+    "/seasons/7/declaration-extras?source=published&basis=1&refresh=1",
+    "/seasons/7/declaration-extras?source=published&basis=1",
+  ]);
+});

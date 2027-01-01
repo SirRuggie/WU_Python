@@ -119,13 +119,14 @@ export async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; retry?: boolean },
 ): Promise<T> {
   assertTourRead(method);
   const requestStorageGeneration = storageGeneration;
   let response: Response;
   try {
-    response = await fetchReadWithRetry(`/api/cwl${path}`, {
+    const read = options?.retry === false ? fetch : fetchReadWithRetry;
+    response = await read(`/api/cwl${path}`, {
       method,
       signal: options?.signal,
       credentials: "same-origin",

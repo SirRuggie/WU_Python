@@ -3256,3 +3256,17 @@ saving/error ownership and disabled Cancel, no check/plus action glyph beside a
 running spinner, button-only Change signups progress, and removal-specific
 result wording with unchanged server Undo eligibility. Final-head narrow/wide
 fixture review covers all three confirmations, Balance and Add signup too.
+
+## 2027-01-01 — Declaration check loading and member-check recovery (413)
+
+Decision: Declaration check skips the announcement read, reads outside the
+writer queue, and repeats the member check one time after a roster change.
+Status: implemented for review. Dashboard backend and pages only.
+
+Declaration asks for publication data with `images=0`. Publish still requests
+the full publication response. Export previews and the Declaration member-check
+basis use query-only committed snapshots. Filler marks and the revision used by
+the member check come from the same snapshot, with the existing revision check
+after member data returns. The member check repeats only after a 409, waits for
+local mark saves, and omits the forced-refresh flag on the second read. Filler
+saves keep their existing queue and are never repeated by this read.

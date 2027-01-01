@@ -111,6 +111,30 @@ export default function ArrivalCheck({
     !!data?.publication.published &&
     data.arrival.source === "published" &&
     data.arrival.publication_available;
+  function waitForMarkSaves(signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      const queues = [fillerQueue, absenceQueue];
+      const unsubscribe: (() => void)[] = [];
+      const finish = () => {
+        unsubscribe.forEach((stop) => stop());
+        signal.removeEventListener("abort", aborted);
+      };
+      const aborted = () => {
+        finish();
+        reject(new DOMException("Read canceled", "AbortError"));
+      };
+      const check = () => {
+        if (signal.aborted) aborted();
+        else if (queues.every((queue) => !queue.working)) {
+          finish();
+          resolve();
+        }
+      };
+      unsubscribe.push(...queues.map((queue) => queue.subscribe(check)));
+      signal.addEventListener("abort", aborted, { once: true });
+      check();
+    });
+  }
   const extras = useDeclarationExtras(
     seasonId,
     data?.arrival.source || "published",
@@ -118,6 +142,7 @@ export default function ArrivalCheck({
       ? data.arrival.version
       : (data?.roster.revision ?? null),
     !!data && published,
+    waitForMarkSaves,
   );
   const context = useMemo(
     () =>
