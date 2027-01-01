@@ -54,7 +54,8 @@ def test_identity_busy_keeps_pending_receipt_then_existing_recovery_delivers_onc
         old.update(lease_owner="another-owner", lease_until=now + timedelta(minutes=1))
     states = _ContextRecoveryStates([old] if old else [])
     mongo = NS(ticket_automation_state=states, tickets=_ContextRecoveryTickets([ticket]))
-    rest = NS(create_message=AsyncMock(return_value=NS(id=900)), edit_message=AsyncMock())
+    rest = NS(create_message=AsyncMock(return_value=NS(id=900)), edit_message=AsyncMock(),
+              fetch_channel=AsyncMock(return_value=NS(is_archived=False, is_locked=False)))
     bot = NS(rest=rest, get_me=lambda: NS(id=7, username="Fixture bot"))
     flag = AsyncMock(side_effect=flag_store.IdentityLockBusy("fixture contention"))
     monkeypatch.setattr(flag_store, "ensure_prior_denial_flag", flag)

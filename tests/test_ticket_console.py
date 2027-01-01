@@ -3737,6 +3737,9 @@ def test_failed_staff_context_recovers_once_and_is_not_selected_again(monkeypatc
             return []
 
     class Rest:
+        async def fetch_channel(self, channel_id):
+            return SimpleNamespace(id=channel_id, is_archived=False, is_locked=False)
+
         def __init__(self):
             self.creates = 0
 
@@ -3781,6 +3784,9 @@ def test_open_staff_context_sweep_closes_missing_state_gap_across_batches(monkey
             return []
 
     class Rest:
+        async def fetch_channel(self, channel_id):
+            return SimpleNamespace(id=channel_id, is_archived=False, is_locked=False)
+
         def __init__(self):
             self.created_channels = []
 
@@ -3848,6 +3854,9 @@ def test_open_staff_context_sweep_refreshes_stale_delivered_state(monkeypatch):
     }])
 
     class Rest:
+        async def fetch_channel(self, channel_id):
+            return SimpleNamespace(id=channel_id, is_archived=False, is_locked=False)
+
         def __init__(self):
             self.edits = 0
 
@@ -5358,3 +5367,173 @@ def test_hub_actions_payload_prewarms_desk_status_from_all_ticket_states(monkeyp
     files = [file for component in payload for file in component.build()[1]]
     assert len(files) == 1 and files[0].filename == "ticket_desk_status.png"
     assert asyncio.run(files[0].read()) == b"pre-rendered-desk-original"
+
+
+def _archived_context_fixture(monkeypatch, *, status="open", archived=True, locked=False, current=False):
+    ticket = _ticket(51, venue="thread", status=status, ticket_type="account")
+    ticket["location"].update(guild_id=ticket["guild_id"], staff_parent_id=523456789012345678)
+    components = console._notice("Applicant context", "Fixture history")
+    state_id = f"ticket_staff_context:{ticket['_id']}"
+    state = {
+        "_id": state_id, "kind": "ticket_staff_context", "ticket_id": ticket["_id"],
+        "staff_space_id": ticket["location"]["staff_space_id"], "delivery_state": "failed",
+        "delivery_error": "BadRequestError", "refresh_generation": 4,
+        "message_id": 900, "fingerprint": console._context_fingerprint(components) if current else "old",
+        "chocolate_message_ids": [], "chocolate_fingerprints": [],
+    }
+    states = _ContextRecoveryStates([state])
+
+    class Rest:
+        def __init__(self):
+            self.archived, self.locked = archived, locked
+            self.name = console.thread_service.thread_names(
+                ticket["ticket_type"], ticket["ticket_number"], ticket["username"]
+            )[1]
+            self.channel_edits = []
+            self.message_edits = []
+            self.fetches = []
+
+        async def fetch_channel(self, channel_id):
+            self.fetches.append(channel_id)
+            return SimpleNamespace(
+                id=channel_id, guild_id=ticket["guild_id"],
+                parent_id=ticket["location"]["staff_parent_id"], name=self.name,
+                type=hikari.ChannelType.GUILD_PUBLIC_THREAD, owner_id=7,
+                is_archived=self.archived, is_locked=self.locked,
+            )
+
+        async def edit_channel(self, channel_id, **kwargs):
+            self.channel_edits.append((channel_id, kwargs))
+            self.archived = kwargs.get("archived", self.archived)
+            self.locked = kwargs.get("locked", self.locked)
+
+        async def edit_message(self, **kwargs):
+            if self.archived or self.locked:
+                raise RuntimeError("Thread is archived")
+            self.message_edits.append(kwargs)
+
+        async def create_message(self, **kwargs):
+            raise AssertionError("the stored context message must be edited")
+
+    monkeypatch.setattr(console, "build_staff_identity_context", AsyncMock(return_value=components))
+    monkeypatch.setattr(console, "build_staff_chocolate_checklist", lambda _ticket: None)
+    rest = Rest()
+    mongo = SimpleNamespace(ticket_automation_state=states, tickets=_OpenContextSweepTickets([ticket]))
+    bot = SimpleNamespace(rest=rest, get_me=lambda: SimpleNamespace(id=7))
+    return ticket, state_id, states, mongo, bot
+
+
+def test_open_archived_staff_context_recovers_once_408(monkeypatch):
+    ticket, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch)
+    first = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    second = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert first == {"processed": 1, "completed": 1, "failed": 0}
+    assert second == {"processed": 0, "completed": 0, "failed": 0}
+    assert [kw.get("archived") for _, kw in bot.rest.channel_edits] == [False]
+    assert len(bot.rest.message_edits) == 1
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+
+
+def test_open_archived_startup_sweep_advances_408(monkeypatch):
+    ticket, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch)
+    first = asyncio.run(console.recover_open_staff_identity_contexts(bot=bot, mongo=mongo, limit=1))
+    assert first == {"processed": 1, "completed": 1, "failed": 0,
+                     "after_ticket_id": ticket["_id"], "exhausted": False}
+    second = asyncio.run(console.recover_open_staff_identity_contexts(
+        bot=bot, mongo=mongo, after_ticket_id=first["after_ticket_id"], limit=1))
+    assert second["processed"] == 0 and second["exhausted"] is True
+    assert len(bot.rest.channel_edits) == len(bot.rest.message_edits) == 1
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+
+
+def test_open_unarchived_renamed_staff_context_still_delivers_408(monkeypatch):
+    _, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, archived=False)
+    bot.rest.name = "A recruiter renamed this thread"
+    result = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert result == {"processed": 1, "completed": 1, "failed": 0}
+    assert bot.rest.channel_edits == []
+    assert len(bot.rest.message_edits) == 1
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_open_archived_or_locked_wrong_identity_is_refused_408(monkeypatch, locked):
+    _, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, archived=not locked, locked=locked)
+    bot.rest.name = "Unexpected thread"
+    result = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert result["failed"] == 1
+    assert bot.rest.channel_edits == bot.rest.message_edits == []
+    assert states.documents[state_id]["delivery_state"] == "failed"
+
+
+def test_current_open_archived_context_never_unarchives_408(monkeypatch):
+    _, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, current=True)
+    result = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert result["completed"] == 1
+    assert bot.rest.fetches == bot.rest.channel_edits == bot.rest.message_edits == []
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+
+
+@pytest.mark.parametrize("binding", ["current", "missing", "stale"])
+def test_closed_account_context_finishes_without_discord_408(monkeypatch, binding):
+    ticket, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, status="closed")
+    if binding == "missing":
+        mongo.tickets.documents[ticket["_id"]]["location"].pop("staff_space_id")
+    elif binding == "stale":
+        states.documents[state_id]["staff_space_id"] = 999
+    states.documents[state_id].update(chocolate_message_ids=[901], chocolate_fingerprints=["chocolate"])
+    before = copy.deepcopy(states.documents[state_id])
+    first = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    second = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert first == {"processed": 1, "completed": 1, "failed": 0}
+    assert second == {"processed": 0, "completed": 0, "failed": 0}
+    after = states.documents[state_id]
+    assert after["delivery_state"] == "not_needed"
+    for key in ("message_id", "fingerprint", "chocolate_message_ids", "chocolate_fingerprints"):
+        assert after[key] == before[key]
+    assert bot.rest.fetches == bot.rest.channel_edits == bot.rest.message_edits == []
+
+
+@pytest.mark.parametrize("race", ["refresh", "lease"])
+def test_closed_context_does_not_discard_new_refresh_or_lease_408(monkeypatch, race):
+    ticket, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, status="closed")
+    original = states.update_one
+    raced = False
+
+    async def update(query, change, **kwargs):
+        nonlocal raced
+        if change.get("$set", {}).get("delivery_state") == "not_needed" and not raced:
+            raced = True
+            state = states.documents[state_id]
+            if race == "refresh":
+                mongo.tickets.documents[ticket["_id"]]["status"] = "open"
+                state.update(delivery_state="pending", refresh_generation=5)
+            else:
+                state.update(lease_owner="new-owner", lease_until=console.utcnow() + timedelta(minutes=1))
+        return await original(query, change, **kwargs)
+
+    monkeypatch.setattr(states, "update_one", update)
+    result = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert raced
+    assert result["failed"] == 1
+    state = states.documents[state_id]
+    assert state["delivery_state"] != "not_needed"
+    if race == "refresh":
+        assert state["delivery_state"] == "pending" and state["refresh_generation"] == 5
+    else:
+        assert state["lease_owner"] == "new-owner"
+    assert bot.rest.fetches == bot.rest.channel_edits == bot.rest.message_edits == []
+
+
+def test_closed_direct_delivery_and_reopened_refresh_still_deliver_408(monkeypatch):
+    ticket, state_id, states, mongo, bot = _archived_context_fixture(monkeypatch, status="closed", archived=False)
+    assert asyncio.run(console.deliver_staff_identity_context(bot, mongo, ticket)) == 900
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+    ticket["status"] = "open"
+    mongo.tickets.documents[ticket["_id"]]["status"] = "open"
+    states.documents[state_id]["fingerprint"] = "prior closed context"
+    asyncio.run(console.queue_staff_identity_context(mongo, ticket, open_only_refresh=True))
+    result = asyncio.run(console.recover_pending_staff_identity_contexts(bot=bot, mongo=mongo))
+    assert result["completed"] == 1
+    assert states.documents[state_id]["delivery_state"] == "delivered"
+    assert len(bot.rest.message_edits) == 2

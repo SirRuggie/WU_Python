@@ -874,3 +874,68 @@ def test_console_startup_retries_hub_state_and_dirty_write_once(monkeypatch):
     asyncio.run(scenario())
 
     assert attempts == {"state": 3, "dirty": 2, "scheduled": 1}
+
+
+@pytest.mark.parametrize("kind", ["staff_context", "open_context"])
+@pytest.mark.parametrize("full_batch", [False, True])
+def test_staff_context_retry_keeps_intake_ready_408(monkeypatch, kind, full_batch):
+    async def indexes(_mongo):
+        return None
+
+    async def complete(**_kwargs):
+        return {"processed": 0, "completed": 0, "failed": 0, "exhausted": True}
+
+    async def pending(**_kwargs):
+        return {"processed": ticket_extension.STAFF_CONTEXT_RECOVERY_LIMIT if full_batch else 1,
+                "completed": 0, "failed": 0 if full_batch else 1, "exhausted": False}
+
+    monkeypatch.setattr(ticket_extension.store, "ensure_indexes", indexes)
+    monkeypatch.setattr(ticket_extension.thread_service, "recover_pending_thread_ticket_creations", complete)
+    monkeypatch.setattr(ticket_extension.legacy_migration, "recover_pending_legacy_migrations", complete)
+    monkeypatch.setattr(ticket_extension.console, "recover_pending_staff_identity_contexts",
+                        pending if kind == "staff_context" else complete)
+    monkeypatch.setattr(ticket_extension.console, "recover_open_staff_identity_contexts",
+                        pending if kind == "open_context" else complete)
+    monkeypatch.setattr(ticket_extension, "_staff_context_sweep_after", None)
+    monkeypatch.setattr(ticket_extension, "_staff_context_sweep_complete", False)
+
+    async def run():
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="ticket workflow recovery"):
+                await ticket_extension.recover_ticket_workflows(object(), object())
+            assert ticket_extension.thread_intake_ready() is True
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["creation", "migration", "account_identities"])
+@pytest.mark.parametrize("full_batch", [False, True])
+def test_intake_critical_recovery_stays_blocked_408(monkeypatch, kind, full_batch):
+    async def indexes(_mongo):
+        return None
+
+    async def complete(*_args, **_kwargs):
+        return {"processed": 0, "completed": 0, "failed": 0, "exhausted": True}
+
+    limits = {"creation": ticket_extension.CREATION_RECOVERY_LIMIT,
+              "migration": ticket_extension.MIGRATION_RECOVERY_LIMIT,
+              "account_identities": ticket_extension.ACCOUNT_SYNC_RECOVERY_LIMIT}
+
+    async def pending(*_args, **_kwargs):
+        return {"processed": limits[kind] if full_batch else 1,
+                "completed": 0, "failed": 0 if full_batch else 1}
+
+    monkeypatch.setattr(ticket_extension.store, "ensure_indexes", indexes)
+    monkeypatch.setattr(ticket_extension.thread_service, "recover_pending_thread_ticket_creations",
+                        pending if kind == "creation" else complete)
+    monkeypatch.setattr(ticket_extension.legacy_migration, "recover_pending_legacy_migrations",
+                        pending if kind == "migration" else complete)
+    monkeypatch.setattr(ticket_extension.account_sync, "recover_pending_account_syncs",
+                        pending if kind == "account_identities" else complete)
+    monkeypatch.setattr(ticket_extension.console, "recover_pending_staff_identity_contexts", complete)
+    monkeypatch.setattr(ticket_extension.console, "recover_open_staff_identity_contexts", complete)
+    monkeypatch.setattr(ticket_extension, "_staff_context_sweep_complete", True)
+    monkeypatch.setattr(ticket_extension, "_thread_intake_ready", True)
+    with pytest.raises(RuntimeError, match="ticket workflow recovery"):
+        asyncio.run(ticket_extension.recover_ticket_workflows(object(), object(), object()))
+    assert ticket_extension.thread_intake_ready() is False

@@ -544,6 +544,12 @@ thread whenever it needs to post in it — an overturn notice, a staff-context
 retry, or "My ticket" re-access — in case Discord's own 7-day inactivity
 auto-archive has since kicked in.
 
+Staff-context recovery also unarchives an open ticket's staff thread when the
+message needs an update. A pending refresh for a closed ticket is skipped until
+the ticket is reopened. Staff-context failures keep retrying in the background
+while intake remains available once ticket creation, migration and account
+identity recovery are ready.
+
 A decided ticket is not frozen, though: any recruiter can overturn it the
 other way from the console's detail panel (a "already approved/denied by
 X" confirm, then the normal approve/deny path). The candidate thread is
