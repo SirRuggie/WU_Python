@@ -48,7 +48,7 @@ A Lazy win from either a non-voided dashboard confirmation or the imported
 winner history starts a sit-out. Each season's Lazy hosting clan has a saved
 **Sit-out after a win** length: None, or 1–6 calendar CWL months, default 3.
 The account's hosting clan in the new draw decides the length; the old winning
-clan does not matter. Main draw cooldown follows the
+clan does not matter. Main draw chances follow the
 [Main bonus rules](cwl-main-bonuses.md). An October win with length 2 sits out
 November and December; with length 3 it also sits out January, and
 can enter in February. New seasons copy each hosting clan's length with its

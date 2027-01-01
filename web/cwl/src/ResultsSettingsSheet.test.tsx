@@ -1177,7 +1177,7 @@ describe("Main bonus settings", () => {
           tag: "#C2Y",
           name: "Main One",
           months: 2,
-          channel_id: "123456789012345678",
+          channel_id: "",
         },
       ],
     };
@@ -1190,7 +1190,9 @@ describe("Main bonus settings", () => {
         return {
           ...main,
           revision: 8,
-          main_settings: [{ ...main.main_settings[0], months: 0 }],
+          main_settings: [
+            { ...main.main_settings[0], channel_id: "123456789012345678" },
+          ],
         };
       return route.endsWith("/bonus-raffle") ? main : participation;
     });
@@ -1207,11 +1209,16 @@ describe("Main bonus settings", () => {
       section.open = true;
       section.dispatchEvent(new Event("toggle"));
     });
-    const select = section.querySelector<HTMLSelectElement>("select")!;
-    await act(async () => {
-      select.value = "0";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () =>
+      section
+        .querySelector<HTMLButtonElement>(".search-picker-trigger")!
+        .click(),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((node) => node.textContent?.includes("main-chat"))!
+        .click(),
+    );
     expect(writes()).toHaveLength(0);
     expect(onDirty).toHaveBeenLastCalledWith(true);
     await act(async () => button("Save Main One bonus settings").click());
@@ -1221,7 +1228,6 @@ describe("Main bonus settings", () => {
         "PATCH",
         {
           clan_tag: "#C2Y",
-          months: 0,
           channel_id: "123456789012345678",
           revision: 7,
         },
@@ -1239,7 +1245,7 @@ describe("Main bonus settings", () => {
   });
 });
 
-it("retains an unsaved Main cooldown when the settings save fails", async () => {
+it("retains an unsaved Main channel when the settings save fails", async () => {
   const main = {
     ...raffle,
     main_rules_version: 2,
@@ -1248,7 +1254,10 @@ it("retains an unsaved Main cooldown when the settings save fails", async () => 
     ],
   };
   api.mockImplementation(async (route: string) => {
-    if (route === "/announcement-channels") return { channels: [] };
+    if (route === "/announcement-channels")
+      return {
+        channels: [{ id: "123456789012345678", name: "main-chat", type: 0 }],
+      };
     if (route.endsWith("/bonus-raffle/main-settings"))
       throw new Error("Settings service unavailable");
     return route.endsWith("/bonus-raffle") ? main : participation;
@@ -1265,13 +1274,16 @@ it("retains an unsaved Main cooldown when the settings save fails", async () => 
     section.open = true;
     section.dispatchEvent(new Event("toggle"));
   });
-  const select = section.querySelector<HTMLSelectElement>("select")!;
-  await act(async () => {
-    select.value = "6";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () =>
+    section.querySelector<HTMLButtonElement>(".search-picker-trigger")!.click(),
+  );
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((node) => node.textContent?.includes("main-chat"))!
+      .click(),
+  );
   await act(async () => button("Save Main One bonus settings").click());
-  expect(section.querySelector<HTMLSelectElement>("select")!.value).toBe("6");
+  expect(section.textContent).toContain("main-chat");
   expect(document.body.textContent).toContain("Settings service unavailable");
   expect(onDirty).toHaveBeenLastCalledWith(true);
   expect(onSaved).not.toHaveBeenCalled();
@@ -1288,7 +1300,10 @@ it("rebases the revision after a Main conflict and preserves every Main and Lazy
   };
   let revision = 7;
   api.mockImplementation(async (route: string, method?: string) => {
-    if (route === "/announcement-channels") return { channels: [] };
+    if (route === "/announcement-channels")
+      return {
+        channels: [{ id: "123456789012345678", name: "main-chat", type: 0 }],
+      };
     if (route.endsWith("/bonus-raffle/main-settings") && method === "PATCH") {
       revision = 8;
       throw new ApiError(
@@ -1312,26 +1327,26 @@ it("rebases the revision after a Main conflict and preserves every Main and Lazy
     section.open = true;
     section.dispatchEvent(new Event("toggle"));
   });
-  const selects = section.querySelectorAll<HTMLSelectElement>("select");
   const lazy = document.querySelector<HTMLSelectElement>(
     'select[name="sit-out-#C2Y"]',
   )!;
+  for (const trigger of section.querySelectorAll<HTMLButtonElement>(
+    ".search-picker-trigger",
+  )) {
+    await act(async () => trigger.click());
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((node) => node.textContent?.includes("main-chat"))!
+        .click(),
+    );
+  }
   await act(async () => {
-    selects[0].value = "6";
-    selects[0].dispatchEvent(new Event("change", { bubbles: true }));
-    selects[1].value = "1";
-    selects[1].dispatchEvent(new Event("change", { bubbles: true }));
     lazy.value = "5";
     lazy.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await act(async () => button("Save Main One bonus settings").click());
   expect(writes()).toHaveLength(1);
-  expect(section.querySelectorAll<HTMLSelectElement>("select")[0].value).toBe(
-    "6",
-  );
-  expect(section.querySelectorAll<HTMLSelectElement>("select")[1].value).toBe(
-    "1",
-  );
+  expect(section.textContent).toContain("main-chat");
   expect(
     document.querySelector<HTMLSelectElement>('select[name="sit-out-#C2Y"]')!
       .value,
@@ -1345,6 +1360,6 @@ it("rebases the revision after a Main conflict and preserves every Main and Lazy
   expect(writes()[1]).toEqual([
     "/seasons/1/bonus-raffle/main-settings",
     "PATCH",
-    { clan_tag: "#Q2Y", months: 1, channel_id: "", revision: 8 },
+    { clan_tag: "#Q2Y", channel_id: "123456789012345678", revision: 8 },
   ]);
 });

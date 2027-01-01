@@ -48,6 +48,7 @@ export type MemberPublicationMeta = Pick<
   "version" | "published_at" | "joining_instructions"
 >;
 export type MyAssignments = {
+  main_minimum_attacks?: number | null;
   published: MemberPublicationMeta | null;
   accounts: MemberAssignment[];
   visibility: "current";

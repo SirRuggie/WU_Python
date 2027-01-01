@@ -36,7 +36,8 @@ export type RaffleAccount = BonusAccount & {
   is_representative?: boolean;
   representative_status?: string;
   destruction?: number | null;
-  award_type?: "top" | "draw";
+  award_type?: "top" | "draw" | "everyone";
+  main_draw_chance?: { tickets: 1 | 5; prior_winner_cycle: string | null };
   rank?: number | null;
   main_exclusion?: {
     reason: string;
@@ -124,7 +125,7 @@ export type RaffleData = Omit<BonusData, "accounts"> & {
   main_settings?: {
     tag: string;
     name: string;
-    months: number;
+    months?: number;
     channel_id: string;
   }[];
   historical_accounts_count: number;

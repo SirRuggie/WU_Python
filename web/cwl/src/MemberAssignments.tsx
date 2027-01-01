@@ -1,3 +1,4 @@
+import MainBonusRules from "./MainBonusRules";
 import MemberCwlEndedCard from "./MemberCwlEndedCard";
 import HelpButton from "./HelpButton";
 import { formatNumber } from "./format";
@@ -112,6 +113,12 @@ export default function MemberAssignments({
   }, [load, paused]);
   const season = seasons.find((item) => String(item.id) === seasonId);
   const ended = cwlEnded(season);
+  const month = season?.cwl_month;
+  const showMainRules =
+    typeof month === "string" &&
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(month) &&
+    month >= "2027-01" &&
+    data?.accounts.some((account) => account.pool === "main");
   const groups = groupAssignments(data?.accounts || []);
   const awaiting = groups.find((group) => !group.clanTag)?.accounts.length || 0;
   const assignedGroups = groups.filter((group) => group.clanTag).length;
@@ -364,6 +371,17 @@ export default function MemberAssignments({
               </div>
             </>
           ) : null}
+          {showMainRules && (
+            <details className="card member-main-bonus-rules" key={seasonId}>
+              <summary>
+                <h2>How Main bonuses work</h2>
+              </summary>
+              <MainBonusRules
+                minimumAttacks={data.main_minimum_attacks}
+                headingLevel={3}
+              />
+            </details>
+          )}
         </>
       )}
     </div>

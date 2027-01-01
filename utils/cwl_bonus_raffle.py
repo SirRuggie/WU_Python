@@ -93,7 +93,7 @@ def eligibility(account, minimum):
 
 
 def draw_accounts(accounts, count):
-    """Draw unique accounts; a 2x multiplier grants two tickets, not two wins."""
+    """Draw unique accounts using bounded whole-number ticket weights."""
     by_tag = {a['tag']: a for a in accounts}
     if len(by_tag) != len(accounts):
         raise ValueError('Duplicate accounts in raffle')
@@ -104,8 +104,8 @@ def draw_accounts(accounts, count):
     multipliers = []
     for account in by_tag.values():
         multiplier = account.get('multiplier', 1)
-        if type(multiplier) is not int or multiplier not in (1, 2):
-            raise ValueError('Account multiplier must be 1 or 2')
+        if type(multiplier) is not int or not 1 <= multiplier <= 10:
+            raise ValueError('Account multiplier must be a whole number from 1 to 10')
         multipliers.append(multiplier)
         tickets.extend([account] * multiplier)
     if winners_needed == len(by_tag):

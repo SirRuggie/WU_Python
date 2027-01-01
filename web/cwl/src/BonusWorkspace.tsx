@@ -232,8 +232,8 @@ export default function BonusWorkspace({
   );
   const mainRules =
     pool === "main" &&
-    data?.main_rules_version === 2 &&
-    (!draw || draw.snapshot.rules_version === 2);
+    [2, 5].includes(data?.main_rules_version ?? 0) &&
+    (!draw || [2, 5].includes(draw.snapshot.rules_version ?? 0));
   const liveMainRules = mainRules && !archived;
   const allowance = data?.allowances?.[clanTag];
   const statusSummary = participationSummary(
@@ -926,7 +926,7 @@ export default function BonusWorkspace({
       <CwlPageHeader
         className="bonus-page-head"
         title={<h1>Results &amp; bonuses</h1>}
-        help={<BonusHelpPanel />}
+        help={<BonusHelpPanel minimumAttacks={data?.policies.main} />}
       >
         <RosterMenu
           label="Season"

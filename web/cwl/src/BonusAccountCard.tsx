@@ -1,10 +1,10 @@
 import { useRef } from "react";
 import { ClipboardCheck } from "lucide-react";
-import PriorWinner from "./PriorWinner";
+import PriorWinner, { winnerMonth } from "./PriorWinner";
 import AccountCard from "./AccountCard";
 import CardTally from "./CardTally";
 import ActionMenu, { type ActionMenuItem } from "./rosterUi/ActionMenu";
-import { StatusPill } from "./rosterUi/primitives";
+import { Chip, StatusPill } from "./rosterUi/primitives";
 import { discordMessageItem } from "./RosterAccountMenu";
 import { infractionChips } from "./InfractionFields";
 import {
@@ -151,12 +151,22 @@ export default function BonusAccountCard({
           <span className="bonus-account-reason">{reasons.join(" · ")}</span>
         ) : null,
         account.attacks_override ? "Staff correction" : null,
-        account.multiplier === 2 ? "2× ticket weight" : null,
+        !account.main_draw_chance && account.multiplier === 2
+          ? "2× ticket weight"
+          : null,
         account.award_type === "top"
           ? `Top ${account.rank ?? "3"}`
           : account.award_type === "draw"
             ? "Draw winner"
-            : null,
+            : account.award_type === "everyone"
+              ? "Bonus · enough for everyone"
+              : null,
+        account.main_draw_chance?.tickets === 1 ? (
+          <Chip tone="neutral">
+            80% lower chance · won{" "}
+            {winnerMonth(account.main_draw_chance.prior_winner_cycle)}
+          </Chip>
+        ) : null,
         typeof (account.destruction ?? mainRules?.destruction) === "number"
           ? `${account.destruction ?? mainRules?.destruction}% total destruction`
           : null,

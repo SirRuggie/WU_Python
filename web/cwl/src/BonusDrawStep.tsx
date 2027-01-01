@@ -49,26 +49,31 @@ export default function BonusDrawStep({
             <span>Bonus allowance</span>
           </div>
         </div>
-        {pool === "main" && draw.snapshot.rules_version === 2 && (
-          <>
-            <h3>Top 3</h3>
-            <BonusAccountList
-              accounts={draw.snapshot.winners.filter(
-                (account) => account.award_type === "top",
-              )}
-              mode="winners"
-              minimum={draw.snapshot.minimum}
-            />
-            <h3>Draw winners</h3>
-            <BonusAccountList
-              accounts={draw.snapshot.winners.filter(
-                (account) => account.award_type === "draw",
-              )}
-              mode="winners"
-              minimum={draw.snapshot.minimum}
-            />
-          </>
-        )}
+        {pool === "main" &&
+          [2, 5].includes(draw.snapshot.rules_version ?? 0) &&
+          [
+            {
+              type: "top",
+              heading:
+                draw.snapshot.rules_version === 5 ? "Top players" : "Top 3",
+            },
+            { type: "everyone", heading: "Bonus · enough for everyone" },
+            { type: "draw", heading: "Draw winners" },
+          ].map((group) => {
+            const accounts = draw.snapshot.winners.filter(
+              (account) => account.award_type === group.type,
+            );
+            return accounts.length ? (
+              <section className="bonus-winner-group" key={group.type}>
+                <h3>{group.heading}</h3>
+                <BonusAccountList
+                  accounts={accounts}
+                  mode="winners"
+                  minimum={draw.snapshot.minimum}
+                />
+              </section>
+            ) : null;
+          })}
         <details className="bonus-secondary">
           <summary>Draw details and all eligible accounts</summary>
           <p>
@@ -94,8 +99,11 @@ export default function BonusDrawStep({
         {busy ? "Working…" : "The draw preview is not loaded."}
       </p>
     );
-  const mainRules = pool === "main" && preview.rules_version === 2;
-  const all = preview.available >= preview.eligible.length;
+  const newMainRules = pool === "main" && preview.rules_version === 5;
+  const mainRules =
+    pool === "main" && [2, 5].includes(preview.rules_version ?? 0);
+  const all =
+    preview.eligible.length > 0 && preview.available >= preview.eligible.length;
   const drawPool = preview.draw_pool || [];
   const topGroups = [
     ...(preview.top_three || []).map((account) => ({
@@ -132,15 +140,33 @@ export default function BonusDrawStep({
           ? ` · Minimum ${preview.minimum} attacks`
           : ""}
       </p>
-      {all && !mainRules && (
-        <p>Every eligible account will win. Unused slots remain open.</p>
-      )}
-      {mainRules && (
+      {all &&
+        (!mainRules || newMainRules) &&
+        (newMainRules ? (
+          <>
+            <h4>Bonus · enough for everyone</h4>
+            <p>There is no draw. Unused bonuses remain open.</p>
+            <BonusAccountList
+              accounts={preview.eligible}
+              mode="eligible"
+              minimum={minimum}
+            />
+          </>
+        ) : (
+          <p>Every eligible account will win. Unused slots remain open.</p>
+        ))}
+      {mainRules && !(newMainRules && all) && (
         <>
-          <h4>Top 3</h4>
+          <h4>{newMainRules ? "Top players" : "Top 3"}</h4>
           <p>
-            Top places receive the first {Math.min(3, preview.available)}{" "}
-            bonuses. Stars rank first, then total destruction.
+            {newMainRules ? (
+              "Stars rank first, then total destruction. Fully tied players receive the same rank. When bonuses cannot cover a tie, an equal-chance draw selects the winners."
+            ) : (
+              <>
+                Top places receive the first {Math.min(3, preview.available)}{" "}
+                bonuses. Stars rank first, then total destruction.
+              </>
+            )}
           </p>
           {topGroups.length === 0 && (
             <BonusAccountList accounts={[]} mode="eligible" minimum={minimum} />
@@ -181,21 +207,29 @@ export default function BonusDrawStep({
           <p>Check Clash now before you draw.</p>
         </div>
       )}
-      <h4>{mainRules ? "Remaining draw pool" : "In the draw"}</h4>
-      {mainRules && preview.available <= 3 ? (
-        <p>These bonuses go to the top places. There is no remaining draw.</p>
-      ) : (
-        <BonusAccountList
-          accounts={mainRules ? drawPool : preview.eligible}
-          mode="eligible"
-          minimum={minimum}
-        />
-      )}
-      {mainRules && (
-        <p>
-          Only remaining eligible accounts can win the draw. Accounts on draw
-          cooldown can still take a Top 3 place.
-        </p>
+      {!(newMainRules && all) && (
+        <>
+          <h4>{mainRules ? "Remaining draw pool" : "In the draw"}</h4>
+          {mainRules &&
+          (newMainRules ? !drawPool.length : preview.available <= 3) ? (
+            <p>
+              These bonuses go to the top places. There is no remaining draw.
+            </p>
+          ) : (
+            <BonusAccountList
+              accounts={mainRules ? drawPool : preview.eligible}
+              mode="eligible"
+              minimum={minimum}
+            />
+          )}
+          {mainRules && (
+            <p>
+              {newMainRules
+                ? "A recent draw win gives an 80% lower chance in the next 2 CWL draws. Top awards keep the same chance."
+                : "Only remaining eligible accounts can win the draw. Accounts on draw cooldown can still take a Top 3 place."}
+            </p>
+          )}
+        </>
       )}
       <details className="bonus-secondary">
         <summary>Excluded ({preview.excluded.length})</summary>
@@ -213,11 +247,13 @@ export default function BonusDrawStep({
           disabled={!canSave}
           onClick={onDraw}
         >
-          {mainRules
-            ? "Select and save winners"
-            : all
-              ? "Save all winners"
-              : "Draw and save winners"}
+          {newMainRules && all
+            ? "Save all winners"
+            : mainRules
+              ? "Select and save winners"
+              : all
+                ? "Save all winners"
+                : "Draw and save winners"}
         </button>
       </div>
       {blocker && <p className="bonus-action-blocker">{blocker}</p>}

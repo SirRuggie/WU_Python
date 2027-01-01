@@ -31,7 +31,7 @@ def _state(db, sid):
     for account in result['accounts']:
         if account['pool'] == 'lazy':
             account['exclusion'] = lazy_eligibility(account)
-        elif result.get('main_rules_version') == 2:
+        elif result.get('main_rules_version') in (2, 5):
             evidence = account.get('main_rules') or {}
             lines = evidence.get('failures', []) + evidence.get('reasons', [])
             account['exclusion'] = '; '.join(row['message'] for row in lines) or None
@@ -130,12 +130,12 @@ def _bonus_status(db, sid):
         for tag, accounts in by_clan.items():
             if pool == 'lazy':
                 meets = sum(1 for a in accounts if lazy_eligibility(a) is None)
-            elif view.get('main_rules_version') == 2:
+            elif view.get('main_rules_version') in (2, 5):
                 meets = None if minimum is None else sum(1 for a in accounts if a.get('main_rules', {}).get('eligible'))
             else:
                 meets = None if minimum is None else sum(1 for a in accounts if eligibility(a, minimum) is None)
             # Did not join is a final result, so it never leaves results open.
-            if pool == 'main' and view.get('main_rules_version') == 2:
+            if pool == 'main' and view.get('main_rules_version') in (2, 5):
                 complete = sum(1 for account in accounts if account.get('source_no_show') or
                                (bool(account.get('main_rules')) and not account['main_rules'].get('reasons')))
                 active = all(bool(account.get('main_rules')) for account in accounts)
@@ -182,12 +182,11 @@ async def main_settings(request):
     actor = _require(request, 'editor')['user_id']
     sid = _sid(request)
     body = await _json(request)
-    if set(body) != {'clan_tag', 'months', 'channel_id', 'revision'}:
-        _fail(400, 'Select a Main clan, cooldown and clan chat channel')
-    if (not isinstance(body['clan_tag'], str) or type(body['months']) is not int
-            or not 0 <= body['months'] <= 6 or not isinstance(body['channel_id'], str)
+    if set(body) not in ({'clan_tag', 'channel_id', 'revision'}, {'clan_tag', 'months', 'channel_id', 'revision'}):
+        _fail(400, 'Select a Main clan and clan chat channel')
+    if (not isinstance(body['clan_tag'], str) or not isinstance(body['channel_id'], str)
             or (body['channel_id'] and not re.fullmatch(r'[1-9][0-9]{14,21}', body['channel_id']))):
-        _fail(400, 'Select a Main clan, cooldown of 0–6 and a valid channel')
+        _fail(400, 'Select a Main clan and a valid channel')
     if body['channel_id']:
         transport = request.app.get('announcement_transport') or DiscordTransport()
         try:
@@ -203,7 +202,7 @@ async def main_settings(request):
             from utils.cwl_main_bonuses import applies
             if not applies(_state(db, sid)['cycle']):
                 _fail(400, 'Main settings apply from January 2027')
-            RaffleStore(db, sid).save_main_settings(body['clan_tag'], body['months'], body['channel_id'], actor)
+            RaffleStore(db, sid).save_main_settings(body['clan_tag'], None, body['channel_id'], actor)
             _bump(db, sid, actor)
             return _state(db, sid)
         result = await _store(request).run_tx(update)
@@ -541,7 +540,7 @@ async def send(request):
             _require_draft(db, sid, _fail)
             messages = RaffleStore(db, sid).reserve_delivery(draw_id, channel_id, actor, retry=body.get('retry', False))
             saved = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if saved['pool'] == 'main' and saved.get('rules_version') == 2:
+            if saved['pool'] == 'main' and saved.get('rules_version') in (2, 5):
                 claimed_main = RaffleStore(db, sid).main_delivery_attempt(draw_id)
         await _store(request).run_tx(_send_transaction_3)
     except asyncio.CancelledError:
@@ -556,7 +555,7 @@ async def send(request):
             nonce = hashlib.blake2s(f'bonus:{sid}:{draw_id}:{index}'.encode(), digest_size=12).hexdigest()
             with _store(request).read() as db:
                 snapshot = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if snapshot['pool'] == 'main' and snapshot.get('rules_version') == 2:
+            if snapshot['pool'] == 'main' and snapshot.get('rules_version') in (2, 5):
                 users = sorted({str(row['user_id']) for row in snapshot['winners']
                                 if re.fullmatch(r'[1-9][0-9]{14,21}', str(row.get('user_id') or '')) and f"<@{row['user_id']}>" in message})
                 payload = {'content': message, 'allowed_mentions': {'parse': [], 'roles': [], 'users': users}, 'tts': False}

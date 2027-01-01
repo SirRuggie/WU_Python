@@ -570,3 +570,7 @@
 .bonus-candidates-heading .bonus-preview-note {
   margin: 0;
 }
+
+.bonus-winner-group + .bonus-winner-group {
+  margin-top: var(--wu-space-5);
+}
