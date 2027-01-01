@@ -2,6 +2,7 @@
 import asyncio
 import os
 import time
+from urllib.parse import quote
 
 import aiohttp
 
@@ -10,6 +11,20 @@ _token = ""
 _expires = 0.0
 _key = ""
 _lock = asyncio.Lock()
+_changed_users: dict[str, float] = {}
+
+
+def _expire_changed_users(now: float) -> None:
+    for user_id, expires in list(_changed_users.items()):
+        if expires <= now:
+            del _changed_users[user_id]
+
+
+def mark_user_changed(user_id: int | str) -> None:
+    """Bypass the user endpoint's cache for 60 seconds after a possible write."""
+    now = time.monotonic()
+    _expire_changed_users(now)
+    _changed_users[str(user_id)] = now + 60
 
 
 async def get_access_token(session, *, rejected=None):
@@ -51,8 +66,22 @@ async def lookup(*, discord_ids=None, player_tags=None):
                 return None
             records = []
             for start in range(0, len(values), 100):
+                _expire_changed_users(time.monotonic())
+                method, url = "QUERY", BASE_URL + "/links/query"
+                body = {"json": {field: values[start:start + 100]}}
+                if (
+                    field == "userIds" and len(values) == 1
+                    and str(values[0]) not in _changed_users
+                ):
+                    method = "GET"
+                    url = BASE_URL + "/links/users/" + quote(str(values[0]), safe="")
+                    body = {}
                 for attempt in range(2):
-                    async with session.request("QUERY", BASE_URL + "/links/query", json={field: values[start:start + 100]}, headers={"Authorization": "Bearer " + token}, allow_redirects=False) as response:
+                    async with session.request(
+                        method, url, **body,
+                        headers={"Authorization": "Bearer " + token},
+                        allow_redirects=False,
+                    ) as response:
                         if response.status == 401 and attempt == 0:
                             token = await get_access_token(session, rejected=token)
                             if not token:

@@ -48,6 +48,7 @@ class Session:
 @pytest.fixture
 def fake(monkeypatch):
     state = SimpleNamespace(owners={}, lookups=[], session=None, tokens=["tok-1", "tok-2"], token_calls=[])
+    state.actual_lookup = writes.clashperk_links.lookup
 
     async def lookup(*, player_tags=None, discord_ids=None):
         state.lookups.append(player_tags)
@@ -64,6 +65,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(writes.clashperk_links, "get_access_token", token)
     monkeypatch.setattr(writes.aiohttp, "ClientSession", lambda **kw: state.session)
     monkeypatch.setattr(writes, "_lock", asyncio.Lock())
+    monkeypatch.setattr(writes.clashperk_links, "_changed_users", {})
     return state
 
 
@@ -150,6 +152,7 @@ def test_uncertain_write_is_never_retried(fake, failure):
     result = run(123, "#P0Y")
     assert result.status == writes.UNKNOWN and result.wrote
     assert len(fake.session.posts) == 1
+    assert "123" in writes.clashperk_links._changed_users
 
 
 
@@ -233,3 +236,42 @@ def test_other_owner_reports_owner_username(fake):
     fake.owners, fake.session = {"#P0Y": "456"}, Session([])
     result = run(123, "#P0Y")
     assert result.status == writes.OTHER_OWNER and result.owner == "y"
+
+
+def test_post_bypasses_cached_user_lookup_for_sixty_seconds(fake, monkeypatch):
+    from tests.test_recruit_links import Session as ReadSession, Response as ReadResponse
+
+    now = [100.0]
+    monkeypatch.setattr(writes.clashperk_links.time, 'monotonic', lambda: now[0])
+    fake.session = Session([Response(201)])
+    result = run(123, '#P0Y')
+    assert result.wrote
+    fake.session = ReadSession([ReadResponse(200, []) for _ in range(3)])
+    fake.tokens = ['token'] * 3
+    assert asyncio.run(fake.actual_lookup(discord_ids=['123'])) == []
+    assert asyncio.run(fake.actual_lookup(discord_ids=['456'])) == []
+    now[0] = 160.0
+    assert asyncio.run(fake.actual_lookup(discord_ids=['123'])) == []
+    assert [(method, url.removeprefix(writes.clashperk_links.BASE_URL))
+            for method, url, _ in fake.session.calls] == [
+        ('QUERY', '/links/query'), ('GET', '/links/users/456'), ('GET', '/links/users/123'),
+    ]
+    assert writes.clashperk_links._changed_users == {}
+
+
+@pytest.mark.parametrize('case', ['invalid', 'owner_unavailable', 'other_owner', 'same_owner', 'rejected', 'no_token'])
+def test_refused_and_no_post_results_do_not_mark_user(fake, case):
+    tag = '#P0Y'
+    fake.session = Session([Response(403)])
+    if case == 'invalid':
+        tag = 'invalid'
+    elif case == 'owner_unavailable':
+        fake.owners = None
+    elif case == 'other_owner':
+        fake.owners = {'#P0Y': '456'}
+    elif case == 'same_owner':
+        fake.owners = {'#P0Y': '123'}
+    elif case == 'no_token':
+        fake.tokens = []
+    assert not run(123, tag).wrote
+    assert writes.clashperk_links._changed_users == {}

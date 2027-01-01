@@ -131,6 +131,7 @@ async def create_link(user_id: int, player_tag: str) -> LinkResult:
         if outcome == "rejected":
             text = _REJECTED_TEXT.get(code or "", "ClashPerk rejected this link.")
             return LinkResult(REJECTED, tag, f"{text} Nothing was changed.")
+        clashperk_links.mark_user_changed(user_id)
         # Read back the link so the reply shows ClashPerk's real state.
         known, record = await _current_owner(tag)
         if known and record is not None and str(record.get("userId")) == str(int(user_id)):

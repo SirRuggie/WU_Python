@@ -89,6 +89,8 @@ only checks access and formats the reply. Reads stay in
   so one fresh token is tried. A timeout, connection error or 5xx may have
   reached ClashPerk: it is never retried. The helper reads the owner back and
   reports "linked" only when ClashPerk shows the link; otherwise "unknown".
+  If the POST may have changed links, the helper marks that user for 60 seconds
+  in the current process so follow-up user lookups use `QUERY /links/query`.
 - ClashPerk error codes map to fixed text. Raw ClashPerk error text is never
   shown.
 

@@ -30,11 +30,22 @@ Set `CLASHPERK_PASSKEY` in the bot's private `.env`. The existing
 in MongoDB, documentation, source control, or logs.
 
 `utils/clashperk_links.py` uses https://api.clashperk.com/v1:
-`POST /auth/login` and read-only `QUERY /links/query`. JWTs are held only in memory,
-renewed before the documented two-hour expiry, and refreshed once on a 401.
-Redirects are disabled. Queries are batched at 100 identifiers; failed batches
-invalidate the source result rather than masquerading as a shorter account list.
-ClashPerk removed the POST form on 2026-11-25.
+`POST /auth/login` issues a JWT that stays in memory, renews before the documented
+two-hour expiry, and refreshes once on a 401. Redirects are disabled.
+
+- Reads of one Discord user normally use `GET /links/users/{userId}`. ClashPerk
+  can serve a cached result for 30 seconds. A link made outside the bot can
+  therefore take up to 30 seconds to appear after Refresh.
+- Reads of multiple users and player-tag owner checks use read-only
+  `QUERY /links/query` in batches of up to 100. If any batch fails, the source
+  is unavailable. An empty result requires a successful response.
+- After a link POST may have changed a user's accounts, the bot uses
+  `QUERY /links/query` for that user for 60 seconds. The dashboard runs in a
+  separate process, so a link made by the bot can take up to 30 seconds to
+  appear there.
+
+Join, ticket and profile lookups, including Refresh, start a new provider check.
+The phone-reminder worker has its own reuse window.
 
 ## MongoDB
 
