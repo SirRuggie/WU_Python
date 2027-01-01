@@ -240,18 +240,20 @@ export default function DeclarationClan({
         <div id={panelId} className="declaration-clan-content">
           {group.tag && (
             <div className="declaration-copy">
-              <a
-                className="declaration-clan-open declaration-clan-open-mobile"
-                href={clanDeepLink(group.tag)}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Open ${group.name} in Clash of Clans`}
-              >
-                Open in game <ArrowUpRight size={16} aria-hidden="true" />
-              </a>
-              <Button onClick={() => void copy()} disabled={!mentions.count}>
-                Copy mentions
-              </Button>
+              <div className="declaration-copy-actions">
+                <Button onClick={() => void copy()} disabled={!mentions.count}>
+                  Copy mentions
+                </Button>
+                <a
+                  className="declaration-clan-open declaration-clan-open-mobile"
+                  href={clanDeepLink(group.tag)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${group.name} in Clash of Clans`}
+                >
+                  Open in game <ArrowUpRight size={16} aria-hidden="true" />
+                </a>
+              </div>
               {!!mentions.unlinked.length && (
                 <small>Cannot mention: {mentions.unlinked.join(", ")}</small>
               )}

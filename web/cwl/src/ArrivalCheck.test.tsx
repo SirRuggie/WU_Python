@@ -2520,7 +2520,7 @@ it("keeps Lazy Unplaced independent of pending and failed filler checks", async 
   );
 });
 
-it("searches the other pool without switching until selected and restores the prior open clans", async () => {
+it("clears search on the selected pool while restoring the prior open clans", async () => {
   for (const account of state.value.data.arrival.accounts.slice(16)) {
     account.pool = "lazy";
     account.hosting_pool = "lazy";
@@ -2548,11 +2548,11 @@ it("searches the other pool without switching until selected and restores the pr
     (b) => b.textContent === "Clear search",
   )!;
   await act(async () => clear.click());
-  expect(
-    host
-      .querySelector('[data-declaration-clan="#A"] .declaration-clan-toggle')
-      ?.getAttribute("aria-expanded"),
-  ).toBe("true");
+  expect(host.querySelector('[data-declaration-clan="#A"]')).toBeNull();
+  expect(host.querySelector('[data-declaration-clan="#B"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="CWL pool"]')?.textContent).toContain(
+    "Lazy",
+  );
 });
 
 it("labels an all-started pool without the empty ready tally", async () => {
@@ -2569,4 +2569,202 @@ it("labels an all-started pool without the empty ready tally", async () => {
   ].find((b) => b.textContent?.startsWith("Main"))!;
   expect(main.textContent).toContain("CWL started");
   expect(main.textContent).not.toContain("0/0");
+});
+
+async function searchFor(value: string) {
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(search, value);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function namedButton(label: string, within: ParentNode = document) {
+  return [...within.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === label,
+  )!;
+}
+async function selectDeclarationFilter(label: string) {
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".roster-filters-trigger")!.click(),
+  );
+  const input = [...document.querySelectorAll<HTMLLabelElement>("dialog label")]
+    .find(
+      (row) =>
+        row.textContent ===
+        (label === "Players not on roster"
+          ? "Clans with players who are not on the roster"
+          : label),
+    )!
+    .querySelector<HTMLInputElement>("input")!;
+  await act(async () => input.click());
+}
+it.each(["Not ready only", "Players not on roster"])(
+  "explains a search match hidden by %s and restores it with Clear filters",
+  async (filter) => {
+    extraState.value = {
+      ...extraState.value,
+      loading: false,
+      data: { source: "published", basis: 1, clans: [] },
+    };
+    if (filter === "Not ready only") {
+      state.value.records["#P0000"] = {
+        ...state.value.records["#P0000"],
+        current_clan_tag: "#A",
+      };
+    } else {
+      for (const account of state.value.data.arrival.accounts) {
+        account.pool = "lazy";
+        account.hosting_pool = "lazy";
+      }
+      localStorage.setItem("wu-staff-cwl-pool", "lazy");
+      extraState.value.data.clans = ["#A", "#B"].map((tag) => ({
+        tag,
+        name: tag,
+        capacity: 15,
+        status: "current",
+        checked_at: new Date(now).toISOString(),
+        count: 0,
+        extras: [],
+        fillers: [],
+      }));
+    }
+    state.value.data.arrival.accounts[2].player_name = "Unique filter player";
+    await render();
+    await searchFor("Unique filter player");
+    await selectDeclarationFilter(filter);
+    expect(toggles()).toHaveLength(0);
+    expect(host.textContent).toContain("1 match hidden by filters");
+    expect(host.textContent).not.toContain("No matching players or clans.");
+    await act(async () => namedButton("Clear filters").click());
+    expect(toggles()).toHaveLength(1);
+    expect(host.textContent).not.toContain("match hidden by filters");
+  },
+);
+it.each(["unsaved", "working"])(
+  "Clear search retains its current pool with a %s ping",
+  async (guard) => {
+    for (const account of state.value.data.arrival.accounts.slice(16)) {
+      account.pool = "lazy";
+      account.hosting_pool = "lazy";
+    }
+    await render();
+    await searchFor("#P00020");
+    await act(async () => namedButton("1 match in Lazy").click());
+    await act(async () =>
+      guard === "unsaved"
+        ? pingCallbacks.value.onDirty(true)
+        : pingCallbacks.value.onWorking(true),
+    );
+    await act(async () => namedButton("Clear search").click());
+    const lazy = host.querySelector(
+      '[aria-label="CWL pool"] button[aria-pressed="true"]',
+    );
+    expect(lazy?.textContent).toMatch(/^Lazy/);
+    expect(host.querySelector('[data-declaration-clan="#B"]')).not.toBeNull();
+    expect(document.querySelector(".confirm-dialog")).toBeNull();
+  },
+);
+it.each([
+  { guard: "unsaved", extraOnly: false },
+  { guard: "working", extraOnly: false },
+  { guard: "unsaved", extraOnly: true },
+  { guard: "working", extraOnly: true },
+])(
+  "Show preserves the view for $guard ping, extra-only clan $extraOnly",
+  async ({ guard, extraOnly }) => {
+    const { ApiError } = await import("./api");
+    const page = await queue148Page(async () => {
+      throw new ApiError("Conflict", 409);
+    });
+    await act(async () => page.box(0).click());
+    expect(host.textContent).toContain("1 not saved");
+    if (extraOnly) {
+      state.value = {
+        ...state.value,
+        data: {
+          ...state.value.data,
+          arrival: {
+            ...state.value.data.arrival,
+            accounts: state.value.data.arrival.accounts.filter(
+              (account: any) => account.assigned_clan_tag !== "#A",
+            ),
+          },
+        },
+      };
+      await act(async () => page.render());
+    }
+    const main = host.querySelector<HTMLButtonElement>(
+      '[aria-label="CWL pool"] button',
+    )!;
+    await act(async () => main.click());
+    await searchFor("unmatched fixture query");
+    await act(async () =>
+      guard === "unsaved"
+        ? pingCallbacks.value.onDirty(true)
+        : pingCallbacks.value.onWorking(true),
+    );
+    await act(async () => namedButton("Show").click());
+    if (guard === "unsaved") {
+      expect(document.querySelector(".confirm-dialog")).not.toBeNull();
+      await act(async () =>
+        namedButton(
+          "Cancel",
+          document.querySelector(".confirm-dialog")!,
+        ).click(),
+      );
+    }
+    expect(
+      host.querySelector('[aria-label="CWL pool"] button[aria-pressed="true"]')
+        ?.textContent,
+    ).toMatch(/^Main/);
+    expect(
+      host.querySelector<HTMLInputElement>('input[type="search"]')?.value,
+    ).toBe("unmatched fixture query");
+  },
+);
+
+it("explains a filler-only clan search hidden by the extra-player filter", async () => {
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  extraState.value = {
+    loading: false,
+    error: "",
+    refresh: vi.fn(),
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#EXTRA",
+          name: "Filler-only clan",
+          capacity: 15,
+          status: "current",
+          checked_at: new Date(now).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [
+            {
+              tag: "#XX",
+              name: "Unique synthetic filler",
+              town_hall: 15,
+              context: "Roster filler",
+              assigned_clan_tag: null,
+              roster_filler: true,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  await render();
+  await searchFor("Unique synthetic filler");
+  expect(host.textContent).toContain("Filler-only clan");
+  await selectDeclarationFilter("Players not on roster");
+  expect(host.textContent).not.toContain("Filler-only clan");
+  expect(host.textContent).toContain("1 match hidden by filters");
+  await act(async () => namedButton("Clear filters").click());
+  expect(host.textContent).toContain("Filler-only clan");
 });

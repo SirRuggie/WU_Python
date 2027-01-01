@@ -253,13 +253,11 @@ export default function DeclarationPingPanel({
   const uncertain = receipt?.state === "uncertain";
   const attentionMessage =
     error ||
-    (otherSeasonActive
-      ? otherSeasonMessage
-      : active?.state === "uncertain" || uncertain
-        ? active?.error ||
-          receipt?.error ||
-          "We do not know if the pings were sent. Check the confirmed messages in Discord first."
-        : "");
+    (!otherSeasonActive && (active?.state === "uncertain" || uncertain)
+      ? active?.error ||
+        receipt?.error ||
+        "We do not know if the pings were sent. Check the confirmed messages in Discord first."
+      : "");
   const revealAttention = useCallback(() => {
     const target = errorStatus.current || receiptStatus.current;
     target?.scrollIntoView({ block: "center" });
@@ -274,32 +272,34 @@ export default function DeclarationPingPanel({
     return () => onAttentionChange?.(null);
   }, [attentionMessage, revealAttention, onAttentionChange]);
   const pingLabel = `Ping ${missing} missing${state?.sent_this_season ? " again" : ""}`;
-  const blockedReason = !state
-    ? "Checking ping settings…"
-    : !state.can_send
-      ? "Read-only access"
-      : allStarted
-        ? "CWL started"
-        : locationStatus === "checking"
-          ? "Checking locations…"
-          : locationStatus === "unavailable"
-            ? "Locations unavailable"
-            : busy
-              ? "Checking…"
-              : active || state.test_running
-                ? otherSeasonMessage ||
-                  "A delivery is in progress. Check its receipt."
-                : edited
-                  ? "Save or discard the channel change before pinging."
-                  : state.lineup_changes?.length
-                    ? "Publish the changed lineup before pinging."
-                    : reason
-                      ? reason
-                      : waiting > 0
-                        ? `Next ping available in ${Math.ceil(waiting / 60)} min.`
-                        : missing === 0
-                          ? "No missing players."
-                          : "";
+  const blockedReason = error
+    ? "Ping settings unavailable"
+    : !state
+      ? "Checking ping settings…"
+      : !state.can_send
+        ? "Read-only access"
+        : allStarted
+          ? "CWL started"
+          : locationStatus === "checking"
+            ? "Checking locations…"
+            : locationStatus === "unavailable"
+              ? "Locations unavailable"
+              : busy
+                ? "Checking…"
+                : active || state.test_running
+                  ? otherSeasonMessage ||
+                    "A delivery is in progress. Check its receipt."
+                  : edited
+                    ? "Save or discard the channel change before pinging."
+                    : state.lineup_changes?.length
+                      ? "Publish the changed lineup before pinging."
+                      : reason
+                        ? reason
+                        : waiting > 0
+                          ? `Next ping available in ${Math.ceil(waiting / 60)} min.`
+                          : missing === 0
+                            ? "No missing players."
+                            : "";
   const senderProfiles = useDiscordIdentities(last ? [last.actor_id] : []);
   return (
     <section className="declaration-ping-section">
@@ -519,6 +519,7 @@ export default function DeclarationPingPanel({
                     {/^\d+$/.test(last.channel.id) &&
                     /^\d+$/.test(p.message_id) ? (
                       <a
+                        className="declaration-ping-message-link"
                         href={`https://discord.com/channels/${DISCORD_GUILD_ID}/${last.channel.id}/${p.message_id}`}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -563,7 +564,9 @@ export default function DeclarationPingPanel({
                 : pingLabel}
           </Button>
         )}
-        {blockedReason && <span role="status">{blockedReason}</span>}
+        {blockedReason && !otherSeasonActive && (
+          <span role="status">{blockedReason}</span>
+        )}
       </div>
     </section>
   );

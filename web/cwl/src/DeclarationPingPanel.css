@@ -102,8 +102,10 @@
   color: var(--roster-text-muted);
   font-size: var(--wu-text-sm);
 }
-.declaration-ping-section .declaration-ping-body {
+.declaration-ping-section .declaration-ping-body,
+.declaration-ping-section > .declaration-ping-panel::details-content {
   grid-column: 1 / -1;
+  min-width: 0;
 }
 .declaration-ping-panel:not([open]) > .declaration-ping-body {
   display: none;
@@ -115,5 +117,14 @@
   .declaration-ping-action {
     grid-column: 1;
     grid-row: 2;
+  }
+}
+
+@media (max-width: 767px) {
+  .declaration-ping-message-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
   }
 }

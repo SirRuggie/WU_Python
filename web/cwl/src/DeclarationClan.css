@@ -6,8 +6,15 @@
   grid-column: 2 / -1;
 }
 
-.arrival-check .declaration-clan-open-mobile {
+.arrival-check .declaration-copy-actions .declaration-clan-open-mobile {
   display: none;
+}
+
+.arrival-check .declaration-copy-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--wu-space-2);
 }
 
 @media (max-width: 767px) {
@@ -47,7 +54,7 @@
     display: none;
   }
 
-  .arrival-check .declaration-copy .declaration-clan-open-mobile {
+  .arrival-check .declaration-copy-actions .declaration-clan-open-mobile {
     display: inline-flex;
     margin-right: 0;
   }

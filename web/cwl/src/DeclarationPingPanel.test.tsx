@@ -473,6 +473,9 @@ it("stops the checking caption after settings fail and reveals the focused error
     "Ping settings unavailable",
   );
   const detail = attention.mock.calls.at(-1)![0];
+  expect(
+    host.querySelector(".declaration-ping-action")?.textContent,
+  ).not.toContain("Checking");
   expect(detail.message).toBe("Settings unavailable");
   await act(async () => detail.reveal());
   expect(document.activeElement).toBe(host.querySelector('[role="alert"]'));
@@ -870,11 +873,11 @@ it.each(["sending", "uncertain"])(
     expect(host.querySelector("summary")?.textContent).toContain(
       "No pings yet",
     );
-    expect(host.textContent).toContain(
+    const caption =
       deliveryState === "sending"
         ? "Another season's ping is in progress."
-        : "Another season's ping was interrupted.",
-    );
+        : "Another season's ping was interrupted.";
+    expect(host.textContent?.split(caption)).toHaveLength(2);
     expect(
       host.querySelector('a[href="/cwl/readiness?season=2"]')?.textContent,
     ).toBe("Open that season");

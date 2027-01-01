@@ -94,7 +94,6 @@ export default function ArrivalCheck({
     expanded: string[];
     activeClan: string;
     scroll: number;
-    pool: "main" | "lazy";
   } | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [activeClan, setActiveClan] = useState("");
@@ -537,21 +536,43 @@ export default function ArrivalCheck({
       needle,
     );
   const visible = filteredGroups.filter((g) => !needle || countSearch(g) > 0);
+  const hiddenSearchMatches = needle
+    ? poolGroups
+        .filter((group) => !filteredGroups.includes(group))
+        .reduce((total, group) => total + countSearch(group), 0)
+    : 0;
   const otherPool = pool === "main" ? "lazy" : "main";
-  const extraOnlySearchMatches =
-    extras.data?.clans
-      .filter((c) => !groups.some((g) => g.tag === c.tag))
-      .reduce((n, c) => {
-        const members = declarationExtraRows(c);
-        const rows = [...members.fillers, ...members.other];
-        return (
-          n +
-          (clanMatchesSearch(c.name, c.tag, needle)
-            ? Math.max(1, rows.length)
-            : rows.filter((a) => playerMatchesSearch(a.name, a.tag, needle))
-                .length)
-        );
-      }, 0) || 0;
+  const extraSearchCount = (
+    clan: NonNullable<typeof extras.data>["clans"][number],
+  ) => {
+    const members = extraCounts(clan);
+    const rows = [...members.fillers, ...members.other];
+    return clanMatchesSearch(clan.name, clan.tag, needle)
+      ? Math.max(1, rows.length)
+      : rows.filter((account) =>
+          playerMatchesSearch(account.name, account.tag, needle),
+        ).length;
+  };
+  const extraOnlySearchHosts =
+    extras.data?.clans.filter(
+      (clan) => !groups.some((group) => group.tag === clan.tag),
+    ) || [];
+  const extraOnlySearchMatches = extraOnlySearchHosts.reduce(
+    (total, clan) => total + extraSearchCount(clan),
+    0,
+  );
+  const hiddenExtraSearchMatches =
+    pool === "lazy" && onlyExtras && needle
+      ? extraOnlySearchHosts
+          .filter(
+            (clan) =>
+              extraCounts(clan).notOnRosterCount +
+                extraCounts(clan).unpublishedCount ===
+              0,
+          )
+          .reduce((total, clan) => total + extraSearchCount(clan), 0)
+      : 0;
+  const hiddenMatches = hiddenSearchMatches + hiddenExtraSearchMatches;
   const otherMatches =
     groups
       .filter((g) => g.pool === otherPool)
@@ -567,7 +588,6 @@ export default function ArrivalCheck({
         expanded: [...expanded],
         activeClan,
         scroll: window.scrollY,
-        pool,
       };
     setSearch(next);
     if (!next.trim() && searchSnapshot.current) {
@@ -575,14 +595,14 @@ export default function ArrivalCheck({
       searchSnapshot.current = null;
       setExpanded(prior.expanded);
       setActiveClan(prior.activeClan);
-      setPool(prior.pool);
       requestAnimationFrame(() =>
         window.scrollTo({ top: prior.scroll, behavior: "auto" }),
       );
     }
   }
   async function changePool(next: "main" | "lazy") {
-    if (pingWorking.current) return;
+    if (pingWorking.current) return false;
+    if (next === pool) return true;
     if (
       pingDirty.current &&
       !(await confirm(
@@ -590,11 +610,13 @@ export default function ArrivalCheck({
         "Discard channel change",
       ))
     )
-      return;
+      return false;
+    if (pingWorking.current) return false;
     pingDirty.current = false;
     onDirty(fillerQueue.working);
     setPool(next);
     setActiveClan("");
+    return true;
   }
   function openClan(key: string, scrollOnMobile = true) {
     setActiveClan(key);
@@ -811,19 +833,33 @@ export default function ArrivalCheck({
                     <li key={row.tag}>
                       {row.name}{" "}
                       <Button
-                        onClick={() => {
+                        onClick={async () => {
                           const group = groups.find(
                             (g) =>
                               g.accounts.some((a) => a.tag === row.tag) ||
-                              g.displayFillers.some((a) => a.tag === row.tag),
+                              g.displayFillers.some((a) => a.tag === row.tag) ||
+                              !!extras.data?.clans.some(
+                                (clan) =>
+                                  clan.tag === g.tag &&
+                                  [
+                                    ...extraCounts(clan).fillers,
+                                    ...extraCounts(clan).other,
+                                  ].some((account) => account.tag === row.tag),
+                              ),
                           );
+                          const extraClan = extras.data?.clans.find((clan) =>
+                            [
+                              ...extraCounts(clan).fillers,
+                              ...extraCounts(clan).other,
+                            ].some((account) => account.tag === row.tag),
+                          );
+                          const nextPool =
+                            group?.pool || (extraClan ? "lazy" : pool);
+                          if (!(await changePool(nextPool))) return;
                           setOnlyNotReady(false);
                           setOnlyExtras(false);
                           changeSearch(row.tag);
-                          if (group) {
-                            setPool(group.pool);
-                            openClan(group.key);
-                          }
+                          if (group) openClan(group.key);
                           requestAnimationFrame(() =>
                             [
                               ...(root.current?.querySelectorAll<HTMLElement>(
@@ -1044,6 +1080,20 @@ export default function ArrivalCheck({
                   </Button>
                 )}
                 <Button onClick={() => changeSearch("")}>Clear search</Button>
+              </p>
+            )}
+            {needle && !visible.length && hiddenMatches > 0 && (
+              <p role="status">
+                {countLabel(hiddenMatches, "match", "matches")} hidden by
+                filters{" "}
+                <Button
+                  onClick={() => {
+                    setOnlyNotReady(false);
+                    setOnlyExtras(false);
+                  }}
+                >
+                  Clear filters
+                </Button>
               </p>
             )}
             {visible.map((group) => (
