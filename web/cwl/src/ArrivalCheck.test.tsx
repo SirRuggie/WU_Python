@@ -210,7 +210,7 @@ it("opens the clan in Clash without toggling its card", async () => {
   )!;
   const link = clan.querySelector<HTMLAnchorElement>(".declaration-clan-open")!;
   expect(link.href).toBe(clanDeepLink("#A"));
-  expect(link.textContent).toBe("Open ");
+  expect(link.textContent).toBe("Open in game ");
   expect(link.getAttribute("aria-label")).toBe("Open Amber in Clash of Clans");
   expect(link.target).toBe("_blank");
   expect(link.rel).toBe("noopener noreferrer");
@@ -2120,7 +2120,7 @@ it.each(["main", "lazy"])(
     };
     await render();
     const summary = host.querySelector(".declaration-summary")!.textContent;
-    expect(summary).toContain("Last checked just now");
+    expect(summary).not.toContain("Last checked");
     expect(summary).not.toMatch(
       /0 players|0 not|0 clans|not in their clan|not on the roster/,
     );
@@ -2518,4 +2518,55 @@ it("keeps Lazy Unplaced independent of pending and failed filler checks", async 
   expect(unplaced().textContent).not.toMatch(
     /Checking fillers|Fillers not checked|Needs|Ready|in clan/,
   );
+});
+
+it("searches the other pool without switching until selected and restores the prior open clans", async () => {
+  for (const account of state.value.data.arrival.accounts.slice(16)) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  await render();
+  await act(async () => toggles()[0].click());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(search, "Player 20");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(toggles()).toHaveLength(0);
+  expect(host.textContent).toContain("1 match in Lazy");
+  expect(host.textContent).not.toContain("No matching players or clans.");
+  const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "1 match in Lazy",
+  )!;
+  await act(async () => button.click());
+  expect(host.querySelector('[data-declaration-clan="#B"]')).not.toBeNull();
+  const clear = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "Clear search",
+  )!;
+  await act(async () => clear.click());
+  expect(
+    host
+      .querySelector('[data-declaration-clan="#A"] .declaration-clan-toggle')
+      ?.getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+
+it("labels an all-started pool without the empty ready tally", async () => {
+  state.value.data.arrival.cwl_clans = ["#A", "#B"].map((clan_tag) => ({
+    clan_tag,
+    state: "PREPARATION",
+    observed_at: new Date(now).toISOString(),
+  }));
+  await render();
+  const main = [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="CWL pool"] button',
+    ),
+  ].find((b) => b.textContent?.startsWith("Main"))!;
+  expect(main.textContent).toContain("CWL started");
+  expect(main.textContent).not.toContain("0/0");
 });

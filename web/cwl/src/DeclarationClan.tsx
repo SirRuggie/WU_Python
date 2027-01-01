@@ -14,6 +14,8 @@ import type { DeclarationExtraClan } from "./declarationExtras";
 import type { LocationRecords } from "./comparisonLocation";
 import { comparisonAge } from "./comparisonLocation";
 import type { StaffDetailsRequest } from "./staffDetailsRequest";
+import { playerMatchesSearch } from "./declarationSearch";
+import "./DeclarationClan.css";
 export default function DeclarationClan({
   markControl,
   group,
@@ -76,21 +78,20 @@ export default function DeclarationClan({
       : "Fillers not checked"
     : "";
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
-  const missingRows = missing;
+  const matches = (account: (typeof group.accounts)[number]) =>
+    playerMatchesSearch(account.player_name, account.tag, search);
+  const missingRows = missing.filter(matches);
+  const absentRows = absent.filter(matches);
   const missingTags = missing.map((account) => account.tag);
-  const presentRows = present.filter((account) => !fillerTags.has(account.tag));
+  const rosteredPresent = present.filter(
+    (account) => !fillerTags.has(account.tag),
+  );
+  const presentRows = rosteredPresent.filter(matches);
   useEffect(() => {
-    if (
-      presentRows.some(
-        (account) =>
-          search &&
-          [account.player_name, account.tag].some((value) =>
-            value.toLowerCase().includes(search),
-          ),
-      )
-    )
-      setInClanOpen(true);
-  }, [search, presentRows.map((account) => account.tag).join(",")]);
+    if (!search) return;
+    if (presentRows.length) setInClanOpen(true);
+    if (absentRows.length) setAbsenceOpen(true);
+  }, [search, presentRows.length, absentRows.length]);
   const status = group.started
     ? group.cwlState?.state === "ENDED"
       ? "CWL ended"
@@ -140,7 +141,7 @@ export default function DeclarationClan({
       ? group.cwlState?.observed_at
         ? `updated ${comparisonAge(group.cwlState.observed_at, now)}`
         : ""
-      : group.checkedAt !== undefined
+      : group.checkedAt !== undefined && now - group.checkedAt > 5 * 60_000
         ? `checked ${comparisonAge(group.checkedAt, now)}`
         : "",
   ]
@@ -198,8 +199,10 @@ export default function DeclarationClan({
               <ChevronRight aria-hidden="true" size={16} />
             )}
             <span className="declaration-clan-name">{group.name}</span>
-            <span className="declaration-clan-state">{status}</span>
-            {summary && <small>{summary}</small>}
+            <span className="declaration-clan-detail">
+              <span className="declaration-clan-state">{status}</span>
+              {summary && <small>{summary}</small>}
+            </span>
           </button>
         </h2>
         {group.tag && (
@@ -211,7 +214,7 @@ export default function DeclarationClan({
             aria-label={`Open ${group.name} in Clash of Clans`}
             onClick={(event) => event.stopPropagation()}
           >
-            Open <ArrowUpRight size={16} aria-hidden="true" />
+            Open in game <ArrowUpRight size={16} aria-hidden="true" />
           </a>
         )}
       </div>
@@ -237,6 +240,15 @@ export default function DeclarationClan({
         <div id={panelId} className="declaration-clan-content">
           {group.tag && (
             <div className="declaration-copy">
+              <a
+                className="declaration-clan-open declaration-clan-open-mobile"
+                href={clanDeepLink(group.tag)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open ${group.name} in Clash of Clans`}
+              >
+                Open in game <ArrowUpRight size={16} aria-hidden="true" />
+              </a>
               <Button onClick={() => void copy()} disabled={!mentions.count}>
                 Copy mentions
               </Button>
@@ -294,14 +306,14 @@ export default function DeclarationClan({
                 ) : (
                   <ChevronRight size={16} aria-hidden="true" />
                 )}{" "}
-                {presentRows.length} in clan
+                {rosteredPresent.length} in clan
               </button>
               {inClanOpen && (
                 <div id={`${panelId}-arrived`}>{presentRows.map(player)}</div>
               )}
             </div>
           )}
-          {absent.length > 0 && (
+          {absentRows.length > 0 && (
             <div className="declaration-in-clan declaration-didnt-join">
               <button
                 type="button"
@@ -317,7 +329,7 @@ export default function DeclarationClan({
                 Didn't join · {absent.length}
               </button>
               {absenceOpen && (
-                <div id={`${panelId}-absent`}>{absent.map(player)}</div>
+                <div id={`${panelId}-absent`}>{absentRows.map(player)}</div>
               )}
             </div>
           )}

@@ -21,6 +21,7 @@ const state = {
   active: null,
   test_running: false,
   history: [],
+  sent_this_season: false,
   cooldown_until: 0,
   test_channel: { id: "345678901234567890", name: "test", revision: 1 },
 };
@@ -78,6 +79,7 @@ beforeEach(() => {
         ? {
             receipt: {
               token: review.token,
+              season_id: 1,
               actor_id: "owner",
               state: "done",
               created_at: 1,
@@ -251,6 +253,7 @@ it("shows the saved sender name instead of the audit ID", async () => {
     history: [
       {
         token: "receipt",
+        season_id: 1,
         actor_id: "123456789012345678",
         actor_name: "Fixture staff",
         state: "done",
@@ -340,6 +343,7 @@ it("starts closed, exposes the last confirmed ping in its summary and never prev
     history: [
       {
         token: "b".repeat(32),
+        season_id: 1,
         actor_id: "owner",
         state: "done",
         created_at: 1780000000,
@@ -386,6 +390,7 @@ it("does not claim a test receipt pinged real members", async () => {
       {
         test: true,
         token: "c".repeat(32),
+        season_id: 1,
         actor_id: "owner",
         state: "done",
         created_at: 1780000000,
@@ -411,6 +416,7 @@ it("forces an active uncertain receipt open and exposes its attention target", a
     ...state,
     active: {
       token: "d".repeat(32),
+      season_id: 1,
       actor_id: "owner",
       state: "uncertain",
       error: "May have been accepted",
@@ -477,6 +483,7 @@ it("suspends active-send status offscreen and coalesces return signals into one 
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
   const active = {
     token: review.token,
+    season_id: 1,
     actor_id: "owner",
     state: "sending",
     created_at: 1,
@@ -589,6 +596,7 @@ it("keeps ping history accessible after every hosting clan starts", async () => 
     history: [
       {
         token: review.token,
+        season_id: 1,
         actor_id: "owner",
         state: "done",
         created_at: 1,
@@ -607,11 +615,324 @@ it("keeps ping history accessible after every hosting clan starts", async () => 
   );
   await flush();
   expect(host.textContent).toContain("CWL started");
-  expect(host.textContent).toContain("456789012345678901");
+  expect(host.textContent).not.toContain("456789012345678901");
+  expect(
+    host.querySelector('a[href$="/456789012345678901"]')?.textContent,
+  ).toBe("Message 1 ↗");
   expect(
     [...host.querySelectorAll("button")].some((b) =>
       /Ping \d+ missing|Send again/.test(b.textContent || ""),
     ),
   ).toBe(false);
   expect(mock.api.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+});
+
+it("offers a named review action beside the closed toggle without sending", async () => {
+  mock.api.mockImplementation(async (path: string) =>
+    path.endsWith("/preview")
+      ? review
+      : {
+          ...state,
+          sent_this_season: true,
+          history: [
+            {
+              token: "receipt",
+              season_id: 1,
+              actor_id: "owner",
+              state: "done",
+              created_at: 1,
+              count: 26,
+              chunks: 1,
+              posted: [],
+              attempting: null,
+              channel: state.channel,
+            },
+          ],
+        },
+  );
+  await mount();
+  const section = host.querySelector("details")!;
+  expect(section.open).toBe(false);
+  const action = button("Ping 26 missing again");
+  expect(action).toBeTruthy();
+  expect(action.closest("summary")).toBeNull();
+  await act(async () => action.click());
+  await flush();
+  expect(document.querySelector("dialog")?.textContent).toContain("Send pings");
+  expect(
+    mock.api.mock.calls.filter((call) => call[0].endsWith("/send")),
+  ).toHaveLength(0);
+});
+
+it("shows blocked reasons alongside the closed review action", async () => {
+  mock.api.mockResolvedValue({
+    ...state,
+    cooldown_until: Date.now() / 1000 + 120,
+  });
+  await mount();
+  const action = host.querySelector(".declaration-ping-action")!;
+  expect(action.textContent).toContain("Next ping available");
+  expect(button("Ping 26 missing").disabled).toBe(true);
+  expect(host.querySelector("details")!.open).toBe(false);
+});
+
+it("uses receipt destination for message links and keeps malformed IDs unlinked", async () => {
+  mock.api.mockResolvedValue({
+    ...state,
+    history: [
+      {
+        token: "receipt",
+        season_id: 1,
+        actor_id: "owner",
+        state: "done",
+        created_at: 1,
+        count: 26,
+        chunks: 2,
+        posted: [
+          { chunk: 0, message_id: "456789012345678901" },
+          { chunk: 1, message_id: "unsafe/path" },
+        ],
+        attempting: null,
+        channel: { id: "987654321098765432", name: "previous" },
+      },
+    ],
+  });
+  await mount();
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href*="/456789012345678901"]',
+  )!;
+  expect(link.getAttribute("href")).toBe(
+    "https://discord.com/channels/644963518025826315/987654321098765432/456789012345678901",
+  );
+  expect(link.textContent).toBe("Message 1 ↗");
+  expect(host.textContent).not.toContain("unsafe/path");
+  expect(host.textContent).toContain("Message 2 · Link unavailable");
+});
+
+it("requires I checked Discord confirmation to close an interrupted receipt", async () => {
+  const receipt = {
+    token: "receipt",
+    season_id: 1,
+    actor_id: "owner",
+    state: "uncertain",
+    created_at: 1,
+    count: 26,
+    chunks: 1,
+    posted: [],
+    attempting: 0,
+    channel: state.channel,
+  };
+  mock.api.mockResolvedValue({ ...state, active: receipt });
+  await mount();
+  await act(async () => button("I checked Discord").click());
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "This sends nothing.",
+  );
+  expect(
+    mock.api.mock.calls.filter((call) =>
+      call[0].endsWith("/close-interrupted"),
+    ),
+  ).toHaveLength(0);
+  await act(async () => button("Cancel").click());
+  expect(
+    mock.api.mock.calls.filter((call) =>
+      call[0].endsWith("/close-interrupted"),
+    ),
+  ).toHaveLength(0);
+  await act(async () => button("I checked Discord").click());
+  const confirm = document.querySelector(
+    "dialog button.confirm-primary",
+  ) as HTMLButtonElement | null;
+  const buttons = [
+    ...document.querySelectorAll<HTMLButtonElement>("dialog button"),
+  ];
+  await act(async () =>
+    (
+      confirm || buttons.find((b) => b.textContent === "I checked Discord")!
+    ).click(),
+  );
+  await flush();
+  expect(
+    mock.api.mock.calls.filter((call) =>
+      call[0].endsWith("/close-interrupted"),
+    ),
+  ).toHaveLength(1);
+  expect(mock.api.mock.calls.some((call) => call[0].endsWith("/send"))).toBe(
+    false,
+  );
+});
+
+const seasonReceipt = (seasonId: number, overrides = {}) => ({
+  token: `season-${seasonId}`,
+  season_id: seasonId,
+  actor_id: "123456789012345678",
+  actor_name: "Previous season sender",
+  state: "done",
+  created_at: 1780000000,
+  count: 26,
+  chunks: 1,
+  posted: [{ chunk: 0, message_id: "456789012345678901" }],
+  attempting: null,
+  channel: state.channel,
+  ...overrides,
+});
+
+it("uses the server season flag for the again label and confirmed send", async () => {
+  mock.api.mockImplementation(async (path: string) =>
+    path.endsWith("/preview")
+      ? review
+      : path.endsWith("/send")
+        ? { receipt: seasonReceipt(1) }
+        : { ...state, sent_this_season: true, history: [] },
+  );
+  await mount();
+  await act(async () => button("Ping 26 missing again").click());
+  await flush();
+  await act(async () => button("Send pings").click());
+  await flush();
+  expect(
+    mock.api.mock.calls.find((call) => call[0].endsWith("/send"))?.[2],
+  ).toEqual({ token: review.token, confirm: true, send_again: true });
+});
+
+it("retains a failed empty receipt without requiring send again", async () => {
+  mock.api.mockImplementation(async (path: string) =>
+    path.endsWith("/preview")
+      ? review
+      : path.endsWith("/send")
+        ? { receipt: seasonReceipt(1) }
+        : {
+            ...state,
+            sent_this_season: false,
+            history: [
+              seasonReceipt(1, {
+                state: "failed",
+                posted: [],
+                error: "Fixture send failed",
+              }),
+            ],
+          },
+  );
+  await mount();
+  expect(host.textContent).toContain("Fixture send failed");
+  expect(button("Ping 26 missing")).toBeTruthy();
+  await act(async () => button("Ping 26 missing").click());
+  await flush();
+  await act(async () => button("Send pings").click());
+  await flush();
+  expect(
+    mock.api.mock.calls.find((call) => call[0].endsWith("/send"))?.[2],
+  ).toEqual({ token: review.token, confirm: true, send_again: false });
+});
+
+it("switches season history in both directions and clears an earlier local receipt", async () => {
+  const december = seasonReceipt(1);
+  mock.api.mockImplementation(async (path: string) =>
+    path.includes("/seasons/2/")
+      ? { ...state, sent_this_season: false, history: [] }
+      : path.endsWith("/preview")
+        ? review
+        : path.endsWith("/send")
+          ? { receipt: december }
+          : { ...state, sent_this_season: true, history: [december] },
+  );
+  await mount();
+  await act(async () => button("Ping 26 missing again").click());
+  await flush();
+  await act(async () => button("Send pings").click());
+  await flush();
+  expect(host.textContent).toContain("Previous season sender");
+  await act(async () =>
+    root.render(<DeclarationPingPanel seasonId="2" pool="lazy" missing={12} />),
+  );
+  await flush();
+  expect(host.querySelector("summary")?.textContent).toContain("No pings yet");
+  expect(host.textContent).not.toContain("Previous season sender");
+  expect(host.querySelector('a[href$="/456789012345678901"]')).toBeNull();
+  expect(button("Ping 12 missing")).toBeTruthy();
+  expect(pickerValue(allPickers(host)[0])).toBe("#pings");
+  await act(async () =>
+    root.render(<DeclarationPingPanel seasonId="1" pool="lazy" missing={26} />),
+  );
+  await flush();
+  expect(host.textContent).toContain("Previous season sender");
+  expect(button("Ping 26 missing again")).toBeTruthy();
+});
+
+it.each(["sending", "uncertain"])(
+  "blocks another season's %s ping with its season link",
+  async (deliveryState) => {
+    mock.api.mockResolvedValue({
+      ...state,
+      active: seasonReceipt(2, { state: deliveryState, attempting: 0 }),
+    });
+    await mount();
+    expect(host.querySelector("summary")?.textContent).toContain(
+      "No pings yet",
+    );
+    expect(host.textContent).toContain(
+      deliveryState === "sending"
+        ? "Another season's ping is in progress."
+        : "Another season's ping was interrupted.",
+    );
+    expect(
+      host.querySelector('a[href="/cwl/readiness?season=2"]')?.textContent,
+    ).toBe("Open that season");
+    expect(host.textContent).not.toContain("Previous season sender");
+    expect(host.querySelector('a[href$="/456789012345678901"]')).toBeNull();
+    expect(button("I checked Discord")).toBeUndefined();
+    expect(button("Ping 26 missing").disabled).toBe(true);
+    expect(mock.api.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+  },
+);
+
+it("retains pool cooldown in a new season with no ping history", async () => {
+  mock.api.mockResolvedValue({
+    ...state,
+    sent_this_season: false,
+    cooldown_until: Date.now() / 1000 + 120,
+  });
+  await mount();
+  expect(host.querySelector("summary")?.textContent).toContain("No pings yet");
+  expect(button("Ping 26 missing").disabled).toBe(true);
+  expect(host.querySelector(".declaration-ping-action")?.textContent).toContain(
+    "Next ping available in 2 min.",
+  );
+});
+
+it("counts an uncertain current-season receipt as again while blocking another send", async () => {
+  mock.api.mockResolvedValue({
+    ...state,
+    sent_this_season: true,
+    active: seasonReceipt(1, { state: "uncertain", posted: [], attempting: 0 }),
+  });
+  await mount();
+  expect(button("Ping 26 missing again").disabled).toBe(true);
+  expect(button("I checked Discord")).toBeTruthy();
+  expect(host.textContent).not.toContain("Another season's ping");
+});
+
+it("ignores a preview that finishes after the selected season changes", async () => {
+  let finish!: (value: unknown) => void;
+  mock.api.mockImplementation(async (path: string) =>
+    path.endsWith("/preview")
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : state,
+  );
+  await mount();
+  await act(async () => button("Ping 26 missing").click());
+  await act(async () =>
+    root.render(<DeclarationPingPanel seasonId="2" pool="lazy" missing={12} />),
+  );
+  await flush();
+  await act(async () => finish(review));
+  await flush();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(host.querySelector("summary")?.textContent).toContain("No pings yet");
+  expect(button("Ping 12 missing")).toBeTruthy();
+  expect(mock.api.mock.calls.some((call) => call[0].endsWith("/send"))).toBe(
+    false,
+  );
 });

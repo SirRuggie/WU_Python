@@ -115,9 +115,10 @@ def fingerprint(groups, version, channel, revision):
 
 
 async def state(request):
-    _, _, pool = context(request)
+    _, sid, pool = context(request)
     async with mongo(request) as client:
-        lane = await DeclarationPingStore(client, GUILD_ID).read(pool)
+        storage = DeclarationPingStore(client, GUILD_ID)
+        lane = await storage.read(pool)
     permitted = can_send(request)
     choices, warning = [], None
     if permitted and request.query.get("channels") != "0":
@@ -139,7 +140,8 @@ async def state(request):
                 and lane["active_test"]["token"]
                 in request.app["declaration_running_tokens"]
             ),
-            history=[public_receipt(row) for row in reversed(lane["history"])],
+            history=[public_receipt(row) for row in storage.season_history(lane, sid)],
+            sent_this_season=storage.sent_this_season(lane, sid),
             cooldown_until=(
                 lane["last_attempt_at"] + 300 if lane["last_attempt_at"] else 0
             ),

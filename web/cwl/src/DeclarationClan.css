@@ -1,0 +1,54 @@
+.arrival-check .declaration-clan-toggle > .declaration-clan-detail {
+  display: contents;
+}
+
+.arrival-check .declaration-clan-detail > small {
+  grid-column: 2 / -1;
+}
+
+.arrival-check .declaration-clan-open-mobile {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .arrival-check .declaration-clan-heading .declaration-clan-toggle {
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    padding-inline: var(--wu-space-3);
+  }
+
+  .arrival-check .declaration-clan-toggle > svg {
+    margin-top: 3px;
+  }
+
+  .arrival-check .declaration-clan-toggle > .declaration-clan-name {
+    grid-column: 2;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+
+  .arrival-check .declaration-clan-toggle > .declaration-clan-detail {
+    display: flex;
+    grid-column: 2;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--wu-space-1) var(--wu-space-2);
+    min-width: 0;
+  }
+
+  .arrival-check .declaration-clan-detail > small {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .arrival-check .declaration-clan-heading > .declaration-clan-open {
+    display: none;
+  }
+
+  .arrival-check .declaration-copy .declaration-clan-open-mobile {
+    display: inline-flex;
+    margin-right: 0;
+  }
+}

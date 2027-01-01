@@ -67,6 +67,22 @@ class DeclarationPingStore:
             {"_id": self.key(pool), "kind": LANE_KIND, "guild_id": self.guild_id}
         ) or self.empty(pool)
 
+    @staticmethod
+    def season_history(lane, season_id):
+        """Newest receipts for the selected season, without changing pool history."""
+        return [
+            row for row in reversed(lane["history"])
+            if row.get("season_id") == int(season_id)
+        ]
+
+    @classmethod
+    def sent_this_season(cls, lane, season_id):
+        """A confirmed or possibly accepted chunk requires deliberate repeat consent."""
+        return any(
+            row.get("posted") or row.get("attempting") is not None
+            for row in cls.season_history(lane, season_id)
+        )
+
     async def _ensure(self, pool):
         try:
             await self.collection.insert_one(self.empty(pool))
@@ -219,7 +235,7 @@ class DeclarationPingStore:
                 "Arrivals or assignments changed. Review the fresh list before sending."
             )
         lane = await self.read(pool)
-        if lane["last_attempt_at"] and not send_again:
+        if self.sent_this_season(lane, season_id) and not send_again:
             raise PingConflict(
                 "Review Send again deliberately before sending another ping"
             )

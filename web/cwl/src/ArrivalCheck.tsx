@@ -30,8 +30,13 @@ import DeclarationExtras, { declarationExtraRows } from "./DeclarationExtras";
 import useStaffDetailsPage from "./useStaffDetailsPage";
 import { useCwlPool } from "./CwlPoolTabs";
 import { hiddenPublicationStatus } from "./publicationStatus";
-import { comparisonAge } from "./comparisonLocation";
-import { Button, Input } from "./rosterUi/primitives";
+import AppliedFilters from "./rosterUi/AppliedFilters";
+import {
+  declarationSearchCount,
+  clanMatchesSearch,
+  playerMatchesSearch,
+} from "./declarationSearch";
+import { Button, Input, Chip } from "./rosterUi/primitives";
 import "./ArrivalCheck.css";
 
 export default function ArrivalCheck({
@@ -85,6 +90,12 @@ export default function ArrivalCheck({
     null,
   );
   const [search, setSearch] = useState("");
+  const searchSnapshot = useRef<{
+    expanded: string[];
+    activeClan: string;
+    scroll: number;
+    pool: "main" | "lazy";
+  } | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [activeClan, setActiveClan] = useState("");
   const [onlyExtras, setOnlyExtras] = useState(false);
@@ -498,7 +509,7 @@ export default function ArrivalCheck({
     const group = groups.find((candidate) => candidate.tag === clan.tag);
     return declarationExtraRows(clan, group?.departedExtraTags);
   }
-  const visible = poolGroups.filter(
+  const filteredGroups = poolGroups.filter(
     (g) =>
       (!onlyNotReady ||
         (!g.started &&
@@ -519,6 +530,72 @@ export default function ArrivalCheck({
         )),
   );
   const needle = search.trim().toLowerCase();
+  const countSearch = (g: (typeof groups)[number]) =>
+    declarationSearchCount(
+      g,
+      extras.data?.clans.find((c) => c.tag === g.tag),
+      needle,
+    );
+  const visible = filteredGroups.filter((g) => !needle || countSearch(g) > 0);
+  const otherPool = pool === "main" ? "lazy" : "main";
+  const extraOnlySearchMatches =
+    extras.data?.clans
+      .filter((c) => !groups.some((g) => g.tag === c.tag))
+      .reduce((n, c) => {
+        const members = declarationExtraRows(c);
+        const rows = [...members.fillers, ...members.other];
+        return (
+          n +
+          (clanMatchesSearch(c.name, c.tag, needle)
+            ? Math.max(1, rows.length)
+            : rows.filter((a) => playerMatchesSearch(a.name, a.tag, needle))
+                .length)
+        );
+      }, 0) || 0;
+  const otherMatches =
+    groups
+      .filter((g) => g.pool === otherPool)
+      .reduce((n, g) => n + countSearch(g), 0) +
+    (otherPool === "lazy" && needle ? extraOnlySearchMatches : 0);
+  const allMatches =
+    groups.reduce((n, g) => n + countSearch(g), 0) +
+    (needle ? extraOnlySearchMatches : 0);
+  const searchPending = extras.loading || (!extras.data && !extras.error);
+  function changeSearch(next: string) {
+    if (next.trim() && !needle)
+      searchSnapshot.current = {
+        expanded: [...expanded],
+        activeClan,
+        scroll: window.scrollY,
+        pool,
+      };
+    setSearch(next);
+    if (!next.trim() && searchSnapshot.current) {
+      const prior = searchSnapshot.current;
+      searchSnapshot.current = null;
+      setExpanded(prior.expanded);
+      setActiveClan(prior.activeClan);
+      setPool(prior.pool);
+      requestAnimationFrame(() =>
+        window.scrollTo({ top: prior.scroll, behavior: "auto" }),
+      );
+    }
+  }
+  async function changePool(next: "main" | "lazy") {
+    if (pingWorking.current) return;
+    if (
+      pingDirty.current &&
+      !(await confirm(
+        "Discard the unsaved ping channel change?",
+        "Discard channel change",
+      ))
+    )
+      return;
+    pingDirty.current = false;
+    onDirty(fillerQueue.working);
+    setPool(next);
+    setActiveClan("");
+  }
   function openClan(key: string, scrollOnMobile = true) {
     setActiveClan(key);
     setExpanded((old) =>
@@ -549,15 +626,12 @@ export default function ArrivalCheck({
   }, [seasonId]);
   useEffect(() => {
     if (!needle) return;
-    const match = visible.find((g) =>
-      g.accounts.some((a) =>
-        [a.player_name, a.tag, g.name].some((v) =>
-          v.toLowerCase().includes(needle),
-        ),
-      ),
-    );
-    if (match) openClan(match.key);
-  }, [needle, pool]);
+    const match = visible[0];
+    if (match) {
+      setActiveClan(match.key);
+      setExpanded(visible.map((group) => group.key));
+    }
+  }, [needle, pool, extras.data]);
   useEffect(() => {
     if (!directTag.current || !context) return;
     const group = groups.find((g) =>
@@ -718,21 +792,60 @@ export default function ArrivalCheck({
             </Button>
           </div>
         )}
-        {fillerQueue.notSaved.length > 0 && (
-          <section aria-label="Filler marks not saved">
-            <p role="alert">
-              {formatNumber(fillerQueue.notSaved.length)} not saved. Refresh and
-              tick {fillerQueue.notSaved.length === 1 ? "it" : "them"} again.
-            </p>
-            {fillerQueue.unknownOutcome && (
-              <p>The save may have worked. Refresh to see the result.</p>
-            )}
-            <ul>
-              {fillerQueue.notSaved.map((row) => (
-                <li key={row.tag}>{row.name}</li>
-              ))}
-            </ul>
-          </section>
+        {[
+          { queue: fillerQueue, label: "Filler marks not saved" },
+          { queue: absenceQueue, label: "Didn't join marks not saved" },
+        ].map(
+          ({ queue, label }) =>
+            queue.notSaved.length > 0 && (
+              <section aria-label={label} key={label}>
+                <p role="alert">
+                  {formatNumber(queue.notSaved.length)} not saved. Refresh and
+                  tick {queue.notSaved.length === 1 ? "it" : "them"} again.
+                </p>
+                {queue.unknownOutcome && (
+                  <p>The save may have worked. Refresh to see the result.</p>
+                )}
+                <ul>
+                  {queue.notSaved.map((row) => (
+                    <li key={row.tag}>
+                      {row.name}{" "}
+                      <Button
+                        onClick={() => {
+                          const group = groups.find(
+                            (g) =>
+                              g.accounts.some((a) => a.tag === row.tag) ||
+                              g.displayFillers.some((a) => a.tag === row.tag),
+                          );
+                          setOnlyNotReady(false);
+                          setOnlyExtras(false);
+                          changeSearch(row.tag);
+                          if (group) {
+                            setPool(group.pool);
+                            openClan(group.key);
+                          }
+                          requestAnimationFrame(() =>
+                            [
+                              ...(root.current?.querySelectorAll<HTMLElement>(
+                                "[data-declaration-account]",
+                              ) || []),
+                            ]
+                              .find(
+                                (element) =>
+                                  element.dataset.declarationAccount ===
+                                  row.tag,
+                              )
+                              ?.scrollIntoView({ block: "center" }),
+                          );
+                        }}
+                      >
+                        Show
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ),
         )}
         <LoadError
           message={error}
@@ -767,14 +880,7 @@ export default function ArrivalCheck({
           <>
             <div className="declaration-overview">
               <p className="declaration-summary" role="status">
-                {summaryParts.length > 0 && `${summaryParts.join(" · ")} · `}
-                <span className="declaration-last-checked">
-                  {checkedAt
-                    ? `Last checked ${comparisonAge(checkedAt, now)}`
-                    : unknownHosts
-                      ? "No completed location checks"
-                      : "No location checks yet"}
-                </span>
+                {summaryParts.join(" · ")}
               </p>
               {data.arrival.publication_outdated && (
                 <p className="declaration-help">
@@ -796,7 +902,7 @@ export default function ArrivalCheck({
                     type="search"
                     placeholder="Player name, tag or clan"
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => changeSearch(e.target.value)}
                   />
                 }
                 scope={
@@ -810,11 +916,14 @@ export default function ArrivalCheck({
                         label: (
                           <>
                             {p === "main" ? "Main" : "Lazy"}
-                            {checking ||
-                            data.arrival.updating ||
-                            (p === "lazy" &&
-                              (extras.loading ||
-                                (!extras.data && !extras.error))) ? (
+                            {hosts.some((g) => g.pool === p) &&
+                            !pendingHosts.some((g) => g.pool === p) ? (
+                              <> · CWL started</>
+                            ) : checking ||
+                              data.arrival.updating ||
+                              (p === "lazy" &&
+                                (extras.loading ||
+                                  (!extras.data && !extras.error))) ? (
                               <>{" · "}Checking…</>
                             ) : p === "lazy" &&
                               (extras.error ||
@@ -851,21 +960,7 @@ export default function ArrivalCheck({
                       };
                     })}
                     value={pool}
-                    onChange={async (p) => {
-                      if (pingWorking.current) return;
-                      if (
-                        pingDirty.current &&
-                        !(await confirm(
-                          "Discard the unsaved ping channel change?",
-                          "Discard channel change",
-                        ))
-                      )
-                        return;
-                      pingDirty.current = false;
-                      onDirty(fillerQueue.working);
-                      setPool(p);
-                      setActiveClan("");
-                    }}
+                    onChange={changePool}
                     revealSelection
                   />
                 }
@@ -916,6 +1011,41 @@ export default function ArrivalCheck({
                 </ActionPanel>
               )}
             </div>
+            <AppliedFilters
+              onClear={() => {
+                setOnlyNotReady(false);
+                setOnlyExtras(false);
+              }}
+            >
+              {onlyNotReady && (
+                <Chip
+                  onRemove={() => setOnlyNotReady(false)}
+                  removeLabel="Remove Not ready only"
+                >
+                  Not ready only
+                </Chip>
+              )}
+              {pool === "lazy" && onlyExtras && (
+                <Chip
+                  onRemove={() => setOnlyExtras(false)}
+                  removeLabel="Remove players not on roster filter"
+                >
+                  Players not on roster
+                </Chip>
+              )}
+            </AppliedFilters>
+            {needle && (
+              <p className="declaration-search-status" role="status">
+                {searchPending && <span>Checking fillers… </span>}
+                {otherMatches > 0 && (
+                  <Button onClick={() => void changePool(otherPool)}>
+                    {countLabel(otherMatches, "match", "matches")} in{" "}
+                    {otherPool === "main" ? "Main" : "Lazy"}
+                  </Button>
+                )}
+                <Button onClick={() => changeSearch("")}>Clear search</Button>
+              </p>
+            )}
             {visible.map((group) => (
               <DeclarationClan
                 markControl={markControl}
@@ -924,7 +1054,9 @@ export default function ArrivalCheck({
                 records={records}
                 now={now}
                 locationStatus={locationStatus(group)}
-                search={needle}
+                search={
+                  clanMatchesSearch(group.name, group.tag, needle) ? "" : needle
+                }
                 extra={extras.data?.clans.find((c) => c.tag === group.tag)}
                 extraLoading={extras.loading}
                 extraError={
@@ -959,10 +1091,15 @@ export default function ArrivalCheck({
               extraOnlyHosts
                 .filter(
                   (c) =>
-                    !onlyExtras ||
-                    extraCounts(c).notOnRosterCount +
-                      extraCounts(c).unpublishedCount >
-                      0,
+                    (!needle ||
+                      clanMatchesSearch(c.name, c.tag, needle) ||
+                      [...extraCounts(c).fillers, ...extraCounts(c).other].some(
+                        (a) => playerMatchesSearch(a.name, a.tag, needle),
+                      )) &&
+                    (!onlyExtras ||
+                      extraCounts(c).notOnRosterCount +
+                        extraCounts(c).unpublishedCount >
+                        0),
                 )
                 .map((c) => (
                   <section className="declaration-extra-only" key={c.tag}>
@@ -977,10 +1114,13 @@ export default function ArrivalCheck({
                       loading={extras.loading}
                       error={extras.error}
                       now={now}
+                      search={
+                        clanMatchesSearch(c.name, c.tag, needle) ? "" : needle
+                      }
                     />
                   </section>
                 ))}
-            {!visible.length && (
+            {!visible.length && !needle && (
               <p>
                 {pool === "lazy" && onlyExtras ? (
                   <>
@@ -988,15 +1128,13 @@ export default function ArrivalCheck({
                     {(extras.error ||
                       extras.data?.clans.some((c) => c.status !== "current")) &&
                       "Some checks are unavailable. "}
-                    <Button onClick={() => setOnlyExtras(false)}>
-                      Clear filter
-                    </Button>
+                    <Button onClick={() => setOnlyExtras(false)}>Clear</Button>
                   </>
                 ) : onlyNotReady ? (
                   <>
-                    No clans match Not ready only.{" "}
+                    No clans match{" "}
                     <Button onClick={() => setOnlyNotReady(false)}>
-                      Clear filter
+                      Clear
                     </Button>
                   </>
                 ) : (
@@ -1007,14 +1145,9 @@ export default function ArrivalCheck({
                 )}
               </p>
             )}
-            {needle &&
-              !visible.some((g) =>
-                g.accounts.some((a) =>
-                  [a.player_name, a.tag, g.name].some((s) =>
-                    s.toLowerCase().includes(needle),
-                  ),
-                ),
-              ) && <p>No matching players or clans.</p>}
+            {needle && !allMatches && !searchPending && (
+              <p>No matching players or clans.</p>
+            )}
 
             <DeclarationPingPanel
               key={`${seasonId}:${pool}`}

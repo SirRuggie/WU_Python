@@ -1,6 +1,7 @@
 import type { AnnouncementChannel } from "./announcements";
 import type { PreviewPart } from "./DiscordPreview";
 export type PingReceipt = {
+  season_id: number;
   test?: boolean;
   token: string;
   actor_id: string;
@@ -29,6 +30,7 @@ export type PingState = {
   active: PingReceipt | null;
   test_running: boolean;
   history: PingReceipt[];
+  sent_this_season: boolean;
   cooldown_until: number;
   test_channel: { id: string; name: string; revision: number };
 };
