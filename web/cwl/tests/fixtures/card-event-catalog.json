@@ -7,145 +7,145 @@
         "id": "barbarian-puppet",
         "name": "Barbarian Puppet",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/barbarian_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/barbarian_puppet.webp"
       },
       {
         "id": "rage-vial",
         "name": "Rage Vial",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/rage_vial.webp"
+        "icon_url": "/assets/card-events/2027-01/rage_vial.webp"
       },
       {
         "id": "earthquake-boots",
         "name": "Earthquake Boots",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/earthquake_boots.webp"
+        "icon_url": "/assets/card-events/2027-01/earthquake_boots.webp"
       },
       {
         "id": "vampstache",
         "name": "Vampstache",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/vampstache.webp"
+        "icon_url": "/assets/card-events/2027-01/vampstache.webp"
       },
       {
         "id": "archer-puppet",
         "name": "Archer Puppet",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/archer_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/archer_puppet.webp"
       },
       {
         "id": "invisibility-vial",
         "name": "Invisibility Vial",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/invisibility_vial.webp"
+        "icon_url": "/assets/card-events/2027-01/invisibility_vial.webp"
       },
       {
         "id": "giant-arrow",
         "name": "Giant Arrow",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/giant_arrow.webp"
+        "icon_url": "/assets/card-events/2027-01/giant_arrow.webp"
       },
       {
         "id": "healer-puppet",
         "name": "Healer Puppet",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/healer_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/healer_puppet.webp"
       },
       {
         "id": "henchmen-puppet",
         "name": "Henchmen Puppet",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/henchmen_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/henchmen_puppet.webp"
       },
       {
         "id": "dark-orb",
         "name": "Dark Orb",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/dark_orb.webp"
+        "icon_url": "/assets/card-events/2027-01/dark_orb.webp"
       },
       {
         "id": "metal-pants",
         "name": "Metal Pants",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/metal_pants.webp"
+        "icon_url": "/assets/card-events/2027-01/metal_pants.webp"
       },
       {
         "id": "noble-iron",
         "name": "Noble Iron",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/noble_iron.webp"
+        "icon_url": "/assets/card-events/2027-01/noble_iron.webp"
       },
       {
         "id": "eternal-tome",
         "name": "Eternal Tome",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/eternal_tome.webp"
+        "icon_url": "/assets/card-events/2027-01/eternal_tome.webp"
       },
       {
         "id": "life-gem",
         "name": "Life Gem",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/life_gem.webp"
+        "icon_url": "/assets/card-events/2027-01/life_gem.webp"
       },
       {
         "id": "rage-gem",
         "name": "Rage Gem",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/rage_gem.webp"
+        "icon_url": "/assets/card-events/2027-01/rage_gem.webp"
       },
       {
         "id": "healing-tome",
         "name": "Healing Tome",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/healing_tome.webp"
+        "icon_url": "/assets/card-events/2027-01/healing_tome.webp"
       },
       {
         "id": "seeking-shield",
         "name": "Seeking Shield",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/seeking_shield.webp"
+        "icon_url": "/assets/card-events/2027-01/seeking_shield.webp"
       },
       {
         "id": "royal-gem",
         "name": "Royal Gem",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/royal_gem.webp"
+        "icon_url": "/assets/card-events/2027-01/royal_gem.webp"
       },
       {
         "id": "hog-rider-puppet",
         "name": "Hog Rider Puppet",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/hog_rider_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/hog_rider_puppet.webp"
       },
       {
         "id": "haste-vial",
         "name": "Haste Vial",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/haste_vial.webp"
+        "icon_url": "/assets/card-events/2027-01/haste_vial.webp"
       },
       {
         "id": "fire-heart",
         "name": "Fire Heart",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/fire_heart.webp"
+        "icon_url": "/assets/card-events/2027-01/fire_heart.webp"
       },
       {
         "id": "stun-blaster",
         "name": "Stun Blaster",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/stun_blaster.webp"
+        "icon_url": "/assets/card-events/2027-01/stun_blaster.webp"
       },
       {
         "id": "flame-blower",
         "name": "Flame Blower",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/flame_blower.webp"
+        "icon_url": "/assets/card-events/2027-01/flame_blower.webp"
       },
       {
         "id": "electro-fangs",
         "name": "Electro Fangs",
         "group_id": "common_equipment",
-        "icon_url": "/card-events/2027-01/electro_fangs.webp"
+        "icon_url": "/assets/card-events/2027-01/electro_fangs.webp"
       }
     ]
   },
@@ -157,115 +157,115 @@
         "id": "giant-gauntlet",
         "name": "Giant Gauntlet",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/giant_gauntlet.webp"
+        "icon_url": "/assets/card-events/2027-01/giant_gauntlet.webp"
       },
       {
         "id": "spiky-ball",
         "name": "Spiky Ball",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/spiky_ball.webp"
+        "icon_url": "/assets/card-events/2027-01/spiky_ball.webp"
       },
       {
         "id": "snake-bracelet",
         "name": "Snake Bracelet",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/snake_bracelet.webp"
+        "icon_url": "/assets/card-events/2027-01/snake_bracelet.webp"
       },
       {
         "id": "stick-horse",
         "name": "Stick Horse",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/stick_horse.webp"
+        "icon_url": "/assets/card-events/2027-01/stick_horse.webp"
       },
       {
         "id": "frozen-arrow",
         "name": "Frozen Arrow",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/frozen_arrow.webp"
+        "icon_url": "/assets/card-events/2027-01/frozen_arrow.webp"
       },
       {
         "id": "magic-mirror",
         "name": "Magic Mirror",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/magic_mirror.webp"
+        "icon_url": "/assets/card-events/2027-01/magic_mirror.webp"
       },
       {
         "id": "action-figure",
         "name": "Action Figure",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/action_figure.webp"
+        "icon_url": "/assets/card-events/2027-01/action_figure.webp"
       },
       {
         "id": "monolith-arrow",
         "name": "Monolith Arrow",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/monolith_arrow.webp"
+        "icon_url": "/assets/card-events/2027-01/monolith_arrow.webp"
       },
       {
         "id": "dark-crown",
         "name": "Dark Crown",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/dark_crown.webp"
+        "icon_url": "/assets/card-events/2027-01/dark_crown.webp"
       },
       {
         "id": "meteor-staff",
         "name": "Meteor Staff",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/meteor_staff.webp"
+        "icon_url": "/assets/card-events/2027-01/meteor_staff.webp"
       },
       {
         "id": "portal-pendant",
         "name": "Portal Pendant",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/portal_pendant.webp"
+        "icon_url": "/assets/card-events/2027-01/portal_pendant.webp"
       },
       {
         "id": "fireball",
         "name": "Fireball",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/fireball.webp"
+        "icon_url": "/assets/card-events/2027-01/fireball.webp"
       },
       {
         "id": "lavaloon-puppet",
         "name": "Lavaloon Puppet",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/lavaloon_puppet.webp"
+        "icon_url": "/assets/card-events/2027-01/lavaloon_puppet.webp"
       },
       {
         "id": "heroic-torch",
         "name": "Heroic Torch",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/heroic_torch.webp"
+        "icon_url": "/assets/card-events/2027-01/heroic_torch.webp"
       },
       {
         "id": "rocket-spear",
         "name": "Rocket Spear",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/rocket_spear.webp"
+        "icon_url": "/assets/card-events/2027-01/rocket_spear.webp"
       },
       {
         "id": "electro-boots",
         "name": "Electro Boots",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/electro_boots.webp"
+        "icon_url": "/assets/card-events/2027-01/electro_boots.webp"
       },
       {
         "id": "frost-flake",
         "name": "Frost Flake",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/frost_flake.webp"
+        "icon_url": "/assets/card-events/2027-01/frost_flake.webp"
       },
       {
         "id": "rocket-backpack",
         "name": "Rocket Backpack",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/rocket_backpack.webp"
+        "icon_url": "/assets/card-events/2027-01/rocket_backpack.webp"
       },
       {
         "id": "revenge-deck",
         "name": "Revenge Deck",
         "group_id": "epic_equipment",
-        "icon_url": "/card-events/2027-01/revenge_deck.webp"
+        "icon_url": "/assets/card-events/2027-01/revenge_deck.webp"
       }
     ]
   },
@@ -277,73 +277,73 @@
         "id": "lassi",
         "name": "L.A.S.S.I",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/lassi.webp"
+        "icon_url": "/assets/card-events/2027-01/lassi.webp"
       },
       {
         "id": "mighty-yak",
         "name": "Mighty Yak",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/mighty_yak.webp"
+        "icon_url": "/assets/card-events/2027-01/mighty_yak.webp"
       },
       {
         "id": "electro-owl",
         "name": "Electro Owl",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/electro_owl.webp"
+        "icon_url": "/assets/card-events/2027-01/electro_owl.webp"
       },
       {
         "id": "unicorn",
         "name": "Unicorn",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/unicorn.webp"
+        "icon_url": "/assets/card-events/2027-01/unicorn.webp"
       },
       {
         "id": "frosty",
         "name": "Frosty",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/frosty.webp"
+        "icon_url": "/assets/card-events/2027-01/frosty.webp"
       },
       {
         "id": "diggy",
         "name": "Diggy",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/diggy.webp"
+        "icon_url": "/assets/card-events/2027-01/diggy.webp"
       },
       {
         "id": "poison-lizard",
         "name": "Poison Lizard",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/poison_lizard.webp"
+        "icon_url": "/assets/card-events/2027-01/poison_lizard.webp"
       },
       {
         "id": "phoenix",
         "name": "Phoenix",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/phoenix.webp"
+        "icon_url": "/assets/card-events/2027-01/phoenix.webp"
       },
       {
         "id": "spirit-fox",
         "name": "Spirit Fox",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/spirit_fox.webp"
+        "icon_url": "/assets/card-events/2027-01/spirit_fox.webp"
       },
       {
         "id": "angry-jelly",
         "name": "Angry Jelly",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/angry_jelly.webp"
+        "icon_url": "/assets/card-events/2027-01/angry_jelly.webp"
       },
       {
         "id": "sneezy",
         "name": "Sneezy",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/sneezy.webp"
+        "icon_url": "/assets/card-events/2027-01/sneezy.webp"
       },
       {
         "id": "greedy-raven",
         "name": "Greedy Raven",
         "group_id": "pets",
-        "icon_url": "/card-events/2027-01/greedy_raven.webp"
+        "icon_url": "/assets/card-events/2027-01/greedy_raven.webp"
       }
     ]
   },
@@ -355,37 +355,37 @@
         "id": "barbarian-king",
         "name": "Barbarian King",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/barbarian_king.webp"
+        "icon_url": "/assets/card-events/2027-01/barbarian_king.webp"
       },
       {
         "id": "archer-queen",
         "name": "Archer Queen",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/archer_queen.webp"
+        "icon_url": "/assets/card-events/2027-01/archer_queen.webp"
       },
       {
         "id": "minion-prince",
         "name": "Minion Prince",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/minion_prince.webp"
+        "icon_url": "/assets/card-events/2027-01/minion_prince.webp"
       },
       {
         "id": "grand-warden",
         "name": "Grand Warden",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/grand_warden.webp"
+        "icon_url": "/assets/card-events/2027-01/grand_warden.webp"
       },
       {
         "id": "royal-champion",
         "name": "Royal Champion",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/royal_champion.webp"
+        "icon_url": "/assets/card-events/2027-01/royal_champion.webp"
       },
       {
         "id": "dragon-duke",
         "name": "Dragon Duke",
         "group_id": "heroes",
-        "icon_url": "/card-events/2027-01/dragon_duke.webp"
+        "icon_url": "/assets/card-events/2027-01/dragon_duke.webp"
       }
     ]
   }

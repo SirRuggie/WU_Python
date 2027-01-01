@@ -32,7 +32,10 @@ export default function CardDirectory({
   const [nonce, setNonce] = useState(0);
   const sequence = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
-  const origin = useRef<HTMLElement | null>(null);
+  const originTag = useRef("");
+  const memberOpen = useRef(false);
+  const [restoreFocus, setRestoreFocus] = useState(false);
+  const memberRows = useRef(new Map<string, HTMLLIElement>());
   useEffect(() => {
     const current = ++sequence.current;
     const controller = new AbortController();
@@ -81,10 +84,7 @@ export default function CardDirectory({
   async function open(row: Collection) {
     if (busy) return;
     const current = ++sequence.current;
-    origin.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    originTag.current = row.tag;
     setBusy(true);
     setError("");
     try {
@@ -98,6 +98,7 @@ export default function CardDirectory({
           window.location.href,
         );
         setMember(result.collection);
+        memberOpen.current = true;
         requestAnimationFrame(() => heading.current?.focus());
       }
     } catch (cause) {
@@ -115,12 +116,24 @@ export default function CardDirectory({
     const back = () => {
       if (!window.history.state?.cardMember) {
         setMember(undefined);
-        requestAnimationFrame(() => origin.current?.focus());
+        if (memberOpen.current) setRestoreFocus(true);
+        memberOpen.current = false;
       }
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
+  useEffect(() => {
+    if (!restoreFocus || member || busy) return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        memberRows.current.get(originTag.current)?.querySelector("button") ||
+        heading.current;
+      if (target?.isConnected && !target.closest("[hidden]")) target.focus();
+      setRestoreFocus(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [restoreFocus, member, busy, page]);
   const group = groups.find((row) => row.id === groupId) || groups[0];
   if (member && group)
     return (
@@ -129,11 +142,8 @@ export default function CardDirectory({
           onClick={() => {
             window.history.back();
             setMember(undefined);
-            requestAnimationFrame(() =>
-              origin.current?.isConnected
-                ? origin.current.focus()
-                : heading.current?.focus(),
-            );
+            memberOpen.current = false;
+            setRestoreFocus(true);
           }}
         >
           Back to everyone
@@ -179,6 +189,29 @@ export default function CardDirectory({
           }}
         />
       </div>
+      {card && (
+        <div
+          className="card-event-selected-filter"
+          role="group"
+          aria-label="Selected card filter"
+        >
+          <span>
+            Card:{" "}
+            {groups
+              .flatMap((group) => group.cards)
+              .find((item) => item.id === card)?.name || card}
+          </span>
+          <Button
+            aria-label="Clear card filter"
+            onClick={() => {
+              setCard("");
+              setOffset(0);
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
       {busy && <p role="status">Loading members…</p>}
       {error && (
         <LoadError
@@ -223,7 +256,14 @@ export default function CardDirectory({
       {!!page?.accounts.length && <h3>Members</h3>}
       <ul className="card-event-members">
         {page?.accounts.map((row) => (
-          <li className="card" key={row.tag}>
+          <li
+            className="card"
+            key={row.tag}
+            ref={(node) => {
+              if (node) memberRows.current.set(row.tag, node);
+              else memberRows.current.delete(row.tag);
+            }}
+          >
             <MemberLine row={row} onOpen={() => void open(row)} />
             {card && (
               <p>

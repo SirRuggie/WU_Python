@@ -14,8 +14,10 @@ collections. The role stays selected while the event is on. A failed role
 lookup requires the member to try again.
 
 The event uses linked ClashKing and ClashPerk accounts in the Warriors United
-server. Match candidates must be members of family clans. **Show my cards**
-controls whether a collection appears to other members.
+server. Accounts that load remain available if another linked account or link
+source fails. An account that could not be loaded cannot be selected. Match
+candidates must be members of family clans. **Show my cards** controls whether
+a collection appears to other members.
 
 ## Saving and matching
 
@@ -34,7 +36,8 @@ August event rule. The January game rules for cross-group trades are unconfirmed
 Discord can post one Ask for a holder account and card per asker account in a
 24-hour window, with at most 10 asks per asker account. Ask verifies current
 availability, visibility and membership.
-It mentions only the selected holder. An unknown delivery result keeps the
+While matching is limited to one group, the return suggestion uses the group
+of the requested card. It mentions only the selected holder. An unknown delivery result keeps the
 record and receives no automatic retry. A confirmed refusal releases the record
 so a member can try again.
 
@@ -49,5 +52,7 @@ collection needs explicit authorization as part of the separate release. The
 collection uses MongoDB's `_id` index. The dashboard and Discord command ship in
 the same release.
 
-The dashboard bundles the 61 card illustrations from ClashKing Assets with the
-source commit and GNU GPLv3 notice alongside the files.
+The dashboard bundles the 61 card illustrations from ClashKing Assets under
+`/assets/card-events/2027-01/`. The release staging tool copies this nested
+folder into the shared cached assets. The source commit and GNU GPLv3 notice
+stay alongside the files.

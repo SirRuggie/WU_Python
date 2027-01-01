@@ -22,7 +22,7 @@ from hikari.impl import (
 
 from extensions.components import MSG_STALE_PANEL, register_action
 from utils import card_event_access as access, card_season
-from utils.card_collections import CardCollections, group_revision
+from utils.card_collections import CardCollections, ask_return_cards, group_revision
 from utils.card_event_settings import CardAccessError, CardConflict, CardEventSettings
 from utils.cards_config import cards_channel_id
 from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD, WU_GREEN, WU_RED
@@ -336,7 +336,7 @@ async def send_ask(panel, ctx, store, mongo, bot, coc_client, account, accounts,
         if int(getattr(channel, "guild_id", 0)) != WARRIORS_UNITED_GUILD_ID:
             raise CardAccessError("The cards channel is unavailable. Try again.")
         wanted = card_season.CARDS_BY_ID[panel.card]["name"]
-        returns = pair[0]["return_cards"]
+        returns = ask_return_cards(panel.card, pair[0])
         exchange = card_season.CARDS_BY_ID[returns[0]]["name"] if returns else None
         message = (f"<@{holder_id}>\n**{_text(account['name'])}** ({_text(family.get(account['clan_tag']))}) "
                    f"needs **{wanted}** from **{_text(current_holder['name'])}** "
@@ -396,7 +396,7 @@ async def operate(panel, action, values, ctx, mongo, bot, coc_client):
                                    player_name=account["name"], clan_tag=account["clan_tag"])
         except CardConflict:
             draft.conflict = True
-            return await render(panel, accounts, family, store, notice="These cards changed somewhere else.", error=True)
+            return await render(panel, accounts, family, store, error=True)
         panel.drafts.pop((panel.tag, panel.group), None)
         notice = "Saved"
     elif action == "latest":
@@ -439,6 +439,14 @@ def error_screen(text):
     return [Container(accent_color=WU_RED, components=[Text(content="# Clash of Cards"), Text(content=text)])]
 
 
+def retry_screen(panel, message):
+    components = [Text(content="# Clash of Cards"), Text(content=message)]
+    if panel.drafts:
+        components.append(Text(content="Your card draft is kept."))
+    components.append(Row(components=[_button(panel, "resume", "Try again")]))
+    return [Container(accent_color=WU_RED, components=components)]
+
+
 @register_action("card27", preload_state=False)
 @lightbulb.di.with_di
 async def handle(ctx, action_id: str, mongo: MongoClient = lightbulb.di.INJECTED,
@@ -452,12 +460,16 @@ async def handle(ctx, action_id: str, mongo: MongoClient = lightbulb.di.INJECTED
         return error_screen("Run /cards to open your own cards.")
     async with panel.lock:
         try:
+            if action == "resume":
+                action = panel.screen
             return await operate(panel, action, list(getattr(ctx.interaction, "values", []) or []), ctx, mongo, bot, coc_client)
-        except (CardAccessError, access.CardServiceUnavailable, ValueError) as exc:
+        except CardAccessError as exc:
             return error_screen(str(exc))
+        except (access.CardServiceUnavailable, ValueError) as exc:
+            return retry_screen(panel, str(exc))
         except Exception as exc:
             log.warning("Card collection request failed (%s)", type(exc).__name__)
-            return error_screen("Cards could not be checked. Try again.")
+            return retry_screen(panel, "Cards could not be checked. Try again.")
 
 
 @loader.command

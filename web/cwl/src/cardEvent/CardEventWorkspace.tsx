@@ -47,6 +47,7 @@ export default function CardEventWorkspace({
       (parsePageParam("card-event", "tab", window.location.search) as Tab) ||
       "mine",
   );
+  const [directoryVisited, setDirectoryVisited] = useState(tab === "everyone");
   const [drafts, setDrafts] = useState<Record<string, SavedGroup>>({});
   const [busy, setBusy] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -55,6 +56,18 @@ export default function CardEventWorkspace({
   const [saveAttempted, setSaveAttempted] = useState("");
   const [conflictGroups, setConflictGroups] = useState<string[]>([]);
   const [discard, setDiscard] = useState<{ action: () => void }>();
+  useEffect(() => {
+    const restoreTab = () => {
+      const next =
+        (parsePageParam("card-event", "tab", window.location.search) as Tab) ||
+        "mine";
+      setTab(next);
+      if (next === "everyone") setDirectoryVisited(true);
+    };
+    window.addEventListener("popstate", restoreTab);
+    return () => window.removeEventListener("popstate", restoreTab);
+  }, []);
+
   const sequence = useRef(0);
   const mutation = useRef(false);
   const saveBar = useRef<HTMLDivElement>(null);
@@ -289,6 +302,7 @@ export default function CardEventWorkspace({
   }
   async function visible(next: boolean) {
     if (!collection || mutation.current) return;
+    setSaveAttempted("");
     mutation.current = true;
     setSaving(true);
     setError("");
@@ -341,11 +355,12 @@ export default function CardEventWorkspace({
       </CwlPageHeader>
       {busy && <p role="status">Loading Clash of Cards…</p>}
       {error &&
+        !(data && collection && saveAttempted) &&
         !(
           data &&
           collection &&
           tab === "mine" &&
-          (dirty || message || saveAttempted)
+          (dirty || message || (saveAttempted && (error || saveConflict)))
         ) && (
           <>
             <LoadError
@@ -394,6 +409,7 @@ export default function CardEventWorkspace({
             disabled={saving}
             onChange={(next) => {
               setTab(next);
+              if (next === "everyone") setDirectoryVisited(true);
               replacePageParam("card-event", "tab", next);
               setMessage("");
             }}
@@ -411,6 +427,8 @@ export default function CardEventWorkspace({
                       setTag(next);
                       setDrafts({});
                       setConflictGroups([]);
+                      setSaveAttempted("");
+                      setError("");
                       setMessage("");
                     });
                   }}
@@ -512,8 +530,10 @@ export default function CardEventWorkspace({
                 onDenied={denied}
               />
             )}
-          {tab === "everyone" && (
-            <CardDirectory groups={data.groups} onDenied={denied} />
+          {directoryVisited && (
+            <div hidden={tab !== "everyone"}>
+              <CardDirectory groups={data.groups} onDenied={denied} />
+            </div>
           )}
         </>
       )}
@@ -521,7 +541,7 @@ export default function CardEventWorkspace({
         collection &&
         saveGroup &&
         tab === "mine" &&
-        (dirty || message || saveAttempted) && (
+        (dirty || message || (saveAttempted && (error || saveConflict))) && (
           <div
             ref={saveBar}
             className="card-event-save is-dirty"
@@ -552,7 +572,7 @@ export default function CardEventWorkspace({
       {discard && (
         <ConfirmDialog
           heading="Discard unsaved cards?"
-          text="Your changes to this group have not been saved."
+          text="Your card changes have not been saved."
           confirmLabel="Discard"
           danger
           onCancel={() => setDiscard(undefined)}
@@ -560,6 +580,10 @@ export default function CardEventWorkspace({
             const action = discard.action;
             setDiscard(undefined);
             setDrafts({});
+            setSaveAttempted("");
+            setError("");
+            setConflictGroups([]);
+            setMessage("");
             action();
           }}
         />

@@ -11,7 +11,7 @@ import pytest
 from extensions.commands import card_trades as cards
 from tests.test_card_collections409 import fixture
 from utils import card_season
-from utils.card_event_access import current_membership as actual_current_membership
+from utils.card_event_access import current_membership as actual_current_membership, load_accounts as actual_load_accounts
 from utils.card_event_settings import CardAccessError, CardConflict
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 
@@ -93,7 +93,7 @@ def test_save_conflict_keeps_draft_and_load_latest(env):
     run(env, 'have', [CARD])
     asyncio.run(env.store.save_group(OWN, UID, 0, 'pets', [], [], player_name='Other device', clan_tag=CLAN))
     output = run(env, 'save')
-    assert 'These cards changed somewhere else.' in text(output)
+    assert text(output).count('These cards changed somewhere else.') == 1
     assert env.panel.drafts[(OWN, 'pets')].have == [CARD]
     assert env.panel.drafts[(OWN, 'pets')].conflict
     run(env, 'latest')
@@ -347,4 +347,110 @@ def test_current_official_roster_adapter_validates_count_and_bypasses_cache(env)
                 await cards.membership(env.coc,{CLAN:'Family'})
         finally:
             cards.access.current_membership=original
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('same_group_return', [True, False])
+def test_ask_return_is_scoped_to_selected_card_group(env, same_group_return):
+    async def exercise():
+        await saved(env)
+        await env.store.save_group(OWN,UID,0,'epic_equipment',['giant-gauntlet'],[],player_name='Owner',clan_tag=CLAN)
+        await env.store.save_group(OTHER,HOLDER,0,'epic_equipment',[],['giant-gauntlet'],player_name='Holder',clan_tag=CLAN)
+        await env.store.save_group(OWN,UID,0,'common_equipment',['rage-vial'],['barbarian-puppet'],player_name='Owner',clan_tag=CLAN)
+        await env.store.save_group(OTHER,HOLDER,0,'common_equipment',['barbarian-puppet'],['rage-vial'],player_name='Holder',clan_tag=CLAN)
+        if not same_group_return:
+            await env.store.save_group(OWN,UID,1,'pets',[CARD],[],player_name='Owner',clan_tag=CLAN)
+        # Both groups have a reciprocal trade, but the common equipment
+        # suggestion cannot be offered for the selected pet.
+        env.panel.screen,env.panel.card,env.panel.holder='ask',CARD,OTHER
+        result = await cards.send_ask(env.panel,env.ctx,env.store,env.mongo,env.bot,env.coc,env.account,[env.account],{CLAN:'Family'})
+        assert result == 'Ask sent'
+        content=env.bot.rest.create_message.call_args.kwargs['content']
+        assert 'Barbarian Puppet' not in content
+        assert ('Possible card in return: **Unicorn**.' in content) is same_group_return
+        assert ('Possible card in return:' in content) is same_group_return
+    asyncio.run(exercise())
+
+
+def test_transient_error_retains_panel_draft_and_retry_restores_editor(env):
+    async def exercise():
+        panel=cards._remember(UID)
+        panel.tag,panel.group,panel.screen=OWN,'pets','update'
+        await cards.operate(panel,'have',[CARD],env.ctx,env.mongo,env.bot,env.coc)
+        original=cards.access.load_accounts.side_effect
+        cards.access.load_accounts.side_effect=cards.access.CardServiceUnavailable('Accounts unavailable. Try again.')
+        result=await cards.handle(env.ctx,panel.token+'|save',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
+        assert 'Your card draft is kept.' in text(result)
+        assert panel.drafts[(OWN,'pets')].have == [CARD]
+        payload=result[0].build()[0]
+        assert payload['components'][-1]['components'][0]['label']=='Try again'
+        assert payload['components'][-1]['components'][0]['custom_id'].endswith('|resume')
+        cards.access.load_accounts.side_effect=original
+        result=await cards.handle(env.ctx,panel.token+'|resume',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
+        assert 'Select Have one and Spares' in text(result)
+        assert panel.drafts[(OWN,'pets')].have == [CARD]
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+def test_selected_holder_unavailable_during_send_is_not_sent(env):
+    async def exercise():
+        await saved(env)
+        original=cards.access.load_accounts.side_effect
+        async def linked(uid,fetch):
+            if str(uid)==HOLDER:
+                raise cards.access.CardServiceUnavailable('Selected account unavailable. Try again.')
+            return await original(uid,fetch)
+        cards.access.load_accounts.side_effect=linked
+        env.panel.screen,env.panel.card,env.panel.holder='ask',CARD,OTHER
+        with pytest.raises(cards.access.CardServiceUnavailable):
+            await cards.send_ask(env.panel,env.ctx,env.store,env.mongo,env.bot,env.coc,env.account,[env.account],{CLAN:'Family'})
+        env.bot.rest.create_message.assert_not_awaited()
+        assert (await env.store.read(OWN))['asks']==[]
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('selected_available',[True,False])
+def test_holder_partial_source_and_other_account_failure(env,selected_available):
+    async def exercise():
+        await saved(env)
+        original=cards.access.load_accounts.side_effect
+        async def linked(uid,fetch):
+            if str(uid)!=HOLDER:
+                return await original(uid,fetch)
+            async def resolve(*args,**kwargs):
+                return NS(sources={OTHER:('ClashPerk',),'#RYY':('ClashPerk',)},unavailable=('ClashKing',),forward_unavailable=('ClashKing',))
+            async def player(tag):
+                if (tag==OTHER) != selected_available:
+                    raise RuntimeError('fixture unavailable')
+                return {'tag':tag,'name':'Holder account','current_clan_tag':CLAN}
+            return await actual_load_accounts(uid,player,resolver=resolve)
+        cards.access.load_accounts.side_effect=linked
+        env.panel.screen,env.panel.card,env.panel.holder='ask',CARD,OTHER
+        call=cards.send_ask(env.panel,env.ctx,env.store,env.mongo,env.bot,env.coc,env.account,[env.account],{CLAN:'Family'})
+        if selected_available:
+            assert await call=='Ask sent'
+            env.bot.rest.create_message.assert_awaited_once()
+        else:
+            with pytest.raises(CardAccessError):
+                await call
+            env.bot.rest.create_message.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def test_already_asked_recovery_does_not_claim_a_nonexistent_draft(env):
+    async def exercise():
+        await saved(env)
+        panel=cards._remember(UID)
+        panel.tag,panel.group,panel.screen,panel.card,panel.holder=OWN,'pets','ask',CARD,OTHER
+        await cards.handle(env.ctx,panel.token+'|send',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
+        result=await cards.handle(env.ctx,panel.token+'|send',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
+        assert 'already asked' in text(result)
+        assert 'Your card draft is kept.' not in text(result)
+        payload=result[0].build()[0]
+        assert payload['components'][-1]['components'][0]['label']=='Try again'
+        assert payload['components'][-1]['components'][0]['custom_id'].endswith('|resume')
+        await cards.handle(env.ctx,panel.token+'|resume',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
+        assert panel.screen=='ask'
+        assert env.bot.rest.create_message.await_count==1
     asyncio.run(exercise())

@@ -39,6 +39,14 @@ def group_revision(row, group_id):
     return revision(row.get("groups", {}).get(group_id, {}).get("revision", 0))
 
 
+def ask_return_cards(card_id, match):
+    """Return suggestions obey the group of the card being requested."""
+    group = card_season.CARDS_BY_ID[card_id]["group_id"]
+    return [value for value in match["return_cards"]
+            if not card_season.TRADE_WITHIN_GROUP_ONLY
+            or card_season.CARDS_BY_ID[value]["group_id"] == group]
+
+
 class CardCollections:
     """Constructing or reading this store creates no collection or index."""
     def __init__(self, mongo, *, season=card_season.SEASON):
@@ -223,7 +231,7 @@ class CardCollections:
                     {"$set": {"asks": recent + [record], **({key: own[key] for key in ("discord_id", "player_name", "clan_tag")} if own_account is not None else {})}},
                 )
             if result.matched_count:
-                return {"ask": record, "holder": holder, "return_cards": pair[0]["return_cards"]}
+                return {"ask": record, "holder": holder, "return_cards": ask_return_cards(card_id, pair[0])}
         raise CardConflict("Your asks changed. Try again.")
 
     async def clear_refused_ask(self, tag, actor_id, token):

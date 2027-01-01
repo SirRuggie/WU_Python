@@ -2609,8 +2609,6 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
             app.router.add_static("/assets", root / "assets")
         if (root / "icons").is_dir():
             app.router.add_static("/icons", root / "icons")
-        if (root / "card-events").is_dir():
-            app.router.add_static("/card-events", root / "card-events")
         async def push_asset(request):
             name = request.match_info["asset"]
             response = web.FileResponse(root / name)

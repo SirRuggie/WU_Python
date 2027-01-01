@@ -86,7 +86,7 @@ beforeEach(() => {
             id: "phoenix",
             name: "Phoenix",
             group_id: "pets",
-            icon_url: "/card-events/2027-01/phoenix.webp",
+            icon_url: "/assets/card-events/2027-01/phoenix.webp",
           },
         ],
       },
@@ -485,4 +485,112 @@ it("shows a visibility denial after an earlier successful group save", async () 
   expect(host.querySelector(".card-event-grid")).toBeNull();
   expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
   expect(button("Try again")).toBeTruthy();
+});
+
+for (const edited of [false, true]) {
+  it(`clears a failed save when changing accounts with draft=${edited}`, async () => {
+    data.accounts.push({
+      tag: "#QYY",
+      name: "Second warrior",
+      clan_tag: "#QYY",
+      clan_name: "Fixture clan",
+    });
+    data.collections.push({ ...blank(), tag: "#QYY" });
+    const previous = api.getMockImplementation()!;
+    api.mockImplementation((path, method, body) =>
+      path.includes("/groups/")
+        ? Promise.reject(new ApiError("Save failed.", 500))
+        : previous(path, method, body),
+    );
+    await mount();
+    if (edited) await click("Phoenix, missing");
+    await click("Save Pets");
+    const select = host.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      select.value = "#QYY";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    if (edited) await click("Discard");
+    expect(host.textContent).not.toContain("Save failed.");
+    expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+    expect(button("Phoenix, missing")).toBeTruthy();
+  });
+}
+it("clears failed-save state when discarding on exit", async () => {
+  const previous = api.getMockImplementation()!;
+  api.mockImplementation((path, method, body) =>
+    path.includes("/groups/")
+      ? Promise.reject(new ApiError("Save failed.", 500))
+      : previous(path, method, body),
+  );
+  await mount();
+  await click("Phoenix, missing");
+  await click("Save Pets");
+  await act(async () =>
+    host
+      .querySelector('a[href="/events"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 })),
+  );
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Your card changes have not been saved.",
+  );
+  await click("Discard");
+  expect(host.textContent).not.toContain("Save failed.");
+  expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+});
+it("hides the saved bar after switching groups without drafts or feedback", async () => {
+  await mount();
+  await click("Save Pets");
+  expect(host.textContent).toContain("Pets saved");
+  await click("Heroes · Not entered");
+  expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+});
+
+for (const status of [409, 500]) {
+  it(`keeps two drafts and group-save recovery on My cards after ${status}`, async () => {
+    const previous = api.getMockImplementation()!;
+    api.mockImplementation((path, method, body) =>
+      path.endsWith("/groups/pets")
+        ? Promise.reject(new ApiError("Group save failed.", status))
+        : previous(path, method, body),
+    );
+    await mount();
+    await click("Phoenix, missing");
+    await click("Heroes · Not entered");
+    await click("Barbarian King, missing");
+    await click("Save Pets");
+    await click("Find trades");
+    expect(host.textContent).not.toContain("Group save failed.");
+    expect(host.textContent).not.toContain(
+      "These cards changed somewhere else.",
+    );
+    expect(button("Load latest")).toBeUndefined();
+    expect(button("Try again")).toBeUndefined();
+    expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+    await click("My cards");
+    expect(button("Barbarian King, have")).toBeTruthy();
+    await click("Pets · Not entered · Unsaved");
+    expect(button("Phoenix, have")).toBeTruthy();
+    if (status === 409) {
+      await click("Load latest");
+      await click("Heroes · Not entered · Unsaved");
+      expect(button("Barbarian King, have")).toBeTruthy();
+    }
+  });
+}
+it("resyncs the visible tab on browser Back from a member entry after switching tabs", async () => {
+  await mount();
+  await click("Everyone");
+  window.history.pushState(
+    { ...window.history.state, cardMember: "#QYY" },
+    "",
+    "/events/cards?tab=everyone",
+  );
+  await click("My cards");
+  window.history.replaceState({}, "", "/events/cards?tab=everyone");
+  await act(async () =>
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} })),
+  );
+  expect(button("Everyone").getAttribute("aria-pressed")).toBe("true");
+  expect(button("My cards").getAttribute("aria-pressed")).toBe("false");
 });

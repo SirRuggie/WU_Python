@@ -71,28 +71,37 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
         links = await asyncio.wait_for(
             (resolver or recruit_links.resolve)(int(uid), verify_owners=False), 20,
         )
-        if links.unavailable or links.forward_unavailable:
-            raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+        source_failed = bool(links.unavailable or links.forward_unavailable)
         tags = list(links.sources)
         if len(tags) > 100:
             raise CardServiceUnavailable("Too many linked accounts. Try again.")
         semaphore = asyncio.Semaphore(5)
+        completed = []
 
         async def read(tag):
             async with semaphore:
                 player = await asyncio.wait_for(fetch_player(tag), 10)
-                return _account(player, tag)
+                account = _account(player, tag)
+                completed.append(account)
+                return account
 
-        rows = await asyncio.wait_for(
-            asyncio.gather(*(read(tag) for tag in tags), return_exceptions=True), 20,
-        )
-        if any(isinstance(row, BaseException) for row in rows):
+        try:
+            rows = await asyncio.wait_for(
+                asyncio.gather(*(read(tag) for tag in tags), return_exceptions=True), 20,
+            )
+        except TimeoutError as exc:
+            rows = [*completed, exc]
+        for row in rows:
+            if isinstance(row, asyncio.CancelledError):
+                raise row
+        loaded = [row for row in rows if not isinstance(row, BaseException)]
+        if not loaded and (source_failed or len(loaded) != len(rows)):
             raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
     except CardServiceUnavailable:
         raise
     except Exception as exc:
         raise CardServiceUnavailable("Linked accounts could not be checked. Try again.") from exc
-    return sorted(rows, key=lambda row: (row["name"].casefold(), row["tag"]))
+    return sorted(loaded, key=lambda row: (row["name"].casefold(), row["tag"]))
 
 
 def eligible_accounts(accounts, family):

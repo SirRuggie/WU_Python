@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from aiohttp import web
 
 from utils import card_event_access as access, recruit_links
 from utils.card_event_settings import CardAccessError
@@ -30,15 +31,22 @@ def test_wrong_server_never_uses_owner_bypass():
                                     owner_ids=("1",))
 
 
-@pytest.mark.parametrize("unavailable", [("ClashKing",), ("ClashPerk",), ("ClashKing", "ClashPerk")])
-def test_partial_links_are_service_failure_even_with_accounts(unavailable):
+@pytest.mark.parametrize("unavailable", [("ClashKing",), ("ClashPerk",)])
+def test_one_failed_link_source_keeps_loaded_accounts(unavailable):
+    available = "ClashPerk" if unavailable == ("ClashKing",) else "ClashKing"
     resolve = AsyncMock(return_value=recruit_links.LinksResult(
-        sources={"#P2Y": ("ClashPerk",)}, unavailable=unavailable,
+        sources={"#P2Y": (available,)}, unavailable=unavailable, forward_unavailable=unavailable,
     ))
-    player = AsyncMock()
+    player = AsyncMock(return_value={"tag":"#P2Y","name":"Player","current_clan_tag":"#Q2Y"})
+    rows = asyncio.run(access.load_accounts("123", player, resolver=resolve))
+    assert [row["tag"] for row in rows] == ["#P2Y"]
+
+
+@pytest.mark.parametrize("unavailable", [("ClashKing",), ("ClashPerk",), ("ClashKing", "ClashPerk")])
+def test_failed_link_sources_without_loaded_accounts_remain_unavailable(unavailable):
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(unavailable=unavailable))
     with pytest.raises(access.CardServiceUnavailable):
-        asyncio.run(access.load_accounts("123", player, resolver=resolve))
-    player.assert_not_awaited()
+        asyncio.run(access.load_accounts("123", AsyncMock(), resolver=resolve))
 
 
 def test_clashperk_only_unverified_account_is_allowed_without_reuse():
@@ -88,3 +96,49 @@ def test_family_accounts_keep_only_active_directory_tags():
     accounts = [{"tag": "#P2Y", "clan_tag": "#Q2Y"}, {"tag": "#G2Y", "clan_tag": None},
                 {"tag": "#L2Y", "clan_tag": "#J2Y"}]
     assert access.eligible_accounts(accounts, {"#Q2Y": "Family"}) == accounts[:1]
+
+
+@pytest.mark.parametrize("failure", [web.HTTPNotFound(text="deleted"), TimeoutError("temporary"), RuntimeError("provider error")])
+def test_failed_player_is_omitted_when_another_loaded_and_cannot_be_selected(failure):
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={"#P2Y":("ClashKing",),"#Q2Y":("ClashPerk",)},
+    ))
+    async def player(tag):
+        if tag == "#Q2Y":
+            raise failure
+        return {"tag":tag,"name":"Player","current_clan_tag":"#G2Y"}
+    rows = asyncio.run(access.load_accounts("123", player, resolver=resolve))
+    assert [row["tag"] for row in rows] == ["#P2Y"]
+    with pytest.raises(CardAccessError):
+        access.owned_account(rows,"#Q2Y")
+
+
+@pytest.mark.parametrize("failure", [web.HTTPNotFound(text="deleted"),TimeoutError("temporary")])
+def test_all_failed_players_remain_service_failure(failure):
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashKing",)}))
+    with pytest.raises(access.CardServiceUnavailable):
+        asyncio.run(access.load_accounts("123",AsyncMock(side_effect=failure),resolver=resolve))
+
+
+def test_one_source_and_its_only_player_failure_remain_unavailable():
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={"#P2Y":("ClashPerk",)},unavailable=("ClashKing",),
+    ))
+    with pytest.raises(access.CardServiceUnavailable):
+        asyncio.run(access.load_accounts("123",AsyncMock(side_effect=TimeoutError()),resolver=resolve))
+
+
+def test_shared_timeout_keeps_profiles_that_already_loaded(monkeypatch):
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={"#P2Y":("ClashKing",),"#Q2Y":("ClashPerk",)},
+    ))
+    original_wait = asyncio.wait_for
+    async def bounded(awaitable, timeout):
+        return await original_wait(awaitable, 0.03 if timeout == 20 else timeout)
+    monkeypatch.setattr(access.asyncio, "wait_for", bounded)
+    async def player(tag):
+        if tag == "#Q2Y":
+            await asyncio.Event().wait()
+        return {"tag":tag,"name":"Loaded player"}
+    rows = asyncio.run(access.load_accounts("123",player,resolver=resolve))
+    assert [row["tag"] for row in rows] == ["#P2Y"]

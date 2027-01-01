@@ -277,12 +277,16 @@ def test_card_route_survives_signin_with_allowlisted_tab():
 
 def test_direct_card_page_and_build_owned_icons_are_served():
     from cwl_web import create_app
+    from utils.card_season import CARDS_BY_ID
+
+    icon_url = CARDS_BY_ID["phoenix"]["icon_url"]
+    assert icon_url == "/assets/card-events/2027-01/phoenix.webp"
 
     async def run():
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "index.html").write_text("<title>Fixture app</title>")
-            assets = root / "card-events/2027-01"
+            assets = root / "assets/card-events/2027-01"
             assets.mkdir(parents=True)
             (assets / "phoenix.webp").write_bytes(b"fixture icon")
             app = create_app(db_path=str(root / "fixture.sqlite"), static_dir=root,
@@ -290,6 +294,6 @@ def test_direct_card_page_and_build_owned_icons_are_served():
             async with TestClient(TestServer(app)) as client:
                 response = await client.get("/events/cards?tab=everyone")
                 assert response.status == 200 and "Fixture app" in await response.text()
-                response = await client.get("/card-events/2027-01/phoenix.webp")
+                response = await client.get(icon_url)
                 assert response.status == 200 and await response.read() == b"fixture icon"
     asyncio.run(run())

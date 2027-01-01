@@ -18,7 +18,7 @@ _GROUP_NAMES = (
 
 def _card(name: str, group_id: str) -> dict:
     slug = "lassi" if name == "L.A.S.S.I" else re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    return {"id": slug, "name": name, "group_id": group_id, "icon_url": f"/card-events/2027-01/{slug.replace('-', '_')}.webp"}
+    return {"id": slug, "name": name, "group_id": group_id, "icon_url": f"/assets/card-events/2027-01/{slug.replace('-', '_')}.webp"}
 
 
 GROUPS = tuple(
