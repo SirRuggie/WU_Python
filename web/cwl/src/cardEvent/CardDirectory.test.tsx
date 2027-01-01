@@ -218,3 +218,13 @@ it.each(["list", "detail"])(
     expect(denied).toHaveBeenCalledTimes(1);
   },
 );
+
+it("returns keyboard focus to the member after Back to everyone", async () => {
+  await input("member");
+  await act(async () => button("Fixture member").click());
+  await flush();
+  await act(async () => button("Back to everyone").click());
+  await flush();
+  expect(document.activeElement).toBe(button("Fixture member"));
+  expect(host.querySelector("input")!.value).toBe("member");
+});

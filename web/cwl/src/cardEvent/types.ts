@@ -9,6 +9,7 @@ export type CardGroup = { id: string; name: string; cards: Card[] };
 export type CardAccount = {
   tag: string;
   name: string;
+  town_hall?: number | null;
   clan_tag: string | null;
   clan_name: string | null;
 };
@@ -33,6 +34,7 @@ export type CardsMe = {
   season: string;
   groups: CardGroup[];
   accounts: CardAccount[];
+  accounts_incomplete?: boolean;
   collections: Collection[];
 };
 export type CardSettings = {

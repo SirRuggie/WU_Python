@@ -59,7 +59,7 @@ def test_clashperk_only_unverified_account_is_allowed_without_reuse():
     async def run():
         first = await access.load_accounts("123", player, resolver=resolve)
         second = await access.load_accounts("123", player, resolver=resolve)
-        assert first == second == [{"tag": "#P2Y", "name": "Player", "clan_tag": "#Q2Y", "clan_name": "Family"}]
+        assert first == second == [{"tag": "#P2Y", "name": "Player", "clan_tag": "#Q2Y", "clan_name": "Family", "town_hall": None}]
 
     asyncio.run(run())
     assert resolve.await_count == player.await_count == 2
@@ -185,3 +185,41 @@ def test_deleted_profile_plus_outside_is_normal_no_family(kind):
     assert access.eligible_accounts(rows,{"#L2Y":"Family"})==[]
     with pytest.raises(CardAccessError):
         access.owned_account(rows,"#P2Y")
+
+
+@pytest.mark.parametrize("level, expected", [(1, 1), (18, 18), (99, 99), (None, None),
+                                            (True, None), (False, None), (18.0, None),
+                                            ("18", None), (0, None), (100, None), ({}, None)])
+@pytest.mark.parametrize("source", ["mapping", "player"])
+def test_town_hall_is_optional_strict_integer(level, expected, source):
+    player = {"tag": "#P2Y", "name": "Player", "town_hall": level}
+    if source == "player":
+        player = SimpleNamespace(**player)
+    assert access._account(player, "#P2Y")["town_hall"] == expected
+
+
+def test_loaded_accounts_order_by_town_hall_then_casefold_name_and_tag():
+    profiles = {
+        "#P2Y": {"name": "Zulu", "town_hall": 18},
+        "#Q2Y": {"name": "beta", "town_hall": 18},
+        "#G2Y": {"name": "Alpha", "town_hall": 17},
+        "#L2Y": {"name": "BETA", "town_hall": 18},
+        "#J2Y": {"name": "Alpha", "town_hall": None},
+        "#R2Y": {"name": "Alpha", "town_hall": 1},
+    }
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(
+        sources={tag: ("ClashPerk",) for tag in profiles},
+    ))
+    async def player(tag):
+        return {"tag": tag, **profiles[tag]}
+    rows = asyncio.run(access.load_accounts("123", player, resolver=resolve))
+    assert [row["tag"] for row in rows] == ["#L2Y", "#Q2Y", "#P2Y", "#G2Y", "#R2Y", "#J2Y"]
+
+
+def test_partial_link_source_keeps_missing_selected_account_recoverable():
+    accounts = access.LinkedAccounts([{"tag": "#Q2Y"}], source_failed=True)
+    with pytest.raises(access.CardServiceUnavailable, match="Linked accounts could not be checked"):
+        access.owned_account(accounts, "#P2Y")
+    assert access.owned_account(accounts, "#Q2Y") == {"tag": "#Q2Y"}
+    with pytest.raises(CardAccessError):
+        access.owned_account(access.LinkedAccounts([{"tag": "#Q2Y"}]), "#P2Y")

@@ -1,4 +1,9 @@
-import { useState, type ComponentProps, type MouseEvent } from "react";
+import {
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { Menu as AriaMenu, MenuItem } from "react-aria-components";
 import type { LucideIcon } from "lucide-react";
@@ -11,6 +16,8 @@ export type RosterMenuOption = {
   value: string;
   label: string;
   compactLabel?: string;
+  leading?: ReactNode;
+  spokenName?: string;
   disabled?: boolean;
   description?: string;
   icon?: LucideIcon;
@@ -100,16 +107,34 @@ export default function RosterMenu({
         className="roster-menu-trigger"
         disabled={disabled}
         aria-label={
-          selected?.compactLabel ? `${label}: ${selected.label}` : ariaLabel
+          selected?.spokenName
+            ? `${label}: ${selected.spokenName}`
+            : selected?.compactLabel
+              ? `${label}: ${selected.label}`
+              : ariaLabel
         }
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={openMenu}
       >
+        {selected?.leading && (
+          <span className="roster-menu-leading" aria-hidden="true">
+            {selected.leading}
+          </span>
+        )}
         <span className="roster-menu-trigger-copy">
           <span className="roster-menu-label">{label}</span>
           <span className="roster-menu-current">
-            {selected?.compactLabel ? (
+            {selected?.leading ? (
+              <>
+                {selected.label}
+                {selected.description && (
+                  <small className="roster-menu-item-description">
+                    {selected.description}
+                  </small>
+                )}
+              </>
+            ) : selected?.compactLabel ? (
               <>
                 <span className="roster-menu-full-current">
                   {selected.label}
@@ -152,6 +177,17 @@ export default function RosterMenu({
             )}
             <AriaMenu
               aria-label={ariaLabel || label}
+              ref={(node) => {
+                if (selected?.leading && node)
+                  requestAnimationFrame(() => {
+                    if (node.isConnected)
+                      node
+                        .querySelector<HTMLElement>(
+                          '[data-roster-menu-selected="true"]',
+                        )
+                        ?.scrollIntoView?.({ block: "nearest" });
+                  });
+              }}
               className="roster-menu-list"
             >
               {matching.map((option) => {
@@ -160,12 +196,22 @@ export default function RosterMenu({
                   <RosterMenuItem
                     key={option.value}
                     id={option.value}
-                    textValue={option.label}
-                    aria-label={`${option.label}${option.value === value ? ", selected" : ""}${option.description ? `. ${option.description}` : ""}`}
+                    textValue={option.spokenName || option.label}
+                    data-roster-menu-selected={
+                      option.leading && option.value === value
+                        ? "true"
+                        : undefined
+                    }
+                    aria-label={`${option.spokenName || option.label}${option.value === value ? ", selected" : ""}${!option.spokenName && option.description ? `. ${option.description}` : ""}`}
                     isDisabled={option.disabled}
                     className="roster-menu-item"
                     onAction={() => activate(option.value)}
                   >
+                    {option.leading && (
+                      <span className="roster-menu-leading" aria-hidden="true">
+                        {option.leading}
+                      </span>
+                    )}
                     {option.statusTone && (
                       <span
                         className={`roster-menu-status-dot is-${option.statusTone}`}

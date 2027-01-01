@@ -678,6 +678,15 @@ Standardize is closed. The infrequent import and full change preview are labeled
 disclosures; their errors remain visible. Isolated 360/1440 checks cover edit,
 conflict, untick, confirmation and uncertain results with simulated transport.
 
+## Account menu with Town Hall indicators (412)
+
+RosterMenu accepts an optional leading visual and spoken name on an option.
+Clash of Cards uses them for the Town Hall indicator and announces the
+account, Town Hall and clan together. Its opened menu brings the selected
+account into view. The account menu fills the available width on phones
+and uses a 384 px maximum on wider screens. Other callers can continue
+using the label and detail alone.
+
 ## Strikes usability checks (prompt 65)
 
 Account list controls reuse ActionPanel, RosterFilterOptions and the shared

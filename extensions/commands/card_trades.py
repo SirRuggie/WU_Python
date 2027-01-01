@@ -29,6 +29,7 @@ from utils.constants import WARRIORS_UNITED_GUILD_ID, WU_GOLD, WU_GREEN, WU_RED
 from utils.dashboard_access import OWNER_IDS
 from utils.dashboard_urls import DASHBOARD_ORIGIN
 from utils.member_events import safe_text
+from utils.town_halls import town_hall_emoji
 from utils.mongo import MongoClient
 
 loader = lightbulb.Loader()
@@ -105,6 +106,34 @@ def _menu(panel, action, placeholder, choices, *, selected=(), multiple=False):
         min_values=0 if multiple else 1, max_values=len(choices) if multiple else 1,
         options=[Option(label=_text(label, 100), value=value, is_default=value in defaults)
                  for value, label in choices],
+    )])
+
+
+def _account_emoji(account):
+    markup = town_hall_emoji(account.get("town_hall"))
+    if markup:
+        try:
+            return hikari.CustomEmoji.parse(markup)
+        except (TypeError, ValueError):
+            pass
+    return hikari.UNDEFINED
+
+
+def _account_menu(panel, accounts):
+    options = []
+    for account in accounts:
+        emoji = _account_emoji(account)
+        level = account.get("town_hall")
+        fallback = f"TH{level}" if level else "TH —"
+        label = account["name"] if emoji is not hikari.UNDEFINED else f"{fallback} {account['name']}"
+        options.append(Option(
+            label=_text(label, 100), value=account["tag"],
+            description=_text(account.get("clan_name"), 100) or hikari.UNDEFINED,
+            emoji=emoji, is_default=account["tag"] == panel.tag,
+        ))
+    return Row(components=[Select(
+        custom_id=_id(panel, "account"), placeholder="Select an account",
+        options=options, min_values=1, max_values=1,
     )])
 
 
@@ -195,7 +224,10 @@ def _groups(panel):
 
 
 def _home(panel, account, row):
-    lines = [f"## {_text(account['name'])}", f"{_text(account['clan_name'])} · {_age(row.get('updated_at'))}"]
+    emoji = _account_emoji(account)
+    level = account.get("town_hall")
+    prefix = str(emoji) if emoji is not hikari.UNDEFINED else f"TH{level}" if level else "TH —"
+    lines = [f"## {prefix} {_text(account['name'])}", f"{_text(account['clan_name'])} · {_age(row.get('updated_at'))}"]
     for group in card_season.GROUPS:
         summary = card_season.group_summary(row, group["id"])
         counts = (f"{summary['collected']}/{summary['total']} collected · {summary['missing']} missing · {summary['spare']} spare"
@@ -299,8 +331,9 @@ async def render(panel, accounts, family, store, *, notice="", error=False, curr
     account = access.owned_account(accounts, panel.tag)
     row = await store.read(panel.tag)
     if len(accounts) > 1:
+        panel.account_page = min(max(0, panel.account_page), (len(accounts) - 1) // 25)
         page = accounts[panel.account_page * 25:(panel.account_page + 1) * 25]
-        components.append(_menu(panel, "account", "Select an account", [(item["tag"], item["name"]) for item in page], selected=[panel.tag]))
+        components.append(_account_menu(panel, page))
         if len(accounts) > 25:
             components.append(Row(components=[_button(panel, "accounts_previous", "Previous accounts", disabled=panel.account_page == 0),
                                               _button(panel, "accounts_next", "Next accounts", disabled=(panel.account_page + 1) * 25 >= len(accounts))]))

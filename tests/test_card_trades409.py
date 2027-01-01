@@ -631,3 +631,84 @@ def test_record_ask_requester_denial_stays_terminal(env, monkeypatch):
         env.bot.rest.create_message.assert_not_awaited()
         assert (await env.store.read(OWN))['asks'] == []
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("markup", ["<:th18:123456789012345678>", "", "not emoji"])
+def test_account_menu_town_hall_emoji_clan_description_and_fallback(env, monkeypatch, markup):
+    monkeypatch.setattr(cards, "town_hall_emoji", lambda level: markup)
+    account = {**env.account, "name": "Player", "town_hall": 18}
+    option = cards._account_menu(env.panel, [account]).build()[0]["components"][0]["options"][0]
+    assert option["value"] == OWN and option["default"]
+    assert option["description"] == "Family"
+    if markup.startswith("<:"):
+        assert option["label"] == "Player"
+        assert int(option["emoji"]["id"]) == 123456789012345678
+        assert cards._account_emoji(account).name == "th18"
+    else:
+        assert option["label"] == "TH18 Player"
+        assert "emoji" not in option
+    home = text(cards._home(env.panel, account, {"groups": {}}))
+    assert (markup if markup.startswith("<:") else "TH18") + " Player" in home
+
+
+def test_discord_accounts_keep_shared_order_and_25_option_pages(env, monkeypatch):
+    alphabet = "0289PYLQGRJCUV"
+    profiles = [{"tag": "#P" + letter + "Y", "name": f"Account {index:02}",
+                 "clan_tag": CLAN, "clan_name": "Family", "town_hall": index % 19 + 1}
+                for index, letter in enumerate(alphabet)]
+    profiles += [{**row, "tag": row["tag"] + "P", "name": row["name"] + " extra"} for row in profiles]
+    profile_by_tag = {row["tag"]: row for row in profiles}
+    async def resolve(*args, **kwargs):
+        return NS(sources={tag: ("ClashPerk",) for tag in profile_by_tag}, unavailable=(), forward_unavailable=())
+    async def player(tag):
+        return profile_by_tag[tag]
+    async def linked(uid, fetch):
+        return await actual_load_accounts(uid, player, resolver=resolve)
+    cards.access.load_accounts.side_effect = linked
+    monkeypatch.setattr(cards, "town_hall_emoji", lambda level: "")
+    env.panel.tag = ""
+    output = run(env, "home")
+    options = output[0].build()[0]["components"][1]["components"][0]["options"]
+    expected = sorted(profiles, key=lambda row: (-row["town_hall"], row["name"].casefold(), row["tag"]))
+    assert env.panel.tag == expected[0]["tag"]
+    assert len(options) == 25 and [row["value"] for row in options] == [row["tag"] for row in expected[:25]]
+    output = run(env, "accounts_next")
+    options = output[0].build()[0]["components"][1]["components"][0]["options"]
+    assert len(options) == 3 and [row["value"] for row in options] == [row["tag"] for row in expected[25:]]
+    assert env.panel.tag == expected[0]["tag"]
+    assert not env.mongo.card_collections.rows
+
+
+def test_missing_selected_account_during_link_source_outage_keeps_retry_and_draft(env):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen = OWN, "pets", "update"
+        await cards.operate(panel, "have", [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        draft = panel.drafts[(OWN, "pets")]
+        original = cards.access.load_accounts.side_effect
+        cards.access.load_accounts.side_effect = None
+        cards.access.load_accounts.return_value = cards.access.LinkedAccounts([env.holder], source_failed=True)
+        result = await cards.handle(env.ctx, panel.token + "|save", mongo=env.mongo, bot=env.bot, coc_client=env.coc)
+        assert "Linked accounts could not be checked. Try again." in text(result)
+        assert "Your card draft is kept." in text(result)
+        assert panel.tag == OWN and panel.drafts[(OWN, "pets")] is draft
+        assert not env.mongo.card_collections.rows
+        cards.access.load_accounts.side_effect = original
+        await cards.handle(env.ctx, panel.token + "|resume", mongo=env.mongo, bot=env.bot, coc_client=env.coc)
+        assert panel.tag == OWN and panel.drafts[(OWN, "pets")] is draft
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+def test_account_page_shrink_keeps_selected_account_and_valid_menu(env):
+    async def exercise():
+        env.panel.account_page = 1
+        second = {**env.account, "tag": "#RYY", "name": "Second account"}
+        output = await cards.render(env.panel, [env.account, second], {CLAN: "Family"}, env.store)
+        menu = output[0].build()[0]["components"][1]["components"][0]
+        assert env.panel.account_page == 0
+        assert [option["value"] for option in menu["options"]] == [OWN, "#RYY"]
+        assert menu["options"][0]["default"]
+        assert env.panel.tag == OWN
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
