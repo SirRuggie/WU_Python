@@ -3,6 +3,8 @@ import { Pause, Play, RefreshCw } from "lucide-react";
 import { formatTime } from "./format";
 import "./RefreshControl.css";
 
+import type { ReactNode } from "react";
+
 type Refresh = () => void | Promise<unknown>;
 
 /** Record successful read completion, never a clock tick or an unsuccessful read. */
@@ -83,6 +85,8 @@ export type RefreshControlProps = {
   showRefresh?: boolean;
   /** Preserve a caller’s existing action name for a specific read. */
   refreshLabel?: string;
+  /** Replace the timestamp within its existing row, e.g. a failed-read disclosure. */
+  statusContent?: ReactNode;
 };
 
 export default function RefreshControl({
@@ -95,6 +99,7 @@ export default function RefreshControl({
   disabled = false,
   showRefresh = true,
   refreshLabel = "Refresh",
+  statusContent,
 }: RefreshControlProps) {
   const previous = useRef(busy);
   const announce = previous.current && !busy && showRefresh;
@@ -112,21 +117,25 @@ export default function RefreshControl({
     : "";
   return (
     <div className="refresh-control">
-      <span
-        className="refresh-control-status"
-        role={announce ? "status" : undefined}
-        aria-label={status + interval}
-      >
-        {updatedAt == null ? (
-          status
-        ) : (
-          <>
-            <span className="refresh-status-prefix">Updated </span>
-            {time}
-          </>
-        )}
-        <span className="refresh-interval">{interval}</span>
-      </span>
+      {statusContent ? (
+        <div className="refresh-control-status">{statusContent}</div>
+      ) : (
+        <span
+          className="refresh-control-status"
+          role={announce ? "status" : undefined}
+          aria-label={status + interval}
+        >
+          {updatedAt == null ? (
+            status
+          ) : (
+            <>
+              <span className="refresh-status-prefix">Updated </span>
+              {time}
+            </>
+          )}
+          <span className="refresh-interval">{interval}</span>
+        </span>
+      )}
       {showRefresh && (
         <RefreshButton
           busy={busy}

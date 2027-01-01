@@ -764,3 +764,44 @@ it("keeps Tests open while a portalled image test needs attention", async () => 
   });
   expect(tests.open).toBe(true);
 });
+
+it("shows an initial read failure with Retry and no false prior status", async () => {
+  const original = api.getMockImplementation()!;
+  let fail = true;
+  api.mockImplementation(async (...args) => {
+    if (fail && args[0] === "/seasons/1/manage-bridge")
+      throw new Error("Initial read unavailable");
+    return original(...args);
+  });
+  await mount();
+  expect(host.querySelector(".load-error")?.textContent).toContain(
+    "Initial read unavailable",
+  );
+  expect(host.textContent).not.toContain("Last status shown");
+  expect(host.querySelector(".announcement-update-failure")).toBeNull();
+  fail = false;
+  const retry = [...host.querySelectorAll(".load-error button")].find(
+    (b) => b.textContent === "Try again",
+  )!;
+  await act(async () => (retry as HTMLButtonElement).click());
+  expect(host.querySelectorAll(".announcement-pool-card")).toHaveLength(2);
+});
+it("replaces Updated with inline failed-read details and restores it after recovery", async () => {
+  await mount();
+  const original = api.getMockImplementation()!;
+  let fail = true;
+  api.mockImplementation(async (...args) => {
+    if (fail && args[0] === "/seasons/1/manage-bridge")
+      throw new Error("Fixture error details");
+    return original(...args);
+  });
+  await click("Refresh status");
+  const status = host.querySelector(".refresh-control-status")!;
+  expect(status.querySelector("summary")?.textContent).toBe("Update failed");
+  expect(status.textContent).not.toContain("Updated ");
+  expect(status.querySelector("details")?.open).toBe(false);
+  expect(status.textContent).toContain("Fixture error details");
+  fail = false;
+  await click("Refresh status");
+  expect(host.querySelector(".announcement-update-failure")).toBeNull();
+});

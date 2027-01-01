@@ -211,19 +211,6 @@
   }
 }
 
-/* Announcement feedback is rendered through the header refresh portal. Let its
-   extra wrapper participate in the shared grid while feedback stays overlaid. */
-.shell .cwl-flow-header {
-  position: relative;
-}
-.shell .cwl-flow-header .announcement-refresh-area,
-.shell .cwl-flow-header .announcement-refresh-area > .refresh-control {
-  display: contents;
-}
-.shell .cwl-flow-header .announcement-refresh-error {
-  top: 100%;
-}
-
 /* Bound the actual controls, not only their grid cells. Long workflow titles
    must leave the full Help target inside their own column. */
 .shell .cwl-flow-header .cwl-page-header-heading {
@@ -272,4 +259,36 @@
   .shell .cwl-flow-header .cwl-page-header-heading > h1 {
     font-size: var(--wu-text-xl);
   }
+}
+
+/* Keep the status row the same height for Updated and its failure action. */
+.shell .publication-workspace.announce-step .cwl-flow-header {
+  position: relative;
+}
+.shell
+  .publication-workspace.announce-step
+  .cwl-flow-header
+  .refresh-control-status {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.shell .cwl-flow-header .announcement-update-failure {
+  position: static;
+  width: max-content;
+  max-width: 100%;
+  height: 44px;
+}
+.shell .cwl-flow-header .announcement-update-failure > summary {
+  min-width: 44px;
+  min-height: 44px;
+  line-height: 44px;
+}
+.shell .cwl-flow-header .announcement-update-details {
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  width: min(300px, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
 }

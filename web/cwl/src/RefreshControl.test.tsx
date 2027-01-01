@@ -172,3 +172,44 @@ it("keeps a caller's specific refresh accessible name without changing defaults"
   await act(async () => button.click());
   expect(read).toHaveBeenCalledOnce();
 });
+
+it("replaces only timestamp content for failed reads while retaining Refresh", async () => {
+  const refresh = vi.fn();
+  await act(async () =>
+    root.render(
+      <RefreshControl
+        updatedAt={Date.now()}
+        busy={false}
+        onRefresh={refresh}
+        statusContent={
+          <details>
+            <summary>Update failed</summary>
+            <p>Reason</p>
+          </details>
+        }
+      />,
+    ),
+  );
+  expect(
+    host.querySelector(".refresh-control-status summary")?.textContent,
+  ).toBe("Update failed");
+  expect(
+    host.querySelector(".refresh-control-status")?.textContent,
+  ).not.toContain("Updated ");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("button")!.click(),
+  );
+  expect(refresh).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    root.render(
+      <RefreshControl
+        updatedAt={Date.now()}
+        busy={false}
+        onRefresh={refresh}
+      />,
+    ),
+  );
+  expect(host.querySelector(".refresh-control-status")?.textContent).toContain(
+    "Updated ",
+  );
+});
