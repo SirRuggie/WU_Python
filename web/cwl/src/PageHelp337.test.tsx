@@ -123,8 +123,38 @@ it.each(helpCases)(
       )!;
       expect(dialog).toBeTruthy();
       const paragraphs = dialog.querySelectorAll("p");
-      expect(paragraphs.length).toBeGreaterThanOrEqual(3);
-      expect(paragraphs.length).toBeLessThanOrEqual(5);
+      if (file === "PublicationWorkspace.tsx") {
+        const helpText = Array.from(paragraphs, (paragraph) =>
+          paragraph.textContent?.replace(/\s+/g, " ").trim(),
+        ).join(" ");
+        if (step === "announce") {
+          expect(helpText).toContain(
+            "Review each pool’s saved destination and message before sending its announcement.",
+          );
+          expect(helpText).toContain(
+            "Check posting status here after sending.",
+          );
+          expect(helpText).not.toContain(
+            "Check assignments and blocking issues.",
+          );
+          expect(helpText).not.toContain(
+            "Confirm publication when the roster is ready.",
+          );
+        } else {
+          expect(helpText).toContain(
+            "Review Check assignments and blocking issues.",
+          );
+          expect(helpText).toContain(
+            "Publish Confirm publication when the roster is ready.",
+          );
+          expect(helpText).not.toContain("saved destination");
+          expect(helpText).not.toContain("Check posting status");
+          expect(helpText).not.toContain("announcement");
+        }
+      } else {
+        expect(paragraphs.length).toBeGreaterThanOrEqual(3);
+        expect(paragraphs.length).toBeLessThanOrEqual(5);
+      }
       expect(dialog.textContent).not.toMatch(
         /\bthe bot\b|\bchoose\b|\bpick\b|\bclick\b|\btap\b/i,
       );

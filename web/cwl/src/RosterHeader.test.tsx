@@ -127,11 +127,21 @@ describe("roster header counts", () => {
     const html = render("all", "1", "November 2026");
     expect(html).toContain('aria-label="Season: November 2026"');
     expect(html).not.toContain("roster-header-season-short");
-    expect(html).toContain('class="roster-menu-current">November 2026</span>');
+    expect(html).toContain(
+      'class="roster-menu-full-current">November 2026</span>',
+    );
+    expect(html).toContain(
+      'class="roster-menu-compact-current" aria-hidden="true">Nov 2026</span>',
+    );
   });
   it("keeps custom season names intact in the shared label", () => {
-    expect(render("all", "1", "Championship season")).toContain(
-      'class="roster-menu-current">Championship season</span>',
+    const html = render("all", "1", "Championship season");
+    expect(html).toContain('aria-label="Season: Championship season"');
+    expect(html).toContain(
+      'class="roster-menu-full-current">Championship season</span>',
+    );
+    expect(html).toContain(
+      'class="roster-menu-compact-current" aria-hidden="true">Championship season</span>',
     );
   });
   it("scopes signed and unplaced to the chosen pool but keeps missing weight global", () => {

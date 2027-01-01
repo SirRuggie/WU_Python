@@ -1,5 +1,10 @@
 import { announcementPoolLabel as poolLabel } from "./announcementPoolLabel";
-import { createContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useState,
+  type MouseEventHandler,
+  type ReactNode,
+} from "react";
 export const AnnouncementMoreContext = createContext<HTMLElement | null>(null);
 import {
   CheckCircle2,
@@ -42,7 +47,7 @@ export default function AnnouncementPoolCard({
   editDisabled?: boolean;
   editAction?: ReactNode;
   sequence?: ReactNode;
-  onPreview: () => void;
+  onPreview: MouseEventHandler<HTMLButtonElement>;
   onEdit: (trigger: HTMLElement) => void;
 }) {
   const [moreTarget, setMoreTarget] = useState<HTMLDivElement | null>(null);

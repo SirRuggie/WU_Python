@@ -10,6 +10,7 @@ import "./primitives.css";
 export type RosterMenuOption = {
   value: string;
   label: string;
+  compactLabel?: string;
   disabled?: boolean;
   description?: string;
   icon?: LucideIcon;
@@ -98,7 +99,9 @@ export default function RosterMenu({
         type="button"
         className="roster-menu-trigger"
         disabled={disabled}
-        aria-label={ariaLabel}
+        aria-label={
+          selected?.compactLabel ? `${label}: ${selected.label}` : ariaLabel
+        }
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={openMenu}
@@ -106,7 +109,21 @@ export default function RosterMenu({
         <span className="roster-menu-trigger-copy">
           <span className="roster-menu-label">{label}</span>
           <span className="roster-menu-current">
-            {selected?.label || placeholder}
+            {selected?.compactLabel ? (
+              <>
+                <span className="roster-menu-full-current">
+                  {selected.label}
+                </span>
+                <span
+                  className="roster-menu-compact-current"
+                  aria-hidden="true"
+                >
+                  {selected.compactLabel}
+                </span>
+              </>
+            ) : (
+              selected?.label || placeholder
+            )}
           </span>
         </span>
         <ChevronDown className="roster-menu-chevron" aria-hidden="true" />
@@ -150,7 +167,10 @@ export default function RosterMenu({
                     onAction={() => activate(option.value)}
                   >
                     {option.statusTone && (
-                      <span className={`roster-menu-status-dot is-${option.statusTone}`} aria-hidden="true" />
+                      <span
+                        className={`roster-menu-status-dot is-${option.statusTone}`}
+                        aria-hidden="true"
+                      />
                     )}
                     {Icon && (
                       <Icon className="roster-ui-icon" aria-hidden="true" />

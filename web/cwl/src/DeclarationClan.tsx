@@ -190,7 +190,9 @@ export default function DeclarationClan({
             className="declaration-clan-toggle"
             aria-expanded={open}
             aria-controls={panelId}
-            aria-label={`${group.name}, ${status}`}
+            aria-label={[group.name, status, summary]
+              .filter(Boolean)
+              .join(", ")}
             onClick={onToggle}
           >
             {open ? (

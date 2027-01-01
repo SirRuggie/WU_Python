@@ -15,6 +15,7 @@ export default function ConfirmDialog({
   cancelLabel = "Cancel",
   hideCancel = false,
   cancelOnBackdrop = false,
+  focusCancelOnOpen = false,
   returnFocus,
   describeChildren = false,
   children,
@@ -32,6 +33,7 @@ export default function ConfirmDialog({
   cancelLabel?: string;
   hideCancel?: boolean;
   cancelOnBackdrop?: boolean;
+  focusCancelOnOpen?: boolean;
   returnFocus?: () => HTMLElement | null;
   describeChildren?: boolean;
   children?: ReactNode;
@@ -41,6 +43,7 @@ export default function ConfirmDialog({
   error?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
   const errorElement = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -53,6 +56,7 @@ export default function ConfirmDialog({
     const opener = document.activeElement;
     const modal = dialog.current!;
     modal.showModal();
+    if (focusCancelOnOpen) cancelButton.current?.focus();
     return () => {
       modal.close();
       const requested = returnFocus?.();
@@ -132,7 +136,12 @@ export default function ConfirmDialog({
       )}
       <div className="confirm-dialog-actions">
         {!hideCancel && (
-          <button autoFocus disabled={cancelDisabled} onClick={onCancel}>
+          <button
+            ref={cancelButton}
+            autoFocus
+            disabled={cancelDisabled}
+            onClick={onCancel}
+          >
             {cancelLabel}
           </button>
         )}

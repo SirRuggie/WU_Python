@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import ChannelCombobox from "./ChannelCombobox";
 import ConfirmDialog from "./ConfirmDialog";
+import { cwlDialogReturnTarget } from "./cwlDialogFocus";
 import DeclarationPingReview from "./DeclarationPingReview";
 import type { PingReceipt, PingReview, PingState } from "./declarationPings";
 import "./DeclarationPingPanel.css";
@@ -44,6 +45,7 @@ export default function DeclarationPingPanel({
   const [expanded, setExpanded] = useState(false);
   const [receipt, setReceipt] = useState<PingReceipt>();
   const [clock, setClock] = useState(Date.now() / 1000);
+  const reviewOpener = useRef<HTMLButtonElement>(null);
   const receiptStatus = useRef<HTMLParagraphElement>(null);
   const errorStatus = useRef<HTMLParagraphElement>(null);
   const generation = useRef(0),
@@ -213,10 +215,11 @@ export default function DeclarationPingPanel({
       await load();
     });
   }
-  async function prepare(mode: "live" | "test") {
+  async function prepare(mode: "live" | "test", opener: HTMLButtonElement) {
     if (mode === "live" && locationStatus) return;
     const current = generation.current;
     await mutate(async () => {
+      reviewOpener.current = opener;
       const next = await api<PingReview>(`${base}/preview`, "POST", {
         revision: state!.revision,
         mode,
@@ -272,6 +275,12 @@ export default function DeclarationPingPanel({
     return () => onAttentionChange?.(null);
   }, [attentionMessage, revealAttention, onAttentionChange]);
   const pingLabel = `Ping ${missing} missing${state?.sent_this_season ? " again" : ""}`;
+  const showPingButton = !!state?.can_send && !allStarted;
+  const locationLabel = locationStatus
+    ? locationStatus === "checking"
+      ? "Checking locations…"
+      : "Locations unavailable"
+    : "";
   const blockedReason = error
     ? "Ping settings unavailable"
     : !state
@@ -280,26 +289,24 @@ export default function DeclarationPingPanel({
         ? "Read-only access"
         : allStarted
           ? "CWL started"
-          : locationStatus === "checking"
-            ? "Checking locations…"
-            : locationStatus === "unavailable"
-              ? "Locations unavailable"
-              : busy
-                ? "Checking…"
-                : active || state.test_running
-                  ? otherSeasonMessage ||
-                    "A delivery is in progress. Check its receipt."
-                  : edited
-                    ? "Save or discard the channel change before pinging."
-                    : state.lineup_changes?.length
-                      ? "Publish the changed lineup before pinging."
-                      : reason
-                        ? reason
-                        : waiting > 0
-                          ? `Next ping available in ${Math.ceil(waiting / 60)} min.`
-                          : missing === 0
-                            ? "No missing players."
-                            : "";
+          : locationLabel
+            ? locationLabel
+            : busy
+              ? "Checking…"
+              : active || state.test_running
+                ? otherSeasonMessage ||
+                  "A delivery is in progress. Check its receipt."
+                : edited
+                  ? "Save or discard the channel change before pinging."
+                  : state.lineup_changes?.length
+                    ? "Publish the changed lineup before pinging."
+                    : reason
+                      ? reason
+                      : waiting > 0
+                        ? `Next ping available in ${Math.ceil(waiting / 60)} min.`
+                        : missing === 0
+                          ? "No missing players."
+                          : "";
   const senderProfiles = useDiscordIdentities(last ? [last.actor_id] : []);
   return (
     <section className="declaration-ping-section">
@@ -418,7 +425,7 @@ export default function DeclarationPingPanel({
                     state.test_running ||
                     !state.test_channel.id
                   }
-                  onClick={() => void prepare("test")}
+                  onClick={(event) => void prepare("test", event.currentTarget)}
                 >
                   Send test
                 </button>
@@ -540,12 +547,13 @@ export default function DeclarationPingPanel({
               busy={busy}
               onCancel={() => setReview(undefined)}
               onConfirm={() => void send()}
+              returnFocus={() => cwlDialogReturnTarget(reviewOpener.current)}
             />
           )}
         </div>
       </details>
       <div className="declaration-ping-action">
-        {state?.can_send && !allStarted && (
+        {showPingButton && (
           <Button
             disabled={!!blockedReason}
             aria-busy={
@@ -553,20 +561,16 @@ export default function DeclarationPingPanel({
               (!locationStatus && busy) ||
               undefined
             }
-            onClick={() => void prepare("live")}
+            onClick={(event) => void prepare("live", event.currentTarget)}
           >
-            {locationStatus
-              ? locationStatus === "checking"
-                ? "Checking locations…"
-                : "Locations unavailable"
-              : busy
-                ? "Checking…"
-                : pingLabel}
+            {locationLabel || (busy ? "Checking…" : pingLabel)}
           </Button>
         )}
-        {blockedReason && !otherSeasonActive && (
-          <span role="status">{blockedReason}</span>
-        )}
+        {blockedReason &&
+          !otherSeasonActive &&
+          !(showPingButton && locationLabel === blockedReason) && (
+            <span role="status">{blockedReason}</span>
+          )}
       </div>
     </section>
   );

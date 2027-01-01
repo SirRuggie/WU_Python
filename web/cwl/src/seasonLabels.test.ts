@@ -3,6 +3,7 @@ import {
   defaultStaffSeason,
   seasonCycle,
   seasonMonthLabel,
+  seasonShortLabel,
   monthSeasons,
 } from "./seasonLabels";
 
@@ -79,4 +80,10 @@ it("excludes only true/numeric1 history and prefers an unresolvable normal label
       { id: 2, label: "2026-10", history_only: 0 },
     ]),
   ).toBe("1");
+});
+
+it("shortens only month names for compact season controls", () => {
+  expect(seasonShortLabel({ label: "2027-01" })).toBe("Jan 2027");
+  expect(seasonShortLabel({ label: "November 2026" })).toBe("Nov 2026");
+  expect(seasonShortLabel({ label: "Staff archive" })).toBe("Staff archive");
 });

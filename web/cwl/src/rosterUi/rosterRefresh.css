@@ -6,11 +6,13 @@
   border-color: var(--roster-border-subtle);
 }
 .roster-workspace.roster-ui
-  button:not(.compare-mobile-card):not(.compare-player-body):not(
-    .roster-menu-trigger
-  ):not([role="tab"]):not(.roster-assign-clan):not(.roster-player-body):not(
-    .roster-clan-chip
-  ):not(.cwl-pool-tabs > button):not(.roster-list-pool-tabs > button):where(
+  button:not(.refresh-icon-button):not(.compare-mobile-card):not(
+    .compare-player-body
+  ):not(.roster-menu-trigger):not([role="tab"]):not(.roster-assign-clan):not(
+    .roster-player-body
+  ):not(.roster-clan-chip):not(.cwl-pool-tabs > button):not(
+    .roster-list-pool-tabs > button
+  ):where(
     :not(.section-tabs--flow > button):not(.filter-chips--flow > button):not(
         .applied-filters .roster-ui-chip > button
       )
