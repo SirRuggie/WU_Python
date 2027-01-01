@@ -1,3 +1,4 @@
+import { announcementRoleLabel } from "./announcementRoleLabel";
 import { createPortal } from "react-dom";
 import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
@@ -721,23 +722,23 @@ export default function ManageBridgeWorkspace({
     (!!confirmation && confirmation !== "refresh") ||
     (testsOpen && notice?.kind === "error");
   const refreshControl = (
-    <div className="announcement-refresh-area">
-      <RefreshControl
-        updatedAt={updatedAt}
-        busy={loading}
-        disabled={busy}
-        onRefresh={reviewRefresh}
-      />
-      {bridgeError && (
-        <details className="announcement-refresh-error">
-          <summary>Status refresh failed · Details</summary>
-          <div role="alert">
-            <p>Last status shown; sending paused.</p>
-            <p>{bridgeError}</p>
-          </div>
-        </details>
-      )}
-    </div>
+    <RefreshControl
+      updatedAt={updatedAt}
+      busy={loading}
+      disabled={busy}
+      onRefresh={reviewRefresh}
+      statusContent={
+        bridge && bridgeError ? (
+          <details className="announcement-update-failure">
+            <summary>Update failed</summary>
+            <div className="announcement-update-details" role="alert">
+              <p>Last status shown; sending paused.</p>
+              <p>{bridgeError}</p>
+            </div>
+          </details>
+        ) : undefined
+      }
+    />
   );
   return (
     <section
@@ -775,6 +776,14 @@ export default function ManageBridgeWorkspace({
         >
           {notice.text}
         </div>
+      )}
+      {!bridge && bridgeError && (
+        <LoadError
+          message={bridgeError}
+          onRetry={() => void load()}
+          busy={loading}
+          retryLabel="Retry"
+        />
       )}
       {channelsError && (
         <LoadError
@@ -889,13 +898,8 @@ export default function ManageBridgeWorkspace({
                                     channel.id === drafts[pool].channel_id,
                                 )?.name || "Unknown channel"
                               }
-                              roleNames={entry.role_ids.map(
-                                (id) =>
-                                  roles.items.find((role) => role.id === id)
-                                    ?.name ||
-                                  (roles.error
-                                    ? "Deleted role"
-                                    : "Checking role…"),
+                              roleNames={entry.role_ids.map((id) =>
+                                announcementRoleLabel(id, roles),
                               )}
                               firstLine={
                                 drafts[pool].body
@@ -983,14 +987,7 @@ export default function ManageBridgeWorkspace({
                         <>
                           {entry.role_ids.length
                             ? entry.role_ids
-                                .map(
-                                  (id) =>
-                                    roles.items.find((role) => role.id === id)
-                                      ?.name ||
-                                    (roles.error
-                                      ? "Deleted role"
-                                      : "Checking role…"),
-                                )
+                                .map((id) => announcementRoleLabel(id, roles))
                                 .join(", ")
                             : "No roles notified"}
                           {roles.error && (
@@ -1288,10 +1285,8 @@ export default function ManageBridgeWorkspace({
             destination:
               channels.find((channel) => channel.id === drafts[pool].channel_id)
                 ?.name || "Unknown channel",
-            roleNames: bridge.pools[pool].role_ids.map(
-              (id) =>
-                roles.items.find((role) => role.id === id)?.name ||
-                (roles.error ? "Deleted role" : "Checking role…"),
+            roleNames: bridge.pools[pool].role_ids.map((id) =>
+              announcementRoleLabel(id, roles),
             ),
             clans: bridge.pools[pool].sequence?.published_clans,
             firstLine:
