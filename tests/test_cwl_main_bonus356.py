@@ -19,7 +19,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_count_one_two_three_and_four_preserves_top_priority(self):
         for slots in (1, 2, 3, 4, 20):
-            top, ties, draw = selection(self.accounts(), slots, resolve=True)
+            top, ties, draw = selection(self.accounts(), slots, resolve=True, legacy=True)
             self.assertEqual(len(top), min(3, slots))
             self.assertEqual([row['rank'] for row in top], list(range(1, min(3, slots)+1)))
             self.assertEqual([row['tag'] for row in top], [f'#P{x}Y' for x in range(min(3, slots))])
@@ -30,13 +30,13 @@ class SelectionTests(unittest.TestCase):
         accounts = self.accounts()
         accounts[0]['main_cooldown'] = {'three_cycle_cooldown': True}
         accounts[3].update(stars=accounts[2]['stars'], destruction=accounts[2]['destruction'])
-        top, ties, pool = selection(accounts, 4)
+        top, ties, pool = selection(accounts, 4, legacy=True)
         self.assertEqual(len(top), 2)
         self.assertEqual({row['tag'] for row in ties[0]['accounts']}, {'#P2Y', '#P3Y'})
         self.assertEqual(ties[0]['spots'], 1)
         with patch('utils.cwl_main_bonuses.secrets.SystemRandom') as random:
             random.return_value.sample.side_effect = lambda rows, count: rows[-count:]
-            top, ties, draw = selection(accounts, 4, resolve=True)
+            top, ties, draw = selection(accounts, 4, resolve=True, legacy=True)
         self.assertEqual(top[0]['tag'], '#P0Y')
         self.assertEqual(top[2]['tag'], '#P3Y')
         self.assertNotIn(top[2]['tag'], [row['tag'] for row in draw])
@@ -45,13 +45,13 @@ class SelectionTests(unittest.TestCase):
     def test_tied_accounts_that_all_fit_get_saved_random_rank_order(self):
         accounts=self.accounts()[:3]
         accounts[1].update(stars=accounts[0]['stars'],destruction=accounts[0]['destruction'])
-        top,ties,pool=selection(accounts,3)
+        top,ties,pool=selection(accounts,3,legacy=True)
         self.assertEqual([row['tag'] for row in top],['#P2Y'])
         self.assertEqual(top[0]['rank'],3)
         self.assertEqual(ties[0]['spots'],2)
         with patch('utils.cwl_main_bonuses.secrets.SystemRandom') as random:
             random.return_value.sample.side_effect=lambda rows,count:list(reversed(rows))[:count]
-            top,ties,draw=selection(accounts,3,resolve=True)
+            top,ties,draw=selection(accounts,3,resolve=True,legacy=True)
         self.assertEqual([(row['tag'],row['rank']) for row in top],[('#P1Y',1),('#P0Y',2),('#P2Y',3)])
         self.assertEqual(ties[0]['winners'],['#P1Y','#P0Y'])
         self.assertEqual(draw,[])
@@ -111,19 +111,87 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status,200,await response.text())
         return await response.json()
 
+    async def test_channel_only_payload_keeps_saved_unused_months(self):
+        await self.january()
+        before = await self.state()
+        response = await self.call('PATCH', self.base + '/main-settings', self.owner,
+                                   json={'clan_tag': '#C2Y', 'channel_id': MAIN_CHANNEL,
+                                         'revision': before['revision']})
+        self.assertEqual(response.status, 200, await response.text())
+        setting = (await response.json())['main_settings'][0]
+        self.assertEqual(setting['months'], before['main_settings'][0]['months'])
+        self.assertEqual(setting['channel_id'], MAIN_CHANNEL)
+
+    async def test_member_minimum_is_public_read_only_and_failure_keeps_assignments(self):
+        from unittest.mock import AsyncMock
+        import sqlite3
+        await self.january()
+        assignments = {'published': True, 'accounts': [{'tag': '#P2Y', 'pool': 'main'}]}
+        for failed in (False, True):
+            before = self.dump()
+            with patch('utils.cwl_member_service.assignment_view', return_value=deepcopy(assignments)), \
+                 patch('cwl_web.roster_locations.background_enrich', new=AsyncMock()), \
+                 patch.object(RaffleStore, 'policies', side_effect=sqlite3.OperationalError('fixture') if failed else None,
+                              return_value={'main': 7, 'lazy': None}):
+                response = await self.call('GET', f'/seasons/{self.sid}/my-assignments', self.owner)
+            self.assertEqual(response.status, 200, await response.text())
+            result = await response.json()
+            self.assertEqual(result['main_minimum_attacks'], None if failed else 7)
+            self.assertEqual(set(result), {'published', 'accounts', 'main_minimum_attacks'})
+            self.assertEqual(self.dump(), before)
+
+    async def test_member_minimum_omitted_outside_published_main_scope(self):
+        from unittest.mock import AsyncMock
+        await self.january()
+        for published, pool in ((False, 'main'), (False, 'lazy'), (True, 'lazy')):
+            assignments = {'published': published, 'accounts': [{'tag': '#P2Y', 'pool': pool}]}
+            before = self.dump()
+            with patch('utils.cwl_member_service.assignment_view', return_value=deepcopy(assignments)), \
+                 patch('cwl_web.roster_locations.background_enrich', new=AsyncMock()), \
+                 patch.object(RaffleStore, 'policies') as policies:
+                response = await self.call('GET', f'/seasons/{self.sid}/my-assignments', self.owner)
+            self.assertEqual(response.status, 200, await response.text())
+            result = await response.json()
+            self.assertNotIn('main_minimum_attacks', result)
+            self.assertEqual(set(result), set(assignments))
+            policies.assert_not_called()
+            self.assertEqual(self.dump(), before)
+
+    async def test_pending_legacy_main_snapshot_revalidates_without_reroll(self):
+        from cwl_web.bonus_raffle import _state
+        from utils import cwl_main_bonuses
+        await self.january()
+        with self.app['store'].tx() as db:
+            owner = RaffleStore(db, self.sid)
+            view = owner.enrich_view(_state(db, self.sid))
+            preview = owner.main_preview(view, '#C2Y', 4, legacy=True)
+            top, ties, winners = cwl_main_bonuses.selection(preview['eligible'], preview['available'], resolve=True, legacy=True)
+            snapshot = {**preview, 'winners': top + winners, 'top_three': top,
+                        'tie_draws': ties, 'draw_winners': winners}
+            draw_id = db.execute("INSERT INTO bonus_raffle_draws(season_id,cycle,pool,clan_tag,snapshot_json,created_by,created_at) VALUES (?,'2027-01','main','#C2Y',?,'fixture','now')",
+                                 (self.sid, json.dumps(snapshot))).lastrowid
+        with patch('utils.cwl_main_bonuses.selection', wraps=cwl_main_bonuses.selection) as select:
+            response = await self.call('POST', self.base + f'/{draw_id}/approve', self.owner, json={})
+        self.assertEqual(response.status, 200, await response.text())
+        saved = (await response.json())['draws'][0]
+        with self.app['store'].read() as db:
+            self.assertEqual(RaffleStore(db, self.sid).get(draw_id)['snapshot'], snapshot)
+        self.assertTrue(all(not call.kwargs.get('resolve') for call in select.call_args_list))
+        self.assertIn('Top 3', saved['messages'][0])
+
     async def test_january_cached_evidence_draw_is_stable_approval_and_blank_channel_blocks_send(self):
         await self.january()
         before=self.dump()
         preview=await self.preview()
         self.assertEqual(preview['blocking_reasons'],[],preview)
-        self.assertEqual(preview['rules_version'],2)
+        self.assertEqual(preview['rules_version'],5)
         self.assertEqual(preview['top_three'][0]['destruction'],500)
         self.assertEqual(self.dump(),before)
         body={'pool':'main','clan_tag':'#C2Y','slots':4,'fingerprint':preview['fingerprint']}
         response=await self.call('POST',self.base+'/draw',self.owner,json=body)
         self.assertEqual(response.status,200,await response.text())
         draw=(await response.json())['draws'][0]
-        self.assertEqual(draw['snapshot']['winners'][0]['award_type'],'top')
+        self.assertEqual(draw['snapshot']['winners'][0]['award_type'],'everyone')
         response=await self.call('POST',self.base+'/draw',self.owner,json=body)
         self.assertEqual((await response.json())['draws'][0]['snapshot'],draw['snapshot'])
         response=await self.call('POST',self.base+f"/{draw['id']}/approve",self.owner,json={})
@@ -181,9 +249,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
         saved=(await response.json())['draws'][0]
         self.assertEqual(saved['delivery']['status'],'sent')
         payload=self.transport.calls[0][1]
-        self.assertIn('Top 3',payload['content'])
-        self.assertIn('15 stars',payload['content'])
-        self.assertIn('500%',payload['content'])
+        self.assertIn('Bonus · enough for everyone',payload['content'])
         self.assertNotIn('Excluded',payload['content'])
         self.assertEqual(payload['allowed_mentions']['parse'],[])
         self.assertEqual(payload['allowed_mentions']['roles'],[])
@@ -228,7 +294,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status,200,await response.text())
         with self.app['store'].tx() as db:
             owner=RaffleStore(db,self.sid)
-            self.assertFalse(owner.main_sit_out('#P2Y','2027-02',2)['three_cycle_cooldown'])
+            self.assertFalse(owner._legacy_main_sit_out('#P2Y','2027-02',2)['three_cycle_cooldown'])
             saved=deepcopy(draw['snapshot'])
             saved['winners'][0]['award_type']='draw'
             saved['cycle']='2026-12'
@@ -237,18 +303,18 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
             db.execute("UPDATE bonus_confirmations SET cycle='2026-12' WHERE tag='#P2Y'")
             db.execute("UPDATE bonus_main_draw_awards SET award_type='draw' WHERE tag='#P2Y'")
             for cycle,expected in [('2027-01',True),('2027-02',True),('2027-03',False)]:
-                self.assertEqual(owner.main_sit_out('#P2Y',cycle,2)['three_cycle_cooldown'],expected)
-            self.assertFalse(owner.main_sit_out('#P2Y','2027-01',0)['three_cycle_cooldown'])
+                self.assertEqual(owner._legacy_main_sit_out('#P2Y',cycle,2)['three_cycle_cooldown'],expected)
+            self.assertFalse(owner._legacy_main_sit_out('#P2Y','2027-01',0)['three_cycle_cooldown'])
             self.assertFalse(owner.sit_out('#P2Y','2027-01',3)['three_cycle_cooldown'])
             db.execute("UPDATE bonus_confirmations SET voided_at='fixture' WHERE tag='#P2Y'")
-            self.assertFalse(owner.main_sit_out('#P2Y','2027-01',2)['three_cycle_cooldown'])
+            self.assertFalse(owner._legacy_main_sit_out('#P2Y','2027-01',2)['three_cycle_cooldown'])
             # A replacement award is a different receipt, so it must not revive
             # the original draw's voided confirmation and cooldown.
             original=db.execute("SELECT * FROM bonus_confirmations WHERE tag='#P2Y'").fetchone()
             columns=[key for key in original.keys() if key not in ('id','voided_at','voided_by','void_reason')]
             db.execute('INSERT INTO bonus_confirmations('+','.join(columns)+') VALUES ('+','.join('?' for _ in columns)+')',
                        tuple(original[key] for key in columns))
-            self.assertFalse(owner.main_sit_out('#P2Y','2027-01',2)['three_cycle_cooldown'])
+            self.assertFalse(owner._legacy_main_sit_out('#P2Y','2027-01',2)['three_cycle_cooldown'])
 
     async def test_full_tie_saved_once_and_remaining_accounts_draw_without_duplicates(self):
         from utils.cwl_bonus_allowance import AllowanceStore
@@ -281,16 +347,16 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
                 owner.capture_war(war_tag,war)
         preview=await self.preview()
         self.assertEqual(preview['blocking_reasons'],[],preview)
-        self.assertEqual(len(preview['top_three']),2)
-        self.assertEqual({row['tag'] for row in preview['top_ties'][0]['accounts']},{'#P9Y','#PPY'})
+        self.assertEqual(len(preview['top_three']),4)
+        self.assertEqual(preview['top_ties'],[])
         body={'pool':'main','clan_tag':'#C2Y','slots':4,'fingerprint':preview['fingerprint']}
         response=await self.call('POST',self.base+'/draw',self.owner,json=body)
         self.assertEqual(response.status,200,await response.text())
         draw=(await response.json())['draws'][0]
         snapshot=draw['snapshot']
-        self.assertEqual(len(snapshot['top_three']),3)
-        self.assertEqual(len(snapshot['draw_winners']),1)
-        self.assertEqual(len(snapshot['tie_draws']),1)
+        self.assertEqual(len(snapshot['top_three']),4)
+        self.assertEqual(len(snapshot['draw_winners']),0)
+        self.assertEqual(len(snapshot['tie_draws']),0)
         self.assertEqual(len({row['tag'] for row in snapshot['winners']}),4)
         response=await self.call('POST',self.base+'/draw',self.owner,json=body)
         self.assertEqual((await response.json())['draws'][0]['snapshot'],snapshot)
@@ -330,11 +396,11 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
             db.execute("INSERT INTO lineup_rules(season_id,tag,pool) VALUES (?,'#C2Y','main')",(next_sid,))
             following=RaffleStore(db,next_sid)
             inherited=next(row for row in following.main_settings() if row['tag']=='#C2Y')
-            self.assertEqual((inherited['months'],inherited['channel_id']),(4,MAIN_CHANNEL))
+            self.assertEqual((inherited['months'],inherited['channel_id']),(2,MAIN_CHANNEL))
             self.assertIsNone(db.execute('SELECT 1 FROM bonus_main_settings WHERE season_id=?',(next_sid,)).fetchone())
             following.save_main_settings('#C2Y',0,'','fixture')
             own=next(row for row in following.main_settings() if row['tag']=='#C2Y')
-            self.assertEqual((own['months'],own['channel_id']),(0,''))
+            self.assertEqual((own['months'],own['channel_id']),(2,''))
 
     async def test_uncertain_main_delivery_retains_receipt_and_never_retries(self):
         from extensions.cwl_discord_transport import AnnouncementUncertain
@@ -360,7 +426,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status,200,await response.text())
         self.assertEqual(len(self.transport.calls),1)
 
-    async def test_changed_cooldown_blocks_approval_and_keeps_saved_winners(self):
+    async def test_unused_cooldown_does_not_block_approval_and_keeps_saved_winners(self):
         await self.january()
         preview=await self.preview()
         response=await self.call('POST',self.base+'/draw',self.owner,
@@ -371,7 +437,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
                                  json={'clan_tag':'#C2Y','months':3,'channel_id':'','revision':state['revision']})
         self.assertEqual(response.status,200,await response.text())
         response=await self.call('POST',self.base+f"/{draw['id']}/approve",self.owner,json={})
-        self.assertEqual(response.status,409,await response.text())
+        self.assertEqual(response.status,200,await response.text())
         self.assertEqual((await self.state())['draws'][0]['snapshot'],draw['snapshot'])
 
     async def test_status_requires_main_evidence_and_retains_explicit_no_show(self):

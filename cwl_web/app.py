@@ -2316,6 +2316,14 @@ async def my_assignments(request):
         )
     except MemberError as exc:
         _fail(exc.status, str(exc))
+    from utils.cwl_bonus_raffle_store import RaffleStore
+    if result.get('published') and any(account.get('pool') == 'main' for account in result['accounts']):
+        result['main_minimum_attacks'] = None
+        try:
+            result['main_minimum_attacks'] = await _store(request).run_read(
+                lambda db: RaffleStore(db, sid).policies()['main'])
+        except Exception:
+            logging.getLogger(__name__).warning('Member Main bonus rules unavailable')
     from .roster_locations import background_enrich
     from utils.cwl_location_rules import arrival_status
     # Only the already ownership-filtered published placements enter the cache.

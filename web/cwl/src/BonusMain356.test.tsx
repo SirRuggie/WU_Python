@@ -209,7 +209,7 @@ it("loads clan channel choices only when the Main settings disclosure opens", as
     details.dispatchEvent(new Event("toggle", { bubbles: true }));
   });
   expect(api).toHaveBeenCalledWith("/announcement-channels");
-  expect(host.textContent).toContain("Cooldown after a draw win");
+  expect(host.textContent).not.toContain("Cooldown after a draw win");
   expect(host.textContent).toContain(
     "Set the clan chat channel before announcing winners.",
   );
@@ -478,4 +478,82 @@ it("never falls back to the legacy meet count when Main checks are missing", asy
   expect(host.textContent).toContain("Main checks unavailable");
   expect(host.textContent).not.toContain("1 player, 1 meet rule");
   expect(host.textContent).toContain("Results not captured");
+});
+
+it("shows the new draw chance and enough-for-everyone awards without legacy cooldown text", async () => {
+  const winner = {
+    ...account,
+    award_type: "everyone",
+    main_draw_chance: { tickets: 1, prior_winner_cycle: "2027-01" },
+  } as RaffleAccount;
+  const draw = {
+    id: 411,
+    snapshot: {
+      ...preview,
+      rules_version: 5,
+      eligible: [winner],
+      winners: [winner],
+    },
+  } as SavedDraw;
+  await act(async () =>
+    root.render(
+      <BonusDrawStep
+        pool="main"
+        gate=""
+        blocker=""
+        draw={draw}
+        preview={null}
+        busy={false}
+        minimum={7}
+        canSave={false}
+        reasonFix={() => null}
+        onDraw={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Bonus · enough for everyone");
+  expect(host.textContent).toContain("80% lower chance · won Jan 2027");
+  expect(host.textContent).not.toContain("Draw cooldown");
+});
+it("uses the actual top group instead of three slots for the new preview", async () => {
+  const tied = [1, 2, 3, 4, 5].map((n) => ({
+    ...account,
+    tag: "#P" + n,
+    rank: 1,
+  }));
+  const next = {
+    ...preview,
+    rules_version: 5,
+    available: 6,
+    slots: 6,
+    eligible: [
+      ...tied,
+      { ...account, tag: "#OTHER" },
+      { ...account, tag: "#THIRD" },
+    ],
+    top_three: tied,
+    draw_pool: [
+      { ...account, tag: "#OTHER" },
+      { ...account, tag: "#THIRD" },
+    ],
+  };
+  await act(async () =>
+    root.render(
+      <BonusDrawStep
+        pool="main"
+        gate=""
+        blocker=""
+        draw={undefined}
+        preview={next}
+        busy={false}
+        minimum={7}
+        canSave={true}
+        reasonFix={() => null}
+        onDraw={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Top players");
+  expect(host.textContent).not.toContain("first 3 bonuses");
+  expect(host.textContent).toContain("80% lower chance");
 });

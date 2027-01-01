@@ -357,9 +357,9 @@ class RaffleDomainTests(unittest.TestCase):
             self.assertEqual(sum(item['tag'] == '#REP' for item in first_tickets), 2)
             self.assertFalse(any(item['tag'] == '#REP' for item in second_tickets))
         with self.assertRaises(ValueError):
-            draw_accounts([{'tag': '#BAD', 'multiplier': 3}], 1)
+            draw_accounts([{'tag': '#BAD', 'multiplier': 11}], 1)
         with self.assertRaises(ValueError):
-            draw_accounts([{'tag': '#BAD', 'multiplier': 3}, {'tag': '#OK'}], 2)
+            draw_accounts([{'tag': '#BAD', 'multiplier': 11}, {'tag': '#OK'}], 2)
 
     def test_unicode_long_names_split_and_no_mentions(self):
         snapshot = {'pool': 'lazy', 'clan_name': '@everyone **Clan**', 'cycle': '2026-10', 'minimum': 5,

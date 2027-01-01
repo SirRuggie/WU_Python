@@ -134,9 +134,7 @@ export default function ResultsSettingsSheet({
   >({});
   const mainDirty = mainSettings.some(
     (row) =>
-      mainDrafts[row.tag] &&
-      (mainDrafts[row.tag].months !== row.months ||
-        mainDrafts[row.tag].channel_id !== row.channel_id),
+      mainDrafts[row.tag] && mainDrafts[row.tag].channel_id !== row.channel_id,
   );
   const [repDirty, setRepDirty] = useState(false);
   const [oddsError, setOddsError] = useState("");
@@ -176,7 +174,7 @@ export default function ResultsSettingsSheet({
     setRepAccounts(result.rep_accounts || []);
     setSitOut(result.sit_out_settings || []);
     if (!preserveDrafts) setSitOutDraft({});
-    setMainRules(result.main_rules_version === 2);
+    setMainRules([2, 5].includes(result.main_rules_version ?? 0));
     setMainSettings(result.main_settings || []);
     if (!preserveDrafts) setMainDrafts({});
   };

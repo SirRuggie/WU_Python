@@ -1,43 +1,19 @@
+import MainBonusRules from "./MainBonusRules";
 import HelpButton from "./HelpButton";
 import { LAZY_RULE_SHORT } from "./lazyRule";
 
-export default function BonusHelpPanel() {
+export default function BonusHelpPanel({
+  minimumAttacks,
+}: {
+  minimumAttacks?: number | null;
+}) {
   return (
     <HelpButton title="How bonuses work" className="bonus-help-panel">
       <h3>Bonus count</h3>
       <p>It comes from the CWL league, plus 1 for each war win.</p>
       <h3>Main CWL bonuses</h3>
       <p>From January 2027.</p>
-      <h4>Who can get a bonus</h4>
-      <ul>
-        <li>Use every attack you get. A day on the bench is not a miss.</li>
-        <li>
-          Attack only within 3 spots of your own spot on that war's map.
-          Example: #8 can attack #5 to #11.
-        </li>
-        <li>Make at least the clan's minimum number of attacks.</li>
-      </ul>
-      <p>Miss one rule and you get no bonus this CWL.</p>
-      <h4>Top 3</h4>
-      <p>
-        The 3 eligible players with the most stars get a bonus. Destruction %
-        breaks a tie. A random draw breaks a full tie.
-      </p>
-      <h4>Random draw</h4>
-      <p>
-        All other eligible players go into a random draw for the bonuses that
-        are left.
-      </p>
-      <p>
-        If you win the draw, you sit out the draw for the next 2 CWLs. You can
-        still get a Top 3 spot.
-      </p>
-      <p>Example: win in January, sit out February and March, back in April.</p>
-      <p>Results are posted in your clan's Discord chat.</p>
-      <p>
-        Leaders can remove a player from bonuses for sabotage, ignoring war
-        plans again and again, or behavior that hurts the clan.
-      </p>
+      <MainBonusRules minimumAttacks={minimumAttacks} />
       <h3>Who qualifies for Lazy</h3>
       <p>{LAZY_RULE_SHORT}. One bonus per account each month.</p>
       <h3>Infractions (Lazy)</h3>

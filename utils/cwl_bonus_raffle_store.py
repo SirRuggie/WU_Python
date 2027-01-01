@@ -630,7 +630,7 @@ class RaffleStore:
         view['rep_accounts'] = self.rep_accounts()
         view['sit_out_settings'] = self.sit_out_settings()
         view['main_settings'] = self.main_settings()
-        view['main_rules_version'] = 2 if cwl_main_bonuses.applies(cycle) else 1
+        view['main_rules_version'] = 5 if cwl_main_bonuses.applies(cycle) else 1
         if cwl_main_bonuses.applies(cycle):
             self.enrich_main(view)
         return view
@@ -676,14 +676,13 @@ class RaffleStore:
         return settings
 
     def save_main_settings(self, clan_tag, months, channel_id, actor):
-        if type(months) is not int or not 0 <= months <= 6:
-            raise RaffleConflict('Select a cooldown of 0–6 CWL months')
         if not isinstance(channel_id, str) or (channel_id and not re.fullmatch(r'[1-9][0-9]{14,21}', channel_id)):
             raise RaffleConflict('Select a clan chat channel')
         before = next((row for row in self.main_settings() if row['tag'] == clan_tag), None)
         if before is None:
             raise RaffleConflict('Select a Main hosting clan in this season')
-        if before['months'] == months and before['channel_id'] == channel_id:
+        months = before['months']
+        if before['channel_id'] == channel_id:
             return
         self.db.execute(
             'INSERT INTO bonus_main_settings VALUES (?,?,?,?,?,?) ON CONFLICT(season_id,clan_tag) '
@@ -728,7 +727,7 @@ class RaffleStore:
                         (self.sid, actor, 'main_exclusion', json.dumps({'tag': tag, 'review': before}),
                          json.dumps({'tag': tag, 'review': after}), now()))
 
-    def main_sit_out(self, tag, cycle, months):
+    def _legacy_main_sit_out(self, tag, cycle, months):
         row = self.db.execute(
             "SELECT MAX(d.cycle) AS cycle FROM bonus_main_draw_awards a "
             "JOIN bonus_raffle_draws d ON d.id=a.draw_id "
@@ -741,6 +740,22 @@ class RaffleStore:
         eligible = self.shift_cycle(latest, months + 1) if latest else None
         return {'prior_winner_cycle': latest, 'sit_out_months': months, 'eligible_again': eligible,
                 'three_cycle_cooldown': bool(months and eligible and cycle < eligible)}
+
+    def main_draw_chance(self, tag, cycle):
+        previous = [self.shift_cycle(cycle, -offset)
+                    for offset in range(1, cwl_main_bonuses.MAIN_DRAW_REDUCTION_MONTHS + 1)]
+        row = self.db.execute(
+            "SELECT MAX(d.cycle) AS cycle FROM bonus_main_draw_awards a "
+            "JOIN bonus_raffle_draws d ON d.id=a.draw_id "
+            "JOIN bonus_confirmations c ON c.id=a.confirmation_id "
+            "WHERE a.tag=? AND a.award_type='draw' AND d.pool='main' "
+            "AND d.approved_at IS NOT NULL AND d.cancelled_at IS NULL "
+            "AND d.cycle IN (?,?) AND d.cycle>='2027-01' "
+            "AND c.voided_at IS NULL AND c.tag=a.tag AND c.pool='main' "
+            "AND c.cycle=d.cycle AND c.season_id=d.season_id", (tag, *previous)).fetchone()
+        latest = row['cycle']
+        return {'tickets': 1 if latest else cwl_main_bonuses.MAIN_DRAW_TICKETS,
+                'prior_winner_cycle': latest}
 
     def enrich_main(self, view, *, minimum=None):
         from collections import Counter
@@ -803,9 +818,10 @@ class RaffleStore:
                 account['main_rules'] = evidence
                 account['exclusion'] = '; '.join(row['message'] for row in evidence['failures'] + evidence['reasons']) or None
                 account['main_exclusion'] = exclusion
-                account['main_cooldown'] = self.main_sit_out(account['tag'], cycle, setting['months'])
+                account['main_draw_chance'] = self.main_draw_chance(account['tag'], cycle)
+                account['multiplier'] = account['main_draw_chance']['tickets']
 
-    def main_preview(self, view, clan_tag, slots, *, ignore_draw_id=None, minimum=None):
+    def main_preview(self, view, clan_tag, slots, *, ignore_draw_id=None, minimum=None, legacy=False):
         if minimum is not None:
             # Approval evaluates the immutable saved minimum, without changing policy.
             view = {**view, 'policies': {**self.policies(), 'main': minimum}}
@@ -856,7 +872,12 @@ class RaffleStore:
             blocks.append('No bonus slots remain after saved selections')
         if not eligible:
             blocks.append('No accounts qualify for this draw')
-        top, ties, draw_pool = cwl_main_bonuses.selection(eligible, available)
+        if legacy:
+            for account in eligible + excluded:
+                account.pop('main_draw_chance', None)
+                account.pop('multiplier', None)
+                account['main_cooldown'] = self._legacy_main_sit_out(account['tag'], view['cycle'], setting['months'])
+        top, ties, draw_pool = cwl_main_bonuses.selection(eligible, available, legacy=legacy)
         if not top and not ties and not draw_pool and eligible:
             blocks.append('No accounts qualify for this draw')
         clan = next((row for row in view['clans'] if row['tag'] == clan_tag), {})
@@ -868,6 +889,10 @@ class RaffleStore:
                   'allowance_source': 'automatic' if automatic else 'staff', 'allowance': allowance if automatic else None,
                   'eligible': eligible, 'excluded': excluded, 'top_three': top, 'top_ties': ties, 'draw_pool': draw_pool,
                   'publication_version': view['publication_version'], 'blocking_reasons': sorted(set(blocks))}
+        if not legacy:
+            result['rules_version'] = 5
+            result['selection_rule'] = 'main_draw_chance_v1'
+            result.pop('sit_out_months', None)
         result['fingerprint'] = fingerprint(result)
         return result
 
@@ -878,7 +903,8 @@ class RaffleStore:
         self.enrich_main(view, minimum=snapshot['minimum'])
         current = self.main_preview(view, snapshot['clan_tag'],
                                     None if snapshot['allowance_source'] == 'automatic' else snapshot['slots'],
-                                    ignore_draw_id=draw['id'], minimum=snapshot['minimum'])
+                                    ignore_draw_id=draw['id'], minimum=snapshot['minimum'],
+                                    legacy=snapshot.get('rules_version') == 2)
         if current['fingerprint'] != snapshot['fingerprint']:
             raise RaffleConflict('Results or rules changed. Review again; winners have not been rerolled')
         if current['blocking_reasons']:
@@ -889,9 +915,11 @@ class RaffleStore:
             confirmation = self.db.execute('INSERT INTO bonus_confirmations(batch_id,season_id,cycle,publication_version,tag,player_name,pool,clan_tag,clan_name,attacks,stars,reason,warnings_json,confirmed_by,confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (batch, self.sid, snapshot['cycle'], snapshot['publication_version'], account['tag'], account['player_name'],
                  'main', snapshot['clan_tag'], snapshot['clan_name'], account['attacks'], account['stars'],
-                 'Main Top 3' if account['award_type'] == 'top' else 'Main equal-chance draw', '[]', actor, now())).lastrowid
+                 'Main bonus for every eligible account' if account['award_type'] == 'everyone' else
+                 ('Main Top 3' if account['award_type'] == 'top' else 'Main weighted draw'), '[]', actor, now())).lastrowid
             self.db.execute('INSERT INTO bonus_main_draw_awards VALUES (?,?,?,?)',
-                            (draw['id'], account['tag'], confirmation, account['award_type']))
+                            (draw['id'], account['tag'], confirmation,
+                             'top' if account['award_type'] == 'everyone' else account['award_type']))
         self.db.execute('UPDATE bonus_raffle_draws SET approved_by=?,approved_at=? WHERE id=?', (actor, now(), draw['id']))
         return self.get(draw['id'])
 
@@ -909,7 +937,7 @@ class RaffleStore:
         pages = [dict(r) for r in self.db.execute('SELECT page,status,message_id FROM bonus_raffle_pages WHERE draw_id=? ORDER BY page', (draw_id,))]
         snapshot = json.loads(row['snapshot_json'])
         metadata = {key: row[key] for key in row.keys() if key != 'snapshot_json'}
-        messages = cwl_main_bonuses.announcement_pages(snapshot) if snapshot.get('rules_version') == 2 and snapshot['pool'] == 'main' else announcement_pages(snapshot)
+        messages = cwl_main_bonuses.announcement_pages(snapshot) if snapshot.get('rules_version') in (2, 5) and snapshot['pool'] == 'main' else announcement_pages(snapshot)
         return {**metadata, 'snapshot': snapshot, 'messages': messages,
                 'delivery': {**dict(delivery), 'pages': pages} if delivery else None}
 
@@ -941,7 +969,7 @@ class RaffleStore:
         for prior in self.db.execute("SELECT snapshot_json FROM bonus_raffle_draws WHERE cycle=? "
                                      "AND pool='main' AND approved_at IS NULL AND cancelled_at IS NULL", (view['cycle'],)):
             saved = json.loads(prior['snapshot_json'])
-            if saved.get('rules_version') == 2:
+            if saved.get('rules_version') in (2, 5):
                 main_reserved.update(row['tag'] for row in saved['winners'])
         for account in accounts:
             reason = lazy_eligibility(account) if pool == 'lazy' else eligibility(account, minimum)
@@ -995,11 +1023,8 @@ class RaffleStore:
             raise RaffleConflict('Results or rules changed. Review the qualifying accounts again')
         if preview['blocking_reasons']:
             raise RaffleConflict('; '.join(preview['blocking_reasons']))
-        if pool == 'main' and preview.get('rules_version') == 2:
+        if pool == 'main' and preview.get('rules_version') in (2, 5):
             top, ties, winners = cwl_main_bonuses.selection(preview['eligible'], preview['available'], resolve=True)
-            for row in winners:
-                row['eligible_again'] = (self.shift_cycle(view['cycle'], preview['sit_out_months'] + 1)
-                                         if preview['sit_out_months'] else None)
             snapshot = {**preview, 'winners': top + winners, 'top_three': top,
                         'tie_draws': ties, 'draw_winners': winners}
         else:
@@ -1022,7 +1047,7 @@ class RaffleStore:
                                      (snapshot['cycle'], draw_id)):
             if winners.intersection(row['tag'] for row in json.loads(prior['snapshot_json'])['winners']):
                 raise RaffleConflict('A winner is reserved in another saved draw this CWL month')
-        if snapshot['pool'] == 'main' and snapshot.get('rules_version') == 2:
+        if snapshot['pool'] == 'main' and snapshot.get('rules_version') in (2, 5):
             return self.approve_main(draw, view, actor)
         if snapshot['pool'] == 'lazy' and snapshot.get('rules_version') not in (3, 4):
             raise RaffleConflict('This saved Lazy draw uses an older rule set. Cancel and review it again before approval')
@@ -1099,7 +1124,7 @@ class RaffleStore:
         return None
 
     def record_main_delivery_attempt(self, draw, channel_id, actor):
-        if draw['pool'] != 'main' or draw['snapshot'].get('rules_version') != 2:
+        if draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5):
             return
         self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,NULL,?,?)',
                         (self.sid, actor, 'main_delivery_claim', json.dumps({
@@ -1110,7 +1135,7 @@ class RaffleStore:
         draw = self.get(draw_id)
         if expected_attempt is not None and self.main_delivery_attempt(draw_id) != expected_attempt:
             return False
-        if (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') != 2
+        if (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)
                 or not draw['delivery'] or draw['delivery']['status'] != 'sending'):
             return False
         pages = draw['delivery']['pages']
@@ -1149,7 +1174,7 @@ class RaffleStore:
             raise RaffleConflict('Approve the winners before sending')
         if draw['delivery'] and not (retry and draw['delivery']['status'] == 'failed' and draw['delivery']['channel_id'] == channel_id):
             raise RaffleConflict('This announcement already has a delivery record. Refresh its status; do not send it again')
-        if draw['pool'] == 'main' and draw['snapshot'].get('rules_version') == 2:
+        if draw['pool'] == 'main' and draw['snapshot'].get('rules_version') in (2, 5):
             active = {row['tag'] for row in self.db.execute(
                 'SELECT a.tag FROM bonus_main_draw_awards a JOIN bonus_confirmations c '
                 'ON c.id=a.confirmation_id WHERE a.draw_id=? AND c.voided_at IS NULL '
@@ -1161,7 +1186,7 @@ class RaffleStore:
         for account in draw['snapshot']['winners']:
             if not self.db.execute('SELECT 1 FROM bonus_confirmations WHERE season_id=? AND cycle=? AND tag=? AND voided_at IS NULL', (self.sid, draw['cycle'], account['tag'])).fetchone():
                 raise RaffleConflict('A winner selection was voided. This announcement cannot be sent')
-        if draw['snapshot'].get('rules_version') == 2 and draw['pool'] == 'main':
+        if draw['snapshot'].get('rules_version') in (2, 5) and draw['pool'] == 'main':
             settings = next((row for row in self.main_settings() if row['tag'] == draw['clan_tag']), {})
             if not settings.get('channel_id'):
                 raise RaffleConflict('Set the clan chat channel')

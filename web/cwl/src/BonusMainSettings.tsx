@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import ChannelCombobox from "./ChannelCombobox";
 import LoadError from "./LoadError";
-import { countLabel } from "./countLabel";
 import type { AnnouncementChannel } from "./announcements";
 import type { RaffleData } from "./bonusRaffle";
 
 type Setting = NonNullable<RaffleData["main_settings"]>[number];
-export type MainSettingDraft = { months: number; channel_id: string };
+export type MainSettingDraft = { channel_id: string };
 
 export default function BonusMainSettings({
   rows,
@@ -50,10 +49,7 @@ export default function BonusMainSettings({
     };
   }, [open, retry]);
   const dirty = rows.some(
-    (row) =>
-      drafts[row.tag] &&
-      (drafts[row.tag].months !== row.months ||
-        drafts[row.tag].channel_id !== row.channel_id),
+    (row) => drafts[row.tag] && drafts[row.tag].channel_id !== row.channel_id,
   );
   return (
     <details
@@ -61,10 +57,6 @@ export default function BonusMainSettings({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>Main bonus settings{dirty ? " · Unsaved" : ""}</summary>
-      <p>
-        From January 2027. Cooldown applies to draw wins. Top 3 awards stay
-        available.
-      </p>
       {open && (
         <>
           <LoadError
@@ -75,40 +67,17 @@ export default function BonusMainSettings({
           {loading && <p role="status">Loading clan chat channels…</p>}
           {rows.map((row) => {
             const draft = drafts[row.tag] || row;
-            const changed =
-              draft.months !== row.months ||
-              draft.channel_id !== row.channel_id;
+            const changed = draft.channel_id !== row.channel_id;
             return (
               <section key={row.tag} className="bonus-main-setting">
                 <h3>{row.name}</h3>
-                <label>
-                  Cooldown after a draw win
-                  <select
-                    value={draft.months}
-                    disabled={disabled}
-                    onChange={(event) =>
-                      onChange(row.tag, {
-                        ...draft,
-                        months: Number(event.target.value),
-                      })
-                    }
-                  >
-                    {[0, 1, 2, 3, 4, 5, 6].map((months) => (
-                      <option value={months} key={months}>
-                        {months ? countLabel(months, "CWL month") : "None"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <ChannelCombobox
                   label="Clan chat channel"
                   channels={channels}
                   value={draft.channel_id}
                   emptyLabel="Not set"
                   disabled={disabled || loading || !!error}
-                  onChange={(channel_id) =>
-                    onChange(row.tag, { ...draft, channel_id })
-                  }
+                  onChange={(channel_id) => onChange(row.tag, { channel_id })}
                 />
                 {!draft.channel_id && (
                   <p>Set the clan chat channel before announcing winners.</p>
@@ -127,7 +96,6 @@ export default function BonusMainSettings({
                     }
                     onClick={() =>
                       onSave(row.tag, {
-                        months: draft.months,
                         channel_id: draft.channel_id,
                       })
                     }
