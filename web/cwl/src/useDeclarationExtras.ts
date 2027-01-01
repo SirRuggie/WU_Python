@@ -47,14 +47,14 @@ export default function useDeclarationExtras(
       };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const path = `/seasons/${season}/declaration-extras?source=${source}&basis=${basis}`;
-    async function read(force: boolean) {
+    async function read(force: boolean, retry = true) {
       try {
         return await Promise.race([
           api<DeclarationExtraResponse>(
             `${path}${force ? "&refresh=1" : ""}`,
             "GET",
             undefined,
-            { signal: controller.signal, retry: false },
+            { signal: controller.signal, retry },
           ),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
@@ -86,7 +86,7 @@ export default function useDeclarationExtras(
           current !== sequence.current
         )
           throw new DOMException("Read canceled", "AbortError");
-        return read(false);
+        return read(false, false);
       }
     }
     void check()
