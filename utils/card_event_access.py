@@ -28,7 +28,8 @@ class LinkedAccounts(list):
 
 
 def _not_found(error):
-    return isinstance(error, coc.NotFound) or getattr(error, "status", None) == 404
+    return (isinstance(error, coc.NotFound) or getattr(error, "status", None) == 404
+            or getattr(error, "status_code", None) == 404)
 
 
 def require_event_access(settings, user_id, *, guild_id=WARRIORS_UNITED_GUILD_ID,

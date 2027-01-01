@@ -173,7 +173,7 @@ def test_deleted_profile_plus_outside_is_normal_no_family(kind):
         failure=coc.NotFound(SimpleNamespace(status=404,reason="Not found"),{"reason":"notFound"})
     elif kind=="provider":
         failure=ProviderUnavailable("Clash API returned 404")
-        failure.status=404
+        failure.status_code=404
     else:
         failure=web.HTTPNotFound()
     resolve=AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashKing",),"#Q2Y":("ClashPerk",)}))
