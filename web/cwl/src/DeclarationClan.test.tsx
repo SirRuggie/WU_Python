@@ -67,7 +67,9 @@ it("keeps the full clan name and state in distinct row fields", () => {
   const host = render("", false);
   const toggle = host.querySelector(".declaration-clan-toggle")!;
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(toggle.getAttribute("aria-label")).toBe("Warriors United, Needs 15");
+  expect(toggle.getAttribute("aria-label")).toBe(
+    "Warriors United, Needs 15, 1 missing · 0/15 in clan",
+  );
   expect(toggle.querySelector(".declaration-clan-name")?.textContent).toBe(
     "Warriors United",
   );

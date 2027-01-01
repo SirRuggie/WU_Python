@@ -393,6 +393,10 @@
   line-height: 1.2;
   text-wrap: balance;
 }
+.announcement-preview-dialog > header button {
+  min-height: 44px;
+  min-width: 44px;
+}
 .announcement-preview-body {
   padding: var(--wu-space-5);
   overflow-wrap: anywhere;

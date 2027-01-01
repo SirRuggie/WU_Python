@@ -64,6 +64,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
+    this.querySelector("summary")?.focus();
   };
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
@@ -107,7 +108,8 @@ async function mount() {
 it("fresh review is separate from explicit send and cancel sends nothing", async () => {
   await mount();
   expect(mock.api.mock.calls.every((c) => c[1] === "GET")).toBe(true);
-  await act(async () => button("Ping 26 missing").click());
+  const opener = button("Ping 26 missing");
+  await act(async () => opener.click());
   await flush();
   expect(document.querySelector("dialog")?.textContent).toContain(
     "Ping 26 players in #pings?",
@@ -117,8 +119,10 @@ it("fresh review is separate from explicit send and cancel sends nothing", async
     "Finishes even if the lineup changes.",
   );
   expect(mock.api.mock.calls.some((c) => c[0].endsWith("/send"))).toBe(false);
+  expect(document.activeElement).toBe(button("Cancel"));
   await act(async () => button("Cancel").click());
   expect(document.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
   expect(mock.api.mock.calls.some((c) => c[0].endsWith("/send"))).toBe(false);
   await act(async () => button("Ping 26 missing").click());
   await flush();
@@ -134,6 +138,38 @@ it("fresh review is separate from explicit send and cancel sends nothing", async
     confirm: true,
     send_again: false,
   });
+});
+it("returns to the page title when the ping opener disappears during review", async () => {
+  const render = (allStarted: boolean) =>
+    act(async () =>
+      root.render(
+        <main id="dashboard-main">
+          <h1>Declaration</h1>
+          <DeclarationPingPanel
+            seasonId="1"
+            pool="lazy"
+            missing={26}
+            allStarted={allStarted}
+          />
+        </main>,
+      ),
+    );
+  await render(false);
+  await flush();
+  const opener = button("Ping 26 missing");
+  await act(async () => opener.click());
+  await flush();
+  await render(true);
+  expect(opener.isConnected).toBe(false);
+  expect(
+    host.querySelector(".declaration-ping-action [role=status]")?.textContent,
+  ).toBe("CWL started");
+  const dialog = document.querySelector("dialog")!;
+  const cancel = new Event("cancel", { bubbles: true, cancelable: true });
+  await act(async () => void dialog.dispatchEvent(cancel));
+  expect(cancel.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector("h1"));
+  expect(mock.api.mock.calls.some((c) => c[0].endsWith("/send"))).toBe(false);
 });
 it("read-only staff see state without send or channel controls", async () => {
   mock.api.mockResolvedValue({ ...state, can_send: false, channels: [] });
@@ -312,6 +348,9 @@ it("blocks live preview and replaces the zero label while locations are pending 
   await flush();
   expect(button("Checking locations…").disabled).toBe(true);
   expect(button("Checking locations…").getAttribute("aria-busy")).toBe("true");
+  expect(
+    host.querySelector(".declaration-ping-action [role=status]"),
+  ).toBeNull();
   expect(host.textContent).not.toContain("Ping 0 missing");
   await act(async () => button("Checking locations…").click());
   expect(mock.api.mock.calls.some((c) => c[1] === "POST")).toBe(false);
@@ -327,6 +366,9 @@ it("blocks live preview and replaces the zero label while locations are pending 
   );
   expect(button("Locations unavailable").disabled).toBe(true);
   expect(button("Locations unavailable").hasAttribute("aria-busy")).toBe(false);
+  expect(
+    host.querySelector(".declaration-ping-action [role=status]"),
+  ).toBeNull();
   await act(async () =>
     root.render(<DeclarationPingPanel seasonId="1" pool="lazy" missing={26} />),
   );
