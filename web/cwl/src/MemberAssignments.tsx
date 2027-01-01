@@ -373,7 +373,9 @@ export default function MemberAssignments({
           ) : null}
           {showMainRules && (
             <details className="card member-main-bonus-rules" key={seasonId}>
-              <summary>How Main bonuses work</summary>
+              <summary>
+                <h2>How Main bonuses work</h2>
+              </summary>
               <MainBonusRules
                 minimumAttacks={data.main_minimum_attacks}
                 headingLevel={3}

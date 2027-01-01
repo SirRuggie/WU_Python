@@ -101,7 +101,7 @@ it.each([
     expect(!!disclosure).toBe(visible);
     if (visible) {
       expect(disclosure?.open).toBe(false);
-      expect(disclosure?.querySelector("summary")?.textContent).toBe(
+      expect(disclosure?.querySelector("summary h2")?.textContent).toBe(
         "How Main bonuses work",
       );
       expect(disclosure?.textContent).toContain("Attack in all 7 wars.");

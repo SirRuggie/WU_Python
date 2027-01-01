@@ -428,6 +428,12 @@
   cursor: pointer;
   font-weight: var(--wu-weight-bold);
 }
+.member-main-bonus-rules > summary h2 {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
 .member-main-bonus-rules > summary:focus-visible {
   outline: 2px solid var(--wu-focus);
   outline-offset: 2px;

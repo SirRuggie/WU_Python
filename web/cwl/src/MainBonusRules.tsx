@@ -1,3 +1,5 @@
+import "./MainBonusRules.css";
+
 type Props = { minimumAttacks?: number | null; headingLevel?: 3 | 4 };
 
 export default function MainBonusRules({
