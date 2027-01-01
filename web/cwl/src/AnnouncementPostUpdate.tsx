@@ -22,6 +22,7 @@ type Props = {
   allowed: boolean;
   onUpdated: () => void;
   onDirty?: (pool: Pool, dirty: boolean) => void;
+  triggerLabel?: string;
 };
 const clone = (value: PostCopy): PostCopy => ({
   title: value.title,
@@ -326,7 +327,7 @@ export default function AnnouncementPostUpdate(props: Props) {
         disabled={!props.allowed || denied}
         onClick={show}
       >
-        Edit post
+        {props.triggerLabel || "Edit post"}
       </button>
       {open && (
         <ActionPanel

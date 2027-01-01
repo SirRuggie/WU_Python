@@ -12,6 +12,8 @@ import AnnouncementPoolCard from "./AnnouncementPoolCard";
 import AnnouncementEditor from "./AnnouncementEditor";
 import { Button } from "./rosterUi/primitives";
 import { ArrowUpRight, Send } from "lucide-react";
+import ChannelCombobox from "./ChannelCombobox";
+import { DISCORD_GUILD_ID } from "./discordGuild";
 import AnnouncementMonth from "./AnnouncementMonth";
 import { announcementMonth, announcementMonthLabel } from "./announcementMonth";
 import ConfirmDialog from "./ConfirmDialog";
@@ -19,7 +21,8 @@ import "./announcementWorkspace.css";
 import AnnouncementSendReview from "./AnnouncementSendReview";
 import { useReminderLookup } from "./useReminderLookups";
 import {
-  announcementDeliveryStatus,
+  announcementPoolStatus,
+  announcementPoolComplete,
   announcementPublicationStatus,
 } from "./announcementDelivery";
 import type { PublicationDraft } from "./publication";
@@ -103,6 +106,12 @@ export default function ManageBridgeWorkspace({
   const [deletedPools, setDeletedPools] = useState<Pool[]>([]);
   const [resultPools, setResultPools] = useState<Pool[]>([]);
   const [sendReview, setSendReview] = useState<Pool[] | null>(null);
+  const [testsOpen, setTestsOpen] = useState(false);
+  const [testsOpened, setTestsOpened] = useState(false);
+  const [testAttention, setTestAttention] = useState<Record<Pool, boolean>>({
+    main: false,
+    lazy: false,
+  });
   const roles = useReminderLookup<{ id: string; name: string }>(
     "/announcement-roles",
     "roles",
@@ -584,22 +593,30 @@ export default function ManageBridgeWorkspace({
         unsaved(pool),
       ),
   );
-  const sendBoth = async (selected: Pool[]) => {
+  const sendBoth = async (keys: string[]) => {
+    const selected = pools.filter((pool) => keys.includes(pool));
+    if (sending.current) return;
     if (
       !bridge ||
       !selected.length ||
-      !selected.every((pool) => readyPools.includes(pool)) ||
-      sending.current
-    )
+      selected.length !== keys.length ||
+      !selected.every((pool) => readyPools.includes(pool))
+    ) {
+      setSendReview(null);
+      setNotice({
+        kind: "error",
+        text: "The selected pools are no longer ready. Review the current status before sending.",
+      });
       return;
+    }
     sending.current = true;
     setSendReview(null);
     const sid = seasonId;
     setBusy(true);
     setNotice(null);
     const results: string[] = [];
-    const queued: Pool[] = [];
     for (const pool of selected) {
+      if (activeSeason.current !== sid) break;
       try {
         await api(
           `/seasons/${encodeURIComponent(sid)}/manage-bridge/${pool}/send`,
@@ -610,21 +627,20 @@ export default function ManageBridgeWorkspace({
             version: bridge.published_version,
           },
         );
-        results.push(`${poolLabel(pool)} queued.`);
-        queued.push(pool);
+        results.push(`${poolLabel(pool)} send requested.`);
       } catch (error) {
         results.push(`${poolLabel(pool)}: ${errorText(error)}`);
       }
     }
     if (activeSeason.current === sid) {
       setNotice({
-        kind: results.every((result) => result.endsWith(" queued."))
+        kind: results.every((result) => result.endsWith(" send requested."))
           ? "success"
           : "error",
         text: results.join(" "),
       });
       await load(false);
-      setResultPools(queued);
+      setResultPools(selected);
     }
     sending.current = false;
     setBusy(false);
@@ -681,6 +697,24 @@ export default function ManageBridgeWorkspace({
         ]}
       />
     ) : null;
+  const completedPools = pools.filter(
+    (pool) =>
+      bridge &&
+      announcementPoolComplete(
+        bridge.pools[pool],
+        deletedPools.includes(pool),
+        bridge.published_version,
+      ),
+  );
+  const allComplete = completedPools.length === pools.length;
+  const hasSentPost = pools.some(
+    (pool) => bridge?.pools[pool].delivery?.status === "sent",
+  );
+  const testsNeedAttention =
+    Object.values(testAttention).some(Boolean) ||
+    !!testUrl ||
+    (!!confirmation && confirmation !== "refresh") ||
+    (testsOpen && notice?.kind === "error");
   const refreshControl = (
     <RefreshControl
       updatedAt={updatedAt}
@@ -694,9 +728,11 @@ export default function ManageBridgeWorkspace({
       className="manage-bridge-workspace announcement-workspace"
       aria-label="Announcements"
     >
-      <p className="announcement-muted">
-        Publishing updates clan images for sent announcements. It never pings.
-      </p>
+      {hasSentPost && (
+        <p className="announcement-muted">
+          Publishing updates clan images for sent announcements. It never pings.
+        </p>
+      )}
       <header className="announcement-toolbar">
         <span>
           {announcementPublicationStatus(publication)}
@@ -724,9 +760,23 @@ export default function ManageBridgeWorkspace({
           {notice.text}
         </div>
       )}
-      {bridgeError && (
-        <div className="notice error" role="alert">
-          {bridgeError}
+      {(bridge || bridgeError) && (
+        <div className="announcement-read-feedback">
+          {bridgeError && (
+            <div className="notice error" role="alert">
+              <p>
+                {bridge
+                  ? "Status refresh failed. Last status shown; sending paused."
+                  : bridgeError}
+              </p>
+              {bridge && (
+                <details>
+                  <summary>Refresh details</summary>
+                  <p>{bridgeError}</p>
+                </details>
+              )}
+            </div>
+          )}
         </div>
       )}
       {channelsError && (
@@ -736,7 +786,7 @@ export default function ManageBridgeWorkspace({
           onRetry={() => void loadChannels()}
         />
       )}
-      {loading && (
+      {loading && !bridge && (
         <div role="status">
           <p>Checking announcement settings…</p>
           <p className="announcement-muted">This can take up to 20 seconds.</p>
@@ -744,17 +794,20 @@ export default function ManageBridgeWorkspace({
       )}
       {bridge && (
         <>
-          <AnnouncementMonth
-            key={`${seasonId}:${bridge.cycle}`}
-            value={cycleInput}
-            linked={bridge.cycle}
-            disabled={!canManage || busy || loading || !!bridgeError}
-            onChange={setCycleInput}
-            onLoad={() => {
-              if (bridge.cycle || pools.some(unsaved)) setConfirmMonth(true);
-              else void bindCycle();
-            }}
-          />
+          {(!bridge.cycle ||
+            bridge.cycle !== announcementMonth(seasonLabel)) && (
+            <AnnouncementMonth
+              key={`${seasonId}:${bridge.cycle}`}
+              value={cycleInput}
+              linked={bridge.cycle}
+              disabled={!canManage || busy || loading || !!bridgeError}
+              onChange={setCycleInput}
+              onLoad={() => {
+                if (bridge.cycle || pools.some(unsaved)) setConfirmMonth(true);
+                else void bindCycle();
+              }}
+            />
+          )}
           {bridge.cycle && !bridge.worker_ready && (
             <p className="notice error" role="alert">
               Discord actions are restarting or offline. Refresh status in a
@@ -767,6 +820,17 @@ export default function ManageBridgeWorkspace({
                 {pools.map((pool) => {
                   const entry = bridge.pools[pool],
                     delivery = entry.delivery;
+                  const discordDestination = safeMessageUrl(
+                    delivery?.message_url,
+                  )
+                    ? delivery!.message_url!
+                    : /^\d+$/.test(entry.channel_id || "")
+                      ? `https://discord.com/channels/${DISCORD_GUILD_ID}/${entry.channel_id}`
+                      : "";
+                  const status = announcementPoolStatus(
+                    entry,
+                    deletedPools.includes(pool),
+                  );
                   const locked =
                     !!delivery &&
                     ["sent", "pending", "sending", "uncertain"].includes(
@@ -784,12 +848,8 @@ export default function ManageBridgeWorkspace({
                               seasonId={seasonId}
                               pool={pool}
                               sequence={entry.sequence}
-                              resultOpen={resultPools[0] === pool}
-                              onResultClose={() =>
-                                setResultPools((items) =>
-                                  items.filter((item) => item !== pool),
-                                )
-                              }
+                              compact
+                              channelId={entry.channel_id}
                               messageUrl={
                                 entry.sequence?.message_url ||
                                 delivery?.message_url
@@ -810,33 +870,8 @@ export default function ManageBridgeWorkspace({
                             />
                           )}
                           {delivery?.status === "sent" && (
-                            <AnnouncementPostUpdate
-                              key={`post-update:${seasonId}:${pool}:${bridge.cycle}`}
-                              seasonId={seasonId}
-                              pool={pool}
-                              cycle={bridge.cycle || ""}
-                              generation={bridge.generation || ""}
-                              copy={{
-                                title: entry.title,
-                                body: entry.body,
-                                buttons: entry.buttons,
-                              }}
-                              allowed={
-                                canManage &&
-                                !busy &&
-                                !loading &&
-                                !bridgeError &&
-                                !unsaved(pool) &&
-                                !!bridge.generation &&
-                                draftGeneration === bridge.generation
-                              }
-                              onUpdated={() => void load(false)}
-                              onDirty={handlePostDirty}
-                            />
-                          )}
-                          {delivery?.status === "sent" && (
                             <AnnouncementDeletedRecovery
-                              compactStatus={!!entry.image_update}
+                              compactStatus
                               key={`recovery:${seasonId}:${pool}`}
                               seasonId={seasonId}
                               pool={pool}
@@ -889,31 +924,38 @@ export default function ManageBridgeWorkspace({
                           )}
                         </>
                       }
-                      tests={
-                        <AnnouncementFullTest
-                          key={`${seasonId}:${pool}`}
-                          seasonId={seasonId}
-                          pool={pool}
-                          version={bridge.published_version}
-                          generation={bridge.generation || ""}
-                          draft={drafts[pool]}
-                          channels={channels}
-                          allowed={
-                            canManage &&
-                            !busy &&
-                            !loading &&
-                            !bridgeError &&
-                            !channelsError &&
-                            draftGeneration === bridge.generation
-                          }
-                          clanNames={(
-                            entry.sequence?.published_clans || []
-                          ).map((clan) => clan.name)}
-                        />
+                      editAction={
+                        delivery?.status === "sent" ? (
+                          <AnnouncementPostUpdate
+                            triggerLabel="Edit"
+                            key={`post-update:${seasonId}:${pool}:${bridge.cycle}`}
+                            seasonId={seasonId}
+                            pool={pool}
+                            cycle={bridge.cycle || ""}
+                            generation={bridge.generation || ""}
+                            copy={{
+                              title: entry.title,
+                              body: entry.body,
+                              buttons: entry.buttons,
+                            }}
+                            allowed={
+                              canManage &&
+                              !busy &&
+                              !loading &&
+                              !bridgeError &&
+                              !unsaved(pool) &&
+                              !!bridge.generation &&
+                              draftGeneration === bridge.generation
+                            }
+                            onUpdated={() => void load(false)}
+                            onDirty={handlePostDirty}
+                          />
+                        ) : undefined
                       }
                       enabled={entry.enabled}
                       changed={unsaved(pool)}
                       editable={canManage}
+                      editDisabled={busy || loading || !!bridgeError || locked}
                       channel={
                         channels.find(
                           (channel) => channel.id === drafts[pool].channel_id,
@@ -946,23 +988,21 @@ export default function ManageBridgeWorkspace({
                           )}
                         </>
                       }
-                      dashboardLink={
-                        drafts[pool].roster_url ===
-                        dashboardRosterUrl(window.location.origin, seasonId)
-                      }
-                      status={
+                      status={status}
+                      statusAction={
                         <>
-                          <span>
-                            {deletedPools.includes(pool)
-                              ? "The post was deleted. You can send it again."
-                              : announcementDeliveryStatus(
-                                  delivery,
-                                  bridge.published_version,
-                                  entry.image_update,
-                                )}
-                          </span>
+                          {(delivery?.status === "failed" ||
+                            delivery?.status === "stale") && (
+                            <Button
+                              disabled={!readyPools.includes(pool)}
+                              onClick={() => setSendReview([pool])}
+                            >
+                              Review and retry
+                            </Button>
+                          )}
                           {entry.image_update && (
                             <ImageUpdateRetry
+                              actionLabel="Resume"
                               seasonId={seasonId}
                               pool={pool}
                               run={entry.image_update}
@@ -979,6 +1019,8 @@ export default function ManageBridgeWorkspace({
                           )}
                           {entry.image_update?.closing_recovery_required && (
                             <ImageUpdateClosingRecovery
+                              channelId={entry.channel_id}
+                              messageUrl={delivery?.message_url}
                               seasonId={seasonId}
                               pool={pool}
                               run={entry.image_update}
@@ -1008,26 +1050,28 @@ export default function ManageBridgeWorkspace({
                                 Check Discord
                               </Button>
                             )}
-                          {safeMessageUrl(delivery?.message_url) && (
-                            <a
-                              className="target-44"
-                              href={delivery!.message_url!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              View in Discord{" "}
-                              <ArrowUpRight size={16} aria-hidden="true" />
-                            </a>
-                          )}
+                          {!["info", "danger"].includes(status.tone) &&
+                            entry.image_update?.state !== "uncertain" &&
+                            !(
+                              entry.sequence?.sequence_id &&
+                              entry.sequence.status === "stopped"
+                            ) &&
+                            !!discordDestination && (
+                              <a
+                                className="target-44"
+                                href={discordDestination}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {status.tone === "warning"
+                                  ? "Open Discord"
+                                  : "View in Discord"}{" "}
+                                <ArrowUpRight size={16} aria-hidden="true" />
+                              </a>
+                            )}
                         </>
                       }
-                      canSend={readyPools.includes(pool)}
-                      retry={
-                        delivery?.status === "failed" ||
-                        delivery?.status === "stale"
-                      }
                       onPreview={() => setExpandedPreview(pool)}
-                      onSend={() => setSendReview([pool])}
                       onEdit={(trigger) => {
                         if (
                           isSecureOrigin() &&
@@ -1047,22 +1091,102 @@ export default function ManageBridgeWorkspace({
                   );
                 })}
               </div>
-              <Button
-                icon={Send}
-                variant="primary"
-                disabled={!readyPools.length}
-                onClick={() => setSendReview(readyPools)}
+              <div className="announcement-page-action">
+                {allComplete ? (
+                  <p className="announcement-complete" role="status">
+                    ✓ Main and Lazy sent
+                  </p>
+                ) : (
+                  <>
+                    <Button
+                      icon={Send}
+                      variant="primary"
+                      disabled={!readyPools.length}
+                      onClick={() => setSendReview(readyPools)}
+                    >
+                      Review and send
+                    </Button>
+                    <p className="announcement-muted">
+                      {completedPools.length === 1
+                        ? `${completedPools[0] === "main" ? "Lazy" : "Main"} not sent yet`
+                        : !readyPools.length
+                          ? "Check publication, message settings and delivery status above."
+                          : ""}
+                    </p>
+                  </>
+                )}
+              </div>
+              <details
+                className="announcement-tests"
+                open={testsOpen || testsNeedAttention}
+                onToggle={(event) => {
+                  setTestsOpen(event.currentTarget.open);
+                  if (event.currentTarget.open) setTestsOpened(true);
+                }}
               >
-                {readyPools.length > 1
-                  ? "Review both pools"
-                  : "Review and send"}
-              </Button>
-              {!readyPools.length && (
-                <p className="announcement-muted">
-                  No pools are ready. Check publication, message settings and
-                  delivery status above.
-                </p>
-              )}
+                <summary>Tests</summary>
+                {(testsOpened || testsOpen || testsNeedAttention) &&
+                  pools.map((pool) => (
+                    <section
+                      key={`tests:${seasonId}:${pool}`}
+                      aria-label={`${poolLabel(pool)} tests`}
+                    >
+                      <h3>{poolLabel(pool)}</h3>
+                      <ChannelCombobox
+                        label={`${poolLabel(pool)} test channel`}
+                        channels={channels}
+                        value={testChannel}
+                        disabled={
+                          !canManage || busy || loading || !!bridgeError
+                        }
+                        onChange={setTestChannel}
+                      />
+                      <Button
+                        disabled={
+                          !canManage ||
+                          busy ||
+                          loading ||
+                          !!bridgeError ||
+                          !testChannel
+                        }
+                        onClick={() => setConfirmation(pool)}
+                      >
+                        Send {pool === "main" ? "Main" : "Lazy"} test
+                      </Button>
+                      {testUrl && (
+                        <a href={testUrl} target="_blank" rel="noreferrer">
+                          Open test in Discord
+                        </a>
+                      )}
+                      <AnnouncementFullTest
+                        seasonId={seasonId}
+                        pool={pool}
+                        version={bridge.published_version}
+                        generation={bridge.generation || ""}
+                        draft={drafts[pool]}
+                        channels={channels}
+                        allowed={canManage}
+                        disabled={
+                          busy ||
+                          loading ||
+                          !!bridgeError ||
+                          !!channelsError ||
+                          draftGeneration !== bridge.generation
+                        }
+                        clanNames={(
+                          bridge.pools[pool].sequence?.published_clans || []
+                        ).map((clan) => clan.name)}
+                        onAttentionChange={(active) =>
+                          setTestAttention((previous) =>
+                            previous[pool] === active
+                              ? previous
+                              : { ...previous, [pool]: active },
+                          )
+                        }
+                      />
+                    </section>
+                  ))}
+              </details>
               {draftGeneration !== bridge.generation && (
                 <p className="notice error">
                   Someone else changed the settings. Copy your changes. Then
@@ -1079,13 +1203,60 @@ export default function ManageBridgeWorkspace({
         pools.some(
           (pool) => bridge?.pools[pool].delivery?.status === "sent",
         ) && (
-          <CwlNextLink
-            label="Declaration check"
-            route={{ view: "declaration", season: seasonId }}
-            disabled={busy}
-            onNext={onDeclaration}
-          />
+          <div
+            className={allComplete ? "announcement-next-complete" : undefined}
+          >
+            <CwlNextLink
+              label="Declaration check"
+              route={{ view: "declaration", season: seasonId }}
+              disabled={busy}
+              onNext={onDeclaration}
+            />
+          </div>
         )}
+      {resultPools.length > 0 && bridge && (
+        <ConfirmDialog
+          heading="Announcement results"
+          text={notice?.text || "Posting status is shown below."}
+          confirmLabel="Close"
+          hideCancel
+          onCancel={() => setResultPools([])}
+          onConfirm={() => setResultPools([])}
+        >
+          {resultPools.map((pool) => {
+            const entry = bridge.pools[pool];
+            const status = announcementPoolStatus(
+              entry,
+              deletedPools.includes(pool),
+            );
+            return (
+              <section key={pool} aria-label={`${poolLabel(pool)} result`}>
+                <h3>{poolLabel(pool)}</h3>
+                <p role="status">
+                  {announcementPoolComplete(
+                    entry,
+                    deletedPools.includes(pool),
+                    bridge.published_version,
+                  )
+                    ? "Done"
+                    : status.label}
+                </p>
+                {status.reason && <p>{status.reason}</p>}
+                {safeMessageUrl(entry.delivery?.message_url) && (
+                  <a
+                    className="announcement-result-link"
+                    href={entry.delivery!.message_url!}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open in Discord
+                  </a>
+                )}
+              </section>
+            );
+          })}
+        </ConfirmDialog>
+      )}
       {sendReview && bridge && (
         <AnnouncementSendReview
           cycle={bridge.cycle || ""}
@@ -1102,11 +1273,16 @@ export default function ManageBridgeWorkspace({
                 "Deleted role",
             ),
             clans: bridge.pools[pool].sequence?.published_clans,
+            firstLine:
+              drafts[pool].body.split(/\r?\n/).find((line) => line.trim()) ||
+              bridge.pools[pool].title,
+            postCount:
+              (bridge.pools[pool].sequence?.published_clans?.length || 0) + 2,
             preview: preview(pool),
           }))}
           onCancel={() => setSendReview(null)}
-          onConfirm={() => {
-            void sendBoth(sendReview);
+          onConfirm={(selectedKeys) => {
+            void sendBoth(selectedKeys);
           }}
         />
       )}
@@ -1134,6 +1310,7 @@ export default function ManageBridgeWorkspace({
           }
           busy={busy}
           changed={unsaved(editor.pool)}
+          showTests={false}
           testAllowed={
             canManage &&
             !busy &&

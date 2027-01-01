@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Pool } from "./api";
 import { Button } from "./rosterUi/primitives";
 import ConfirmDialog from "./ConfirmDialog";
+import { DISCORD_GUILD_ID } from "./discordGuild";
 import type { ImageUpdate } from "./rosterImagePosting";
 
 type Review = {
@@ -15,6 +16,8 @@ export default function ImageUpdateClosingRecovery({
   pool,
   run,
   channelName,
+  channelId,
+  messageUrl,
   allowed,
   disabled = false,
   onUpdated,
@@ -23,6 +26,8 @@ export default function ImageUpdateClosingRecovery({
   pool: Pool;
   run: ImageUpdate;
   channelName: string;
+  channelId?: string | null;
+  messageUrl?: string | null;
   allowed: boolean;
   disabled?: boolean;
   onUpdated: () => Promise<void>;
@@ -127,7 +132,29 @@ export default function ImageUpdateClosingRecovery({
           disabled={disabled || busy}
           onCancel={() => setReview(null)}
           onConfirm={() => void recover()}
-        />
+        >
+          {(messageUrl &&
+            /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
+              messageUrl,
+            )) ||
+          (channelId && /^\d+$/.test(channelId)) ? (
+            <a
+              className="announcement-result-link"
+              href={
+                messageUrl &&
+                /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
+                  messageUrl,
+                )
+                  ? messageUrl
+                  : `https://discord.com/channels/${DISCORD_GUILD_ID}/${channelId}`
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Discord
+            </a>
+          ) : null}
+        </ConfirmDialog>
       )}
     </>
   );

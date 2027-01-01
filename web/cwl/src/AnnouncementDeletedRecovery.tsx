@@ -124,7 +124,9 @@ export default function AnnouncementDeletedRecovery(props: Props) {
         confirm_resend: true,
       });
       if (valid(captured)) {
-        setNotice("Announcement and images queued.");
+        setDeleted(null);
+        props.onDeleted?.(false);
+        setNotice("Announcement and images requested.");
         props.onQueued();
       }
     } catch (error) {
@@ -149,7 +151,9 @@ export default function AnnouncementDeletedRecovery(props: Props) {
       {moreTarget ? createPortal(checkButton, moreTarget) : checkButton}
       {deleted && (
         <>
-          <p role="status">Previous post was deleted</p>
+          {!props.compactStatus && (
+            <p role="status">Previous post was deleted</p>
+          )}
           <Button
             disabled={!props.allowed || busy}
             onClick={() => setReview(deleted)}

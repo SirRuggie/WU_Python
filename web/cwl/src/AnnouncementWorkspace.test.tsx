@@ -137,6 +137,8 @@ it("loads the derived month only on tap, then confirms a linked change once", as
   expect(api.mock.calls.filter((c) => c[1] === "POST")).toEqual([
     ["/seasons/1/manage-bridge/bind", "POST", { cycle: "2026-11" }],
   ]);
+  bridge.cycle = "2026-12";
+  await click("Refresh status");
   await click("Change");
   const input = host.querySelector<HTMLInputElement>('input[type="month"]')!;
   await act(async () => {
@@ -144,13 +146,13 @@ it("loads the derived month only on tap, then confirms a linked change once", as
       HTMLInputElement.prototype,
       "value",
     )!.set!;
-    setter.call(input, "2026-12");
+    setter.call(input, "2027-01");
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await click("Change month");
   expect(document.querySelectorAll(".confirm-dialog")).toHaveLength(1);
   expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
-    "from November 2026 to December 2026",
+    "from December 2026 to January 2027",
   );
   await click("Cancel");
   expect(api.mock.calls.filter((c) => c[1] === "POST")).toHaveLength(1);
@@ -203,7 +205,7 @@ it("keeps custom links and saving uses the current generation without sending", 
 it("reviews only ready pools and reports partial results; duplicate confirm cannot queue twice", async () => {
   await mount();
   expect(button("Send")).toBeUndefined();
-  await click("Review both pools");
+  await click("Review and send");
   expect(
     document.querySelectorAll(".announcement-send-review section"),
   ).toHaveLength(2);
@@ -213,7 +215,7 @@ it("reviews only ready pools and reports partial results; duplicate confirm cann
       throw new Error("Changed by another staff member");
     return original(...args);
   });
-  const confirm = button("Queue both announcements");
+  const confirm = button("Send Main and Lazy");
   await act(async () => {
     confirm.click();
     confirm.click();
@@ -221,7 +223,7 @@ it("reviews only ready pools and reports partial results; duplicate confirm cann
   expect(
     api.mock.calls.filter((c) => String(c[0]).endsWith("/send")),
   ).toHaveLength(2);
-  expect(host.textContent).toContain("Main CWL queued.");
+  expect(host.textContent).toContain("Main CWL send requested.");
   expect(host.textContent).toContain("Changed by another staff member");
 });
 it("offers Retry only for the ready failed pool and never for sent or uncertain", async () => {
@@ -251,7 +253,7 @@ it("without cwl_send no editing, binding, or send is enabled", async () => {
   await mount(false);
   expect(button("Edit")).toBeUndefined();
   expect(button("Review and send").disabled).toBe(true);
-  expect(button("Change").disabled).toBe(true);
+  expect(button("Change")).toBeUndefined();
   expect(api.mock.calls.some((c) => c[1])).toBe(false);
 });
 it("refresh with edits is one Cancel-first confirmation and Cancel preserves edits", async () => {
@@ -282,9 +284,15 @@ it("refresh with edits is one Cancel-first confirmation and Cancel preserves edi
 });
 it("test send requires the no-pings confirmation and cannot queue a real announcement", async () => {
   await mount();
-  await click("Edit");
-  const field = document.querySelector<HTMLInputElement>(
-    'input[aria-label="Test channel"]',
+  await act(async () => {
+    const tests = host.querySelector<HTMLDetailsElement>(
+      ".announcement-tests",
+    )!;
+    tests.open = true;
+    tests.dispatchEvent(new Event("toggle"));
+  });
+  const field = host.querySelector<HTMLInputElement>(
+    'input[aria-label="Main CWL test channel"]',
   )!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -293,14 +301,14 @@ it("test send requires the no-pings confirmation and cannot queue a real announc
     )!.set!.call(field, channels[0].id);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Send test");
+  await click("Send Main test");
   expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
     "Send a Main test to #main-cwl? No roles are pinged and the real announcement stays unsent.",
   );
   expect(api.mock.calls.some((c) => c[1])).toBe(false);
   await click("Cancel");
   expect(api.mock.calls.some((c) => c[1])).toBe(false);
-  await click("Send test");
+  await click("Send Main test");
   await click("Confirm");
   expect(api.mock.calls.filter((c) => c[1] === "POST")).toHaveLength(1);
   expect(api.mock.calls.find((c) => c[1] === "POST")?.[0]).toBe(
@@ -327,9 +335,15 @@ it("HTTP origins leave an empty roster link untouched", async () => {
 });
 it("a test-send guard closes the confirmation and explains why nothing was sent", async () => {
   await mount();
-  await click("Edit");
-  const field = document.querySelector<HTMLInputElement>(
-    'input[aria-label="Test channel"]',
+  await act(async () => {
+    const tests = host.querySelector<HTMLDetailsElement>(
+      ".announcement-tests",
+    )!;
+    tests.open = true;
+    tests.dispatchEvent(new Event("toggle"));
+  });
+  const field = host.querySelector<HTMLInputElement>(
+    'input[aria-label="Main CWL test channel"]',
   )!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -338,7 +352,7 @@ it("a test-send guard closes the confirmation and explains why nothing was sent"
     )!.set!.call(field, channels[0].id);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Send test");
+  await click("Send Main test");
   await mount(false);
   await click("Confirm");
   expect(document.querySelector(".confirm-dialog")).toBeNull();
@@ -438,7 +452,7 @@ it("shows the automatic run as one pool status instead of old announcement/seque
   const card =
     host.querySelector('[aria-label="Main CWL"]') ||
     host.querySelector(".announcement-pool-card");
-  expect(card?.textContent).toContain("Updating images for version 4 · 3 of 7");
+  expect(card?.textContent).toContain("Posting 3 of 7");
   expect(card?.textContent).not.toContain(
     "Clan images and closing note posted",
   );
@@ -460,20 +474,16 @@ it("shows stopped Retry only with send permission and leaves uncertain work chec
     error: "Access changed",
   };
   await mount();
-  expect(button("Retry")).toBeDefined();
-  expect(host.textContent).toContain(
-    "Stopped at W. U. Lazy.131: Access changed",
-  );
+  expect(button("Resume")).toBeDefined();
+  expect(host.textContent).toContain("Stopped at W. U. Lazy.131");
   await mount(false);
-  expect(button("Retry")).toBeUndefined();
+  expect(button("Resume")).toBeUndefined();
   expect(host.textContent).toContain("Stopped at W. U. Lazy.131");
   bridge.pools.main.image_update = { ...automaticRun, state: "uncertain" };
   await mount();
   await click("Refresh status");
-  expect(button("Retry")).toBeUndefined();
-  expect(host.textContent).toContain(
-    "Check Discord: W. U. Lazy.131 may have posted",
-  );
+  expect(button("Resume")).toBeUndefined();
+  expect(host.textContent).toContain("W. U. Lazy.131 may already have posted.");
 });
 it("polls automatic image work every five seconds only while visible and stops at completion", async () => {
   vi.useFakeTimers();
@@ -506,7 +516,7 @@ it("polls automatic image work every five seconds only while visible and stops a
       document.dispatchEvent(new Event("visibilitychange")),
     );
     expect(reads()).toBe(first + 2);
-    expect(host.textContent).toContain("Discord shows version 4");
+    expect(host.textContent).toContain("Sent");
     await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(reads()).toBe(first + 2);
   } finally {
@@ -534,7 +544,12 @@ it("uses closing check-first recovery when the automatic run requires it", async
   );
   expect(document.querySelector("dialog")?.textContent).toContain("#main-cwl");
   expect(host.textContent).not.toContain("closing-review");
-  expect(button("Retry")).toBeUndefined();
+  expect(button("Resume")).toBeUndefined();
+  expect(
+    document
+      .querySelector("dialog a.announcement-result-link")
+      ?.getAttribute("href"),
+  ).toBe("https://discord.com/channels/644963518025826315/111111111111111111");
   expect(api.mock.calls.some(([, method]) => method === "POST")).toBe(false);
 });
 
@@ -556,4 +571,125 @@ it("places the existing refresh in the page header target and preserves its read
   } finally {
     target.remove();
   }
+});
+
+it("keeps both pool cards and their actions while a later read is pending, then retains status on failure", async () => {
+  await mount();
+  const cards = [...host.querySelectorAll(".announcement-pool-card")];
+  const lazyActions = cards[1].querySelector(".announcement-card-actions");
+  const original = api.getMockImplementation()!;
+  let reject!: (error: Error) => void;
+  api.mockImplementation(async (...args) =>
+    args[0] === "/seasons/1/manage-bridge" && !args[1]
+      ? new Promise((_, fail) => {
+          reject = fail;
+        })
+      : original(...args),
+  );
+  await click("Refresh status");
+  expect(host.textContent).not.toContain("Checking announcement settings…");
+  expect(host.querySelectorAll(".announcement-pool-card")[1]).toBe(cards[1]);
+  expect(cards[1].querySelector(".announcement-card-actions")).toBe(
+    lazyActions,
+  );
+  expect(button("Review and send").disabled).toBe(true);
+  await act(async () => reject(new Error("Fixture read failed")));
+  expect(host.textContent).toContain("Last status shown");
+  expect(cards[0].textContent).toContain("Not sent");
+  expect(api.mock.calls.some(([, method]) => method === "POST")).toBe(false);
+});
+
+it("shows a completed month only after both closing notes and gives the declaration action", async () => {
+  for (const pool of ["main", "lazy"] as const) {
+    bridge.pools[pool].delivery = { status: "sent" };
+    bridge.pools[pool].sequence = {
+      sequence_id: pool,
+      status: "complete",
+      announcement_confirmed: true,
+      version: 2,
+      channel_id: bridge.pools[pool].channel_id,
+      error: null,
+      clans: [],
+      closing: { request_id: pool + "close", status: "posted", error: null },
+    };
+  }
+  await act(async () =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <ManageBridgeWorkspace
+          seasonId="1"
+          seasonLabel="November 2026"
+          publicationVersion={2}
+          onDeclaration={() => {}}
+        />
+      </DashboardPermissions.Provider>,
+    ),
+  );
+  expect(host.textContent).toContain("✓ Main and Lazy sent");
+  expect(button("Review and send")).toBeUndefined();
+  expect(host.textContent).not.toContain("No pools are ready");
+  expect(
+    host.querySelector(".announcement-next-complete")?.textContent,
+  ).toContain("Next: Declaration check");
+  bridge.pools.lazy.sequence!.closing!.status = "uncertain";
+  await click("Refresh status");
+  expect(host.textContent).not.toContain("✓ Main and Lazy sent");
+  expect(host.textContent).toContain("Lazy not sent yet");
+});
+
+it("shows just one Edit per card and a closed page Tests section", async () => {
+  bridge.pools.main.delivery = { status: "sent" };
+  await mount();
+  const cards = host.querySelectorAll(".announcement-pool-card");
+  for (const card of cards)
+    expect(
+      [...card.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Edit",
+      ),
+    ).toHaveLength(1);
+  expect(
+    host.querySelector<HTMLDetailsElement>(".announcement-tests")?.open,
+  ).toBe(false);
+  await click("Edit", cards[0]);
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Edit Main roster post",
+  );
+  expect(document.querySelector("dialog")?.textContent).not.toContain(
+    "message is locked",
+  );
+});
+
+it("sends only the checked pool and puts its result into one shared result dialog", async () => {
+  await mount();
+  await click("Review and send");
+  const main = document.querySelector<HTMLInputElement>(
+    '.announcement-send-review section[aria-label="Main CWL send review"] input[type="checkbox"]',
+  )!;
+  await act(async () => main.click());
+  await click("Send Lazy");
+  expect(
+    api.mock.calls
+      .filter(([path, method]) => method === "POST" && path.endsWith("/send"))
+      .map(([path]) => path),
+  ).toEqual(["/seasons/1/manage-bridge/lazy/send"]);
+  expect(document.querySelectorAll(".confirm-dialog")).toHaveLength(1);
+  expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
+    "Lazy CWL",
+  );
+  expect(document.querySelector(".confirm-dialog")?.textContent).not.toContain(
+    "Main CWL result",
+  );
+});
+
+it("keeps tests unloaded until their disclosure opens and disables editing an in-flight post", async () => {
+  bridge.pools.main.delivery = { status: "pending" };
+  await mount();
+  expect(
+    api.mock.calls.some(([path]) =>
+      path.endsWith("/announcement-test-channel"),
+    ),
+  ).toBe(false);
+  const card = host.querySelector(".announcement-pool-card")!;
+  expect(button("Edit", card).disabled).toBe(true);
+  expect(host.textContent).not.toContain("message is locked");
 });

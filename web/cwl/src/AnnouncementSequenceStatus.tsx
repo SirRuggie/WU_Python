@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Pool } from "./api";
 import type { ImageSequence } from "./manageBridge";
 import ConfirmDialog from "./ConfirmDialog";
+import { DISCORD_GUILD_ID } from "./discordGuild";
 import { Button } from "./rosterUi/primitives";
 
 export default function AnnouncementSequenceStatus({
@@ -17,6 +18,8 @@ export default function AnnouncementSequenceStatus({
   resultOpen = false,
   onResultClose,
   messageUrl,
+  channelId,
+  compact = false,
 }: {
   seasonId: string;
   pool: Pool;
@@ -30,6 +33,8 @@ export default function AnnouncementSequenceStatus({
   resultOpen?: boolean;
   onResultClose?: () => void;
   messageUrl?: string | null;
+  channelId?: string | null;
+  compact?: boolean;
 }) {
   const [showResult, setShowResult] = useState(false);
   const [notice, setNotice] = useState("");
@@ -201,21 +206,23 @@ export default function AnnouncementSequenceStatus({
           )}
         </ConfirmDialog>
       )}
-      <p role="status">
-        {sequence.status === "complete"
-          ? "Clan images and closing note posted"
-          : sequence.status === "awaiting_announcement"
-            ? "Images wait for the announcement to be confirmed"
-            : sequence.status === "stopped"
-              ? sequence.announcement_confirmed
-                ? `Stopped at ${stopped?.name || "closing note"}`
-                : "Stopped before the announcement was confirmed"
-              : `Posting clan images · ${sent} of ${sequence.clans.length}`}
-      </p>
+      {!compact && (
+        <p role="status">
+          {sequence.status === "complete"
+            ? "Clan images and closing note posted"
+            : sequence.status === "awaiting_announcement"
+              ? "Images wait for the announcement to be confirmed"
+              : sequence.status === "stopped"
+                ? sequence.announcement_confirmed
+                  ? `Stopped at ${stopped?.name || "closing note"}`
+                  : "Stopped before the announcement was confirmed"
+                : `Posting clan images · ${sent} of ${sequence.clans.length}`}
+        </p>
+      )}
       {sequence.status === "complete" && sequence.closing?.error && (
         <p>{sequence.closing.error}</p>
       )}
-      {sequence.status === "stopped" && sequence.error && (
+      {!compact && sequence.status === "stopped" && sequence.error && (
         <p className="notice error">{sequence.error}</p>
       )}
       {error && (
@@ -233,7 +240,7 @@ export default function AnnouncementSequenceStatus({
               setConfirm({ sequenceId: sequence.sequence_id!, ...unknown })
             }
           >
-            Check first
+            {compact ? "Open Discord" : "Check first"}
           </Button>
         ) : (
           <Button
@@ -303,7 +310,29 @@ export default function AnnouncementSequenceStatus({
           onConfirm={() =>
             void action("recover", confirm.sequenceId, confirm.requestId)
           }
-        />
+        >
+          {(messageUrl &&
+            /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
+              messageUrl,
+            )) ||
+          (channelId && /^\d+$/.test(channelId)) ? (
+            <a
+              className="announcement-result-link"
+              href={
+                messageUrl &&
+                /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(
+                  messageUrl,
+                )
+                  ? messageUrl
+                  : `https://discord.com/channels/${DISCORD_GUILD_ID}/${channelId}`
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Discord
+            </a>
+          ) : null}
+        </ConfirmDialog>
       )}
     </div>
   );
