@@ -47,6 +47,7 @@ type Props = {
   steps?: ReactNode;
   onPublication?: (draft: PublicationDraft) => void;
   onDeclaration?: () => void;
+  onAnnouncementsComplete?: (complete: boolean) => void;
   seasonId: string;
   seasons: Season[];
   onSeasonChange: (id: string) => void;
@@ -78,6 +79,7 @@ export default function PublicationWorkspace({
   onBusy,
   onPublication,
   onDeclaration,
+  onAnnouncementsComplete,
 }: Props) {
   const canManage = useDashboardPermission("cwl_publish");
   const canSettings = useDashboardPermission("cwl_settings");
@@ -550,7 +552,7 @@ export default function PublicationWorkspace({
       )}
 
       <CwlPageHeader
-        className="publication-page-header"
+        className="publication-page-header cwl-flow-header"
         help={
           <HelpButton
             title={
@@ -559,17 +561,22 @@ export default function PublicationWorkspace({
                 : "About Finalize roster"
             }
           >
-            <p>
-              <strong>Review</strong> Check assignments and blocking issues.
-            </p>
-            <p>
-              <strong>Publish</strong> Confirm publication when the roster is
-              ready.
-            </p>
-            <p>
-              <strong>Announcements</strong> Review the saved destination and
-              message before sending.
-            </p>
+            {step === "announce" ? (
+              <p>
+                Review each pool’s saved destination and message before sending
+                its announcement. Check posting status here after sending.
+              </p>
+            ) : (
+              <>
+                <p>
+                  <strong>Review</strong> Check assignments and blocking issues.
+                </p>
+                <p>
+                  <strong>Publish</strong> Confirm publication when the roster
+                  is ready.
+                </p>
+              </>
+            )}
           </HelpButton>
         }
         title={
@@ -903,6 +910,7 @@ export default function PublicationWorkspace({
                 : undefined
             }
             onDeclaration={onDeclaration}
+            onAnnouncementsComplete={onAnnouncementsComplete}
             onDirty={setAnnouncementDirty}
             onBusy={setAnnouncementBusy}
             seasonId={seasonId}

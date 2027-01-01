@@ -2768,3 +2768,30 @@ it("explains a filler-only clan search hidden by the extra-player filter", async
   await act(async () => namedButton("Clear filters").click());
   expect(host.textContent).toContain("Filler-only clan");
 });
+
+it("reports Declare complete only when every existing hosting-clan observation started", async () => {
+  const complete = vi.fn();
+  const render = async () => {
+    state.value.data = {
+      ...state.value.data,
+      arrival: { ...state.value.data.arrival },
+    };
+    await act(async () =>
+      root.render(<ArrivalCheck seasonId="1" onComplete={complete} />),
+    );
+  };
+  await render();
+  expect(complete).toHaveBeenLastCalledWith(false);
+  state.value.data.arrival.cwl_clans = [
+    { clan_tag: "#A", state: "PREPARATION" },
+  ];
+  await render();
+  expect(complete).toHaveBeenLastCalledWith(false);
+  state.value.data.arrival.cwl_clans.push({ clan_tag: "#B", state: "INWAR" });
+  await render();
+  expect(complete).toHaveBeenLastCalledWith(true);
+  state.value.error = "Unavailable";
+  await render();
+  expect(complete).toHaveBeenLastCalledWith(false);
+  expect(state.value.refresh).not.toHaveBeenCalled();
+});

@@ -51,18 +51,25 @@ export default function CwlStepStrip({
   onBuild,
   onFinalize,
   onAnnounce,
+  onDeclare,
+  announcementsComplete = false,
+  declarationComplete = false,
 }: {
-  step: "build" | "review" | "announce";
+  step: "build" | "review" | "announce" | "declare";
   draft: PublicationDraft | null;
   season?: string;
   onBuild: () => void;
   onFinalize: () => void;
   onAnnounce: () => void;
+  onDeclare?: () => void;
+  announcementsComplete?: boolean;
+  declarationComplete?: boolean;
 }) {
   const roster = useDashboardPermission("cwl_roster");
   const signups = useDashboardPermission("cwl_signups");
   const publish = useDashboardPermission("cwl_publish");
   const send = useDashboardPermission("cwl_send");
+  const declare = useDashboardPermission("cwl_roster");
   const steps = useChoiceRail<HTMLElement>(step);
   const publicationStatus =
     draft?.draft_changed ||
@@ -114,11 +121,27 @@ export default function CwlStepStrip({
             season,
             step: "announce",
           })}
-          aria-label="Announcements"
+          aria-label={`Announcements${announcementsComplete ? " · Both posts sent" : ""}`}
           aria-current={step === "announce" ? "step" : undefined}
           onNavigate={onAnnounce}
         >
           3 Announce
+          {announcementsComplete && (
+            <span aria-label="Both posts sent"> ✓</span>
+          )}
+        </DashboardLink>
+      )}
+      {declare && onDeclare && (
+        <DashboardLink
+          href={dashboardPath({ view: "declaration", season })}
+          aria-label={`Declaration check${declarationComplete ? " · All hosting clans started" : ""}`}
+          aria-current={step === "declare" ? "step" : undefined}
+          onNavigate={onDeclare}
+        >
+          4 Declare
+          {declarationComplete && (
+            <span aria-label="All hosting clans started"> ✓</span>
+          )}
         </DashboardLink>
       )}
     </nav>

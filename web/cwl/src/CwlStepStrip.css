@@ -93,3 +93,17 @@
     color: var(--wu-accent-hover);
   }
 }
+
+/* Overflow belongs to the rail, including four steps at 320px. */
+.shell .cwl-step-strip.section-tabs--flow {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: auto;
+}
+@media (min-width: 768px) {
+  .shell .cwl-step-strip.section-tabs--flow {
+    width: fit-content;
+  }
+}

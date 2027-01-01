@@ -27,9 +27,9 @@ it("keeps readiness help closed until selected, then returns focus to the ?", as
     const dialog = document.querySelector<HTMLDialogElement>("dialog")!;
     expect(dialog.open).toBe(true);
     expect(dialog.textContent).toContain(
-      "The clan is full, checked in the last 5 minutes.",
+      "Ready: all rostered players are in the clan, and the clan has its 15 or 30 players. Checked in the last 5 minutes.",
     );
-    expect(dialog.textContent).toContain("only for Lazy hosting clans");
+    expect(dialog.textContent).not.toContain("only for Lazy hosting clans");
     await act(async () => {
       dialog.dispatchEvent(
         new Event("cancel", { bubbles: false, cancelable: true }),

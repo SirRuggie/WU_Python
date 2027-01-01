@@ -668,3 +668,78 @@ it.each([
     }
   },
 );
+
+it("keeps Finalize help about publishing and Announcements help about posting", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  api.mockResolvedValue({
+    published: null,
+    last_publication: null,
+    draft_changed: false,
+    next_version: 1,
+    draft_revision: 1,
+    preview: {
+      accounts: [],
+      clans: [],
+      assigned_count: 0,
+      unassigned_count: 0,
+    },
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (step: "review" | "announce") =>
+    root.render(
+      <DashboardPermissions.Provider value={{ owner: true, permissions: [] }}>
+        <PublicationWorkspace
+          seasonId="1"
+          seasons={[]}
+          onSeasonChange={() => {}}
+          onFix={() => {}}
+          step={step}
+          onStepChange={() => {}}
+        />
+      </DashboardPermissions.Provider>,
+    );
+  try {
+    await act(async () => render("review"));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="About Finalize roster"]',
+        )!
+        .click(),
+    );
+    expect(document.querySelector("dialog")?.textContent).toContain(
+      "Confirm publication",
+    );
+    expect(document.querySelector("dialog")?.textContent).not.toContain(
+      "destination",
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Close panel"]')!
+        .click(),
+    );
+    await act(async () => render("announce"));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="About Announcements"]')!
+        .click(),
+    );
+    expect(document.querySelector("dialog")?.textContent).toContain(
+      "saved destination and message",
+    );
+    expect(document.querySelector("dialog")?.textContent).not.toContain(
+      "Confirm publication",
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

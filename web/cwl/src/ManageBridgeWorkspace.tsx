@@ -1,3 +1,4 @@
+import { cwlDialogReturnTarget } from "./cwlDialogFocus";
 import { createPortal } from "react-dom";
 import ImageUpdateClosingRecovery from "./ImageUpdateClosingRecovery";
 import ImageUpdateRetry from "./ImageUpdateRetry";
@@ -53,6 +54,7 @@ type Props = {
   onFinalize?: () => void;
   seasonLabel?: string;
   onDeclaration?: () => void;
+  onAnnouncementsComplete?: (complete: boolean) => void;
   onImageRecovery?: (pool: Pool) => void;
   seasonId: string;
   publicationVersion: number | null;
@@ -95,6 +97,7 @@ export default function ManageBridgeWorkspace({
   onDirty,
   onBusy,
   onDeclaration,
+  onAnnouncementsComplete,
   onImageRecovery,
 }: Props) {
   const canManage = useDashboardPermission("cwl_send");
@@ -104,6 +107,8 @@ export default function ManageBridgeWorkspace({
   );
   const [confirmMonth, setConfirmMonth] = useState(false);
   const [deletedPools, setDeletedPools] = useState<Pool[]>([]);
+  const previewOpener = useRef<HTMLElement | null>(null);
+  const sendResultOpener = useRef<HTMLElement | null>(null);
   const [resultPools, setResultPools] = useState<Pool[]>([]);
   const [sendReview, setSendReview] = useState<Pool[] | null>(null);
   const [testsOpen, setTestsOpen] = useState(false);
@@ -707,6 +712,19 @@ export default function ManageBridgeWorkspace({
       ),
   );
   const allComplete = completedPools.length === pools.length;
+  const completionCallback = useRef(onAnnouncementsComplete);
+  completionCallback.current = onAnnouncementsComplete;
+  const bothPostsSent =
+    !!bridge &&
+    !bridgeError &&
+    pools.every(
+      (pool) =>
+        !deletedPools.includes(pool) &&
+        bridge.pools[pool].delivery?.status === "sent",
+    );
+  useEffect(() => {
+    completionCallback.current?.(bothPostsSent);
+  }, [seasonId, bothPostsSent]);
   const hasSentPost = pools.some(
     (pool) => bridge?.pools[pool].delivery?.status === "sent",
   );
@@ -915,11 +933,12 @@ export default function ManageBridgeWorkspace({
                                     : items.filter((item) => item !== pool),
                                 )
                               }
-                              onQueued={() =>
+                              onQueued={() => {
+                                sendResultOpener.current = null;
                                 void load(false).then(() =>
                                   setResultPools([pool]),
-                                )
-                              }
+                                );
+                              }}
                             />
                           )}
                         </>
@@ -995,7 +1014,10 @@ export default function ManageBridgeWorkspace({
                             delivery?.status === "stale") && (
                             <Button
                               disabled={!readyPools.includes(pool)}
-                              onClick={() => setSendReview([pool])}
+                              onClick={(event) => {
+                                sendResultOpener.current = event.currentTarget;
+                                setSendReview([pool]);
+                              }}
                             >
                               Review and retry
                             </Button>
@@ -1071,7 +1093,10 @@ export default function ManageBridgeWorkspace({
                             )}
                         </>
                       }
-                      onPreview={() => setExpandedPreview(pool)}
+                      onPreview={(event) => {
+                        previewOpener.current = event.currentTarget;
+                        setExpandedPreview(pool);
+                      }}
                       onEdit={(trigger) => {
                         if (
                           isSecureOrigin() &&
@@ -1102,7 +1127,10 @@ export default function ManageBridgeWorkspace({
                       icon={Send}
                       variant="primary"
                       disabled={!readyPools.length}
-                      onClick={() => setSendReview(readyPools)}
+                      onClick={(event) => {
+                        sendResultOpener.current = event.currentTarget;
+                        setSendReview(readyPools);
+                      }}
                     >
                       Review and send
                     </Button>
@@ -1217,6 +1245,7 @@ export default function ManageBridgeWorkspace({
       {resultPools.length > 0 && bridge && (
         <ConfirmDialog
           heading="Announcement results"
+          returnFocus={() => cwlDialogReturnTarget(sendResultOpener.current)}
           text={notice?.text || "Posting status is shown below."}
           confirmLabel="Close"
           hideCancel
@@ -1364,6 +1393,7 @@ export default function ManageBridgeWorkspace({
       {expandedPreview && (
         <AnnouncementPreviewDialog
           title={`${poolLabel(expandedPreview)} preview`}
+          opener={previewOpener.current}
           onClose={() => setExpandedPreview(null)}
         >
           {preview(expandedPreview)}

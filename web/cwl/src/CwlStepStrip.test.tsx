@@ -101,3 +101,32 @@ it("uses unnumbered member destinations while retaining numbered staff steps", (
   expect(staff).toContain("2 Finalize");
   expect(staff).toContain("3 Announce");
 });
+
+function completedMarkup(permissions: string[], complete: boolean) {
+  return renderToStaticMarkup(
+    <DashboardPermissions.Provider value={{ owner: false, permissions }}>
+      <CwlStepStrip
+        step="declare"
+        season="42"
+        draft={null}
+        onBuild={() => {}}
+        onFinalize={() => {}}
+        onAnnounce={() => {}}
+        onDeclare={() => {}}
+        announcementsComplete={complete}
+        declarationComplete={complete}
+      />
+    </DashboardPermissions.Provider>,
+  );
+}
+it("gates Declare independently and labels both completion marks", () => {
+  const html = completedMarkup(["cwl_roster", "cwl_send"], true);
+  expect(html).toContain("4 Declare");
+  expect(html).toContain('href="/cwl/readiness?season=42"');
+  expect(html).toContain('aria-label="Both posts sent"');
+  expect(html).toContain('aria-label="All hosting clans started"');
+  expect(html).toMatch(/aria-current="step"[^>]*>4 Declare/);
+  expect(completedMarkup(["cwl_send"], true)).not.toContain("4 Declare");
+  const pending = completedMarkup(["cwl_roster", "cwl_send"], false);
+  expect(pending).not.toContain("✓");
+});

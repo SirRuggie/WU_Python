@@ -6,11 +6,13 @@ export default function DeclarationPingReview({
   busy,
   onCancel,
   onConfirm,
+  returnFocus,
 }: {
   review: PingReview;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  returnFocus: () => HTMLElement | null;
 }) {
   return (
     <ConfirmDialog
@@ -28,6 +30,8 @@ export default function DeclarationPingReview({
       onCancel={onCancel}
       onConfirm={onConfirm}
       disabled={busy}
+      focusCancelOnOpen
+      returnFocus={returnFocus}
     >
       <div className="declaration-ping-review">
         {review.mode === "live" && <p>Finishes even if the lineup changes.</p>}
@@ -47,7 +51,9 @@ export default function DeclarationPingReview({
           ))}
         </ul>
         <details>
-          <summary>Review the rendered messages</summary>
+          <summary className="target-summary-44" tabIndex={0}>
+            Review the rendered messages
+          </summary>
           {review.previews.map((parts, i) => (
             <DiscordPreview
               key={i}

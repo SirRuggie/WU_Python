@@ -46,9 +46,11 @@ export default function ArrivalCheck({
   onDirty = () => {},
   onWorking = () => {},
   onRefreshControl,
+  onComplete,
 }: {
   seasonId: string;
   onRefreshControl?: (control: RefreshControlProps | null) => void;
+  onComplete?: (complete: boolean) => void;
   onFinalize?: () => void;
   onResults?: () => void;
   onDirty?: (dirty: boolean) => void;
@@ -692,6 +694,13 @@ export default function ArrivalCheck({
         ? ("checking" as const)
         : ("unavailable" as const)
       : undefined;
+  const completeCallback = useRef(onComplete);
+  completeCallback.current = onComplete;
+  const allHostsStarted =
+    !!published && !error && hosts.length > 0 && hosts.every((g) => g.started);
+  useEffect(() => {
+    completeCallback.current?.(allHostsStarted);
+  }, [seasonId, allHostsStarted]);
   const pendingHosts = hosts.filter((g) => !g.started);
   const selectedPendingHosts = pendingHosts.filter((g) => g.pool === pool);
   const unknownHosts = selectedPendingHosts.some((g) => !!locationStatus(g));

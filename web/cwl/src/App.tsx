@@ -187,6 +187,14 @@ function App() {
     season: string;
     draft: PublicationDraft;
   } | null>(null);
+  const [announcementCompletion, setAnnouncementCompletion] = useState<{
+    season: string;
+    complete: boolean;
+  } | null>(null);
+  const [declarationCompletion, setDeclarationCompletion] = useState<{
+    season: string;
+    complete: boolean;
+  } | null>(null);
   const [rosterReadiness, setRosterReadiness] =
     useState<ReadinessFilter>("all");
   const [rosterReadinessPool, setRosterReadinessPool] = useState<
@@ -1750,9 +1758,15 @@ function App() {
     />
   );
   const rosterSteps = session.can_edit &&
-    ["roster", "publication"].includes(view) && (
+    ["roster", "publication", "declaration"].includes(view) && (
       <CwlStepStrip
-        step={view === "roster" ? "build" : publicationStep}
+        step={
+          view === "roster"
+            ? "build"
+            : view === "declaration"
+              ? "declare"
+              : publicationStep
+        }
         draft={
           flowPublication?.season === seasonId ? flowPublication.draft : null
         }
@@ -1760,11 +1774,24 @@ function App() {
         onBuild={() => changeView("roster")}
         onFinalize={() => openPublication("review")}
         onAnnounce={() => openPublication("announce")}
+        onDeclare={
+          allowedView("declaration") === "declaration"
+            ? () => changeView("declaration")
+            : undefined
+        }
+        announcementsComplete={
+          announcementCompletion?.season === seasonId &&
+          announcementCompletion.complete
+        }
+        declarationComplete={
+          declarationCompletion?.season === seasonId &&
+          declarationCompletion.complete
+        }
       />
     );
   const declarationHeader = () => (
     <CwlPageHeader
-      className="declaration-page-head"
+      className="declaration-page-head cwl-flow-header"
       title={<h1>Declaration check</h1>}
       help={<DeclarationHelp />}
     >
@@ -2687,9 +2714,13 @@ function App() {
               {view === "declaration" && session.can_edit && (
                 <>
                   {declarationHeader()}
+                  {rosterSteps}
                   {seasonId && (
                     <ArrivalCheck
                       onRefreshControl={setDeclarationRefreshControl}
+                      onComplete={(complete) =>
+                        setDeclarationCompletion({ season: seasonId, complete })
+                      }
                       key={seasonId}
                       seasonId={seasonId}
                       onFinalize={
@@ -2712,6 +2743,9 @@ function App() {
                 <PublicationWorkspace
                   steps={rosterSteps}
                   onDeclaration={() => changeView("declaration")}
+                  onAnnouncementsComplete={(complete) =>
+                    setAnnouncementCompletion({ season: seasonId, complete })
+                  }
                   onPublication={(draft) =>
                     setFlowPublication({ season: seasonId, draft })
                   }

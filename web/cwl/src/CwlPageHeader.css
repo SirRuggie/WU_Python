@@ -154,3 +154,56 @@
     font-size: var(--wu-text-xl);
   }
 }
+
+/* The CWL workflow shares Build's compact title/season/refresh grid. Keep this
+   opt-in so other dashboard headers retain their action-row layouts. */
+.shell .cwl-page-header.cwl-flow-header,
+.shell .roster-header .cwl-page-header.cwl-flow-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px 44px;
+  gap: 4px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.shell .cwl-flow-header > .cwl-page-header-title {
+  grid-column: 1;
+  grid-row: 1;
+  padding: 0;
+}
+.shell .cwl-flow-header > :is(.roster-menu, .roster-header-season) {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+.shell .cwl-flow-header > .refresh-control,
+.shell .cwl-flow-header > .publication-header-refresh,
+.shell .cwl-flow-header > .publication-header-refresh > .refresh-control {
+  display: contents;
+}
+.shell .cwl-flow-header .refresh-icon-button {
+  grid-column: 3;
+  grid-row: 1;
+}
+.shell .cwl-flow-header .refresh-control-status {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  overflow: visible;
+  justify-self: start;
+  font-size: var(--wu-text-xs);
+}
+@media (max-width: 650px) {
+  .shell .cwl-page-header.cwl-flow-header,
+  .shell .roster-header .cwl-page-header.cwl-flow-header {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 100px) 44px;
+  }
+  .shell .cwl-flow-header .cwl-page-header-heading > h1 {
+    font-size: var(--wu-text-xl);
+    text-wrap: wrap;
+  }
+}

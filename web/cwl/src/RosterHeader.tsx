@@ -255,7 +255,7 @@ export default function RosterHeader({
           : ""}
       </span>
       <CwlPageHeader
-        className="roster-header-title-row"
+        className="roster-header-title-row cwl-flow-header"
         help={<RosterHelp />}
         title={
           <h1 data-roster-heading tabIndex={-1}>
