@@ -9,6 +9,7 @@ export const dashboardViews = [
   "bases",
   "wars",
   "events",
+  "card-event",
   "declaration",
   "image-gallery",
   "world-clocks",
@@ -374,6 +375,7 @@ const hiddenViewLabels: Partial<Record<DashboardView, string>> = {
   "member-timezones": "Members",
   "member-activity": "Moderation",
   manage: "Server management",
+  "card-event": "Clash of Cards",
 };
 /** The page title: top bar, tab title and eyebrow comparison all read this. */
 export function navigationLabel(

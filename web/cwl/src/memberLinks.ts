@@ -11,6 +11,7 @@ export type MemberView =
   | "search"
   | "wars"
   | "events"
+  | "card-event"
   | "todo"
   | "signup"
   | "assignments";
@@ -21,6 +22,7 @@ export const memberPaths: Record<string, string> = {
   todo: "/tasks",
   wars: "/wars",
   events: "/events",
+  "card-event": "/events/cards",
   search: "/search",
   bases: "/bases",
 };
@@ -54,6 +56,7 @@ export function memberTarget(
       "search",
       "wars",
       "events",
+      "card-event",
       "todo",
       "signup",
       "assignments",
@@ -135,6 +138,11 @@ export function loginPath(
       if (value && /^#[A-Z0-9]{1,20}$/i.test(value)) params.set(key, value);
     }
   }
+  if (
+    target.view === "card-event" &&
+    ["trades", "everyone"].includes(incoming.get("tab") || "")
+  )
+    params.set("tab", incoming.get("tab")!);
   if (target.season) params.set("season", target.season);
   if (retry) params.set("retry", "1");
   return `/api/cwl/auth/discord?${params}`;

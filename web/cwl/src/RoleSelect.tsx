@@ -12,6 +12,7 @@ export default function RoleSelect({
   label = "Role",
   onOpen,
   unavailableLabel = "Unavailable role",
+  clearable = true,
 }: {
   triggerId?: string;
   describedBy?: string;
@@ -22,6 +23,7 @@ export default function RoleSelect({
   label?: string;
   onOpen?: () => void;
   unavailableLabel?: string;
+  clearable?: boolean;
 }) {
   return (
     <SearchPicker
@@ -35,7 +37,7 @@ export default function RoleSelect({
       searchPlaceholder="Type part of a role name"
       emptyText="No matching roles."
       disabled={disabled}
-      clearable
+      clearable={clearable}
       onOpen={onOpen}
       fallback={{ value, label: unavailableLabel }}
     />

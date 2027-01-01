@@ -1,14 +1,12 @@
-# Clash of Cards tracker
+# Clash of Cards tracker, August 2026 (retired)
 
 ## Status
 
 Retired since 2026-09-05 because the event ended. The feature is switched off
 by `RETIRED_EXTENSIONS` in `utils/startup.py`: the `/cards` command, the sticky
-explainer task, and the deadline sweeper are no longer loaded, and the `/cards`
-row is hidden from `/help`. The code, tests, and assets described below stay in
-the tree. To run the next event, delete the three entries from
-`RETIRED_EXTENSIONS` and revert the retirement assertions in
-`tests/test_startup.py` and `tests/test_role_permissions.py`.
+explainer task, and the deadline sweeper are no longer loaded. The code, tests,
+and assets described below stay in the tree. The January 2027 event uses its own
+[dashboard and Discord implementation](clash-of-cards-2027.md).
 
 ## Why `/cards` owns the data
 
