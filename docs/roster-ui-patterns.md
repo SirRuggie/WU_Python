@@ -661,6 +661,11 @@ Show clan counts, unlinked names, excluded unknown locations and the destination
 before Send. Put the approximate rendered message and occasional no-ping test in
 labeled disclosures. Preview controls never send or open in-game links.
 
+Exclude clans with a saved started CWL state from ping counts and review. When
+all hosting clans in the pool have started, show `CWL started` and retain the
+last receipt. Lazy readiness waits for the first filler result and keeps the
+previous numbers during a refresh. An unavailable filler read shows a retry.
+
 Preserve a channel draft on errors and ask before discarding it on pool, season or
 page changes. Block local conflicting actions during short requests; after a job
 is queued, navigation is safe because its real delivery receipt is durable. Show

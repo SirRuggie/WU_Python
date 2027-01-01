@@ -1099,6 +1099,22 @@ real test after the accepted release.
 Validation evidence is recorded with the batch READY entry. Fixture notification
 tests and approximate rendered posts do not prove live Discord delivery.
 
+### Announcements and Declaration check (approved 2027-01-01)
+
+Part A excludes hosting clans with saved CWL state `PREPARATION`, `INWAR`,
+`WAR` or `ENDED` from manual ping recipients and unknown-location totals. The
+pool's ping count follows the same rule. A clan without saved state stays
+eligible. The state is as fresh as the saved participation sync. If a clan
+starts after review and the recipients change, staff must review again. When
+every hosting clan has started, the page displays `CWL started` and keeps the
+last ping and its links visible.
+
+Lazy shows missing players and `Checking fillers…` until the first filler
+read finishes. A failed clan read shows `Fillers not checked` and offers the
+existing retry. Needs, Ready and in-clan totals require a successful filler
+result. A refresh keeps the last good numbers while it runs. Main readiness
+uses arrival data immediately.
+
 ## Read-only not-on-roster flags
 
 Declaration check separately reads the current official member list for Lazy
@@ -2588,7 +2604,8 @@ player rows and ping tools available, and exclude it from readiness and
 away-player tallies. The Arrival Check field comes from the existing saved
 participation sync and adds no live provider call.
 
-Later. Declaration pings for a clan whose CWL has started: decide whether to block or warn.
+Resolved by 407A. Declaration pings exclude clans whose saved CWL state shows
+they have started.
 
 ## Declaration check one section per clan (2026-12-02, batch 315)
 

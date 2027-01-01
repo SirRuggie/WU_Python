@@ -171,3 +171,21 @@ it("rejects malformed current member arrays without accepting a zero", async () 
   expect(host.textContent).toBe("Could not check clan members");
   expect(current.data).toBeUndefined();
 });
+
+it("keeps the last successful member result while refreshing the same roster", async () => {
+  const prior = { source: "published", basis: 1, clans: [] };
+  mock.api.mockResolvedValueOnce(prior);
+  await act(async () => root.render(<Probe />));
+  let finish!: (value: unknown) => void;
+  mock.api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => current.refresh());
+  expect(current.loading).toBe(true);
+  expect(current.data).toEqual(prior);
+  await act(async () => finish({ source: "published", basis: 1, clans: [] }));
+  expect(current.loading).toBe(false);
+});

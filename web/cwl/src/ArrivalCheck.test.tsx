@@ -1396,7 +1396,7 @@ it("labels in-progress ready counts as partial rather than a final fraction", as
   );
 });
 
-it("shows three confirmed ready clans out of ten while the remaining seven are checking", async () => {
+it("withholds ready totals until all clan locations finish checking", async () => {
   const counts = [15, 15, 15, 12, 12, 12, 11, 11, 11, 11];
   const accounts = counts.flatMap((count, clan) =>
     Array.from({ length: count }, (_, index) => ({
@@ -1425,8 +1425,11 @@ it("shows three confirmed ready clans out of ten while the remaining seven are c
   );
   state.value.checking = true;
   await render();
-  expect(host.querySelector(".declaration-pools")?.textContent).toMatch(
-    /Checking…\s*3 of 10/,
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "Main · Checking…",
+  );
+  expect(host.querySelector(".declaration-pools")?.textContent).not.toContain(
+    "3 of 10",
   );
   expect(host.querySelector(".declaration-summary")?.textContent).not.toContain(
     "3 / 10",
@@ -1651,7 +1654,7 @@ it.each(["PREPARATION", "INWAR", "WAR", "ENDED"])(
     );
     expect(
       host.querySelector("[data-ping-count]")?.getAttribute("data-ping-count"),
-    ).toBe("2");
+    ).toBe("1");
     await act(async () => button.click());
     expect(
       host.querySelector('[data-declaration-clan="#B"] .declaration-player')
@@ -2369,3 +2372,150 @@ it.each([null, {}, [null], [{}]])(
     expect(host.querySelector(".declaration-member-account")).toBeNull();
   },
 );
+
+it("waits for the first Lazy filler read without premature readiness counts", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  await render();
+  for (const toggle of toggles()) {
+    expect(toggle.textContent).toContain("missing");
+    expect(toggle.textContent).toContain("Checking fillers…");
+    expect(toggle.textContent).not.toMatch(/Needs|Ready|in clan/);
+  }
+  const tabs = host.querySelector(".declaration-pools")!;
+  expect(tabs.textContent).toContain("Lazy · Checking…");
+  expect(tabs.textContent).not.toMatch(/Lazy.*\d+\/\d+ ready/);
+
+  extraState.value = { ...extraState.value, loading: false, error: "offline" };
+  await render();
+  for (const toggle of toggles()) {
+    expect(toggle.textContent).toContain("Fillers not checked");
+    expect(toggle.textContent).not.toMatch(/Needs|Ready|in clan/);
+  }
+  const retry = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Refresh"]',
+  )!;
+  expect(retry).not.toBeNull();
+  await act(async () => retry.click());
+  expect(extraState.value.refresh).toHaveBeenCalled();
+});
+
+it("keeps good Lazy numbers through a later refresh and isolates failed clans", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  extraState.value = {
+    ...extraState.value,
+    loading: false,
+    data: {
+      source: "published",
+      basis: 1,
+      clans: [
+        {
+          tag: "#A",
+          name: "Amber",
+          status: "current",
+          capacity: 15,
+          checked_at: new Date(now).toISOString(),
+          count: 0,
+          extras: [],
+          fillers: [],
+        },
+        {
+          tag: "#B",
+          name: "Blaze",
+          status: "unavailable",
+          capacity: 30,
+          checked_at: null,
+          count: null,
+          extras: null,
+        },
+      ],
+    },
+  };
+  await render();
+  const amber = () => toggles().find((b) => b.textContent?.includes("Amber"))!;
+  const blaze = () => toggles().find((b) => b.textContent?.includes("Blaze"))!;
+  expect(amber().textContent).toContain("Needs");
+  expect(blaze().textContent).toContain("Fillers not checked");
+  expect(blaze().textContent).not.toMatch(/Needs|Ready|in clan/);
+  const good = amber().textContent;
+  extraState.value = { ...extraState.value, loading: true };
+  await render();
+  expect(amber().textContent).toBe(good);
+  expect(host.querySelector(".declaration-pools")?.textContent).toContain(
+    "Lazy · Checking…",
+  );
+});
+
+it("excludes started-clan unknown locations from ping availability", async () => {
+  state.value.data.arrival.cwl_clans = [{ clan_tag: "#b", state: "WAR" }];
+  delete state.value.records["#P00020"];
+  await render();
+  expect(pingCallbacks.value.missing).toBe(1);
+  expect(pingCallbacks.value.locationStatus).toBeUndefined();
+  expect(pingCallbacks.value.allStarted).toBe(false);
+  state.value.data.arrival.cwl_clans.push({
+    clan_tag: "#a",
+    state: "PREPARATION",
+  });
+  state.value.data = {
+    ...state.value.data,
+    arrival: { ...state.value.data.arrival },
+  };
+  await render();
+  expect(pingCallbacks.value.missing).toBe(0);
+  expect(pingCallbacks.value.allStarted).toBe(true);
+});
+
+it("keeps Lazy clans in Not ready only until their fillers are confirmed", async () => {
+  state.value.data.arrival.accounts = state.value.data.arrival.accounts.slice(
+    1,
+    16,
+  );
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  await render();
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.getAttribute("aria-label") === "Filters")!
+      .click(),
+  );
+  const filter = [...document.querySelectorAll<HTMLLabelElement>("label")]
+    .find((label) => label.textContent?.includes("Not ready only"))!
+    .querySelector<HTMLInputElement>("input")!;
+  await act(async () => filter.click());
+  expect(toggles()).toHaveLength(1);
+  expect(toggles()[0].textContent).toContain("Checking fillers…");
+});
+
+it("keeps Lazy Unplaced independent of pending and failed filler checks", async () => {
+  for (const account of state.value.data.arrival.accounts) {
+    account.pool = "lazy";
+    account.hosting_pool = "lazy";
+    account.assigned_clan_tag = null;
+    account.assigned_clan_name = null;
+  }
+  localStorage.setItem("wu-staff-cwl-pool", "lazy");
+  await render();
+  const unplaced = () =>
+    toggles().find((toggle) => toggle.textContent?.includes("Unplaced"))!;
+  expect(unplaced().textContent).toContain("33 unplaced players");
+  expect(unplaced().textContent).not.toMatch(
+    /Checking fillers|Fillers not checked|Needs|Ready|in clan/,
+  );
+  extraState.value = { ...extraState.value, loading: false, error: "offline" };
+  await render();
+  expect(unplaced().textContent).toContain("33 unplaced players");
+  expect(unplaced().textContent).not.toMatch(
+    /Checking fillers|Fillers not checked|Needs|Ready|in clan/,
+  );
+});
