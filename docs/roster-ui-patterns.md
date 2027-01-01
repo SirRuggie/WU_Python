@@ -440,10 +440,34 @@ edge treatment.
   Change list displays four entries then explicit expansion. Archived publishing
   stays disabled. Short dates share the publication banner formatter.
 
+## Announcement status
+
+| State | Treatment | Action |
+| --- | --- | --- |
+| Not sent | Neutral | No status action |
+| Posting | Blue progress | No status action |
+| Sent | Green with time | View in Discord |
+| Check Discord | Amber | Open Discord |
+| Failed or stopped | Red | Review and retry, or Resume |
+
+Show delivery uncertainty or failure before image progress when the announcement
+is unconfirmed. Put the reason under Details. Later status checks do not move
+the pool cards or their actions. The first failed read offers Retry in the
+page. A later failed read keeps the last status and puts error details in the
+Refresh area. Preserve explicit send and resend confirmation.
+
 ## CWL flow navigation and season controls
 
 - The CWL sidebar follows the season: Seasons → Signup reminders → Build roster → Finalize roster → Announcements → Declaration check → Return reminders → Results & bonuses → Exports. Other staff destinations use flat Clans, Members, Bot and Admin groups, plus direct Staff overview and Moderation links.
-- Use the compact `1 Build · 2 Finalize · 3 Announce` strip with 44px targets, gold for the active step, an amber unpublished-changes indicator, and a check for a current publication. Keep existing routes and independent publish/send permissions.
+- Build, Finalize, Announcements and Declaration check share the same
+  title, Season and Refresh header and side margins. At 360px the three share a
+  row with Updated below it. At 320px the title can take a separate row.
+- Use the compact `1 Build · 2 Finalize · 3 Announce · 4 Declare` strip with
+  44px targets and gold for the current step. Show Declare only with its existing
+  permission. If the steps do not fit at 320px, scroll the strip independently of
+  the page. Finalize retains its draft/current indicator. Announce marks both
+  posts sent. Declare marks all hosting clans started. Give complete markers
+  accessible text and use data already read by the page.
 - Show the next-step cue at the end of Build, after a successful publication, and after a confirmed announcement delivery (not a queued send). Sidebar entry resets Build to Accounts & signups; in-visit tab choices remain remembered.
 - Seasons and the roster signup controls share one signup-visibility action. Re-read on opening, confirm explicitly, and preserve partial success without automatic retries. An open hidden season uses an amber warning and Fix; Fix only makes that season visible when signups remain open.
 - Create-season confirmation has no estimated clan count. First season says it starts with no hosting clans; otherwise it says it inherits hosting clans and settings from the previous season. The success message uses the server's actual copied count and states that signups start empty.

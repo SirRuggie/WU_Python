@@ -195,12 +195,15 @@
   clip-path: none;
   overflow: visible;
   justify-self: start;
+  max-width: none;
+  white-space: nowrap;
   font-size: var(--wu-text-xs);
 }
 @media (max-width: 650px) {
   .shell .cwl-page-header.cwl-flow-header,
   .shell .roster-header .cwl-page-header.cwl-flow-header {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 100px) 44px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 96px) 44px;
+    column-gap: 4px;
   }
   .shell .cwl-flow-header .cwl-page-header-heading > h1 {
     font-size: var(--wu-text-xl);
@@ -219,4 +222,54 @@
 }
 .shell .cwl-flow-header .announcement-refresh-error {
   top: 100%;
+}
+
+/* Bound the actual controls, not only their grid cells. Long workflow titles
+   must leave the full Help target inside their own column. */
+.shell .cwl-flow-header .cwl-page-header-heading {
+  grid-template-columns: minmax(0, max-content) 44px;
+}
+.shell .cwl-flow-header .cwl-page-header-heading > h1 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shell .cwl-flow-header .roster-menu-trigger {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 650px) {
+  .shell .cwl-flow-header .cwl-page-header-heading > h1 {
+    font-size: 16px;
+  }
+  .shell .cwl-flow-header .roster-menu-trigger {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .shell .cwl-flow-header .roster-menu-current {
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: normal;
+  }
+}
+@media (max-width: 339px) {
+  .shell .cwl-flow-header > .cwl-page-header-title {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .shell .cwl-flow-header > :is(.roster-menu, .roster-header-season) {
+    grid-column: 1 / 3;
+    grid-row: 2;
+  }
+  .shell .cwl-flow-header .refresh-icon-button {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .shell .cwl-flow-header .refresh-control-status {
+    grid-row: 3;
+  }
+  .shell .cwl-flow-header .cwl-page-header-heading > h1 {
+    font-size: var(--wu-text-xl);
+  }
 }

@@ -1156,6 +1156,20 @@ the image order closed. Keep Cancel and Send visible. Revalidate the selected
 pools at confirmation, and show one result for the selected pools. Recovery and
 repeat sends still require explicit confirmation.
 
+**Part D — Shared header and focus.** Build, Finalize, Announcements and
+Declaration check share the title, Season and Refresh layout. At 360 px they
+use one control row with Updated below it. At 320 px the title can use a
+separate row and the steps fit or scroll inside their own rail. Staff with
+Declaration access see step 4. A check marks both announcement groups sent or
+every hosting clan started, from data the current page already reads. Each
+check has an accessible text label.
+
+Declaration help defines Ready as all rostered players present and a complete
+15- or 30-player clan. Announcements and Finalize have separate help. A dialog
+returns focus to its opener, or to the page title when the opener is gone.
+The ping review focuses Cancel, clan disclosures use their full summary as
+their accessible name, and preview and clan-image controls use 44 px targets.
+
 ## Read-only not-on-roster flags
 
 Declaration check separately reads the current official member list for Lazy
