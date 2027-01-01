@@ -10,6 +10,7 @@ import {
   defaultStaffSeason,
   monthSeasons,
   seasonMonthLabel,
+  seasonShortLabel,
 } from "./seasonLabels";
 import CwlPageHeader from "./CwlPageHeader";
 import DeclarationHelp from "./DeclarationHelp";
@@ -1801,6 +1802,7 @@ function App() {
         options={monthSeasons(seasons).map((item) => ({
           value: String(item.id),
           label: seasonMonthLabel(item),
+          compactLabel: seasonShortLabel(item),
         }))}
         onValueChange={(id) => {
           const proceed = () => {

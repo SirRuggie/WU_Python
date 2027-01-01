@@ -107,3 +107,23 @@
     width: fit-content;
   }
 }
+
+/* Staff workflow slots keep their origins when completion markers appear.
+   Member navigation retains its existing sizing rules. */
+.shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] {
+  width: min(100%, 536px);
+}
+.shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] > a {
+  flex: 1 0 0;
+  min-width: 128px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] {
+    width: 100%;
+  }
+  .shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] > a {
+    min-width: 100px;
+  }
+}

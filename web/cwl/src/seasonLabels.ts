@@ -10,6 +10,12 @@ export const seasonCycle = (season: SeasonLabel) =>
   validMonth(season.cwl_month) || validMonth(season.label);
 export const seasonMonthLabel = (season: SeasonLabel) =>
   exportMonthLabel(seasonCycle(season) || season.label);
+/** Short visible month; the full month remains the season control's name. */
+export const seasonShortLabel = (season: SeasonLabel) =>
+  seasonMonthLabel(season).replace(
+    /^([A-Za-z]{3})[A-Za-z]*(\s+\d{4})$/,
+    "$1$2",
+  );
 export function monthSeasons<T extends SeasonLabel & { id: number }>(
   seasons: readonly T[],
 ): T[] {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const pingCallbacks = vi.hoisted(() => ({ value: null as any }));
 const state = vi.hoisted(() => ({ value: null as any }));
 const extraState = vi.hoisted(() => ({
+  useRealPing: false,
   allowPingDirty: false,
   value: {
     data: undefined as any,
@@ -15,26 +16,32 @@ const extraState = vi.hoisted(() => ({
 }));
 vi.mock("./useDeclarationData", () => ({ default: () => state.value }));
 vi.mock("./useDeclarationExtras", () => ({ default: () => extraState.value }));
-vi.mock("./DeclarationPingPanel", () => ({
-  default: (props: any) => {
-    pingCallbacks.value = props;
-    const { missing, locationStatus, onDirty } = props;
-    return (
-      <div data-ping-count={missing}>
-        {extraState.allowPingDirty && (
-          <button onClick={() => onDirty?.(true)}>
-            Edit local ping channel
-          </button>
-        )}
-        {locationStatus
-          ? locationStatus === "checking"
-            ? "Checking locations…"
-            : "Locations unavailable"
-          : `Ping ${missing} missing`}
-      </div>
-    );
-  },
-}));
+vi.mock("./DeclarationPingPanel", async () => {
+  const actual = await vi.importActual<typeof import("./DeclarationPingPanel")>(
+    "./DeclarationPingPanel",
+  );
+  return {
+    default: (props: any) => {
+      if (extraState.useRealPing) return <actual.default {...props} />;
+      pingCallbacks.value = props;
+      const { missing, locationStatus, onDirty } = props;
+      return (
+        <div data-ping-count={missing}>
+          {extraState.allowPingDirty && (
+            <button onClick={() => onDirty?.(true)}>
+              Edit local ping channel
+            </button>
+          )}
+          {locationStatus
+            ? locationStatus === "checking"
+              ? "Checking locations…"
+              : "Locations unavailable"
+            : `Ping ${missing} missing`}
+        </div>
+      );
+    },
+  };
+});
 import ArrivalCheck from "./ArrivalCheck";
 import { clanDeepLink } from "./publication";
 import { staffDetailsEvent } from "./staffDetailsRequest";
@@ -75,6 +82,7 @@ function makeData() {
   };
 }
 beforeEach(() => {
+  extraState.useRealPing = false;
   extraState.allowPingDirty = false;
   extraState.allowPingDirty = false;
   extraState.value = {
@@ -479,7 +487,12 @@ it("does not turn pending locations into zero ping or in-clan counts, then shows
     },
   };
   await act(async () => root.render(<ArrivalCheck seasonId="1" />));
-  expect(host.textContent!.match(/Checking locations…/g)).toHaveLength(1);
+  expect(host.querySelector(".declaration-summary")?.textContent).toContain(
+    "Checking locations…",
+  );
+  expect(host.querySelector(".declaration-clan-state")?.textContent).toBe(
+    "Checking…",
+  );
   expect(pingCallbacks.value.locationStatus).toBe("checking");
   expect(host.querySelector(".declaration-clan.is-ready")).toBeNull();
   expect(host.textContent).not.toContain("Ping 0 missing");
@@ -1438,7 +1451,7 @@ it("withholds ready totals until all clan locations finish checking", async () =
   );
 });
 
-it("keeps unavailable locations only in the ping action and preserves unknown readiness", async () => {
+it("keeps unavailable locations visible in summary and clan rows while preserving unknown readiness", async () => {
   const accounts = state.value.data.arrival.accounts;
   state.value.records = Object.fromEntries(
     accounts.map((account: any) => [
@@ -1460,8 +1473,7 @@ it("keeps unavailable locations only in the ping action and preserves unknown re
   ]
     .map((node) => node.textContent)
     .join(" ");
-  expect(text).not.toContain("Locations unavailable");
-  expect(host.textContent!.match(/Locations unavailable/g)).toHaveLength(1);
+  expect(text.match(/Locations unavailable/g)).toHaveLength(3);
   expect(pingCallbacks.value.locationStatus).toBe("unavailable");
   expect(host.querySelector(".declaration-clan.is-ready")).toBeNull();
   expect(host.textContent).not.toMatch(/0\/(15|30) in clan/);
@@ -2801,3 +2813,43 @@ it("reports Declare complete only when every existing hosting-clan observation s
   expect(complete).toHaveBeenLastCalledWith(false);
   expect(state.value.refresh).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "keeps location explanations visible without send permission (checking %s)",
+  async (checking) => {
+    const { DashboardPermissions } = await import("./DashboardPermissions");
+    extraState.useRealPing = true;
+    state.value.records = {};
+    state.value.data.arrival.updating = checking;
+    vi.spyOn(await import("./api"), "api").mockResolvedValue({
+      revision: 1,
+      channel: null,
+      channels: [],
+      can_send: false,
+      active: null,
+      history: [],
+      cooldown_until: 0,
+      test_running: false,
+      sent_this_season: false,
+      test_channel: null,
+    });
+    await act(async () =>
+      root.render(
+        <DashboardPermissions.Provider
+          value={{ owner: false, permissions: ["cwl_view"] }}
+        >
+          <ArrivalCheck seasonId="1" />
+        </DashboardPermissions.Provider>,
+      ),
+    );
+    expect(host.querySelector(".declaration-summary")?.textContent).toContain(
+      checking ? "Checking locations…" : "Locations unavailable",
+    );
+    expect(host.querySelector(".declaration-clan-state")?.textContent).toBe(
+      checking ? "Checking…" : "Locations unavailable",
+    );
+    expect(host.querySelector(".declaration-ping-action button")).toBeNull();
+    expect(host.querySelector(".declaration-clan.is-ready")).toBeNull();
+    expect(host.textContent).not.toMatch(/0\/(15|30) in clan/);
+  },
+);

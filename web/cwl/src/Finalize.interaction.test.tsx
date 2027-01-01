@@ -250,7 +250,7 @@ it("uses the roster season menu, capacity preview and roster-styled Details", as
   api.mockResolvedValue(data);
   await render();
   expect(host.querySelector("select")).toBeNull();
-  expect(host.querySelector('button[aria-label="Season"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label^="Season:"]')).not.toBeNull();
   expect(host.querySelector(".publication-group")!.textContent).toContain(
     "16 / 15",
   );

@@ -85,7 +85,7 @@ it("Announcements skips comparison; readiness gates publishing; Cancel and stale
   );
   await act(async () => render("review"));
   const header = host.querySelector(".cwl-page-header")!;
-  const seasonControl = header.querySelector('[aria-label="Season"]')!;
+  const seasonControl = header.querySelector('[aria-label^="Season:"]')!;
   const refreshControl = header.querySelector('[aria-label="Refresh"]')!;
   expect(
     seasonControl.compareDocumentPosition(refreshControl) &

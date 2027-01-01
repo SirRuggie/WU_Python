@@ -757,7 +757,9 @@ export default function ArrivalCheck({
       : 0;
   const summaryParts = [
     unknownHosts
-      ? ""
+      ? checking || data?.arrival.updating
+        ? "Checking locations…"
+        : "Locations unavailable"
       : missingTotal
         ? `${countLabel(missingTotal, "player")} not in their clan`
         : "",

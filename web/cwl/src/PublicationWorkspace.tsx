@@ -5,7 +5,11 @@ import { countLabel } from "./countLabel";
 import { searchInputProps } from "./inputProps";
 import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import LoadError from "./LoadError";
-import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
+import {
+  monthSeasons,
+  seasonMonthLabel,
+  seasonShortLabel,
+} from "./seasonLabels";
 import CwlPageHeader from "./CwlPageHeader";
 import { publicationBlockingReason } from "./publicationBlockingReason";
 import CwlNextLink from "./CwlNextLink";
@@ -599,6 +603,7 @@ export default function PublicationWorkspace({
               ? monthSeasons(seasons).map((season) => ({
                   value: String(season.id),
                   label: seasonMonthLabel(season),
+                  compactLabel: seasonShortLabel(season),
                 }))
               : [{ value: "", label: "Select a season" }]
           }

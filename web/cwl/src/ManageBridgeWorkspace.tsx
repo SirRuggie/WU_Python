@@ -719,17 +719,10 @@ export default function ManageBridgeWorkspace({
   const allComplete = completedPools.length === pools.length;
   const completionCallback = useRef(onAnnouncementsComplete);
   completionCallback.current = onAnnouncementsComplete;
-  const bothPostsSent =
-    !!bridge &&
-    !bridgeError &&
-    pools.every(
-      (pool) =>
-        !deletedPools.includes(pool) &&
-        bridge.pools[pool].delivery?.status === "sent",
-    );
+  const announcementsComplete = !bridgeError && allComplete;
   useEffect(() => {
-    completionCallback.current?.(bothPostsSent);
-  }, [seasonId, bothPostsSent]);
+    completionCallback.current?.(announcementsComplete);
+  }, [seasonId, announcementsComplete]);
   const hasSentPost = pools.some(
     (pool) => bridge?.pools[pool].delivery?.status === "sent",
   );

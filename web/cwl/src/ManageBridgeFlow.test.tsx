@@ -70,9 +70,15 @@ it.each(["sent", "pending"])(
   },
 );
 
-it.each(["sent", "pending", "uncertain"])(
-  "reports both-post completion only from loaded receipts (%s)",
-  async (status) => {
+it.each([
+  { status: "sent", phase: "sending", complete: false },
+  { status: "sent", phase: "stopped", complete: false },
+  { status: "sent", phase: "complete", complete: true },
+  { status: "pending", phase: "complete", complete: false },
+  { status: "uncertain", phase: "complete", complete: false },
+])(
+  "reports workflow completion from the entire Lazy sequence ($status/$phase)",
+  async ({ status, phase, complete: expected }) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const pool = {
       channel_id: "123",
@@ -82,8 +88,28 @@ it.each(["sent", "pending", "uncertain"])(
       buttons: [],
       role_ids: [],
       enabled: true,
-      delivery: { status },
+      delivery: { status: "sent" },
       roster_url: null,
+      sequence: {
+        sequence_id: "fixture-main",
+        status: "complete",
+        announcement_confirmed: true,
+        version: 2,
+        channel_id: "123",
+        error: null,
+        clans: [],
+        closing: { status: "posted" },
+      },
+    };
+    const lazy = {
+      ...pool,
+      delivery: { status },
+      sequence: {
+        ...pool.sequence,
+        sequence_id: "fixture-lazy",
+        status: phase,
+        closing: { status: phase === "complete" ? "posted" : "pending" },
+      },
     };
     api.mockImplementation(async (path: string) =>
       path.includes("manage-bridge")
@@ -92,7 +118,7 @@ it.each(["sent", "pending", "uncertain"])(
             generation: "r1",
             worker_ready: true,
             published_version: 2,
-            pools: { main: pool, lazy: pool },
+            pools: { main: pool, lazy },
           }
         : path.includes("roles")
           ? { roles: [] }
@@ -116,7 +142,8 @@ it.each(["sent", "pending", "uncertain"])(
           </DashboardPermissions.Provider>,
         ),
       );
-      expect(complete).toHaveBeenLastCalledWith(status === "sent");
+      expect(complete).toHaveBeenLastCalledWith(expected);
+      expect(host.textContent?.includes("✓ Main and Lazy sent")).toBe(expected);
       expect(api.mock.calls.every((call) => !call[1])).toBe(true);
     } finally {
       await act(async () => root.unmount());

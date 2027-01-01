@@ -3,7 +3,11 @@ import { clansNeedingSetup } from "./clansNeedingSetup";
 import { rosterEligibilityUnavailable } from "./roster";
 import { capacityWarnings } from "./publicationStatus";
 import RefreshControl from "./RefreshControl";
-import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
+import {
+  monthSeasons,
+  seasonMonthLabel,
+  seasonShortLabel,
+} from "./seasonLabels";
 import RosterHelp from "./RosterHelp";
 import CwlPageHeader from "./CwlPageHeader";
 import { useEffect, useId, useRef, useState } from "react";
@@ -277,6 +281,7 @@ export default function RosterHeader({
               ...monthSeasons(seasons).map((season) => ({
                 value: String(season.id),
                 label: seasonMonthLabel(season),
+                compactLabel: seasonShortLabel(season),
               })),
             ]}
           />
