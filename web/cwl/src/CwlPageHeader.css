@@ -167,7 +167,7 @@
   min-height: 0;
   min-width: 0;
   max-width: 100%;
-  margin: 0 0 28px;
+  margin: 0 0 20px;
   position: relative;
   box-sizing: border-box;
 }
@@ -184,7 +184,7 @@
 .shell .cwl-flow-header .cwl-page-header-heading > h1 {
   white-space: normal;
   overflow-wrap: normal;
-  font-size: 24px;
+  font-size: 32px;
   line-height: 1.15;
 }
 .shell .cwl-flow-header > :is(.roster-menu, .roster-header-season) {
@@ -255,7 +255,10 @@
   min-height: 44px;
   display: flex;
   align-items: flex-start;
-  padding-top: 0;
+  /* Use the preceding 4px track gap for the hitbox; the label keeps the
+     timestamp baseline while the full 44px target ends before the rail. */
+  margin-top: -4px;
+  padding-top: 4px;
   box-sizing: border-box;
   gap: 4px;
   line-height: 20px;
@@ -276,7 +279,7 @@
   transform: rotate(180deg);
 }
 .shell .cwl-flow-header .announcement-update-details {
-  inset-block-start: calc(100% + 24px);
+  inset-block-start: calc(100% + 20px);
   inset-inline-start: 0;
   inset-inline-end: auto;
   width: min(300px, 100%);

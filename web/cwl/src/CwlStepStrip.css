@@ -108,7 +108,8 @@
   }
 }
 
-/* Staff workflow slots keep their origins when completion markers appear.
+/* Staff rails share an outer width. Desktop keeps equal slots; phone links
+   use their natural label width, with overflow contained at the narrowest size.
    Member navigation retains its existing sizing rules. */
 .shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] {
   width: min(100%, 536px);
@@ -122,8 +123,11 @@
 @media (max-width: 767px) {
   .shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] {
     width: 100%;
+    gap: 0;
   }
   .shell .cwl-step-strip.section-tabs--flow[aria-label="CWL workflow"] > a {
-    min-width: 100px;
+    flex: 1 0 auto;
+    min-width: max-content;
+    padding-inline: 3px;
   }
 }
