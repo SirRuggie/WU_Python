@@ -1,3 +1,5 @@
+import CardEventLink from "../cardEvent/CardEventLink";
+import CardEventSettings from "../cardEvent/CardEventSettings";
 import HelpButton from "../HelpButton";
 import RefreshControl from "../RefreshControl";
 import CwlPageHeader from "../CwlPageHeader";
@@ -14,9 +16,13 @@ import "./activity.css";
 
 export default function EventsWorkspace({
   canEdit,
+  isOwner = false,
+  onCards = () => {},
   onWars,
 }: {
   canEdit: boolean;
+  isOwner?: boolean;
+  onCards?: () => void;
   onWars: () => void;
 }) {
   const now = useClock();
@@ -72,6 +78,8 @@ export default function EventsWorkspace({
           Show UTC
         </label>
       </CwlPageHeader>
+      <CardEventLink onOpen={onCards} />
+      {isOwner && <CardEventSettings />}
       <div className="activity-card-grid">
         {gameCalendar(now).map((event) => {
           const live = now >= event.start && now < event.end;

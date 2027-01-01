@@ -1,3 +1,4 @@
+import CardEventLink from "./cardEvent/CardEventLink";
 import { seasonMonthLabel } from "./seasonLabels";
 import HelpButton from "./HelpButton";
 import { countLabel } from "./countLabel";
@@ -164,6 +165,7 @@ type Props = {
       | "search"
       | "wars"
       | "events"
+      | "card-event"
       | "todo"
       | "saved"
       | "signup"
@@ -667,6 +669,7 @@ export default function DashboardHome(props: Props) {
           showRefresh={!attentionError && !error && !seasonError}
         />
       </CwlPageHeader>
+      <CardEventLink onOpen={() => onNavigate("card-event")} />
       <MyStrikesCard
         key={`${session.user.id}:${session.csrf_token}`}
         userKey={`${session.user.id}:${session.csrf_token}`}

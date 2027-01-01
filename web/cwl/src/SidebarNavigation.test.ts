@@ -217,6 +217,7 @@ it("gives every view the top-bar title it had before the label map", () => {
     bases: "Base bank",
     wars: "Wars",
     events: "Events",
+    "card-event": "Clash of Cards",
     declaration: "Declaration check",
     "image-gallery": "Image gallery",
     "world-clocks": "World clocks",
