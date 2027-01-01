@@ -1048,6 +1048,26 @@ class RosterImageStore:
             accounts = [dict(r) for r in db.execute('SELECT * FROM publication_accounts WHERE publication_id=? ORDER BY town_hall DESC,player_name,tag', (pub['id'],))]
             return dict(season), dict(pub), accounts
 
+    def posted_league(self, sid, pool, clan):
+        """Newest usable league actually posted for this season, pool and clan."""
+        with self.store.read() as db:
+            rows = db.execute(
+                "SELECT payload_json FROM roster_image_requests "
+                "WHERE season_id=? AND pool=? AND clan_tag=? AND status='posted' "
+                "AND operation IN ('post','update') "
+                "ORDER BY updated_at DESC,rowid DESC",
+                (sid, pool, clan),
+            )
+            for row in rows:
+                try:
+                    payload = json.loads(row['payload_json'])
+                except (TypeError, ValueError):
+                    continue
+                league = payload.get('league') if isinstance(payload, dict) else None
+                if isinstance(league, str) and league.strip() and league.strip().casefold() != 'league unavailable':
+                    return league.strip()
+        return None
+
     def receipt(self, request_id):
         with self.store.read() as db:
             row = db.execute('SELECT * FROM roster_image_requests WHERE request_id=?', (request_id,)).fetchone()

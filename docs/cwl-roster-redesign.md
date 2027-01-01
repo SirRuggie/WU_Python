@@ -1024,6 +1024,7 @@ sequence tables.
 ## Decisions — Images follow Publish (2026-12-01)
 
 1. Publish queues an image update for each pool with a confirmed announcement for the matching season and CWL month. Existing clan messages update in place. New clans receive image messages, and removed clans get “is no longer hosting” with the new roster version. Announcements keep their original messages. Image updates never ping or delete messages. Withdrawn rosters, archived seasons and November 2026 or earlier are excluded.
+   An automatic image update looks up the CWL league. If the lookup fails, it uses the last league shown on that clan's image in the same season.
 2. Editors can queue automatic updates by publishing. The run records the publisher and rechecks their editor access before every Discord call. Manual retry and recovery require `cwl_send`.
 3. The old closing note becomes the first new clan's image. After Discord confirms the edit, the clan receipt and closing archive are saved in one transaction. Any remaining new clans follow, and the new closing note comes last. Discord 404 with code 10008 permits one fallback when the old message is gone. Legacy pools without a closing note use their existing image destination.
 4. Process one Discord request at a time. Respect confirmed rate-limit retry intervals and stop on the first other error. A timeout, 5xx or restart during an unconfirmed request requires staff to check Discord before recovery. A later Publish supersedes older queued work. Any in-flight request finishes before the newest run sends its first update.
