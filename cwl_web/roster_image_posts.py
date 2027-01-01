@@ -203,7 +203,7 @@ async def execute_delivery(request, *, actor, sid, pool, clan, version, nonce, o
                                and previous['channel_id'] == uncertain['channel_id'] == closing['channel_id'])
         if uncertain and uncertain['operation'] != operation and not (returned_clan or removed_clan or conversion_recovery):
             raise web.HTTPConflict(text="Try the post again yourself before you change this message.")
-    if previous and previous['status'] in ('uncertain', 'failed') and (operation != 'post' or before_call is not None):
+    if previous and previous['status'] in ('uncertain', 'failed'):
         prior = storage.receipt(previous['request_id'])
         if prior and prior['operation'] == operation and prior['target_version'] == version:
             frozen = json.loads(prior['payload_json'])
@@ -235,8 +235,14 @@ async def execute_delivery(request, *, actor, sid, pool, clan, version, nonce, o
     if str(found_destination.get('guild_id')) != str(GUILD_ID) or found_destination.get('type') not in (0, 5):
         raise web.HTTPBadRequest(text="Select a text channel in this server.")
     if frozen is None:
-        if operation != 'drop' and before_call is None:
+        if operation != 'drop':
             await metadata(request, group)
+            league = group.get('cwl_league')
+            if (group.get('cwl_league_stale') or not isinstance(league, str)
+                    or not league.strip() or league.strip().casefold() == 'league unavailable'):
+                group['league'] = storage.posted_league(sid, pool, clan) or 'League unavailable'
+            else:
+                group['league'] = league.strip()
         from utils.cwl_roster_messages import clan_image_message, clan_name
         payload = ({'content': f"{clan_name(group['name'])} is no longer hosting · Roster v{version}",
                     'allowed_mentions': {'parse': []}, 'attachments': [], 'components': []}
