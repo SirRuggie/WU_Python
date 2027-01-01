@@ -109,11 +109,12 @@ def test_failed_player_is_omitted_when_another_loaded_and_cannot_be_selected(fai
         return {"tag":tag,"name":"Player","current_clan_tag":"#G2Y"}
     rows = asyncio.run(access.load_accounts("123", player, resolver=resolve))
     assert [row["tag"] for row in rows] == ["#P2Y"]
-    with pytest.raises(CardAccessError):
+    expected = CardAccessError if getattr(failure,"status",None) == 404 else access.CardServiceUnavailable
+    with pytest.raises(expected):
         access.owned_account(rows,"#Q2Y")
 
 
-@pytest.mark.parametrize("failure", [web.HTTPNotFound(text="deleted"),TimeoutError("temporary")])
+@pytest.mark.parametrize("failure", [TimeoutError("temporary")])
 def test_all_failed_players_remain_service_failure(failure):
     resolve = AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashKing",)}))
     with pytest.raises(access.CardServiceUnavailable):
@@ -142,3 +143,45 @@ def test_shared_timeout_keeps_profiles_that_already_loaded(monkeypatch):
         return {"tag":tag,"name":"Loaded player"}
     rows = asyncio.run(access.load_accounts("123",player,resolver=resolve))
     assert [row["tag"] for row in rows] == ["#P2Y"]
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("temporary"), RuntimeError("unavailable")])
+def test_no_family_profile_with_real_player_failure_is_unavailable(failure):
+    resolve = AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashKing",),"#Q2Y":("ClashPerk",)}))
+    async def player(tag):
+        if tag=="#P2Y":
+            raise failure
+        return {"tag":tag,"name":"Outside player","current_clan_tag":"#G2Y"}
+    rows=asyncio.run(access.load_accounts("123",player,resolver=resolve))
+    with pytest.raises(access.CardServiceUnavailable,match="Linked accounts could not be checked. Try again."):
+        access.eligible_accounts(rows,{"#L2Y":"Family"})
+
+
+def test_no_family_profile_with_source_failure_is_unavailable():
+    resolve=AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashPerk",)},unavailable=("ClashKing",)))
+    player=AsyncMock(return_value={"tag":"#P2Y","name":"Outside","current_clan_tag":"#G2Y"})
+    rows=asyncio.run(access.load_accounts("123",player,resolver=resolve))
+    with pytest.raises(access.CardServiceUnavailable):
+        access.eligible_accounts(rows,{"#L2Y":"Family"})
+
+
+@pytest.mark.parametrize("kind", ["coc", "provider", "http"])
+def test_deleted_profile_plus_outside_is_normal_no_family(kind):
+    import coc
+    from cwl_web.providers import ProviderUnavailable
+    if kind=="coc":
+        failure=coc.NotFound(SimpleNamespace(status=404,reason="Not found"),{"reason":"notFound"})
+    elif kind=="provider":
+        failure=ProviderUnavailable("Clash API returned 404")
+        failure.status=404
+    else:
+        failure=web.HTTPNotFound()
+    resolve=AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y":("ClashKing",),"#Q2Y":("ClashPerk",)}))
+    async def player(tag):
+        if tag=="#P2Y":
+            raise failure
+        return {"tag":tag,"name":"Outside","current_clan_tag":"#G2Y"}
+    rows=asyncio.run(access.load_accounts("123",player,resolver=resolve))
+    assert access.eligible_accounts(rows,{"#L2Y":"Family"})==[]
+    with pytest.raises(CardAccessError):
+        access.owned_account(rows,"#P2Y")

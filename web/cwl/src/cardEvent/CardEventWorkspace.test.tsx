@@ -594,3 +594,98 @@ it("resyncs the visible tab on browser Back from a member entry after switching 
   expect(button("Everyone").getAttribute("aria-pressed")).toBe("true");
   expect(button("My cards").getAttribute("aria-pressed")).toBe("false");
 });
+
+it("shows a failed Refresh on another tab after a successful group save", async () => {
+  const previous = api.getMockImplementation()!;
+  await mount();
+  await click("Save Pets");
+  await click("Find trades");
+  api.mockImplementation((path, method, body) =>
+    path.endsWith("/me")
+      ? Promise.reject(new ApiError("Refresh failed.", 500))
+      : previous(path, method, body),
+  );
+  await click("Refresh");
+  expect(host.textContent).toContain("Refresh failed.");
+  expect(button("Try again")).toBeTruthy();
+  expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+});
+it("retains directory state across tabs and explicitly refreshes it", async () => {
+  await mount();
+  await click("Everyone");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "warrior");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 280));
+  });
+  expect(input.value).toBe("warrior");
+  await click("My cards");
+  await click("Everyone");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 280));
+  });
+  expect(host.querySelector('input[type="search"]')).toBe(input);
+  expect(input.value).toBe("warrior");
+  const before = api.mock.calls.filter(([path]) =>
+    path.includes("/everyone?"),
+  ).length;
+  await click("Refresh");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 280));
+  });
+  expect(input.value).toBe("warrior");
+  expect(
+    api.mock.calls.filter(([path]) => path.includes("/everyone?")).length,
+  ).toBeGreaterThan(before);
+});
+
+for (const status of [409, 500]) {
+  it(`keeps failed draft recovery separate from Refresh error and Retry (${status})`, async () => {
+    const previous = api.getMockImplementation()!;
+    let failRead = false;
+    api.mockImplementation((path, method, body) => {
+      if (path.endsWith("/groups/pets"))
+        return Promise.reject(new ApiError("Draft save failed.", status));
+      if (path.endsWith("/me") && failRead)
+        return Promise.reject(new ApiError("Page refresh failed.", 500));
+      return previous(path, method, body);
+    });
+    await mount();
+    await click("Phoenix, missing");
+    await click("Save Pets");
+    failRead = true;
+    await click("Refresh");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(host.textContent).toContain("Page refresh failed.");
+    expect(button("Try again")).toBeTruthy();
+    const feedback =
+      status === 409
+        ? "These cards changed somewhere else."
+        : "Draft save failed.";
+    expect(
+      host.querySelector('[aria-label="Save cards"]')?.textContent,
+    ).toContain(feedback);
+    expect(button("Phoenix, have")).toBeTruthy();
+    await click("Find trades");
+    expect(host.textContent).toContain("Page refresh failed.");
+    expect(host.textContent).not.toContain(feedback);
+    failRead = false;
+    await click("Try again");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(host.textContent).not.toContain("Page refresh failed.");
+    await click("My cards");
+    expect(button("Phoenix, have")).toBeTruthy();
+    expect(
+      host.querySelector('[aria-label="Save cards"]')?.textContent,
+    ).toContain(feedback);
+    if (status === 409) expect(button("Load latest")).toBeTruthy();
+    else expect(button("Save Pets").disabled).toBe(false);
+  });
+}

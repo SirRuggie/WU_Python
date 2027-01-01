@@ -55,6 +55,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-bottom: 12px;
 }
 .card-event-selected-filter > button {
   min-height: 44px;

@@ -100,6 +100,7 @@ it("shows the selected card and clears it while retaining a later member search"
     "member",
   );
   expect(host.textContent).not.toContain("Card: Barbarian Puppet");
+  expect(document.activeElement).toBe(host.querySelector("input"));
 });
 
 it("restores keyboard focus to the rendered member button after browser Back", async () => {
@@ -119,3 +120,101 @@ it("restores keyboard focus to the rendered member button after browser Back", a
   expect(document.activeElement).toBe(button("Fixture member"));
   expect(document.activeElement).not.toBe(origin);
 });
+
+async function rerender(active: boolean, refreshKey = 0) {
+  await act(async () =>
+    root.render(
+      <CardDirectory
+        groups={groups}
+        onDenied={denied}
+        active={active}
+        refreshKey={refreshKey}
+      />,
+    ),
+  );
+  await flush();
+}
+
+it("re-reads Everyone on activation and Refresh while keeping search and card filter", async () => {
+  await input("barb");
+  await act(async () => button("Barbarian Puppet").click());
+  await flush();
+  await input("member");
+  const before = api.mock.calls.length;
+  await rerender(false);
+  expect(api.mock.calls).toHaveLength(before);
+  await rerender(true);
+  expect(api.mock.calls).toHaveLength(before + 1);
+  expect(host.querySelector("input")!.value).toBe("member");
+  expect(host.textContent).toContain("Card: Barbarian Puppet");
+  expect(String(api.mock.calls.at(-1)![0])).toContain("card=barbarian-puppet");
+  await rerender(true, 1);
+  expect(api.mock.calls).toHaveLength(before + 2);
+  expect(String(api.mock.calls.at(-1)![0])).toContain("search=member");
+});
+
+it("refreshes both filtered list and open member and Back uses fresh results", async () => {
+  await input("barb");
+  await act(async () => button("Barbarian Puppet").click());
+  await flush();
+  await input("member");
+  await act(async () => button("Fixture member").click());
+  await flush();
+  const before = api.mock.calls.length;
+  await rerender(false);
+  await rerender(true);
+  expect(api.mock.calls).toHaveLength(before + 2);
+  api.mockImplementation(async (url: string) =>
+    url.includes("/everyone/%23")
+      ? {
+          collection: { ...member, player_name: "Updated member" },
+        }
+      : {
+          accounts: [{ ...member, player_name: "Fresh list member" }],
+          card_results: [],
+          has_more: false,
+        },
+  );
+  await rerender(true, 1);
+  expect(api.mock.calls).toHaveLength(before + 4);
+  expect(api.mock.calls.slice(-2).map(([url]) => String(url))).toEqual([
+    expect.stringContaining("search=member&card=barbarian-puppet"),
+    expect.stringContaining("/everyone/%23PYY"),
+  ]);
+  expect(host.textContent).toContain("Updated member’s cards");
+  expect(host.textContent).toContain("Not entered yet");
+  await act(async () => {
+    window.history.replaceState({}, "", "/events/cards?tab=everyone");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+  });
+  await flush();
+  expect(host.querySelector("input")!.value).toBe("member");
+  expect(host.textContent).toContain("Card: Barbarian Puppet");
+  expect(document.activeElement).toBe(button("Fresh list member"));
+});
+
+it.each(["list", "detail"])(
+  "retains the successful refresh when %s fails",
+  async (failed) => {
+    await act(async () => button("Fixture member").click());
+    await flush();
+    api.mockImplementation(async (url: string) => {
+      const detail = url.includes("/everyone/%23");
+      if ((failed === "detail") === detail)
+        throw new Error(`${failed} unavailable`);
+      return detail
+        ? { collection: { ...member, player_name: "Updated member" } }
+        : {
+            accounts: [{ ...member, player_name: "Fresh list member" }],
+            card_results: [],
+            has_more: false,
+          };
+    });
+    await rerender(true, 1);
+    expect(host.textContent).toContain(`${failed} unavailable`);
+    expect(host.textContent).toContain(
+      failed === "list" ? "Updated member’s cards" : "Fixture member’s cards",
+    );
+    expect(denied).toHaveBeenCalledTimes(1);
+  },
+);

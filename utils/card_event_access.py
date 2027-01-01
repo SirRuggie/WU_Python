@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import re
 
 import pymongo
+import coc
 
 from utils import recruit_links
 from utils.card_event_settings import CardAccessError, discord_id, require_access
@@ -16,6 +17,18 @@ from utils.constants import WARRIORS_UNITED_GUILD_ID
 
 class CardServiceUnavailable(Exception):
     """A required upstream could not provide an authoritative result."""
+
+
+class LinkedAccounts(list):
+    """Loaded profiles with omitted upstream failures retained for access decisions."""
+    def __init__(self, rows=(), *, failed_tags=(), source_failed=False):
+        super().__init__(rows)
+        self.failed_tags = frozenset(failed_tags)
+        self.source_failed = source_failed
+
+
+def _not_found(error):
+    return isinstance(error, coc.NotFound) or getattr(error, "status", None) == 404
 
 
 def require_event_access(settings, user_id, *, guild_id=WARRIORS_UNITED_GUILD_ID,
@@ -77,10 +90,17 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
             raise CardServiceUnavailable("Too many linked accounts. Try again.")
         semaphore = asyncio.Semaphore(5)
         completed = []
+        deleted = set()
 
         async def read(tag):
             async with semaphore:
-                player = await asyncio.wait_for(fetch_player(tag), 10)
+                try:
+                    player = await asyncio.wait_for(fetch_player(tag), 10)
+                except Exception as exc:
+                    if _not_found(exc):
+                        deleted.add(tag)
+                        return None
+                    raise
                 account = _account(player, tag)
                 completed.append(account)
                 return account
@@ -94,18 +114,25 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
         for row in rows:
             if isinstance(row, asyncio.CancelledError):
                 raise row
-        loaded = [row for row in rows if not isinstance(row, BaseException)]
-        if not loaded and (source_failed or len(loaded) != len(rows)):
+        loaded = [row for row in rows if isinstance(row, dict)]
+        failed_tags = set(tags) - deleted - {row["tag"] for row in loaded}
+        if not loaded and (source_failed or failed_tags):
             raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
     except CardServiceUnavailable:
         raise
     except Exception as exc:
         raise CardServiceUnavailable("Linked accounts could not be checked. Try again.") from exc
-    return sorted(loaded, key=lambda row: (row["name"].casefold(), row["tag"]))
+    return LinkedAccounts(sorted(loaded, key=lambda row: (row["name"].casefold(), row["tag"])),
+                          failed_tags=failed_tags, source_failed=source_failed)
 
 
 def eligible_accounts(accounts, family):
-    return [row for row in accounts if row["clan_tag"] in family]
+    rows = [row for row in accounts if row["clan_tag"] in family]
+    failed_tags = getattr(accounts, "failed_tags", ())
+    source_failed = getattr(accounts, "source_failed", False)
+    if not rows and (failed_tags or source_failed):
+        raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+    return LinkedAccounts(rows, failed_tags=failed_tags, source_failed=source_failed)
 
 
 async def current_membership(family, fetch_roster):
@@ -151,5 +178,7 @@ def owned_account(accounts, tag):
     tag = normalize(tag)
     account = next((row for row in accounts if row["tag"] == tag), None)
     if account is None:
+        if tag in getattr(accounts, "failed_tags", ()):
+            raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
         raise CardAccessError("Select one of your linked accounts in a family clan.")
     return account

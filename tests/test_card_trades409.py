@@ -432,7 +432,7 @@ def test_holder_partial_source_and_other_account_failure(env,selected_available)
             assert await call=='Ask sent'
             env.bot.rest.create_message.assert_awaited_once()
         else:
-            with pytest.raises(CardAccessError):
+            with pytest.raises(cards.access.CardServiceUnavailable):
                 await call
             env.bot.rest.create_message.assert_not_awaited()
     asyncio.run(exercise())
@@ -448,9 +448,186 @@ def test_already_asked_recovery_does_not_claim_a_nonexistent_draft(env):
         assert 'already asked' in text(result)
         assert 'Your card draft is kept.' not in text(result)
         payload=result[0].build()[0]
-        assert payload['components'][-1]['components'][0]['label']=='Try again'
+        assert payload['components'][-1]['components'][0]['label']=='Back'
         assert payload['components'][-1]['components'][0]['custom_id'].endswith('|resume')
         await cards.handle(env.ctx,panel.token+'|resume',mongo=env.mongo,bot=env.bot,coc_client=env.coc)
         assert panel.screen=='ask'
         assert env.bot.rest.create_message.await_count==1
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('other_available', [True, False])
+def test_selected_account_partial_lookup_on_save_keeps_draft_until_explicit_save(env, other_available):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen = OWN, 'pets', 'update'
+        failed = False
+        async def resolve(*args, **kwargs):
+            return NS(sources={OWN: ('ClashPerk',), '#RYY': ('ClashPerk',)},
+                      unavailable=(), forward_unavailable=())
+        async def player(tag):
+            if failed and (tag == OWN or not other_available):
+                raise RuntimeError('synthetic player unavailable')
+            return {'tag': tag, 'name': 'Owner account', 'current_clan_tag': CLAN}
+        async def linked(uid, fetch):
+            assert str(uid) == UID
+            return await actual_load_accounts(uid, player, resolver=resolve)
+        cards.access.load_accounts.side_effect = linked
+        await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        draft = panel.drafts[(OWN, 'pets')]
+        failed = True
+        result = await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Your card draft is kept.' in text(result)
+        assert result[0].build()[0]['components'][-1]['components'][0]['label'] == 'Try again'
+        assert panel.tag == OWN and panel.drafts[(OWN, 'pets')] is draft
+        assert draft.have == [CARD]
+        assert not env.mongo.card_collections.rows
+        failed = False
+        result = await cards.handle(env.ctx, panel.token + '|resume', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Select Have one and Spares' in text(result)
+        assert panel.tag == OWN and panel.drafts[(OWN, 'pets')] is draft
+        assert draft.have == [CARD]
+        assert not env.mongo.card_collections.rows  # Resume never replays Save group.
+        await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
+                           bot=env.bot, coc_client=env.coc)
+        assert set(env.mongo.card_collections.rows) == {f'{card_season.SEASON}:{OWN}'}
+        assert CARD not in (await env.store.read(OWN))['groups']['pets']['missing']
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('denial', ['ended', 'role', 'wrong_server', 'actor', 'forged_account'])
+def test_account_retry_does_not_weaken_terminal_access_denials(env, denial):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen = OWN, 'pets', 'update'
+        await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        if denial == 'ended':
+            next(iter(env.mongo.bot_config.rows.values()))['enabled'] = False
+        elif denial == 'role':
+            env.bot.rest.fetch_member.return_value.role_ids = []
+        elif denial == 'wrong_server':
+            env.ctx.guild_id = 123
+        elif denial == 'actor':
+            env.ctx.user.id = int(HOLDER)
+        else:
+            panel.tag = OTHER  # Never verified for this actor, despite another verified tag.
+        result = await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Try again' not in json.dumps(result[0].build()[0])
+        assert all(part['type'] == 10 for part in result[0].build()[0]['components'])
+        assert panel.drafts[(OWN, 'pets')].have == [CARD]
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('draft_changed', [False, True])
+def test_hidden_holder_returns_back_without_sending_or_claiming_untouched_draft(env, draft_changed):
+    async def exercise():
+        await saved(env)
+        panel = cards._remember(UID)
+        panel.tag, panel.group = OWN, 'pets'
+        await cards.operate(panel, 'update', [], env.ctx, env.mongo, env.bot, env.coc)
+        if draft_changed:
+            await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        panel.screen, panel.card, panel.holder = 'ask', CARD, OTHER
+        holder = await env.store.read(OTHER)
+        await env.store.set_visible(OTHER, HOLDER, holder.get('visibility_revision', 0), False,
+                                    player_name='Holder', clan_tag=CLAN)
+        result = await cards.handle(env.ctx, panel.token + '|send', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'unavailable' in text(result)
+        assert ('Your card draft is kept.' in text(result)) is draft_changed
+        assert result[0].build()[0]['components'][-1]['components'][0]['label'] == 'Back'
+        assert (await env.store.read(OWN))['asks'] == []
+        env.bot.rest.create_message.assert_not_awaited()
+        result = await cards.handle(env.ctx, panel.token + '|resume', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'No members have a spare' in text(result)
+        env.bot.rest.create_message.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def test_definitively_refused_ask_uses_back_and_saved_group_comparison(env):
+    async def exercise():
+        await saved(env)
+        panel = cards._remember(UID)
+        panel.tag, panel.group = OWN, 'pets'
+        await cards.operate(panel, 'update', [], env.ctx, env.mongo, env.bot, env.coc)
+        panel.screen, panel.card, panel.holder = 'ask', CARD, OTHER
+        env.bot.rest.create_message.side_effect = hikari.ForbiddenError('fixture', {}, b'', 'refused', 0)
+        result = await cards.handle(env.ctx, panel.token + '|send', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Discord refused' in text(result)
+        assert 'Your card draft is kept.' not in text(result)
+        assert result[0].build()[0]['components'][-1]['components'][0]['label'] == 'Back'
+        assert (await env.store.read(OWN))['asks'] == []
+        await cards.handle(env.ctx, panel.token + '|resume', mongo=env.mongo,
+                           bot=env.bot, coc_client=env.coc)
+        assert env.bot.rest.create_message.await_count == 1
+    asyncio.run(exercise())
+
+
+def test_confirmed_deleted_selected_account_is_denied_without_account_switch(env):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen = OWN, 'pets', 'update'
+        await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        async def resolve(*args, **kwargs):
+            return NS(sources={OWN: ('ClashPerk',), '#RYY': ('ClashPerk',)},
+                      unavailable=(), forward_unavailable=())
+        async def player(tag):
+            if tag == OWN:
+                failure = RuntimeError('synthetic confirmed deletion')
+                failure.status = 404
+                raise failure
+            return {'tag': tag, 'name': 'Other owner account', 'current_clan_tag': CLAN}
+        async def linked(uid, fetch):
+            return await actual_load_accounts(uid, player, resolver=resolve)
+        cards.access.load_accounts.side_effect = linked
+        result = await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert all(part['type'] == 10 for part in result[0].build()[0]['components'])
+        assert panel.tag == OWN and panel.drafts[(OWN, 'pets')].have == [CARD]
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+def test_holder_hidden_between_candidate_and_record_ask_returns_back_without_send(env, monkeypatch):
+    async def exercise():
+        await saved(env)
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen, panel.card, panel.holder = OWN, 'pets', 'ask', CARD, OTHER
+        original = cards.CardCollections.record_ask
+        async def hide_then_record(store, *args, **kwargs):
+            holder = await store.read(OTHER)
+            await store.set_visible(OTHER, HOLDER, holder.get('visibility_revision', 0), False,
+                                    player_name='Holder', clan_tag=CLAN)
+            return await original(store, *args, **kwargs)
+        monkeypatch.setattr(cards.CardCollections, 'record_ask', hide_then_record)
+        result = await cards.handle(env.ctx, panel.token + '|send', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'unavailable' in text(result)
+        assert result[0].build()[0]['components'][-1]['components'][0]['label'] == 'Back'
+        assert (await env.store.read(OWN))['asks'] == []
+        env.bot.rest.create_message.assert_not_awaited()
+        await cards.handle(env.ctx, panel.token + '|resume', mongo=env.mongo,
+                           bot=env.bot, coc_client=env.coc)
+        env.bot.rest.create_message.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def test_record_ask_requester_denial_stays_terminal(env, monkeypatch):
+    async def exercise():
+        await saved(env)
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen, panel.card, panel.holder = OWN, 'pets', 'ask', CARD, OTHER
+        monkeypatch.setattr(cards.CardCollections, 'record_ask',
+                            AsyncMock(side_effect=CardAccessError('Select one of your linked accounts.')))
+        result = await cards.handle(env.ctx, panel.token + '|send', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert all(part['type'] == 10 for part in result[0].build()[0]['components'])
+        env.bot.rest.create_message.assert_not_awaited()
+        assert (await env.store.read(OWN))['asks'] == []
     asyncio.run(exercise())

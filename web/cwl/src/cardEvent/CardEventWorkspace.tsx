@@ -47,11 +47,13 @@ export default function CardEventWorkspace({
       (parsePageParam("card-event", "tab", window.location.search) as Tab) ||
       "mine",
   );
+  const [directoryRefresh, setDirectoryRefresh] = useState(0);
   const [directoryVisited, setDirectoryVisited] = useState(tab === "everyone");
   const [drafts, setDrafts] = useState<Record<string, SavedGroup>>({});
   const [busy, setBusy] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [pageError, setPageError] = useState("");
+  const [groupError, setGroupError] = useState("");
   const [message, setMessage] = useState("");
   const [saveAttempted, setSaveAttempted] = useState("");
   const [conflictGroups, setConflictGroups] = useState<string[]>([]);
@@ -68,6 +70,8 @@ export default function CardEventWorkspace({
     return () => window.removeEventListener("popstate", restoreTab);
   }, []);
 
+  const activeTag = useRef(tag);
+  activeTag.current = tag;
   const sequence = useRef(0);
   const mutation = useRef(false);
   const saveBar = useRef<HTMLDivElement>(null);
@@ -99,7 +103,7 @@ export default function CardEventWorkspace({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [dirty, error, message, tab, saving]);
+  }, [dirty, groupError, message, tab, saving]);
   const denied = useCallback((cause: unknown) => {
     if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
       sequence.current += 1;
@@ -107,59 +111,71 @@ export default function CardEventWorkspace({
       setDrafts({});
       setConflictGroups([]);
       setSaveAttempted("");
+      setGroupError("");
       setMessage("");
       setDiscard(undefined);
       setAccess(undefined);
-      setError(cause.message || "Clash of Cards is unavailable.");
+      setPageError(cause.message || "Clash of Cards is unavailable.");
       setBusy(false);
     }
   }, []);
-  const load = useCallback(async () => {
-    const current = ++sequence.current;
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      const nextAccess = await api<CardAccess>(`${CARDS_API}/access`);
-      if (current !== sequence.current) return;
-      setAccess(nextAccess);
-      if (!nextAccess.enabled || !nextAccess.can_open) {
-        setData(undefined);
-        setDrafts({});
-        setConflictGroups([]);
-        setSaveAttempted("");
-        setDiscard(undefined);
-        return;
-      }
-      const result = await api<CardsMe>(`${CARDS_API}/me`);
-      if (current !== sequence.current) return;
-      setData(result);
-      setTag((currentTag) =>
-        result.accounts.some((account) => account.tag === currentTag)
-          ? currentTag
-          : result.accounts[0]?.tag || "",
-      );
-      setGroupId((currentGroup) =>
-        result.groups.some((row) => row.id === currentGroup)
-          ? currentGroup
-          : result.groups[0]?.id || "",
-      );
-      setDrafts({});
-      setConflictGroups([]);
-      setSaveAttempted("");
-    } catch (cause) {
-      if (current === sequence.current) {
-        denied(cause);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load Clash of Cards.",
+  const load = useCallback(
+    async (refreshDirectory = false) => {
+      const current = ++sequence.current;
+      setBusy(true);
+      setPageError("");
+      setMessage("");
+      try {
+        const nextAccess = await api<CardAccess>(`${CARDS_API}/access`);
+        if (current !== sequence.current) return;
+        setAccess(nextAccess);
+        if (!nextAccess.enabled || !nextAccess.can_open) {
+          setData(undefined);
+          setDrafts({});
+          setConflictGroups([]);
+          setSaveAttempted("");
+          setGroupError("");
+          setDiscard(undefined);
+          return;
+        }
+        const result = await api<CardsMe>(`${CARDS_API}/me`);
+        if (current !== sequence.current) return;
+        setData(result);
+        if (refreshDirectory) setDirectoryRefresh((value) => value + 1);
+        setTag((currentTag) =>
+          result.accounts.some((account) => account.tag === currentTag)
+            ? currentTag
+            : result.accounts[0]?.tag || "",
         );
+        setGroupId((currentGroup) =>
+          result.groups.some((row) => row.id === currentGroup)
+            ? currentGroup
+            : result.groups[0]?.id || "",
+        );
+        if (
+          !refreshDirectory ||
+          !result.accounts.some((account) => account.tag === activeTag.current)
+        ) {
+          setDrafts({});
+          setConflictGroups([]);
+          setSaveAttempted("");
+          setGroupError("");
+        }
+      } catch (cause) {
+        if (current === sequence.current) {
+          denied(cause);
+          setPageError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load Clash of Cards.",
+          );
+        }
+      } finally {
+        if (current === sequence.current) setBusy(false);
       }
-    } finally {
-      if (current === sequence.current) setBusy(false);
-    }
-  }, [denied]);
+    },
+    [denied],
+  );
   useEffect(() => {
     void load();
     return () => {
@@ -176,11 +192,12 @@ export default function CardEventWorkspace({
       setDrafts({});
       setConflictGroups([]);
       setSaveAttempted("");
+      setGroupError("");
       setMessage("");
       setDiscard(undefined);
       setAccess(undefined);
       setBusy(false);
-      setError("Your access changed. Try again.");
+      setPageError("Your access changed. Try again.");
     };
     window.addEventListener("card-event-changed", update);
     window.addEventListener("dashboard-access-changed", revoke);
@@ -208,7 +225,7 @@ export default function CardEventWorkspace({
     );
   }
   const failedSaveGroup =
-    saveAttempted && (error || conflictGroups.includes(saveAttempted))
+    saveAttempted && (groupError || conflictGroups.includes(saveAttempted))
       ? data?.groups.find((row) => row.id === saveAttempted)
       : undefined;
   const saveGroup =
@@ -235,10 +252,10 @@ export default function CardEventWorkspace({
         return next;
       });
       setConflictGroups((old) => old.filter((value) => value !== id));
-      setError("");
+      setGroupError("");
     } catch (cause) {
       denied(cause);
-      setError(
+      setGroupError(
         cause instanceof Error ? cause.message : "Could not load latest cards.",
       );
     } finally {
@@ -260,7 +277,7 @@ export default function CardEventWorkspace({
     const draft = drafts[group.id];
     mutation.current = true;
     setSaving(true);
-    setError("");
+    setGroupError("");
     setMessage("");
     const value = draft || savedGroup!;
     try {
@@ -283,12 +300,14 @@ export default function CardEventWorkspace({
         delete next[group.id];
         return next;
       });
+      setSaveAttempted("");
+      setGroupError("");
       setMessage(`${group.name} saved`);
     } catch (cause) {
       denied(cause);
       if (cause instanceof ApiError && cause.status === 409)
         setConflictGroups((old) => [...new Set([...old, group!.id])]);
-      setError(
+      setGroupError(
         cause instanceof ApiError && cause.status === 409
           ? "These cards changed somewhere else."
           : cause instanceof Error
@@ -302,10 +321,9 @@ export default function CardEventWorkspace({
   }
   async function visible(next: boolean) {
     if (!collection || mutation.current) return;
-    setSaveAttempted("");
     mutation.current = true;
     setSaving(true);
-    setError("");
+    setPageError("");
     try {
       const saved = await api<{ collection: Collection }>(
         `${CARDS_API}/accounts/${encodeURIComponent(tag)}/visibility`,
@@ -316,11 +334,11 @@ export default function CardEventWorkspace({
       setMessage(next ? "Your cards are shared" : "Your cards are hidden");
     } catch (cause) {
       denied(cause);
-      setError(
+      setPageError(
         cause instanceof Error ? cause.message : "Could not update visibility.",
       );
       if (cause instanceof ApiError && cause.status === 409)
-        setError(
+        setPageError(
           "Your visibility setting changed somewhere else. Refresh to load the latest setting.",
         );
     } finally {
@@ -345,55 +363,38 @@ export default function CardEventWorkspace({
           <DashboardLink href="/events" onNavigate={() => leave(onBack)}>
             Events
           </DashboardLink>
-          <Button
-            disabled={saving || busy}
-            onClick={() => leave(() => void load())}
-          >
+          <Button disabled={saving || busy} onClick={() => void load(true)}>
             Refresh
           </Button>
         </div>
       </CwlPageHeader>
       {busy && <p role="status">Loading Clash of Cards…</p>}
-      {error &&
-        !(data && collection && saveAttempted) &&
-        !(
-          data &&
-          collection &&
-          tab === "mine" &&
-          (dirty || message || (saveAttempted && (error || saveConflict)))
-        ) && (
-          <>
-            <LoadError
-              message={error}
-              onRetry={conflict ? undefined : () => leave(() => void load())}
-              disabled={saving}
-            />
-            {conflict && (
-              <Button
-                disabled={saving}
-                onClick={() => leave(() => void load())}
-              >
-                Load latest
-              </Button>
-            )}
-          </>
-        )}
-      {!busy && !error && access && (!access.enabled || !access.can_open) && (
-        <EmptyState
-          title={
-            access.enabled
-              ? "Clash of Cards access required"
-              : "Clash of Cards has ended"
-          }
-          action={<Button onClick={() => void load()}>Try again</Button>}
-          line={
-            access.reason ||
-            (access.enabled
-              ? "Ask staff for the WU family member role, then try again."
-              : "Your saved cards will be available when the event opens again.")
-          }
+      {pageError && (
+        <LoadError
+          message={pageError}
+          onRetry={() => void load(true)}
+          disabled={saving || busy}
         />
       )}
+      {!busy &&
+        !pageError &&
+        access &&
+        (!access.enabled || !access.can_open) && (
+          <EmptyState
+            title={
+              access.enabled
+                ? "Clash of Cards access required"
+                : "Clash of Cards has ended"
+            }
+            action={<Button onClick={() => void load()}>Try again</Button>}
+            line={
+              access.reason ||
+              (access.enabled
+                ? "Ask staff for the WU family member role, then try again."
+                : "Your saved cards will be available when the event opens again.")
+            }
+          />
+        )}
       {data && (
         <>
           <SectionTabs
@@ -428,7 +429,8 @@ export default function CardEventWorkspace({
                       setDrafts({});
                       setConflictGroups([]);
                       setSaveAttempted("");
-                      setError("");
+                      setGroupError("");
+                      setPageError("");
                       setMessage("");
                     });
                   }}
@@ -469,7 +471,7 @@ export default function CardEventWorkspace({
                   setMessage("");
 
                   if (!saveAttempted)
-                    setError(
+                    setGroupError(
                       conflictGroups.includes(next)
                         ? "These cards changed somewhere else."
                         : "",
@@ -532,7 +534,12 @@ export default function CardEventWorkspace({
             )}
           {directoryVisited && (
             <div hidden={tab !== "everyone"}>
-              <CardDirectory groups={data.groups} onDenied={denied} />
+              <CardDirectory
+                groups={data.groups}
+                onDenied={denied}
+                active={tab === "everyone"}
+                refreshKey={directoryRefresh}
+              />
             </div>
           )}
         </>
@@ -541,7 +548,9 @@ export default function CardEventWorkspace({
         collection &&
         saveGroup &&
         tab === "mine" &&
-        (dirty || message || (saveAttempted && (error || saveConflict))) && (
+        (dirty ||
+          message ||
+          (saveAttempted && (groupError || saveConflict))) && (
           <div
             ref={saveBar}
             className="card-event-save is-dirty"
@@ -557,7 +566,7 @@ export default function CardEventWorkspace({
                 {saving ? "Saving…" : `Save ${saveGroup.name}`}
               </Button>
             )}
-            {error && <LoadError message={error} />}
+            {groupError && <LoadError message={groupError} />}
             {saveConflict && (
               <Button disabled={saving} onClick={() => void loadLatest()}>
                 Load latest
@@ -581,7 +590,8 @@ export default function CardEventWorkspace({
             setDiscard(undefined);
             setDrafts({});
             setSaveAttempted("");
-            setError("");
+            setGroupError("");
+            setPageError("");
             setConflictGroups([]);
             setMessage("");
             action();

@@ -17,8 +17,12 @@ import {
 export default function CardDirectory({
   groups,
   onDenied,
+  active = true,
+  refreshKey = 0,
 }: {
   groups: CardGroup[];
+  active?: boolean;
+  refreshKey?: number;
   onDenied: (cause: unknown) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -32,15 +36,17 @@ export default function CardDirectory({
   const [nonce, setNonce] = useState(0);
   const sequence = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const originTag = useRef("");
   const memberOpen = useRef(false);
   const [restoreFocus, setRestoreFocus] = useState(false);
   const memberRows = useRef(new Map<string, HTMLLIElement>());
   useEffect(() => {
+    if (!active) return;
     const current = ++sequence.current;
     const controller = new AbortController();
     setBusy(true);
-    setPage(undefined);
+    if (!memberOpen.current) setPage(undefined);
     setError("");
     const timeout = setTimeout(
       () => {
@@ -50,28 +56,50 @@ export default function CardDirectory({
           offset: String(offset),
           limit: "25",
         });
-        void api<EveryonePage>(
-          `${CARDS_API}/everyone?${query}`,
-          "GET",
-          undefined,
-          { signal: controller.signal },
-        )
-          .then((result) => {
+        const detail = memberOpen.current;
+        const requests: Promise<void>[] = [
+          api<EveryonePage>(
+            `${CARDS_API}/everyone?${query}`,
+            "GET",
+            undefined,
+            {
+              signal: controller.signal,
+            },
+          ).then((result) => {
             if (current === sequence.current) setPage(result);
-          })
-          .catch((cause) => {
-            if (current === sequence.current && !controller.signal.aborted) {
-              onDenied(cause);
-              setError(
-                cause instanceof Error
-                  ? cause.message
-                  : "Could not load members.",
-              );
-            }
-          })
-          .finally(() => {
-            if (current === sequence.current) setBusy(false);
-          });
+          }),
+        ];
+        if (detail) {
+          requests.push(
+            api<{ collection: Collection }>(
+              `${CARDS_API}/everyone/${encodeURIComponent(originTag.current)}`,
+              "GET",
+              undefined,
+              { signal: controller.signal },
+            ).then((result) => {
+              if (current === sequence.current && memberOpen.current)
+                setMember(result.collection);
+            }),
+          );
+        }
+        void Promise.allSettled(requests).then((results) => {
+          if (current !== sequence.current || controller.signal.aborted) return;
+          const failures = results.filter(
+            (result): result is PromiseRejectedResult =>
+              result.status === "rejected",
+          );
+          for (const failure of failures) onDenied(failure.reason);
+          setError(
+            failures
+              .map(({ reason }) =>
+                reason instanceof Error
+                  ? reason.message
+                  : "Could not refresh cards and members.",
+              )
+              .join(" "),
+          );
+          setBusy(false);
+        });
       },
       search ? 250 : 0,
     );
@@ -80,7 +108,7 @@ export default function CardDirectory({
       clearTimeout(timeout);
       sequence.current += 1;
     };
-  }, [search, card, offset, nonce, onDenied]);
+  }, [search, card, offset, nonce, onDenied, active, refreshKey]);
   async function open(row: Collection) {
     if (busy) return;
     const current = ++sequence.current;
@@ -115,6 +143,9 @@ export default function CardDirectory({
   useEffect(() => {
     const back = () => {
       if (!window.history.state?.cardMember) {
+        sequence.current += 1;
+        setNonce((value) => value + 1);
+        setBusy(false);
         setMember(undefined);
         if (memberOpen.current) setRestoreFocus(true);
         memberOpen.current = false;
@@ -141,6 +172,8 @@ export default function CardDirectory({
         <Button
           onClick={() => {
             window.history.back();
+            sequence.current += 1;
+            setBusy(false);
             setMember(undefined);
             memberOpen.current = false;
             setRestoreFocus(true);
@@ -152,6 +185,13 @@ export default function CardDirectory({
           {member.player_name || "Member"}’s cards
         </h2>
         <p>{member.clan_name || "Clan unavailable"}</p>
+        {busy && <p role="status">Refreshing cards…</p>}
+        {error && (
+          <LoadError
+            message={error}
+            onRetry={() => setNonce((value) => value + 1)}
+          />
+        )}
         <FilterChips
           label="Card group"
           options={groups.map((row) => ({ value: row.id, label: row.name }))}
@@ -173,7 +213,7 @@ export default function CardDirectory({
       <h2 ref={heading} tabIndex={-1}>
         Everyone
       </h2>
-      <div className="card-event-toolbar">
+      <div className="card-event-toolbar" ref={toolbar}>
         <Input
           className="card-event-search"
           type="search"
@@ -206,6 +246,7 @@ export default function CardDirectory({
             onClick={() => {
               setCard("");
               setOffset(0);
+              toolbar.current?.querySelector("input")?.focus();
             }}
           >
             Clear

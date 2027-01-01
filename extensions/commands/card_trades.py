@@ -38,6 +38,10 @@ PANEL_SECONDS = 1800
 PANELS_LIMIT = 1024
 
 
+class RecoverableCardAccessError(CardAccessError):
+    """A stale trade target can return to selection without weakening event access."""
+
+
 @dataclass
 class Draft:
     revision: int
@@ -171,7 +175,10 @@ def _identity(panel, account):
 async def candidate(panel, store, account, accounts, family, current):
     if panel.holder in {row["tag"] for row in accounts}:
         raise CardAccessError("Select another member's account.")
-    holder = await store.public_account(panel.holder, family, current_membership=current)
+    try:
+        holder = await store.public_account(panel.holder, family, current_membership=current)
+    except CardAccessError as exc:
+        raise RecoverableCardAccessError(str(exc)) from None
     if str(holder.get("discord_id")) == panel.owner:
         raise CardAccessError("Select another member's account.")
     own = {**await store.read(panel.tag), **_identity(panel, account)}
@@ -311,8 +318,19 @@ async def render(panel, accounts, family, store, *, notice="", error=False, curr
 async def send_ask(panel, ctx, store, mongo, bot, coc_client, account, accounts, family):
     current = await membership(coc_client, family)
     await candidate(panel, store, account, accounts, family, current)
-    receipt = await store.record_ask(panel.tag, panel.owner, panel.holder, panel.card, family,
-                                     own_account=_identity(panel, account), current_membership=current)
+    try:
+        receipt = await store.record_ask(panel.tag, panel.owner, panel.holder, panel.card, family,
+                                         own_account=_identity(panel, account), current_membership=current)
+    except CardAccessError as exc:
+        # record_ask checks the holder again after candidate. Only its public-card
+        # denial is recoverable; requester identity and event denials stay terminal.
+        if str(exc) == "This member's cards are unavailable.":
+            try:
+                await store.public_account(panel.holder, family, current_membership=current)
+            except CardAccessError as unavailable:
+                if str(unavailable) == "This member's cards are unavailable.":
+                    raise RecoverableCardAccessError(str(unavailable)) from None
+        raise
     token = receipt["ask"]["token"]
     try:
         await _current_access(ctx, mongo, bot)
@@ -364,6 +382,8 @@ async def send_ask(panel, ctx, store, mongo, bot, coc_client, account, accounts,
 
 
 async def operate(panel, action, values, ctx, mongo, bot, coc_client):
+    if panel.owner != str(ctx.user.id):
+        raise CardAccessError("Run /cards to open your own cards.")
     accounts, family = await authorize(ctx, mongo, bot, coc_client)
     store = CardCollections(mongo)
     if not accounts:
@@ -427,6 +447,8 @@ async def operate(panel, action, values, ctx, mongo, bot, coc_client):
         if panel.screen != "ask" or not panel.card or not panel.holder:
             raise ValueError("Select a card and a member.")
         notice = await send_ask(panel, ctx, store, mongo, bot, coc_client, account, accounts, family)
+        if notice.startswith(("Discord refused", "The Ask result")):
+            return await retry_screen(panel, notice, store, label="Back")
     else:
         raise ValueError("Run /cards again.")
     if panel.screen in {"matches", "ask"}:
@@ -439,11 +461,24 @@ def error_screen(text):
     return [Container(accent_color=WU_RED, components=[Text(content="# Clash of Cards"), Text(content=text)])]
 
 
-def retry_screen(panel, message):
+async def retry_screen(panel, message, store, *, label="Try again"):
     components = [Text(content="# Clash of Cards"), Text(content=message)]
-    if panel.drafts:
+    changed = False
+    try:
+        for (tag, group_id), draft in panel.drafts.items():
+            group = (await store.read(tag)).get("groups", {}).get(group_id)
+            spare = set((group or {}).get("spare", []))
+            have = {card for card in card_season.card_ids(group_id)
+                    if group and card not in group.get("missing", []) and card not in spare}
+            if set(draft.have) != have or set(draft.spare) != spare:
+                changed = True
+                break
+    except Exception:
+        # A failed comparison must not turn a recoverable screen into an error.
+        pass
+    if changed:
         components.append(Text(content="Your card draft is kept."))
-    components.append(Row(components=[_button(panel, "resume", "Try again")]))
+    components.append(Row(components=[_button(panel, "resume", label)]))
     return [Container(accent_color=WU_RED, components=components)]
 
 
@@ -463,13 +498,16 @@ async def handle(ctx, action_id: str, mongo: MongoClient = lightbulb.di.INJECTED
             if action == "resume":
                 action = panel.screen
             return await operate(panel, action, list(getattr(ctx.interaction, "values", []) or []), ctx, mongo, bot, coc_client)
+        except RecoverableCardAccessError as exc:
+            return await retry_screen(panel, str(exc), CardCollections(mongo), label="Back")
         except CardAccessError as exc:
             return error_screen(str(exc))
         except (access.CardServiceUnavailable, ValueError) as exc:
-            return retry_screen(panel, str(exc))
+            return await retry_screen(panel, str(exc), CardCollections(mongo),
+                                      label="Back" if action in {"send", "holder"} else "Try again")
         except Exception as exc:
             log.warning("Card collection request failed (%s)", type(exc).__name__)
-            return retry_screen(panel, "Cards could not be checked. Try again.")
+            return await retry_screen(panel, "Cards could not be checked. Try again.", CardCollections(mongo))
 
 
 @loader.command
