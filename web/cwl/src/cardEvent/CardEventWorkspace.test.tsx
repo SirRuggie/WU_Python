@@ -76,6 +76,7 @@ beforeEach(() => {
         name: "Fixture warrior",
         clan_tag: "#QYY",
         clan_name: "Fixture clan",
+        in_family: true,
       },
     ],
     groups: [
@@ -322,16 +323,19 @@ it("uses the visibility revision independently of group revisions", async () => 
     { revision: 7, visible: false },
   );
 });
-it("review: saves the dirty group after another group opens", async () => {
+it("saves only the open group while another group retains a draft", async () => {
   await mount();
   await click("Phoenix, missing");
   await click("Heroes");
-  await click("Save Pets");
+  expect(button("Save Pets")).toBeUndefined();
+  await click("Save Heroes");
   expect(
     api.mock.calls
       .filter(([, method]) => method === "PATCH")
       .map(([path]) => path),
-  ).toEqual(["/event-cards/accounts/%23PYY/groups/pets"]);
+  ).toEqual(["/event-cards/accounts/%23PYY/groups/heroes"]);
+  await click("Pets · Unsaved");
+  expect(button("Phoenix, have")).toBeTruthy();
 });
 it("review: hides the save bar on Find trades", async () => {
   await mount();
@@ -374,7 +378,9 @@ it("review: preserves the original revision of another group's draft after a sav
   await click("Phoenix, missing");
   await click("Heroes");
   await click("Barbarian King, missing");
+  await click("Pets · Unsaved");
   await click("Save Pets");
+  await click("Heroes 1/1 · Unsaved");
   await click("Save Heroes");
   expect(api).toHaveBeenCalledWith(
     "/event-cards/accounts/%23PYY/groups/heroes",
@@ -431,7 +437,7 @@ for (const status of [409, 500]) {
       await click("Load latest");
       expect(
         host.querySelector('[aria-label="Save cards"]')?.textContent,
-      ).toContain("Save Pets");
+      ).toContain("Save Heroes");
     } else {
       await act(async () =>
         [...bar.querySelectorAll("button")]
@@ -495,6 +501,7 @@ for (const edited of [false, true]) {
       name: "Second warrior",
       clan_tag: "#QYY",
       clan_name: "Fixture clan",
+      in_family: true,
     });
     data.collections.push({ ...blank(), tag: "#QYY" });
     const previous = api.getMockImplementation()!;
@@ -564,7 +571,9 @@ for (const status of [409, 500]) {
     await click("Phoenix, missing");
     await click("Heroes");
     await click("Barbarian King, missing");
+    await click("Pets · Unsaved");
     await click("Save Pets");
+    await click("Heroes · Unsaved");
     await click("Find trades");
     expect(host.textContent).not.toContain("Group save failed.");
     expect(host.textContent).not.toContain(
@@ -707,7 +716,11 @@ it("keeps the initial save bar and instruction through two selections of the sam
   expect(
     host.querySelector(".card-event-editor-status")?.textContent,
   ).toContain(instruction);
-  expect(host.querySelector(".card-event-toolbar small")).toBeNull();
+  expect(
+    host
+      .querySelector(".card-event-visibility-toolbar small")
+      ?.getAttribute("aria-hidden"),
+  ).toBe("true");
   expect(host.querySelectorAll("button")).not.toHaveLength(0);
   expect(
     host.querySelectorAll('[aria-label="Save cards"] button'),
@@ -722,8 +735,10 @@ it("keeps the initial save bar and instruction through two selections of the sam
   expect(button("Phoenix, x2+")).toBeTruthy();
   await click("Save Pets");
   expect(
-    host.querySelector(".card-event-editor-status")?.textContent,
-  ).not.toContain(instruction);
+    host
+      .querySelector(".card-event-editor-status p")
+      ?.getAttribute("aria-hidden"),
+  ).toBe("true");
 });
 
 it("retains selected account and unsaved cards when Refresh only reads a different account", async () => {
@@ -735,6 +750,7 @@ it("retains selected account and unsaved cards when Refresh only reads a differe
       name: "Other",
       clan_tag: "#QYY",
       clan_name: "Other clan",
+      in_family: true,
       town_hall: 18,
     },
   ];
@@ -760,6 +776,7 @@ it("shows account Town Halls, clan details, duplicate tags and confirms account 
       town_hall: 18,
       clan_tag: "#QYY",
       clan_name: "Family",
+      in_family: true,
     },
     {
       tag: "#QYY",
@@ -767,6 +784,7 @@ it("shows account Town Halls, clan details, duplicate tags and confirms account 
       town_hall: 18,
       clan_tag: "#QYY",
       clan_name: "Family",
+      in_family: true,
     },
     {
       tag: "#PQQ",
@@ -774,6 +792,7 @@ it("shows account Town Halls, clan details, duplicate tags and confirms account 
       town_hall: null,
       clan_tag: null,
       clan_name: null,
+      in_family: true,
     },
   ];
   const scroll = vi
@@ -786,7 +805,7 @@ it("shows account Town Halls, clan details, duplicate tags and confirms account 
   expect(options.map((option) => option.getAttribute("aria-label"))).toEqual([
     "Warrior, Town Hall 18, Family, #PYY, selected",
     "Warrior, Town Hall 18, Family, #QYY",
-    "Unknown, Town Hall unknown, Clan unavailable",
+    "Unknown, Town Hall unknown, No clan",
   ]);
   expect(options[0].textContent).toContain("Family · #PYY");
   expect(
@@ -824,7 +843,13 @@ it("keeps conflict and draft when Load latest cannot read the selected account",
   await click("Phoenix, missing");
   await click("Save Pets");
   data.accounts = [
-    { tag: "#QYY", name: "Other", clan_tag: null, clan_name: null },
+    {
+      tag: "#QYY",
+      name: "Other",
+      clan_tag: null,
+      clan_name: null,
+      in_family: false,
+    },
   ];
   data.accounts_incomplete = true;
   data.collections = [];
@@ -919,4 +944,318 @@ it("keeps an unrelated visibility error after a successful Load latest", async (
   expect(host.textContent).toContain("Visibility update failed.");
   expect(button("Load latest")).toBeUndefined();
   expect(dirty).toHaveBeenLastCalledWith(false);
+});
+
+for (const clan of ["other", "none"]) {
+  it(`lets the member save ${clan}-clan cards and blocks Find trades locally`, async () => {
+    data.accounts[0] = {
+      ...data.accounts[0],
+      in_family: false,
+      clan_tag: clan === "other" ? "#QYY" : null,
+      clan_name: clan === "other" ? "Other clan" : null,
+    };
+    await mount();
+    expect(host.textContent).toContain(
+      "Members can see these cards when this account is in a family clan.",
+    );
+    await click("Phoenix, missing");
+    await click("Save Pets");
+    expect(api).toHaveBeenCalledWith(
+      "/event-cards/accounts/%23PYY/groups/pets",
+      "PATCH",
+      { revision: 0, missing: [], spare: [] },
+    );
+    await act(async () =>
+      host.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+    );
+    expect(
+      api.mock.calls.filter(([path]) => path.endsWith("/visibility")),
+    ).toHaveLength(1);
+    await click("Find trades");
+    expect(host.textContent).toContain("This account is not in a family clan");
+    expect(host.textContent).toContain(
+      "Find trades works when it joins a family clan.",
+    );
+    expect(host.textContent).not.toContain("Enter your cards first");
+    expect(api.mock.calls.some(([path]) => path.includes("/matches?"))).toBe(
+      false,
+    );
+  });
+}
+it("uses clan and family status in all 48 options and scrolls to the selected account", async () => {
+  data.accounts = Array.from({ length: 48 }, (_, i) => ({
+    tag: `#ACCOUNT${i}`,
+    name: `Warrior ${i}`,
+    town_hall: 18,
+    clan_tag: i % 3 === 2 ? null : "#QYY",
+    clan_name: i % 3 === 2 ? null : i % 3 === 1 ? "Other clan" : "Family",
+    in_family: i % 3 === 0,
+  }));
+  const scroll = vi
+    .spyOn(HTMLElement.prototype, "scrollIntoView")
+    .mockImplementation(() => {});
+  await mount();
+  await click("Account: Warrior 0, Town Hall 18, Family");
+  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(48);
+  expect(
+    document
+      .querySelector('[role="menuitem"][data-key="#ACCOUNT1"]')
+      ?.getAttribute("aria-label"),
+  ).toBe("Warrior 1, Town Hall 18, Other clan · Not a family clan");
+  expect(
+    document
+      .querySelector('[role="menuitem"][data-key="#ACCOUNT2"]')
+      ?.getAttribute("aria-label"),
+  ).toBe("Warrior 2, Town Hall 18, No clan");
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[role="menuitem"][data-key="#ACCOUNT47"]')!
+      .click(),
+  );
+  await click("Account: Warrior 47, Town Hall 18, No clan");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(
+    document
+      .querySelector('[data-roster-menu-selected="true"]')
+      ?.getAttribute("data-key"),
+  ).toBe("#ACCOUNT47");
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  const dialog = document.querySelector(".card-event-account-panel")!;
+  expect(
+    dialog.querySelector(".action-panel-heading .action-panel-close"),
+  ).toBeTruthy();
+  expect(
+    dialog.querySelector(".action-panel-content .action-panel-heading"),
+  ).toBeNull();
+});
+it.each([false, true])(
+  "distinguishes truly empty accounts from incomplete=%s",
+  async (incomplete) => {
+    data.accounts = [];
+    data.accounts_incomplete = incomplete;
+    await mount();
+    expect(host.textContent).toContain(
+      incomplete
+        ? "Linked accounts could not be checked"
+        : "No linked accounts",
+    );
+    if (incomplete)
+      expect(host.textContent).not.toContain("No linked accounts");
+    else expect(host.textContent).toContain("Link an account, then refresh.");
+  },
+);
+it("retains the page and shows the family message if a selected account leaves before Find trades", async () => {
+  data.collections[0].groups.pets = {
+    missing: ["phoenix"],
+    spare: [],
+    revision: 1,
+    saved_at: null,
+  };
+  const previous = api.getMockImplementation()!;
+  api.mockImplementation((path, method, body) =>
+    path.includes("/matches?")
+      ? Promise.reject(
+          new ApiError("This account is not in a family clan", 403),
+        )
+      : previous(path, method, body),
+  );
+  await mount();
+  await click("Find trades");
+  expect(host.textContent).toContain("This account is not in a family clan");
+  expect(host.textContent).toContain(
+    "Find trades works when it joins a family clan.",
+  );
+  await click("My cards");
+  expect(button("Phoenix, missing")).toBeTruthy();
+});
+it("shows only the open group's save button with two drafts and saves each separately", async () => {
+  await mount();
+  await click("Phoenix, missing");
+  await click("Heroes");
+  await click("Barbarian King, missing");
+  expect(button("Save Pets")).toBeUndefined();
+  await click("Save Heroes");
+  expect(
+    api.mock.calls
+      .filter(([, method]) => method === "PATCH")
+      .map(([path]) => path),
+  ).toEqual(["/event-cards/accounts/%23PYY/groups/heroes"]);
+  await click("Pets · Unsaved");
+  expect(button("Phoenix, have")).toBeTruthy();
+  await click("Save Pets");
+  expect(
+    api.mock.calls
+      .filter(([, method]) => method === "PATCH")
+      .map(([path]) => path),
+  ).toEqual([
+    "/event-cards/accounts/%23PYY/groups/heroes",
+    "/event-cards/accounts/%23PYY/groups/pets",
+  ]);
+});
+
+it("clears previously loaded trades when the account leaves before the next page", async () => {
+  data.collections[0].groups.pets = {
+    missing: ["phoenix"],
+    spare: [],
+    revision: 1,
+    saved_at: null,
+  };
+  const previous = api.getMockImplementation()!;
+  let matchReads = 0;
+  api.mockImplementation((path, method, body) => {
+    if (!path.includes("/matches?")) return previous(path, method, body);
+    matchReads += 1;
+    return matchReads === 1
+      ? Promise.resolve({
+          have: [],
+          need: [],
+          offset: 0,
+          limit: 50,
+          has_more: true,
+        })
+      : Promise.reject(
+          new ApiError("This account is not in a family clan", 403),
+        );
+  });
+  await mount();
+  await click("Find trades");
+  expect(button("Load more")).toBeTruthy();
+  await click("Load more");
+  expect(host.textContent).toContain("This account is not in a family clan");
+  expect(button("Load more")).toBeUndefined();
+  expect(host.textContent).not.toContain("Members who have a card you need");
+});
+
+it.each([
+  {
+    clan_tag: "#QYY",
+    clan_name: "Other clan",
+    line: "Other clan · Not a family clan",
+  },
+  { clan_tag: null, clan_name: null, line: "No clan" },
+])(
+  "shows the single account's $line without opening an account menu",
+  async ({ clan_tag, clan_name, line }) => {
+    data.accounts[0] = {
+      ...data.accounts[0],
+      clan_tag,
+      clan_name,
+      in_family: false,
+    };
+    await mount();
+    const identity = host.querySelector(".card-event-single-account")!;
+    expect(identity.querySelector("h2")?.textContent).toBe("Fixture warrior");
+    expect(identity.querySelector("p")?.textContent).toBe(line);
+    expect(host.querySelector('[aria-haspopup="menu"]')).toBeNull();
+    await click("Find trades");
+    expect(
+      host.querySelector(".card-event-single-account p")?.textContent,
+    ).toBe(line);
+    expect(host.textContent).toContain("This account is not in a family clan");
+  },
+);
+
+it("exposes loaded accounts after a partial refresh while keeping the unavailable selection read-only", async () => {
+  await mount();
+  await click("Phoenix, missing");
+  data.accounts = [
+    {
+      tag: "#QYY",
+      name: "Straße",
+      clan_tag: "#QYY",
+      clan_name: "Family",
+      in_family: true,
+    },
+    {
+      tag: "#RRR",
+      name: "Strasse z",
+      clan_tag: null,
+      clan_name: null,
+      in_family: false,
+    },
+  ];
+  data.accounts_incomplete = true;
+  data.collections = [{ ...blank(), tag: "#QYY" }];
+  await click("Refresh");
+  expect(button("Phoenix, have").disabled).toBe(true);
+  expect(button("Save Pets").disabled).toBe(true);
+  expect(
+    host.querySelector<HTMLInputElement>('[role="switch"]')!.disabled,
+  ).toBe(true);
+  await click("Find trades");
+  expect(api.mock.calls.some(([path]) => path.includes("/matches?"))).toBe(
+    false,
+  );
+  await click("My cards");
+  await click("Account: Select an account");
+  expect(document.querySelector('[data-key="#PYY"]')).toBeNull();
+  expect(
+    host.querySelector(".card-event-unavailable-account")?.textContent,
+  ).toContain("Fixture warriorFixture clan · Could not load account");
+  expect(
+    [...document.querySelectorAll('[role="menuitem"]')].map((row) =>
+      row.getAttribute("data-key"),
+    ),
+  ).toEqual(["#QYY", "#RRR"]);
+  await act(async () =>
+    document.querySelector<HTMLElement>('[data-key="#QYY"]')!.click(),
+  );
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Discard unsaved cards?",
+  );
+  await click("Cancel");
+  expect(button("Phoenix, have").disabled).toBe(true);
+  await click("Account: Select an account");
+  await act(async () =>
+    document.querySelector<HTMLElement>('[data-key="#QYY"]')!.click(),
+  );
+  await click("Discard");
+  expect(button("Phoenix, missing").disabled).toBe(false);
+  expect(button("Save Pets").disabled).toBe(false);
+  expect(button("Account: Straße, Town Hall unknown, Family")).toBeTruthy();
+  expect(
+    api.mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(0);
+});
+
+it("shows a retry notice for initial partial accounts while keeping loaded accounts usable", async () => {
+  data.accounts_incomplete = true;
+  await mount();
+  expect(host.textContent).toContain(
+    "Some linked accounts could not be checked. Try again.",
+  );
+  expect(button("Phoenix, missing").disabled).toBe(false);
+  expect(button("Save Pets").disabled).toBe(false);
+  expect(
+    host.querySelector<HTMLInputElement>('[role="switch"]')!.disabled,
+  ).toBe(false);
+  expect(host.textContent).not.toContain("No linked accounts");
+  data.accounts_incomplete = false;
+  await click("Try again");
+  expect(host.textContent).not.toContain(
+    "Some linked accounts could not be checked. Try again.",
+  );
+  await click("Save Pets");
+  expect(
+    api.mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(1);
+});
+
+it("reserves inaccessible update text until the first save without moving its element", async () => {
+  data.collections[0].updated_at = new Date().toISOString();
+  await mount();
+  const stamp = host.querySelector(".card-event-visibility-toolbar small")!;
+  expect(stamp.classList.contains("is-reserved")).toBe(true);
+  expect(stamp.getAttribute("aria-hidden")).toBe("true");
+  expect(stamp.textContent).toBe("Updated just now");
+  await click("Phoenix, missing");
+  await click("Heroes");
+  await click("Barbarian King, missing");
+  await click("Save Heroes");
+  expect(host.querySelector(".card-event-visibility-toolbar small")).toBe(
+    stamp,
+  );
+  expect(stamp.classList.contains("is-reserved")).toBe(false);
+  expect(stamp.hasAttribute("aria-hidden")).toBe(false);
+  expect(stamp.textContent).toContain("Updated");
 });

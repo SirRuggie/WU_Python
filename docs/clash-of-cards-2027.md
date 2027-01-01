@@ -14,18 +14,32 @@ collections. The role stays selected while the event is on. A failed role
 lookup requires the member to try again.
 
 The event uses linked ClashKing and ClashPerk accounts in the Warriors United
-server. Accounts that load remain available if another linked account or link
-source fails. An account that could not be loaded cannot be selected. Match
-candidates must be members of family clans. **Show my cards** controls whether
-a collection appears to other members.
+server. Members can view, save and change **Show my cards** for every linked
+account that loads, including accounts in other clans and accounts with no clan.
+The server checks ownership on each read and write and supplies the
+`in_family` flag from the current family clan list. The account control marks
+other clans as **Not a family clan** and shows **No clan** where applicable.
+
+Accounts that load remain available if another linked account or link source
+fails. A partial refresh preserves the selected account and its draft. The
+empty state appears only after both link sources succeed with no linked
+accounts. Player lookups retain the five-at-a-time limit and 20-second deadline.
+
+Everyone, individual member pages, Find trades and Discord Ask use current
+family membership. Accounts outside the family are excluded from other
+members' results and counts. Ask checks both accounts. A saved visible
+collection becomes eligible when its account joins a family clan, without a
+new save.
 
 The dashboard and Discord list linked accounts by Town Hall from highest to
 lowest, with unknown levels last. Equal levels sort by account name and then
 tag. The Town Hall comes from the existing player lookup and is read-only.
 The dashboard shows the Town Hall and clan in the account menu. If two
 accounts have the same name, Town Hall and clan, both rows show their tags.
-The dashboard opens on the first account and keeps the selected account and
-its draft when a partial refresh cannot load that account. A failed lookup offers a retry.
+The dashboard starts on the first account. Its account menu scrolls to the
+selected account and keeps Close available while the list scrolls. Discord
+shows up to 25 accounts per page and opens the page containing the selected
+account.
 
 ## Saving and matching
 
@@ -36,9 +50,10 @@ A save checks only that group's revision. If another save changes it first,
 the editor keeps the draft and offers to load the latest group.
 
 An unentered group shows its instruction until the first save. The bottom
-save bar is available immediately, so the first selection leaves the cards
-in place and a member can save the group without first editing a card.
-**Back to everyone** restores focus to the member who opened the detail.
+save bar shows the open group's Save button and saves only that group.
+The card layout leaves space for the hint after the first save.
+**Back to everyone** restores focus to the member who opened the detail
+after the directory loads.
 
 The two match lists prioritize two-way trades, then same-clan members, then
 recent updates. Trade suggestions use the same group by default, based on the

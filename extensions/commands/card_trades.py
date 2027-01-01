@@ -60,7 +60,7 @@ class Panel:
     group: str = "common_equipment"
     screen: str = "home"
     page: int = 0
-    account_page: int = 0
+    account_page: int | None = None
     card: str = ""
     holder: str = ""
     drafts: dict[tuple[str, str], Draft] = field(default_factory=dict)
@@ -119,6 +119,16 @@ def _account_emoji(account):
     return hikari.UNDEFINED
 
 
+def _clan_line(account):
+    if not account.get("clan_tag"):
+        return "No clan"
+    name = account.get("clan_name") or account["clan_tag"]
+    if account.get("in_family", True):
+        return name
+    short_name = str(name).encode("utf-16-le")[:160].decode("utf-16-le", errors="ignore")
+    return f"{short_name} · Not a family clan"
+
+
 def _account_menu(panel, accounts):
     options = []
     for account in accounts:
@@ -128,13 +138,28 @@ def _account_menu(panel, accounts):
         label = account["name"] if emoji is not hikari.UNDEFINED else f"{fallback} {account['name']}"
         options.append(Option(
             label=_text(label, 100), value=account["tag"],
-            description=_text(account.get("clan_name"), 100) or hikari.UNDEFINED,
+            description=_text(_clan_line(account), 100),
             emoji=emoji, is_default=account["tag"] == panel.tag,
         ))
     return Row(components=[Select(
         custom_id=_id(panel, "account"), placeholder="Select an account",
         options=options, min_values=1, max_values=1,
     )])
+
+
+def _account_controls(panel, accounts):
+    if panel.account_page is None:
+        panel.account_page = next((index // 25 for index, item in enumerate(accounts)
+                                   if item["tag"] == panel.tag), 0)
+    panel.account_page = min(max(0, panel.account_page), (len(accounts) - 1) // 25)
+    page = accounts[panel.account_page * 25:(panel.account_page + 1) * 25]
+    components = [_account_menu(panel, page)]
+    if len(accounts) > 25:
+        components.append(Row(components=[
+            _button(panel, "accounts_previous", "Previous accounts", disabled=panel.account_page == 0),
+            _button(panel, "accounts_next", "Next accounts", disabled=(panel.account_page + 1) * 25 >= len(accounts)),
+        ]))
+    return components
 
 
 def _age(at):
@@ -176,7 +201,7 @@ async def authorize(ctx, mongo, bot, coc_client):
                                 owner_ids=OWNER_IDS, role_ids=roles)
     family = await access.family_clans(mongo)
     accounts = await access.load_accounts(uid, coc_client.get_player)
-    return access.eligible_accounts(accounts, family), family
+    return access.account_membership(accounts, family), family
 
 
 async def _current_access(ctx, mongo, bot):
@@ -202,6 +227,8 @@ def _identity(panel, account):
 
 
 async def candidate(panel, store, account, accounts, family, current):
+    access.owned_account(accounts, panel.tag)
+    access.require_family(account, family, current)
     if panel.holder in {row["tag"] for row in accounts}:
         raise CardAccessError("Select another member's account.")
     try:
@@ -227,7 +254,9 @@ def _home(panel, account, row):
     emoji = _account_emoji(account)
     level = account.get("town_hall")
     prefix = str(emoji) if emoji is not hikari.UNDEFINED else f"TH{level}" if level else "TH —"
-    lines = [f"## {prefix} {_text(account['name'])}", f"{_text(account['clan_name'])} · {_age(row.get('updated_at'))}"]
+    lines = [f"## {prefix} {_text(account['name'])}", f"{_text(_clan_line(account), 100)} · {_age(row.get('updated_at'))}"]
+    if account.get("in_family") is False:
+        lines.append("Members can see these cards when this account is in a family clan.")
     for group in card_season.GROUPS:
         summary = card_season.group_summary(row, group["id"])
         counts = (f"{summary['collected']}/{summary['total']} collected · {summary['missing']} missing · {summary['spare']} spare"
@@ -319,25 +348,30 @@ async def _ask_screen(panel, store, account, accounts, family, current):
     return components
 
 
+def _family_message(panel):
+    return [Text(content="## This account is not in a family clan\nFind trades works when it joins a family clan."),
+            Row(components=[_button(panel, "home", "Home")])]
+
+
 async def render(panel, accounts, family, store, *, notice="", error=False, current=None):
     components = [Text(content="# Clash of Cards")]
     if notice:
         components.append(Text(content=notice))
+    if getattr(accounts, "failed_tags", ()) or getattr(accounts, "source_failed", False):
+        components.append(Text(content="Some linked accounts could not be checked. Try again."))
+        components.append(Row(components=[_button(panel, "resume", "Try again")]))
     if not accounts:
-        components.append(Text(content="No linked accounts in family clans. Link an account and try again."))
+        components.append(Text(content="## No linked accounts\nLink an account, then refresh."))
         return [Container(accent_color=WU_RED if error else WU_GOLD, components=components)]
     if not panel.tag:
         panel.tag = accounts[0]["tag"]
     account = access.owned_account(accounts, panel.tag)
     row = await store.read(panel.tag)
     if len(accounts) > 1:
-        panel.account_page = min(max(0, panel.account_page), (len(accounts) - 1) // 25)
-        page = accounts[panel.account_page * 25:(panel.account_page + 1) * 25]
-        components.append(_account_menu(panel, page))
-        if len(accounts) > 25:
-            components.append(Row(components=[_button(panel, "accounts_previous", "Previous accounts", disabled=panel.account_page == 0),
-                                              _button(panel, "accounts_next", "Next accounts", disabled=(panel.account_page + 1) * 25 >= len(accounts))]))
-    if panel.screen == "update":
+        components.extend(_account_controls(panel, accounts))
+    if panel.screen in {"matches", "ask"} and (account["clan_tag"] not in family or (current is not None and current.get(panel.tag) not in family)):
+        components.extend(_family_message(panel))
+    elif panel.screen == "update":
         components.extend(_update(panel, row))
     elif panel.screen == "matches":
         components.extend(await _matches(panel, store, account, accounts, family, current))
@@ -349,8 +383,13 @@ async def render(panel, accounts, family, store, *, notice="", error=False, curr
 
 
 async def send_ask(panel, ctx, store, mongo, bot, coc_client, account, accounts, family):
+    access.owned_account(accounts, panel.tag)
+    access.require_family(account, family)
     current = await membership(coc_client, family)
-    await candidate(panel, store, account, accounts, family, current)
+    holder, _ = await candidate(panel, store, account, accounts, family, current)
+    linked = await access.load_accounts(holder["discord_id"], coc_client.get_player)
+    current_holder = access.owned_account(linked, panel.holder)
+    access.require_family(current_holder, family, current)
     try:
         receipt = await store.record_ask(panel.tag, panel.owner, panel.holder, panel.card, family,
                                          own_account=_identity(panel, account), current_membership=current)
@@ -421,15 +460,22 @@ async def operate(panel, action, values, ctx, mongo, bot, coc_client):
     store = CardCollections(mongo)
     if not accounts:
         return await render(panel, accounts, family, store)
+    if action == "account":
+        selected = access.owned_account(accounts, values[0] if len(values) == 1 else "")
+        panel.tag, panel.screen, panel.page = selected["tag"], "home", 0
+        panel.account_page = next(index for index, item in enumerate(accounts) if item["tag"] == panel.tag) // 25
+        return await render(panel, accounts, family, store)
     if not panel.tag:
         panel.tag = accounts[0]["tag"]
-    account = access.owned_account(accounts, panel.tag)
+    try:
+        account = access.owned_account(accounts, panel.tag)
+    except access.CardServiceUnavailable as exc:
+        if action in {"accounts_previous", "accounts_next"}:
+            panel.account_page = min(max(0, (panel.account_page or 0) + (-1 if action.endswith("previous") else 1)), (len(accounts) - 1) // 25)
+        return await retry_screen(panel, str(exc), store, accounts=accounts)
     notice = ""
     current = None
-    if action == "account":
-        access.owned_account(accounts, values[0] if len(values) == 1 else "")
-        panel.tag, panel.screen, panel.page = values[0], "home", 0
-    elif action == "group":
+    if action == "group":
         if len(values) != 1 or values[0] not in card_season.GROUPS_BY_ID:
             raise ValueError("Select a card group.")
         panel.group, panel.card, panel.holder, panel.page = values[0], "", "", 0
@@ -475,7 +521,7 @@ async def operate(panel, action, values, ctx, mongo, bot, coc_client):
     elif action in {"previous", "next"}:
         panel.page = max(0, panel.page + (-1 if action == "previous" else 1))
     elif action in {"accounts_previous", "accounts_next"}:
-        panel.account_page = min(max(0, panel.account_page + (-1 if action.endswith("previous") else 1)), (len(accounts) - 1) // 25)
+        panel.account_page = min(max(0, (panel.account_page or 0) + (-1 if action.endswith("previous") else 1)), (len(accounts) - 1) // 25)
     elif action == "send":
         if panel.screen != "ask" or not panel.card or not panel.holder:
             raise ValueError("Select a card and a member.")
@@ -484,7 +530,7 @@ async def operate(panel, action, values, ctx, mongo, bot, coc_client):
             return await retry_screen(panel, notice, store, label="Back")
     else:
         raise ValueError("Run /cards again.")
-    if panel.screen in {"matches", "ask"}:
+    if panel.screen in {"matches", "ask"} and account["clan_tag"] in family:
         current = await membership(coc_client, family)
     return await render(panel, accounts, family, store, notice=notice, current=current,
                         error=notice.startswith(("Discord refused", "The Ask result")))
@@ -494,7 +540,7 @@ def error_screen(text):
     return [Container(accent_color=WU_RED, components=[Text(content="# Clash of Cards"), Text(content=text)])]
 
 
-async def retry_screen(panel, message, store, *, label="Try again"):
+async def retry_screen(panel, message, store, *, label="Try again", accounts=None):
     components = [Text(content="# Clash of Cards"), Text(content=message)]
     changed = False
     try:
@@ -511,6 +557,8 @@ async def retry_screen(panel, message, store, *, label="Try again"):
         pass
     if changed:
         components.append(Text(content="Your card draft is kept."))
+    if accounts:
+        components.extend(_account_controls(panel, accounts))
     components.append(Row(components=[_button(panel, "resume", label)]))
     return [Container(accent_color=WU_RED, components=components)]
 
@@ -534,6 +582,8 @@ async def handle(ctx, action_id: str, mongo: MongoClient = lightbulb.di.INJECTED
         except RecoverableCardAccessError as exc:
             return await retry_screen(panel, str(exc), CardCollections(mongo), label="Back")
         except CardAccessError as exc:
+            if str(exc) == "This account is not in a family clan":
+                return [Container(accent_color=WU_RED, components=[Text(content="# Clash of Cards"), *_family_message(panel)])]
             return error_screen(str(exc))
         except (access.CardServiceUnavailable, ValueError) as exc:
             return await retry_screen(panel, str(exc), CardCollections(mongo),

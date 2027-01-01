@@ -109,8 +109,7 @@ def test_failed_player_is_omitted_when_another_loaded_and_cannot_be_selected(fai
         return {"tag":tag,"name":"Player","current_clan_tag":"#G2Y"}
     rows = asyncio.run(access.load_accounts("123", player, resolver=resolve))
     assert [row["tag"] for row in rows] == ["#P2Y"]
-    expected = CardAccessError if getattr(failure,"status",None) == 404 else access.CardServiceUnavailable
-    with pytest.raises(expected):
+    with pytest.raises(access.CardServiceUnavailable):
         access.owned_account(rows,"#Q2Y")
 
 
@@ -166,7 +165,7 @@ def test_no_family_profile_with_source_failure_is_unavailable():
 
 
 @pytest.mark.parametrize("kind", ["coc", "provider", "http"])
-def test_deleted_profile_plus_outside_is_normal_no_family(kind):
+def test_deleted_profile_plus_outside_keeps_failure_metadata(kind):
     import coc
     from cwl_web.providers import ProviderUnavailable
     if kind=="coc":
@@ -182,8 +181,13 @@ def test_deleted_profile_plus_outside_is_normal_no_family(kind):
             raise failure
         return {"tag":tag,"name":"Outside","current_clan_tag":"#G2Y"}
     rows=asyncio.run(access.load_accounts("123",player,resolver=resolve))
-    assert access.eligible_accounts(rows,{"#L2Y":"Family"})==[]
-    with pytest.raises(CardAccessError):
+    assert rows.failed_tags == frozenset({"#P2Y"})
+    annotated = access.account_membership(rows, {"#L2Y": "Family"})
+    assert [row["tag"] for row in annotated] == ["#Q2Y"]
+    assert annotated[0]["in_family"] is False
+    with pytest.raises(access.CardServiceUnavailable):
+        access.eligible_accounts(rows,{"#L2Y":"Family"})
+    with pytest.raises(access.CardServiceUnavailable):
         access.owned_account(rows,"#P2Y")
 
 
@@ -223,3 +227,9 @@ def test_partial_link_source_keeps_missing_selected_account_recoverable():
     assert access.owned_account(accounts, "#Q2Y") == {"tag": "#Q2Y"}
     with pytest.raises(CardAccessError):
         access.owned_account(access.LinkedAccounts([{"tag": "#Q2Y"}]), "#P2Y")
+
+
+def test_deleted_linked_profile_stays_unavailable_until_links_are_confirmed_empty():
+    resolver = AsyncMock(return_value=recruit_links.LinksResult(sources={"#P2Y": ("ClashPerk",)}))
+    with pytest.raises(access.CardServiceUnavailable, match="Linked accounts could not be checked"):
+        asyncio.run(access.load_accounts("123", AsyncMock(side_effect=web.HTTPNotFound()), resolver=resolver))

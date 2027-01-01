@@ -228,3 +228,38 @@ it("returns keyboard focus to the member after Back to everyone", async () => {
   expect(document.activeElement).toBe(button("Fixture member"));
   expect(host.querySelector("input")!.value).toBe("member");
 });
+
+it("waits for the returned list before restoring focus after keyboard Back to everyone", async () => {
+  await act(async () => button("Fixture member").click());
+  await flush();
+  let release: (value: unknown) => void = () => {};
+  api.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const back = button("Back to everyone");
+  back.focus();
+  await act(async () =>
+    back.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    ),
+  );
+  // Native activation is dispatched explicitly in happy-dom.
+  await act(async () => back.click());
+  await flush();
+  expect(host.textContent).toContain("Loading members…");
+  expect(document.activeElement).not.toBe(host.querySelector("h2"));
+  await act(async () =>
+    release({
+      accounts: [member],
+      card_results: [],
+      offset: 0,
+      limit: 25,
+      has_more: false,
+    }),
+  );
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(document.activeElement).toBe(button("Fixture member"));
+});

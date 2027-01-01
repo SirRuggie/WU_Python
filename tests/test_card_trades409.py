@@ -569,7 +569,7 @@ def test_definitively_refused_ask_uses_back_and_saved_group_comparison(env):
     asyncio.run(exercise())
 
 
-def test_confirmed_deleted_selected_account_is_denied_without_account_switch(env):
+def test_failed_404_selected_account_keeps_retry_without_account_switch(env):
     async def exercise():
         panel = cards._remember(UID)
         panel.tag, panel.group, panel.screen = OWN, 'pets', 'update'
@@ -588,7 +588,9 @@ def test_confirmed_deleted_selected_account_is_denied_without_account_switch(env
         cards.access.load_accounts.side_effect = linked
         result = await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
                                     bot=env.bot, coc_client=env.coc)
-        assert all(part['type'] == 10 for part in result[0].build()[0]['components'])
+        assert "Linked accounts could not be checked. Try again." in text(result)
+        assert "Your card draft is kept." in text(result)
+        assert result[0].build()[0]["components"][-1]["components"][0]["label"] == "Try again"
         assert panel.tag == OWN and panel.drafts[(OWN, 'pets')].have == [CARD]
         assert not env.mongo.card_collections.rows
     asyncio.run(exercise())
@@ -711,4 +713,90 @@ def test_account_page_shrink_keeps_selected_account_and_valid_menu(env):
         assert menu["options"][0]["default"]
         assert env.panel.tag == OWN
         assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+def test_all_linked_profiles_returning_404_show_unavailable_not_empty(env):
+    async def exercise():
+        async def resolve(*args, **kwargs):
+            return NS(sources={OWN: ('ClashPerk',)}, unavailable=(), forward_unavailable=())
+        async def player(tag):
+            failure = RuntimeError('Synthetic linked profile missing')
+            failure.status = 404
+            raise failure
+        async def linked(uid, fetch):
+            return await actual_load_accounts(uid, player, resolver=resolve)
+        cards.access.load_accounts.side_effect = linked
+        panel = cards._remember(UID)
+        panel.tag = OWN
+        result = await cards.handle(env.ctx, panel.token + '|home', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Linked accounts could not be checked. Try again.' in text(result)
+        assert 'No linked accounts' not in text(result)
+        assert panel.tag == OWN
+        assert result[0].build()[0]['components'][-1]['components'][0]['label'] == 'Try again'
+        assert not env.mongo.card_collections.rows
+    asyncio.run(exercise())
+
+
+def test_partial_timeout_keeps_selection_draft_and_offers_explicit_loaded_account_switch(env):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.tag, panel.group, panel.screen = OWN, 'pets', 'update'
+        await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        draft = panel.drafts[(OWN, 'pets')]
+        loaded = {**env.account, 'tag': '#RYY', 'name': 'Loaded account'}
+        async def resolve(*args, **kwargs):
+            return NS(sources={OWN: ('ClashPerk',), '#RYY': ('ClashKing',)},
+                      unavailable=(), forward_unavailable=())
+        async def player(tag):
+            if tag == OWN:
+                raise TimeoutError('Synthetic player timeout')
+            return loaded
+        async def linked(uid, fetch):
+            return await actual_load_accounts(uid, player, resolver=resolve)
+        cards.access.load_accounts.side_effect = linked
+        result = await cards.handle(env.ctx, panel.token + '|save', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Linked accounts could not be checked. Try again.' in text(result)
+        assert panel.tag == OWN and panel.drafts[(OWN, 'pets')] is draft
+        menu = next(part['components'][0] for part in result[0].build()[0]['components']
+                    if part['type'] == 1 and part['components'][0]['type'] == 3)
+        assert [option['value'] for option in menu['options']] == ['#RYY']
+        env.ctx.interaction.values = ['#RYY']
+        await cards.handle(env.ctx, panel.token + '|account', mongo=env.mongo, bot=env.bot, coc_client=env.coc)
+        assert panel.tag == '#RYY' and panel.drafts[(OWN, 'pets')] is draft
+        assert not env.mongo.card_collections.rows
+        env.ctx.interaction.values = [OTHER]
+        result = await cards.handle(env.ctx, panel.token + '|account', mongo=env.mongo, bot=env.bot, coc_client=env.coc)
+        assert 'Select one of your linked accounts.' in text(result)
+        assert panel.tag == '#RYY' and panel.drafts[(OWN, 'pets')] is draft
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('failure', ['profile', 'source'])
+def test_partial_initial_accounts_show_incomplete_notice_and_retry_while_remaining_usable(env, failure):
+    async def exercise():
+        panel = cards._remember(UID)
+        panel.group = "pets"
+        cards.access.load_accounts.side_effect = None
+        cards.access.load_accounts.return_value = cards.access.LinkedAccounts(
+            [deepcopy(env.account)], failed_tags=[OTHER] if failure == 'profile' else (),
+            source_failed=failure == 'source')
+        result = await cards.operate(panel, 'home', [], env.ctx, env.mongo, env.bot, env.coc)
+        assert text(result).count('Some linked accounts could not be checked. Try again.') == 1
+        assert 'Update cards' in str(result[0].build())
+        assert panel.tag == OWN
+        retry = next(part['components'][0] for part in result[0].build()[0]['components']
+                     if part['type'] == 1 and part['components'][0].get('label') == 'Try again')
+        assert retry['custom_id'] == cards._id(panel, 'resume')
+        await cards.operate(panel, 'update', [], env.ctx, env.mongo, env.bot, env.coc)
+        await cards.operate(panel, 'have', [CARD], env.ctx, env.mongo, env.bot, env.coc)
+        await cards.operate(panel, 'save', [], env.ctx, env.mongo, env.bot, env.coc)
+        assert CARD not in (await env.store.read(OWN))['groups']['pets']['missing']
+        cards.access.load_accounts.return_value = cards.access.LinkedAccounts([deepcopy(env.account)])
+        result = await cards.handle(env.ctx, panel.token + '|resume', mongo=env.mongo,
+                                    bot=env.bot, coc_client=env.coc)
+        assert 'Some linked accounts could not be checked.' not in text(result)
+        assert panel.tag == OWN
     asyncio.run(exercise())

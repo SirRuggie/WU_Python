@@ -2479,7 +2479,6 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
         with app["store"].tx() as db:
             db.execute("INSERT OR IGNORE INTO seasons(label,signup_open) VALUES ('Development season',1)")
     app["providers"] = providers or LiveProviders()
-    app["card_event_membership_cache"] = {"lock": asyncio.Lock()}
     app["oauth_states"] = OrderedDict()
     app["auth_rate_buckets"] = OrderedDict()
     app["oauth"] = oauth or {"client_id": os.getenv("CWL_DISCORD_CLIENT_ID", ""), "client_secret": os.getenv("CWL_DISCORD_CLIENT_SECRET", ""), "redirect_uri": os.getenv("CWL_DISCORD_REDIRECT_URI", "")}

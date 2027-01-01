@@ -296,3 +296,11 @@
   display: block;
   margin-top: 8px;
 }
+
+.card-event-editor-status > p.is-reserved,
+.card-event-visibility-toolbar > small.is-reserved {
+  visibility: hidden;
+}
+.card-event-account-panel .action-panel-heading {
+  flex-shrink: 0;
+}

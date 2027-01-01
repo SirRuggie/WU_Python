@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 from functools import wraps
-import time
 
 from aiohttp import web
 from pymongo.errors import PyMongoError
@@ -17,7 +16,6 @@ from .access_settings import member_roles
 from .server_management import discord, mongo
 
 API = "/api/cwl/event-cards"
-_membership_clock = time.monotonic
 
 
 def adapted(handler):
@@ -106,29 +104,19 @@ async def _accounts(request, uid, family=None):
     provider = request.app["providers"]
     rows = await access.load_accounts(uid, provider.player,
                                       resolver=request.app.get("card_event_link_resolver"))
-    return access.eligible_accounts(rows, family) if family is not None else rows
+    return access.account_membership(rows, family) if family is not None else rows
 
 
 async def _owned(request, db):
     actor = await _require(request, db)
     family = await access.family_clans(db)
     accounts = await _accounts(request, actor["user_id"])
-    account = access.owned_account(access.eligible_accounts(accounts, family), request.match_info["tag"])
+    account = access.owned_account(access.account_membership(accounts, family), request.match_info["tag"])
     return actor, account, family, [row["tag"] for row in accounts]
 
 
 async def _membership(request, family):
-    cache = request.app["card_event_membership_cache"]
-    tags = tuple(sorted(family))
-    async with cache["lock"]:
-        now = _membership_clock()
-        if cache.get("tags") == tags and now < cache.get("until", 0):
-            return cache["members"].copy()
-        cache.pop("members", None)
-        cache["until"] = 0
-        members = await access.current_membership(family, request.app["providers"].clan_roster)
-        cache.update(tags=tags, until=now + 30, members=members)
-        return members.copy()
+    return await access.current_membership(family, request.app["providers"].clan_roster)
 
 
 def _public(row, family, *, account=None):
@@ -263,7 +251,9 @@ async def matches(request):
     offset, limit = _page(request)
     async with mongo(request) as db:
         actor, account, family, owned_tags = await _owned(request, db)
+        access.require_family(account, family)
         membership = await _membership(request, family)
+        access.require_family(account, family, membership)
         found = await CardCollections(db).matches(
             account["tag"], family, offset=offset, limit=limit, owned_tags=owned_tags,
             current_membership=membership,
