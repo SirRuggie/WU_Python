@@ -30,7 +30,8 @@ const button = (name: string) =>
   [...document.querySelectorAll("button")].find(
     (element) =>
       element.textContent === name ||
-      (name === "Save" && element.textContent === "Save Pets") ||
+      (name === "Save" &&
+        ["Save Pets", "Saving…"].includes(element.textContent || "")) ||
       element.getAttribute("aria-label") === name,
   )!;
 async function click(name: string) {
@@ -187,9 +188,9 @@ it("retains a draft while switching groups and reports unsaved work", async () =
   await mount();
   await click("Phoenix, missing");
   expect(dirty).toHaveBeenLastCalledWith(true);
-  await click("Heroes · Not entered");
+  await click("Heroes");
   expect(button("Barbarian King, missing")).toBeTruthy();
-  await click("Pets · Not entered · Unsaved");
+  await click("Pets · Unsaved");
   expect(button("Phoenix, have")).toBeTruthy();
   expect(host.querySelector("dialog")).toBeNull();
 });
@@ -290,7 +291,7 @@ it("keeps a conflict within its group and allows another group to save", async (
   await mount();
   await click("Phoenix, missing");
   await click("Save");
-  await click("Heroes · Not entered");
+  await click("Heroes");
   expect(button("Save Heroes").disabled).toBe(false);
   await click("Save Heroes");
   expect(api).toHaveBeenCalledWith(
@@ -299,7 +300,7 @@ it("keeps a conflict within its group and allows another group to save", async (
     { revision: 0, missing: ["king"], spare: [] },
   );
   expect(dirty).toHaveBeenLastCalledWith(true);
-  await click("Pets · Not entered · Unsaved");
+  await click("Pets · Unsaved");
   expect(button("Save").disabled).toBe(true);
   expect(button("Phoenix, have")).toBeTruthy();
 });
@@ -324,7 +325,7 @@ it("uses the visibility revision independently of group revisions", async () => 
 it("review: saves the dirty group after another group opens", async () => {
   await mount();
   await click("Phoenix, missing");
-  await click("Heroes · Not entered");
+  await click("Heroes");
   await click("Save Pets");
   expect(
     api.mock.calls
@@ -347,13 +348,13 @@ it("review: loading a conflicted group preserves the other draft", async () => {
   );
   await mount();
   await click("Phoenix, missing");
-  await click("Heroes · Not entered");
+  await click("Heroes");
   await click("Barbarian King, missing");
-  await click("Pets · Not entered · Unsaved");
+  await click("Pets · Unsaved");
   await click("Save Pets");
   await click("Load latest");
   if (document.querySelector("dialog")) await click("Discard");
-  await click("Heroes · Not entered · Unsaved");
+  await click("Heroes · Unsaved");
   expect(button("Barbarian King, have")).toBeTruthy();
 });
 it("review: preserves the original revision of another group's draft after a save response", async () => {
@@ -371,7 +372,7 @@ it("review: preserves the original revision of another group's draft after a sav
   });
   await mount();
   await click("Phoenix, missing");
-  await click("Heroes · Not entered");
+  await click("Heroes");
   await click("Barbarian King, missing");
   await click("Save Pets");
   await click("Save Heroes");
@@ -389,9 +390,9 @@ it("review: an inline first-save conflict remains bound to that group after swit
       : previous(path, method, body),
   );
   await mount();
-  await click("Heroes · Not entered");
+  await click("Heroes");
   await click("Save Heroes");
-  await click("Pets · Not entered");
+  await click("Pets");
   expect(
     document.querySelector('[aria-label="Save cards"]')?.textContent,
   ).toContain("Load latest");
@@ -420,7 +421,7 @@ for (const status of [409, 500]) {
     );
     await mount();
     await click("Phoenix, missing");
-    await click("Heroes · Not entered");
+    await click("Heroes");
     await click("Save Heroes");
     const bar = host.querySelector('[aria-label="Save cards"]')!;
     expect(bar.textContent).toContain("Save Heroes");
@@ -441,7 +442,7 @@ for (const status of [409, 500]) {
         api.mock.calls.filter(([path]) => path.endsWith("/groups/heroes")),
       ).toHaveLength(2);
     }
-    await click("Pets · Not entered · Unsaved");
+    await click("Pets · Unsaved");
     expect(button("Phoenix, have")).toBeTruthy();
     expect(
       api.mock.calls.some(
@@ -505,14 +506,18 @@ for (const edited of [false, true]) {
     await mount();
     if (edited) await click("Phoenix, missing");
     await click("Save Pets");
-    const select = host.querySelector<HTMLSelectElement>("select")!;
+    await click("Account: Fixture warrior, Town Hall unknown, Fixture clan");
     await act(async () => {
-      select.value = "#QYY";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+      document
+        .querySelector<HTMLElement>('[role="menuitem"][data-key="#QYY"]')!
+        .click();
     });
     if (edited) await click("Discard");
     expect(host.textContent).not.toContain("Save failed.");
-    expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+    expect(button("Save Pets").disabled).toBe(false);
+    expect(
+      host.querySelector('[aria-label="Save cards"]')?.textContent,
+    ).not.toContain("Save failed.");
     expect(button("Phoenix, missing")).toBeTruthy();
   });
 }
@@ -536,14 +541,15 @@ it("clears failed-save state when discarding on exit", async () => {
   );
   await click("Discard");
   expect(host.textContent).not.toContain("Save failed.");
-  expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+  expect(button("Save Pets").disabled).toBe(false);
 });
-it("hides the saved bar after switching groups without drafts or feedback", async () => {
+it("shows the first-save bar after switching to an unentered group", async () => {
   await mount();
   await click("Save Pets");
   expect(host.textContent).toContain("Pets saved");
-  await click("Heroes · Not entered");
-  expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
+  await click("Heroes");
+  expect(button("Save Heroes").disabled).toBe(false);
+  expect(host.textContent).not.toContain("Pets saved");
 });
 
 for (const status of [409, 500]) {
@@ -556,7 +562,7 @@ for (const status of [409, 500]) {
     );
     await mount();
     await click("Phoenix, missing");
-    await click("Heroes · Not entered");
+    await click("Heroes");
     await click("Barbarian King, missing");
     await click("Save Pets");
     await click("Find trades");
@@ -569,11 +575,11 @@ for (const status of [409, 500]) {
     expect(host.querySelector('[aria-label="Save cards"]')).toBeNull();
     await click("My cards");
     expect(button("Barbarian King, have")).toBeTruthy();
-    await click("Pets · Not entered · Unsaved");
+    await click("Pets · Unsaved");
     expect(button("Phoenix, have")).toBeTruthy();
     if (status === 409) {
       await click("Load latest");
-      await click("Heroes · Not entered · Unsaved");
+      await click("Heroes · Unsaved");
       expect(button("Barbarian King, have")).toBeTruthy();
     }
   });
@@ -689,3 +695,228 @@ for (const status of [409, 500]) {
     else expect(button("Save Pets").disabled).toBe(false);
   });
 }
+
+it("keeps the initial save bar and instruction through two selections of the same card", async () => {
+  data.collections[0].updated_at = "2027-01-01T12:00:00Z";
+  await mount();
+  const instruction =
+    "Not entered yet. Select a card once for Have, twice for x2+.";
+  const grid = host.querySelector(".card-event-grid");
+  const bar = host.querySelector('[aria-label="Save cards"]');
+  expect(bar?.textContent).toContain("Save Pets");
+  expect(
+    host.querySelector(".card-event-editor-status")?.textContent,
+  ).toContain(instruction);
+  expect(host.querySelector(".card-event-toolbar small")).toBeNull();
+  expect(host.querySelectorAll("button")).not.toHaveLength(0);
+  expect(
+    host.querySelectorAll('[aria-label="Save cards"] button'),
+  ).toHaveLength(1);
+  await click("Phoenix, missing");
+  expect(host.querySelector(".card-event-grid")).toBe(grid);
+  expect(host.querySelector('[aria-label="Save cards"]')).toBe(bar);
+  expect(
+    host.querySelector(".card-event-editor-status")?.textContent,
+  ).toContain(instruction);
+  await click("Phoenix, have");
+  expect(button("Phoenix, x2+")).toBeTruthy();
+  await click("Save Pets");
+  expect(
+    host.querySelector(".card-event-editor-status")?.textContent,
+  ).not.toContain(instruction);
+});
+
+it("retains selected account and unsaved cards when Refresh only reads a different account", async () => {
+  await mount();
+  await click("Phoenix, missing");
+  data.accounts = [
+    {
+      tag: "#QYY",
+      name: "Other",
+      clan_tag: "#QYY",
+      clan_name: "Other clan",
+      town_hall: 18,
+    },
+  ];
+  data.accounts_incomplete = true;
+  data.collections = [{ ...blank(), tag: "#QYY" }];
+  await click("Refresh");
+  expect(host.textContent).toContain(
+    "Linked accounts could not be checked. Try again.",
+  );
+  expect(host.textContent).toContain("Fixture warrior");
+  expect(button("Phoenix, have")).toBeTruthy();
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  expect(
+    api.mock.calls.filter(([, method]) => method === "PATCH"),
+  ).toHaveLength(0);
+});
+
+it("shows account Town Halls, clan details, duplicate tags and confirms account changes", async () => {
+  data.accounts = [
+    {
+      tag: "#PYY",
+      name: "Warrior",
+      town_hall: 18,
+      clan_tag: "#QYY",
+      clan_name: "Family",
+    },
+    {
+      tag: "#QYY",
+      name: "Warrior",
+      town_hall: 18,
+      clan_tag: "#QYY",
+      clan_name: "Family",
+    },
+    {
+      tag: "#PQQ",
+      name: "Unknown",
+      town_hall: null,
+      clan_tag: null,
+      clan_name: null,
+    },
+  ];
+  const scroll = vi
+    .spyOn(HTMLElement.prototype, "scrollIntoView")
+    .mockImplementation(() => {});
+  await mount();
+  await click("Phoenix, missing");
+  await click("Account: Warrior, Town Hall 18, Family, #PYY");
+  const options = [...document.querySelectorAll('[role="menuitem"]')];
+  expect(options.map((option) => option.getAttribute("aria-label"))).toEqual([
+    "Warrior, Town Hall 18, Family, #PYY, selected",
+    "Warrior, Town Hall 18, Family, #QYY",
+    "Unknown, Town Hall unknown, Clan unavailable",
+  ]);
+  expect(options[0].textContent).toContain("Family · #PYY");
+  expect(
+    options[0]
+      .querySelector(".roster-menu-leading")
+      ?.getAttribute("aria-hidden"),
+  ).toBe("true");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  await act(async () => (options[1] as HTMLElement).click());
+  await click("Cancel");
+  expect(button("Phoenix, have")).toBeTruthy();
+  expect(button("Account: Warrior, Town Hall 18, Family, #PYY")).toBeTruthy();
+  await click("Account: Warrior, Town Hall 18, Family, #PYY");
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[role="menuitem"][data-key="#QYY"]')!
+      .click(),
+  );
+  await click("Discard");
+  expect(button("Account: Warrior, Town Hall 18, Family, #QYY")).toBeTruthy();
+  expect(button("Phoenix, missing")).toBeTruthy();
+});
+
+it("keeps conflict and draft when Load latest cannot read the selected account", async () => {
+  const previous = api.getMockImplementation()!;
+  api.mockImplementation((path, method, body) =>
+    path.endsWith("/groups/pets")
+      ? Promise.reject(new ApiError("Conflict", 409))
+      : previous(path, method, body),
+  );
+  await mount();
+  await click("Phoenix, missing");
+  await click("Save Pets");
+  data.accounts = [
+    { tag: "#QYY", name: "Other", clan_tag: null, clan_name: null },
+  ];
+  data.accounts_incomplete = true;
+  data.collections = [];
+  await click("Load latest");
+  expect(host.textContent).toContain(
+    "Linked accounts could not be checked. Try again.",
+  );
+  expect(button("Phoenix, have")).toBeTruthy();
+  expect(button("Save Pets").disabled).toBe(true);
+  expect(button("Load latest")).toBeTruthy();
+  expect(dirty).toHaveBeenLastCalledWith(true);
+});
+
+for (const missing of ["account", "collection"]) {
+  it(`keeps conflict and draft when Load latest omits the ${missing} from a complete response`, async () => {
+    const previous = api.getMockImplementation()!;
+    api.mockImplementation((path, method, body) =>
+      path.endsWith("/groups/pets")
+        ? Promise.reject(new ApiError("Conflict", 409))
+        : previous(path, method, body),
+    );
+    await mount();
+    await click("Phoenix, missing");
+    await click("Save Pets");
+    if (missing === "account") data.accounts = [];
+    else data.collections = [];
+    data.accounts_incomplete = false;
+    await click("Load latest");
+    expect(host.textContent).toContain(
+      "Linked accounts could not be checked. Try again.",
+    );
+    expect(button("Phoenix, have")).toBeTruthy();
+    expect(button("Save Pets").disabled).toBe(true);
+    expect(button("Load latest")).toBeTruthy();
+    expect(dirty).toHaveBeenLastCalledWith(true);
+  });
+}
+
+it("clears the linked-account error after Load latest succeeds on retry", async () => {
+  const previous = api.getMockImplementation()!;
+  api.mockImplementation((path, method, body) =>
+    path.endsWith("/groups/pets")
+      ? Promise.reject(new ApiError("Conflict", 409))
+      : previous(path, method, body),
+  );
+  await mount();
+  await click("Phoenix, missing");
+  await click("Save Pets");
+  const accounts = data.accounts;
+  data.accounts = [];
+  data.accounts_incomplete = true;
+  await click("Load latest");
+  expect(host.textContent).toContain(
+    "Linked accounts could not be checked. Try again.",
+  );
+  data.accounts = accounts;
+  data.accounts_incomplete = false;
+  data.collections[0].groups.pets = {
+    missing: ["phoenix"],
+    spare: [],
+    revision: 3,
+    saved_at: "2027-01-01T12:00:00Z",
+  };
+  await click("Load latest");
+  expect(host.textContent).not.toContain(
+    "Linked accounts could not be checked. Try again.",
+  );
+  expect(host.textContent).not.toContain("These cards changed somewhere else.");
+  expect(button("Load latest")).toBeUndefined();
+  expect(button("Phoenix, missing")).toBeTruthy();
+  expect(dirty).toHaveBeenLastCalledWith(false);
+});
+
+it("keeps an unrelated visibility error after a successful Load latest", async () => {
+  const previous = api.getMockImplementation()!;
+  api.mockImplementation((path, method, body) => {
+    if (path.endsWith("/groups/pets"))
+      return Promise.reject(new ApiError("Conflict", 409));
+    if (path.endsWith("/visibility"))
+      return Promise.reject(new ApiError("Visibility update failed.", 500));
+    return previous(path, method, body);
+  });
+  await mount();
+  await click("Phoenix, missing");
+  await click("Save Pets");
+  await click("Heroes");
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+  );
+  expect(host.textContent).toContain("Visibility update failed.");
+  await click("Load latest");
+  expect(host.textContent).toContain("Visibility update failed.");
+  expect(button("Load latest")).toBeUndefined();
+  expect(dirty).toHaveBeenLastCalledWith(false);
+});

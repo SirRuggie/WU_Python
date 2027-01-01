@@ -175,8 +175,9 @@ export default function CardDirectory({
             sequence.current += 1;
             setBusy(false);
             setMember(undefined);
-            memberOpen.current = false;
             setRestoreFocus(true);
+            memberOpen.current = false;
+            setNonce((value) => value + 1);
           }}
         >
           Back to everyone

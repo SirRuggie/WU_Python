@@ -443,3 +443,14 @@
 .roster-menu-compact-current {
   display: none;
 }
+
+.roster-menu-leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  flex: 0 0 48px;
+}
+.roster-menu-trigger:has(.roster-menu-leading) .roster-menu-trigger-copy {
+  flex: 1;
+}

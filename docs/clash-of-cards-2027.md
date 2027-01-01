@@ -19,6 +19,14 @@ source fails. An account that could not be loaded cannot be selected. Match
 candidates must be members of family clans. **Show my cards** controls whether
 a collection appears to other members.
 
+The dashboard and Discord list linked accounts by Town Hall from highest to
+lowest, with unknown levels last. Equal levels sort by account name and then
+tag. The Town Hall comes from the existing player lookup and is read-only.
+The dashboard shows the Town Hall and clan in the account menu. If two
+accounts have the same name, Town Hall and clan, both rows show their tags.
+The dashboard opens on the first account and keeps the selected account and
+its draft when a partial refresh cannot load that account. A failed lookup offers a retry.
+
 ## Saving and matching
 
 Save each group once to include it in matching. A saved group treats cards
@@ -26,6 +34,11 @@ outside Missing and Spares as one copy. An unentered group stays unknown.
 Dashboard and Discord changes stay in the draft until the group is saved.
 A save checks only that group's revision. If another save changes it first,
 the editor keeps the draft and offers to load the latest group.
+
+An unentered group shows its instruction until the first save. The bottom
+save bar is available immediately, so the first selection leaves the cards
+in place and a member can save the group without first editing a card.
+**Back to everyone** restores focus to the member who opened the detail.
 
 The two match lists prioritize two-way trades, then same-clan members, then
 recent updates. Trade suggestions use the same group by default, based on the

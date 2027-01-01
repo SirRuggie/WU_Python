@@ -15,6 +15,9 @@ from utils.clash_tags import normalize
 from utils.constants import WARRIORS_UNITED_GUILD_ID
 
 
+LINKED_ACCOUNTS_UNAVAILABLE = "Linked accounts could not be checked. Try again."
+
+
 class CardServiceUnavailable(Exception):
     """A required upstream could not provide an authoritative result."""
 
@@ -66,16 +69,19 @@ def _account(player, tag):
         clan_tag = normalize(player.get("current_clan_tag") or player.get("clan_tag")) or None
         clan_name = player.get("current_clan_name") or player.get("clan_name")
         name = player.get("name")
+        town_hall = player.get("town_hall")
     else:
         actual = normalize(getattr(player, "tag", None))
         clan = getattr(player, "clan", None)
         clan_tag = normalize(getattr(clan, "tag", None)) or None
         clan_name = getattr(clan, "name", None)
         name = getattr(player, "name", None)
+        town_hall = getattr(player, "town_hall", None)
     if actual != tag or not isinstance(name, str) or not name.strip():
-        raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+        raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
     return {"tag": tag, "name": name[:100], "clan_tag": clan_tag,
-            "clan_name": str(clan_name)[:100] if clan_name else None}
+            "clan_name": str(clan_name)[:100] if clan_name else None,
+            "town_hall": town_hall if type(town_hall) is int and 1 <= town_hall <= 99 else None}
 
 
 async def load_accounts(user_id, fetch_player, *, resolver=None):
@@ -118,12 +124,13 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
         loaded = [row for row in rows if isinstance(row, dict)]
         failed_tags = set(tags) - deleted - {row["tag"] for row in loaded}
         if not loaded and (source_failed or failed_tags):
-            raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+            raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
     except CardServiceUnavailable:
         raise
     except Exception as exc:
-        raise CardServiceUnavailable("Linked accounts could not be checked. Try again.") from exc
-    return LinkedAccounts(sorted(loaded, key=lambda row: (row["name"].casefold(), row["tag"])),
+        raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE) from exc
+    return LinkedAccounts(sorted(loaded, key=lambda row: (-(row["town_hall"] or 0),
+                                                         row["name"].casefold(), row["tag"])),
                           failed_tags=failed_tags, source_failed=source_failed)
 
 
@@ -132,7 +139,7 @@ def eligible_accounts(accounts, family):
     failed_tags = getattr(accounts, "failed_tags", ())
     source_failed = getattr(accounts, "source_failed", False)
     if not rows and (failed_tags or source_failed):
-        raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+        raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
     return LinkedAccounts(rows, failed_tags=failed_tags, source_failed=source_failed)
 
 
@@ -179,7 +186,7 @@ def owned_account(accounts, tag):
     tag = normalize(tag)
     account = next((row for row in accounts if row["tag"] == tag), None)
     if account is None:
-        if tag in getattr(accounts, "failed_tags", ()):
-            raise CardServiceUnavailable("Linked accounts could not be checked. Try again.")
+        if tag in getattr(accounts, "failed_tags", ()) or getattr(accounts, "source_failed", False):
+            raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
         raise CardAccessError("Select one of your linked accounts in a family clan.")
     return account

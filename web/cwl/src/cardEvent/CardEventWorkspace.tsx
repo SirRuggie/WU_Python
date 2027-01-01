@@ -10,6 +10,8 @@ import { parsePageParam, replacePageParam } from "../pageUrlState";
 import ConfirmDialog from "../ConfirmDialog";
 import useUnsavedWork from "../useUnsavedWork";
 import { Button } from "../rosterUi/primitives";
+import RosterMenu from "../rosterUi/Menu";
+import TownHallIcon from "../TownHallIcon";
 import Switch from "../rosterUi/Switch";
 import CardDirectory from "./CardDirectory";
 import CardGrid from "./CardGrid";
@@ -140,6 +142,14 @@ export default function CardEventWorkspace({
         }
         const result = await api<CardsMe>(`${CARDS_API}/me`);
         if (current !== sequence.current) return;
+        if (
+          result.accounts_incomplete &&
+          activeTag.current &&
+          !result.accounts.some((account) => account.tag === activeTag.current)
+        ) {
+          setPageError("Linked accounts could not be checked. Try again.");
+          return;
+        }
         setData(result);
         if (refreshDirectory) setDirectoryRefresh((value) => value + 1);
         setTag((currentTag) =>
@@ -241,7 +251,16 @@ export default function CardEventWorkspace({
     setSaving(true);
     try {
       const result = await api<CardsMe>(`${CARDS_API}/me`);
-      const latest = collectionFor(result, tag);
+      const latest = result.collections.find((row) => row.tag === tag);
+      if (!result.accounts.some((account) => account.tag === tag) || !latest) {
+        setPageError("Linked accounts could not be checked. Try again.");
+        return;
+      }
+      setPageError((current) =>
+        current === "Linked accounts could not be checked. Try again."
+          ? ""
+          : current,
+      );
       remember({
         ...collection,
         groups: { ...collection.groups, [id]: latest.groups[id] },
@@ -417,31 +436,40 @@ export default function CardEventWorkspace({
           />
           {tab !== "everyone" && data.accounts.length > 1 && (
             <div className="card-event-toolbar">
-              <label>
-                Account
-                <select
-                  value={tag}
-                  disabled={saving}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    leave(() => {
-                      setTag(next);
-                      setDrafts({});
-                      setConflictGroups([]);
-                      setSaveAttempted("");
-                      setGroupError("");
-                      setPageError("");
-                      setMessage("");
-                    });
-                  }}
-                >
-                  {data.accounts.map((account) => (
-                    <option key={account.tag} value={account.tag}>
-                      {account.name} · {account.clan_name || account.tag}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <RosterMenu
+                label="Account"
+                value={tag}
+                disabled={saving}
+                panelClassName="card-event-account-panel"
+                options={data.accounts.map((account) => {
+                  const duplicates =
+                    data.accounts.filter(
+                      (other) =>
+                        other.name === account.name &&
+                        other.town_hall === account.town_hall &&
+                        other.clan_name === account.clan_name,
+                    ).length > 1;
+                  const clan = account.clan_name || "Clan unavailable";
+                  return {
+                    value: account.tag,
+                    label: account.name,
+                    description: `${clan}${duplicates ? ` · ${account.tag}` : ""}`,
+                    leading: <TownHallIcon level={account.town_hall} />,
+                    spokenName: `${account.name}, Town Hall ${account.town_hall ?? "unknown"}, ${clan}${duplicates ? `, ${account.tag}` : ""}`,
+                  };
+                })}
+                onValueChange={(next) =>
+                  leave(() => {
+                    setTag(next);
+                    setDrafts({});
+                    setConflictGroups([]);
+                    setSaveAttempted("");
+                    setGroupError("");
+                    setPageError("");
+                    setMessage("");
+                  })
+                }
+              />
             </div>
           )}
           {tab !== "everyone" && !data.accounts.length && (
@@ -460,7 +488,9 @@ export default function CardEventWorkspace({
                   disabled={saving || conflict}
                   onChange={(next) => void visible(next)}
                 />
-                <small>{updatedLabel(collection.updated_at)}</small>
+                {Object.values(collection.groups).some(Boolean) && (
+                  <small>{updatedLabel(collection.updated_at)}</small>
+                )}
               </div>
               <FilterChips
                 label="Card group"
@@ -479,22 +509,17 @@ export default function CardEventWorkspace({
                 }}
                 options={data.groups.map((row) => ({
                   value: row.id,
-                  label: `${row.name} ${collection.groups[row.id] ? `${groupCollected(row, collection)}/${row.cards.length}` : "· Not entered"}${drafts[row.id] ? " · Unsaved" : ""}`,
+                  label: `${row.name}${collection.groups[row.id] ? ` ${groupCollected(row, collection)}/${row.cards.length}` : ""}${drafts[row.id] ? " · Unsaved" : ""}`,
                 }))}
               />
               <div className="card-event-editor-status">
                 <h2 className="sr-only">{group.name}</h2>
-                {!collection.groups[group.id] && <p>Not entered yet</p>}
+                {!collection.groups[group.id] && (
+                  <p>
+                    Not entered yet. Select a card once for Have, twice for x2+.
+                  </p>
+                )}
               </div>
-              {!collection.groups[group.id] && !drafts[group.id] && (
-                <Button
-                  variant="primary"
-                  disabled={saving}
-                  onClick={() => void save(group)}
-                >
-                  Save {group.name}
-                </Button>
-              )}
               <CardGrid
                 group={group}
                 collection={draft || savedGroup!}
@@ -548,7 +573,8 @@ export default function CardEventWorkspace({
         collection &&
         saveGroup &&
         tab === "mine" &&
-        (dirty ||
+        (!collection.groups[saveGroup.id] ||
+          dirty ||
           message ||
           (saveAttempted && (groupError || saveConflict))) && (
           <div
@@ -557,7 +583,7 @@ export default function CardEventWorkspace({
             role="region"
             aria-label="Save cards"
           >
-            {dirty && (
+            {(drafts[saveGroup.id] || !collection.groups[saveGroup.id]) && (
               <Button
                 variant="primary"
                 disabled={saving || saveConflict}
@@ -566,16 +592,30 @@ export default function CardEventWorkspace({
                 {saving ? "Saving…" : `Save ${saveGroup.name}`}
               </Button>
             )}
+            {group &&
+              group.id !== saveGroup.id &&
+              !collection.groups[group.id] &&
+              !drafts[group.id] && (
+                <Button
+                  variant="primary"
+                  disabled={saving || conflict}
+                  onClick={() => void save(group)}
+                >
+                  Save {group.name}
+                </Button>
+              )}
             {groupError && <LoadError message={groupError} />}
             {saveConflict && (
               <Button disabled={saving} onClick={() => void loadLatest()}>
                 Load latest
               </Button>
             )}
-            <span role="status">
-              {message ||
-                `${Object.keys(drafts).length} unsaved group${Object.keys(drafts).length === 1 ? "" : "s"}`}
-            </span>
+            {(message || dirty) && (
+              <span role="status">
+                {message ||
+                  `${Object.keys(drafts).length} unsaved group${Object.keys(drafts).length === 1 ? "" : "s"}`}
+              </span>
+            )}
           </div>
         )}
       {discard && (

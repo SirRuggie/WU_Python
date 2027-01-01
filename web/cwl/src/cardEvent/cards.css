@@ -41,14 +41,12 @@
   gap: 16px;
   margin-block: 20px;
 }
-.card-event-toolbar label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
+.card-event-toolbar > .roster-menu {
+  width: 100%;
+  max-width: 384px;
 }
-.card-event-toolbar select {
-  min-height: 44px;
-  max-width: 100%;
+.card-event-account-panel .roster-menu-item-label {
+  text-align: left;
 }
 .card-event-selected-filter {
   display: flex;

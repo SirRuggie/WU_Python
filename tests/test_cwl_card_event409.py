@@ -267,6 +267,37 @@ class CardEventHTTP(unittest.IsolatedAsyncioTestCase):
                                         json={"revision": 0, "missing": []})).status, 400)
 
 
+
+    async def test_link_failure_returns_only_fixed_linked_account_text(self):
+        await self.configure()
+        self.resolve.side_effect = RuntimeError("private upstream response")
+        response = await self.call("GET", "/event-cards/me", self.member)
+        self.assertEqual(response.status, 503)
+        self.assertEqual((await response.json())["error"], "Linked accounts could not be checked. Try again.")
+        self.assertFalse(self.mongo.card_collections.rows)
+
+    async def test_me_town_hall_order_and_partial_account_metadata(self):
+        await self.configure()
+        self.resolve.return_value = recruit_links.LinksResult(
+            sources={"#P2Y": ("ClashPerk",), "#Q2Y": ("ClashPerk",), "#G2Y": ("ClashPerk",)},
+            unavailable=("ClashKing",),
+        )
+        async def player(tag):
+            if tag == "#G2Y":
+                raise RuntimeError("private upstream text")
+            return {"tag": tag, "name": "Zed" if tag == "#Q2Y" else "Amy",
+                    "current_clan_tag": "#R2Y", "town_hall": 18 if tag == "#Q2Y" else None}
+        self.providers.player = player
+        response = await self.call("GET", "/event-cards/me", self.member)
+        self.assertEqual(response.status, 200)
+        body = await response.json()
+        self.assertTrue(body["accounts_incomplete"])
+        self.assertEqual([row["tag"] for row in body["accounts"]], ["#Q2Y", "#P2Y"])
+        self.assertEqual([row["town_hall"] for row in body["accounts"]], [18, None])
+        self.assertEqual([row["tag"] for row in body["collections"]], ["#Q2Y", "#P2Y"])
+        self.assertFalse(self.mongo.card_collections.rows)
+
+
 def test_card_route_survives_signin_with_allowlisted_tab():
     from cwl_web.app import login_destination, saved_login_destination
     assert login_destination({"view": "card-event"}) == "/events/cards"

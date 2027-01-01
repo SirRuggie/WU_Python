@@ -31,7 +31,12 @@ def adapted(handler):
             raise web.HTTPConflict(text=str(exc)) from None
         except CardAccessError as exc:
             raise web.HTTPForbidden(text=str(exc)) from None
-        except (access.CardServiceUnavailable, PyMongoError, TimeoutError) as exc:
+        except access.CardServiceUnavailable as exc:
+            message = (access.LINKED_ACCOUNTS_UNAVAILABLE
+                       if str(exc) == access.LINKED_ACCOUNTS_UNAVAILABLE
+                       else "Clash of Cards is unavailable. Try again.")
+            raise web.HTTPServiceUnavailable(text=message) from exc
+        except (PyMongoError, TimeoutError) as exc:
             raise web.HTTPServiceUnavailable(text="Clash of Cards is unavailable. Try again.") from exc
         except (ValueError, TypeError, KeyError) as exc:
             raise web.HTTPBadRequest(text="Review the selected account and cards, then try again.") from exc
@@ -217,7 +222,9 @@ async def mine(request):
         rows = await asyncio.gather(*(store.read(account["tag"]) for account in accounts))
         await _require(request, db)
     return response({"season": card_season.SEASON, "groups": card_season.GROUPS,
-                     "accounts": accounts, "collections": [
+                     "accounts": accounts,
+                     "accounts_incomplete": bool(accounts.failed_tags or accounts.source_failed),
+                     "collections": [
                          _public(row, family, account=account) for row, account in zip(rows, accounts)
                      ]})
 
