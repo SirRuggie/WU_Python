@@ -582,3 +582,36 @@ it("does not mark an unavailable label while an older preview is still pending",
   expect(button("Locations unavailable").hasAttribute("aria-busy")).toBe(false);
   await act(async () => finish(review));
 });
+
+it("keeps ping history accessible after every hosting clan starts", async () => {
+  mock.api.mockResolvedValue({
+    ...state,
+    history: [
+      {
+        token: review.token,
+        actor_id: "owner",
+        state: "done",
+        created_at: 1,
+        count: 26,
+        chunks: 1,
+        posted: [{ chunk: 0, message_id: "456789012345678901" }],
+        attempting: null,
+        channel: state.channel,
+      },
+    ],
+  });
+  await act(async () =>
+    root.render(
+      <DeclarationPingPanel seasonId="1" pool="lazy" missing={0} allStarted />,
+    ),
+  );
+  await flush();
+  expect(host.textContent).toContain("CWL started");
+  expect(host.textContent).toContain("456789012345678901");
+  expect(
+    [...host.querySelectorAll("button")].some((b) =>
+      /Ping \d+ missing|Send again/.test(b.textContent || ""),
+    ),
+  ).toBe(false);
+  expect(mock.api.mock.calls.every((call) => call[1] === "GET")).toBe(true);
+});

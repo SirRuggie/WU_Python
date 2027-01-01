@@ -68,6 +68,13 @@ export default function DeclarationClan({
     (account) => !account.didnt_join && arrivedTags.has(account.tag),
   );
   const extraRows = declarationExtraRows(extra, group.departedExtraTags);
+  const waitingForFillers =
+    !!group.tag && group.pool === "lazy" && !extraRows.valid;
+  const fillerStatus = waitingForFillers
+    ? extraLoading || (!extraError && !extra)
+      ? "Checking fillers…"
+      : "Fillers not checked"
+    : "";
   const fillerTags = new Set(extraRows.fillers.map((member) => member.tag));
   const missingRows = missing;
   const missingTags = missing.map((account) => account.tag);
@@ -90,17 +97,19 @@ export default function DeclarationClan({
       : "CWL started"
     : !group.tag
       ? countLabel(group.accounts.length, "unplaced player")
-      : locationStatus
-        ? locationStatus === "checking"
-          ? "Checking…"
-          : "Locations unavailable"
-        : refreshToConfirm
-          ? "Refresh to confirm"
-          : ready
-            ? "Ready"
-            : needed === null
-              ? "Clan size not set"
-              : `Needs ${needed}`;
+      : fillerStatus
+        ? `${group.missingCount} missing`
+        : locationStatus
+          ? locationStatus === "checking"
+            ? "Checking…"
+            : "Locations unavailable"
+          : refreshToConfirm
+            ? "Refresh to confirm"
+            : ready
+              ? "Ready"
+              : needed === null
+                ? "Clan size not set"
+                : `Needs ${needed}`;
   useEffect(() => {
     if (!search || !open) return;
     const frame = requestAnimationFrame(() =>
@@ -111,8 +120,11 @@ export default function DeclarationClan({
     return () => cancelAnimationFrame(frame);
   }, [search, open, inClanOpen]);
   const summary = [
-    !group.started && group.missingCount ? `${group.missingCount} missing` : "",
-    group.tag && !locationStatus
+    !group.started && !fillerStatus && group.missingCount
+      ? `${group.missingCount} missing`
+      : "",
+    !group.started ? fillerStatus : "",
+    group.tag && !locationStatus && !fillerStatus
       ? `${arrivedCount}/${group.capacity ?? "—"} in clan`
       : "",
     extraRows.valid && group.fillerCount
@@ -168,7 +180,7 @@ export default function DeclarationClan({
     <section
       ref={section}
       data-declaration-clan={group.key}
-      className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : locationStatus || refreshToConfirm ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
+      className={`declaration-clan ${group.started ? "is-started" : !group.tag ? "is-unassigned" : fillerStatus || locationStatus || refreshToConfirm ? "is-checking" : ready ? "is-ready" : "is-not-ready"}`}
     >
       <div className="declaration-clan-heading">
         <h2>

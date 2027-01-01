@@ -21,6 +21,7 @@ export default function useDeclarationExtras(
   const [refreshNonce, setRefreshNonce] = useState(0);
   const sequence = useRef(0);
   const explicitRead = useRef(0);
+  const previousScope = useRef("");
   const [refreshResult, setRefreshResult] = useState<{
     id: number;
     status: "pending" | "success" | "failed";
@@ -29,7 +30,9 @@ export default function useDeclarationExtras(
     const current = ++sequence.current;
     const controller = new AbortController();
     let disposed = false;
-    setData(undefined);
+    const scope = `${season}:${source}:${basis}:${enabled}`;
+    if (previousScope.current !== scope) setData(undefined);
+    previousScope.current = scope;
     setError("");
     setLoading(enabled && basis !== null);
     if (!enabled || basis === null)
