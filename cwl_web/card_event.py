@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import wraps
+import time
 
 from aiohttp import web
 from pymongo.errors import PyMongoError
@@ -16,6 +17,7 @@ from .access_settings import member_roles
 from .server_management import discord, mongo
 
 API = "/api/cwl/event-cards"
+_membership_clock = time.monotonic
 
 
 def adapted(handler):
@@ -116,7 +118,17 @@ async def _owned(request, db):
 
 
 async def _membership(request, family):
-    return await access.current_membership(family, request.app["providers"].clan_roster)
+    cache = request.app["card_event_membership_cache"]
+    tags = tuple(sorted(family))
+    async with cache["lock"]:
+        now = _membership_clock()
+        if cache.get("tags") == tags and now < cache.get("until", 0):
+            return cache["members"].copy()
+        cache.pop("members", None)
+        cache["until"] = 0
+        members = await access.current_membership(family, request.app["providers"].clan_roster)
+        cache.update(tags=tags, until=now + 30, members=members)
+        return members.copy()
 
 
 def _public(row, family, *, account=None):

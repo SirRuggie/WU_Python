@@ -240,17 +240,24 @@ class CardEventHTTP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["have"][0]["clan_name"], "Family")
         self.assertNotIn("asks", body["have"][0])
 
-    async def test_each_public_request_rechecks_membership_and_departure_is_hidden(self):
+    async def test_expired_membership_failure_is_not_reused_and_departure_is_hidden(self):
+        from cwl_web import card_event
         await self.configure()
         await self.save(missing=[PET])
-        result = await self.call("GET", "/event-cards/everyone", self.member)
-        self.assertEqual(len((await result.json())["accounts"]), 1)
-        self.providers.clan_roster = AsyncMock(side_effect=RuntimeError("Fixture roster outage"))
-        self.assertEqual((await self.call("GET", "/event-cards/everyone", self.member)).status, 503)
-        self.providers.clan_roster = AsyncMock(return_value={"tag": "#R2Y", "members": []})
-        result = await self.call("GET", "/event-cards/everyone", self.member)
-        self.assertEqual((await result.json())["accounts"], [])
-        self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
+        clock = [100.0]
+        with patch.object(card_event, "_membership_clock", lambda: clock[0]):
+            result = await self.call("GET", "/event-cards/everyone", self.member)
+            self.assertEqual(len((await result.json())["accounts"]), 1)
+            self.providers.clan_roster = AsyncMock(side_effect=RuntimeError("Fixture roster outage"))
+            clock[0] = 129.0
+            self.assertEqual((await self.call("GET", "/event-cards/everyone", self.member)).status, 200)
+            clock[0] = 131.0
+            self.assertEqual((await self.call("GET", "/event-cards/everyone", self.member)).status, 503)
+            self.assertNotIn("members", self.app["card_event_membership_cache"])
+            self.providers.clan_roster = AsyncMock(return_value={"tag": "#R2Y", "members": []})
+            result = await self.call("GET", "/event-cards/everyone", self.member)
+            self.assertEqual((await result.json())["accounts"], [])
+            self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
 
     async def test_no_auth_invalid_query_and_malformed_json_refuse(self):
         self.assertEqual((await self.client.get("/api/cwl/event-cards/me")).status, 401)
@@ -320,32 +327,58 @@ class CardEventHTTP(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await CardCollections(self.mongo).read("#L2Y"))["clan_tag"])
 
     async def test_saved_outside_account_appears_on_join_then_disappears_without_resave(self):
+        from cwl_web import card_event
+        clock = [100.0]
         await self.configure()
-        self.providers.player = AsyncMock(return_value={"tag": "#P2Y", "name": "Outside", "current_clan_tag": "#G2Y"})
-        self.assertEqual((await self.save(missing=[PET])).status, 200)
-        store = CardCollections(self.mongo)
-        await store.save_group("#Q2Y", "333333333333333333", 0, "pets", [], [PET],
-                               player_name="Partner", clan_tag="#R2Y")
-        before = deepcopy(self.mongo.card_collections.rows)
-        self.providers.clan_roster = AsyncMock(return_value={"tag": "#R2Y", "members": [{"tag": "#Q2Y"}]})
-        result = await self.call("GET", "/event-cards/everyone?card=" + PET, self.member)
-        body = await result.json()
-        self.assertEqual([row["tag"] for row in body["accounts"]], ["#Q2Y"])
-        self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
-        self.assertEqual((await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)).status, 403)
-        self.providers.player = AsyncMock(return_value={"tag": "#P2Y", "name": "Joined", "current_clan_tag": "#R2Y"})
-        self.providers.clan_roster.return_value = {"tag": "#R2Y", "members": [{"tag": "#P2Y"}, {"tag": "#Q2Y"}]}
-        result = await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)
-        self.assertEqual(result.status, 200)
-        self.assertEqual((await result.json())["collection"]["groups"]["pets"]["missing"], [PET])
-        result = await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)
-        self.assertEqual((await result.json())["have_total"], 1)
-        self.providers.clan_roster.return_value = {"tag": "#R2Y", "members": [{"tag": "#Q2Y"}]}
-        self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
-        self.assertEqual((await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)).status, 403)
-        self.assertEqual(before, self.mongo.card_collections.rows)
+        with patch.object(card_event, "_membership_clock", lambda: clock[0]):
+            self.providers.player = AsyncMock(return_value={"tag": "#P2Y", "name": "Outside", "current_clan_tag": "#G2Y"})
+            self.assertEqual((await self.save(missing=[PET])).status, 200)
+            store = CardCollections(self.mongo)
+            await store.save_group("#Q2Y", "333333333333333333", 0, "pets", [], [PET],
+                                   player_name="Partner", clan_tag="#R2Y")
+            before = deepcopy(self.mongo.card_collections.rows)
+            self.providers.clan_roster = AsyncMock(return_value={"tag": "#R2Y", "members": [{"tag": "#Q2Y"}]})
+            result = await self.call("GET", "/event-cards/everyone?card=" + PET, self.member)
+            body = await result.json()
+            self.assertEqual([row["tag"] for row in body["accounts"]], ["#Q2Y"])
+            self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
+            self.assertEqual((await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)).status, 403)
+            self.providers.player = AsyncMock(return_value={"tag": "#P2Y", "name": "Joined", "current_clan_tag": "#R2Y"})
+            self.providers.clan_roster.return_value = {"tag": "#R2Y", "members": [{"tag": "#P2Y"}, {"tag": "#Q2Y"}]}
+            clock[0] += 31
+            result = await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)
+            self.assertEqual(result.status, 200)
+            self.assertEqual((await result.json())["collection"]["groups"]["pets"]["missing"], [PET])
+            result = await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)
+            self.assertEqual((await result.json())["have_total"], 1)
+            self.providers.clan_roster.return_value = {"tag": "#R2Y", "members": [{"tag": "#Q2Y"}]}
+            clock[0] += 31
+            self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 403)
+            self.assertEqual((await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)).status, 403)
+            self.assertEqual(before, self.mongo.card_collections.rows)
 
-    async def test_404_linked_profiles_keep_partial_accounts_usable_and_all_failed_unavailable(self):
+    async def test_membership_cache_shares_sequential_and_concurrent_requests_for_30_seconds(self):
+        from cwl_web import card_event
+        await self.configure()
+        await self.save(missing=[PET])
+        clock = [100.0]
+        async def roster(tag):
+            await asyncio.sleep(0.01)
+            return {"tag": tag, "members": [{"tag": "#P2Y"}]}
+        self.providers.clan_roster = AsyncMock(side_effect=roster)
+        with patch.object(card_event, "_membership_clock", lambda: clock[0]):
+            results = await asyncio.gather(*(
+                self.call("GET", "/event-cards/everyone", self.member) for _ in range(2)))
+            self.assertTrue(all(result.status == 200 for result in results))
+            self.assertEqual(self.providers.clan_roster.await_count, 1)
+            self.assertEqual((await self.call("GET", "/event-cards/everyone/%23P2Y", self.member)).status, 200)
+            self.assertEqual((await self.call("GET", "/event-cards/accounts/%23P2Y/matches", self.member)).status, 200)
+            self.assertEqual(self.providers.clan_roster.await_count, 1)
+            clock[0] = 131.0
+            self.assertEqual((await self.call("GET", "/event-cards/everyone", self.member)).status, 200)
+            self.assertEqual(self.providers.clan_roster.await_count, 2)
+
+    async def test_404_deleted_profiles_keep_other_accounts_usable_without_warning(self):
         await self.configure()
         self.resolve.return_value = recruit_links.LinksResult(
             sources={"#P2Y": ("ClashPerk",), "#Q2Y": ("ClashKing",)})
@@ -357,14 +390,17 @@ class CardEventHTTP(unittest.IsolatedAsyncioTestCase):
         result = await self.call("GET", "/event-cards/me", self.member)
         self.assertEqual(result.status, 200)
         body = await result.json()
-        self.assertTrue(body["accounts_incomplete"])
+        self.assertFalse(body["accounts_incomplete"])
         self.assertEqual([row["tag"] for row in body["accounts"]], ["#P2Y"])
         self.assertEqual((await self.save()).status, 200)
-        self.assertEqual((await self.save(tag="#Q2Y")).status, 503)
+        self.assertEqual((await self.save(tag="#Q2Y")).status, 403)
         self.providers.player = AsyncMock(side_effect=web.HTTPNotFound())
         result = await self.call("GET", "/event-cards/me", self.member)
-        self.assertEqual(result.status, 503)
-        self.assertEqual((await result.json())["error"], "Linked accounts could not be checked. Try again.")
+        self.assertEqual(result.status, 200)
+        body = await result.json()
+        self.assertEqual(body["accounts"], [])
+        self.assertFalse(body["accounts_incomplete"])
+        self.assertEqual((await self.save()).status, 403)
 
 
 def test_card_route_survives_signin_with_allowlisted_tab():

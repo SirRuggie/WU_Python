@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import re
 
 import pymongo
+import coc
 
 from utils import recruit_links
 from utils.card_event_settings import CardAccessError, discord_id, require_access
@@ -27,6 +28,11 @@ class LinkedAccounts(list):
         super().__init__(rows)
         self.failed_tags = frozenset(failed_tags)
         self.source_failed = source_failed
+
+
+def _not_found(error):
+    return (isinstance(error, coc.NotFound) or getattr(error, "status", None) == 404
+            or getattr(error, "status_code", None) == 404)
 
 
 def require_event_access(settings, user_id, *, guild_id=WARRIORS_UNITED_GUILD_ID,
@@ -91,10 +97,17 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
             raise CardServiceUnavailable("Too many linked accounts. Try again.")
         semaphore = asyncio.Semaphore(5)
         completed = []
+        deleted = set()
 
         async def read(tag):
             async with semaphore:
-                player = await asyncio.wait_for(fetch_player(tag), 10)
+                try:
+                    player = await asyncio.wait_for(fetch_player(tag), 10)
+                except Exception as exc:
+                    if _not_found(exc):
+                        deleted.add(tag)
+                        return None
+                    raise
                 account = _account(player, tag)
                 completed.append(account)
                 return account
@@ -109,7 +122,7 @@ async def load_accounts(user_id, fetch_player, *, resolver=None):
             if isinstance(row, asyncio.CancelledError):
                 raise row
         loaded = [row for row in rows if isinstance(row, dict)]
-        failed_tags = set(tags) - {row["tag"] for row in loaded}
+        failed_tags = set(tags) - deleted - {row["tag"] for row in loaded}
         if not loaded and (source_failed or failed_tags):
             raise CardServiceUnavailable(LINKED_ACCOUNTS_UNAVAILABLE)
     except CardServiceUnavailable:

@@ -21,15 +21,19 @@ The server checks ownership on each read and write and supplies the
 other clans as **Not a family clan** and shows **No clan** where applicable.
 
 Accounts that load remain available if another linked account or link source
-fails. A partial refresh preserves the selected account and its draft. The
-empty state appears only after both link sources succeed with no linked
-accounts. Player lookups retain the five-at-a-time limit and 20-second deadline.
+fails. A partial refresh preserves the selected account and its draft. A
+confirmed player 404 removes the deleted account from the list. The empty state
+appears when both link sources succeed and there are no accounts left to show.
+Other failed reads surface a retry. Player lookups retain the five-at-a-time
+limit and 20-second deadline.
 
-Everyone, individual member pages, Find trades and Discord Ask use current
-family membership. Accounts outside the family are excluded from other
-members' results and counts. Ask checks both accounts. A saved visible
-collection becomes eligible when its account joins a family clan, without a
-new save.
+Everyone, individual member pages and Find trades use a family roster snapshot
+that is at most 30 seconds old. An expired snapshot must refresh successfully
+before it can serve a request. Discord Ask reads family membership again for
+each request and checks both accounts. Accounts outside the checked family
+membership are excluded from other members' results and counts. A saved visible
+collection becomes eligible after the account joins a family clan and the
+membership view refreshes, without a new save.
 
 The dashboard and Discord list linked accounts by Town Hall from highest to
 lowest, with unknown levels last. Equal levels sort by account name and then
