@@ -25,6 +25,8 @@ export default function AnnouncementFullTest({
   channels,
   allowed,
   clanNames,
+  onAttentionChange,
+  disabled = false,
 }: {
   seasonId: string;
   pool: Pool;
@@ -34,6 +36,8 @@ export default function AnnouncementFullTest({
   channels: AnnouncementChannel[];
   allowed: boolean;
   clanNames: string[];
+  onAttentionChange?: (active: boolean) => void;
+  disabled?: boolean;
 }) {
   const destination = useAnnouncementTestChannel(allowed);
   const { channel, setChannel } = destination;
@@ -43,8 +47,18 @@ export default function AnnouncementFullTest({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const attention =
+    busy ||
+    !!error ||
+    (!!job && ["ready", "sending", "failed", "uncertain"].includes(job.status));
+  const attentionRef = useRef(onAttentionChange);
+  attentionRef.current = onAttentionChange;
+  useEffect(() => {
+    attentionRef.current?.(attention);
+    return () => attentionRef.current?.(false);
+  }, [attention]);
   const permission = useRef(allowed);
-  permission.current = allowed;
+  permission.current = allowed && !disabled;
   const running = useRef(false);
   const pendingRequest = useRef<Record<string, unknown> | null>(null);
   const alive = useRef(true);
@@ -92,7 +106,7 @@ export default function AnnouncementFullTest({
     };
   }, [allowed, base, job?.request_id, job?.status]);
   async function send() {
-    if (!allowed || !version || !channel || running.current) return;
+    if (!allowed || disabled || !version || !channel || running.current) return;
     const reviewedIdentity = identity.current;
     running.current = true;
     setBusy(true);
@@ -153,7 +167,7 @@ export default function AnnouncementFullTest({
     );
   }
   return (
-    <details className="announcement-test">
+    <details className="announcement-test" open={attention || undefined}>
       <summary>Test full post · no pings</summary>
       <p>
         The test posts the announcement, then the clan images in order, then a
@@ -165,6 +179,7 @@ export default function AnnouncementFullTest({
         value={channel}
         disabled={
           !allowed ||
+          disabled ||
           busy ||
           active ||
           !!pendingRequest.current ||
@@ -180,7 +195,9 @@ export default function AnnouncementFullTest({
         onReload={destination.reload}
       />
       <button
-        disabled={!allowed || !version || !channel || busy || active}
+        disabled={
+          !allowed || disabled || !version || !channel || busy || active
+        }
         onClick={() => setReview(true)}
       >
         Test full post

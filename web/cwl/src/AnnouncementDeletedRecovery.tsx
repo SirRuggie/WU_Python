@@ -17,6 +17,7 @@ type Props = {
   roleNames: string[];
   clans: ImageSequence["clans"];
   preview: ReactNode;
+  firstLine?: string;
   allowed: boolean;
   onQueued: () => void;
   onDeleted?: (deleted: boolean) => void;
@@ -124,7 +125,9 @@ export default function AnnouncementDeletedRecovery(props: Props) {
         confirm_resend: true,
       });
       if (valid(captured)) {
-        setNotice("Announcement and images queued.");
+        setDeleted(null);
+        props.onDeleted?.(false);
+        setNotice("Announcement and images requested.");
         props.onQueued();
       }
     } catch (error) {
@@ -149,7 +152,9 @@ export default function AnnouncementDeletedRecovery(props: Props) {
       {moreTarget ? createPortal(checkButton, moreTarget) : checkButton}
       {deleted && (
         <>
-          <p role="status">Previous post was deleted</p>
+          {!props.compactStatus && (
+            <p role="status">Previous post was deleted</p>
+          )}
           <Button
             disabled={!props.allowed || busy}
             onClick={() => setReview(deleted)}
@@ -176,7 +181,8 @@ export default function AnnouncementDeletedRecovery(props: Props) {
           pools={[
             {
               key: props.pool,
-              label: props.pool === "lazy" ? "Lazy" : "Main",
+              label: props.pool === "lazy" ? "Lazy CWL" : "Main CWL",
+              firstLine: props.firstLine,
               destination: props.channelName,
               roleNames: props.roleNames,
               clans: props.clans,

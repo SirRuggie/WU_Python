@@ -8,7 +8,10 @@ import type { ManageBridge } from "./manageBridge";
 const { api, review } = vi.hoisted(() => ({
   api: vi.fn(),
   review: {
-    current: null as null | { onConfirm: () => void; pools: { key: string }[] },
+    current: null as null | {
+      onConfirm: (selected: string[]) => void;
+      pools: { key: string }[];
+    },
   },
 }));
 // Expose the workspace callback without the dialog's separate submitted-ref guard.
@@ -144,7 +147,7 @@ const reads = () =>
   api.mock.calls.filter((c) => c[0] === "/seasons/1/manage-bridge" && !c[1]);
 it("workspace send ref rejects two simultaneous confirmations independently of the dialog", async () => {
   await mount();
-  await click("Review both pools");
+  await click("Review and send");
   const confirm = review.current!.onConfirm;
   const original = api.getMockImplementation()!;
   let release!: () => void;
@@ -156,8 +159,8 @@ it("workspace send ref rejects two simultaneous confirmations independently of t
     return original(...args);
   });
   await act(async () => {
-    confirm();
-    confirm();
+    confirm(["main", "lazy"]);
+    confirm(["main", "lazy"]);
   });
   expect(sends()).toHaveLength(1);
   await act(async () => release());
@@ -182,10 +185,10 @@ it("stale draft generation cannot offer or queue a ready pool after polling", as
 });
 it("workspace rechecks ready pools when permission is lost after review opens", async () => {
   await mount();
-  await click("Review both pools");
+  await click("Review and send");
   expect(review.current!.pools).toHaveLength(2);
   await mount(false);
-  await act(async () => review.current!.onConfirm());
+  await act(async () => review.current!.onConfirm(["main", "lazy"]));
   expect(sends()).toHaveLength(0);
 });
 it("polling pauses for review and cannot replace the reviewed state", async () => {

@@ -537,6 +537,23 @@ Select 15/30 with no unlocked matches retains the current selection, including h
 
 ## Announcements
 
+`Checking announcement settings…` is the initial load indicator. Later reads
+use the Refresh control without moving the cards or actions. A failed read
+keeps the last status and gives the person a short retry message.
+
+| Delivery state | Status and next action |
+| --- | --- |
+| Not sent | Neutral status, no recovery action |
+| Posting | Progress, no second send action |
+| Sent | Confirmed time and View in Discord |
+| Check Discord | Open Discord or the existing check-first recovery |
+| Failed or stopped | One reason and Review and retry or Resume |
+
+Use an icon and text with the status. Put longer errors in Details. Keep one
+page-level Review and send button and one Edit per card. In review, default to
+all ready pools selected, keep Cancel and Send visible, and show one result.
+
+
 - Main CWL and Lazy CWL use two compact pool cards. Show destination and named roles; use IDs only when lookups fail, with Retry. Preview opens the Discord preview dialog; Edit opens ActionPanel with Close initially focused.
 - The editor contains channel, message (4,000 characters), roster link/Change link and Save message. Test sending is under “Send test · no pings” and needs a Cancel-first confirmation. Empty links prefill only on editing; saving is explicit. Delivery-locked templates stay locked.
 - One primary Review and send includes ready pools only and lists their destinations/roles before queueing. Keep per-pool results separate. A lone ready pool can show Send/Retry; failed/stale only may retry. Publishing and sending remain separate actions.

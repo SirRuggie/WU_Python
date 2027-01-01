@@ -25,6 +25,7 @@ export default function AnnouncementEditor({
   onSave,
   onTestChannel,
   onTest,
+  showTests = true,
 }: {
   pool: Pool;
   trigger: HTMLElement | null;
@@ -43,6 +44,7 @@ export default function AnnouncementEditor({
   onSave: () => void;
   onTestChannel: (value: string) => void;
   onTest: () => void;
+  showTests?: boolean;
 }) {
   const [changeLink, setChangeLink] = useState(false);
   return (
@@ -112,28 +114,31 @@ export default function AnnouncementEditor({
             Unsaved changes. Saving does not send a Discord message.
           </p>
         )}
-        <details className="announcement-test">
-          <summary>Send test · no pings</summary>
-          <ChannelCombobox
-            label="Test channel"
-            channels={channels}
-            value={testChannel}
-            disabled={!testAllowed}
-            onChange={onTestChannel}
-          />
-          <Button
-            icon={Send}
-            disabled={!testAllowed || !testChannel}
-            onClick={onTest}
-          >
-            Send test
-          </Button>
-          {testUrl && (
-            <a href={testUrl} target="_blank" rel="noopener noreferrer">
-              View test in Discord <ArrowUpRight size={16} aria-hidden="true" />
-            </a>
-          )}
-        </details>
+        {showTests && (
+          <details className="announcement-test">
+            <summary>Send test · no pings</summary>
+            <ChannelCombobox
+              label="Test channel"
+              channels={channels}
+              value={testChannel}
+              disabled={!testAllowed}
+              onChange={onTestChannel}
+            />
+            <Button
+              icon={Send}
+              disabled={!testAllowed || !testChannel}
+              onClick={onTest}
+            >
+              Send test
+            </Button>
+            {testUrl && (
+              <a href={testUrl} target="_blank" rel="noopener noreferrer">
+                View test in Discord{" "}
+                <ArrowUpRight size={16} aria-hidden="true" />
+              </a>
+            )}
+          </details>
+        )}
       </div>
     </ActionPanel>
   );

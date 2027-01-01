@@ -24,10 +24,12 @@ export default function SingleClanRosterTest({
   version,
   disabled = false,
   acquire,
+  onAttentionChange,
 }: {
   seasonId: string;
   version: number | null;
   disabled?: boolean;
+  onAttentionChange?: (attention: boolean) => void;
   acquire: () => (() => void) | null;
 }) {
   const sending = useRef(false);
@@ -53,6 +55,10 @@ export default function SingleClanRosterTest({
   const destination = useAnnouncementTestChannel(canManage);
   const { channel, setChannel } = destination;
   const [confirmTest, setConfirmTest] = useState(false);
+  useEffect(() => {
+    onAttentionChange?.(busy || confirmTest || !!error || !!destination.error);
+  }, [busy, confirmTest, error, destination.error, onAttentionChange]);
+  useEffect(() => () => onAttentionChange?.(false), [onAttentionChange]);
   const [refresh, setRefresh] = useState(0);
   const path = `/seasons/${encodeURIComponent(seasonId)}/roster-images`;
   const previousTag = useRef(tag);

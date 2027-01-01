@@ -12,6 +12,7 @@ export default function ImageUpdateRetry({
   allowed,
   disabled = false,
   onUpdated,
+  actionLabel = "Retry",
 }: {
   seasonId: string;
   pool: Pool;
@@ -19,6 +20,7 @@ export default function ImageUpdateRetry({
   allowed: boolean;
   disabled?: boolean;
   onUpdated: () => Promise<void>;
+  actionLabel?: string;
 }) {
   const [review, setReview] = useState<{
       seasonId: string;
@@ -99,7 +101,7 @@ export default function ImageUpdateRetry({
           setReview({ seasonId, pool, version: run.target_version })
         }
       >
-        Retry
+        {actionLabel}
       </Button>
       {review !== null && (
         <ConfirmDialog
