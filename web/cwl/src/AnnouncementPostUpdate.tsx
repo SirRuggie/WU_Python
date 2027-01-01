@@ -1,3 +1,4 @@
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Pool } from "./api";
 import ActionPanel from "./ActionPanel";
@@ -22,6 +23,7 @@ type Props = {
   allowed: boolean;
   onUpdated: () => void;
   onDirty?: (pool: Pool, dirty: boolean) => void;
+  triggerLabel?: string;
 };
 const clone = (value: PostCopy): PostCopy => ({
   title: value.title,
@@ -323,10 +325,12 @@ export default function AnnouncementPostUpdate(props: Props) {
       <button
         type="button"
         ref={opener}
+        className="roster-ui roster-ui-button is-secondary"
         disabled={!props.allowed || denied}
         onClick={show}
       >
-        Edit post
+        <Pencil size={16} aria-hidden="true" />
+        {props.triggerLabel || "Edit post"}
       </button>
       {open && (
         <ActionPanel

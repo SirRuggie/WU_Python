@@ -36,7 +36,10 @@ it.each(["send", "resend"])(
         return {};
       }
       if (path.includes("check-message"))
-        return { deleted: true, message_id: "999999999999999999" };
+        return {
+          deleted: mode === "resend" && !sent,
+          message_id: "999999999999999999",
+        };
       if (path.endsWith("manage-bridge"))
         return {
           cycle: "2026-11",
@@ -99,13 +102,13 @@ it.each(["send", "resend"])(
         .filter((b) => !b.closest("details:not([open])"))
         .map((b) => b.textContent?.trim());
       expect(visibleButtons).toEqual(
-        mode === "send" ? ["Review and send"] : ["Edit post", "Send again"],
+        mode === "send"
+          ? ["Preview", "Edit"]
+          : ["Send again", "Preview", "Edit"],
       );
       expect(main.querySelector("details")?.open).toBe(false);
       await click(mode === "send" ? "Review and send" : "Send again");
-      await click(
-        mode === "send" ? "Queue announcement" : "Send again — ping again",
-      );
+      await click("Send Main");
       expect(document.querySelector("dialog")?.textContent).toContain(
         "Posting",
       );
@@ -114,11 +117,11 @@ it.each(["send", "resend"])(
       );
       status = "complete";
       await click("Refresh status");
-      expect(document.querySelector("dialog")?.textContent).toContain("Done");
+      expect(document.querySelector("dialog")?.textContent).toContain("Sent");
       status = "stopped";
       await click("Refresh status");
       expect(document.querySelector("dialog")?.textContent).toContain(
-        "Posting stopped",
+        "Stopped at closing note",
       );
     } finally {
       await act(async () => root.unmount());

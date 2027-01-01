@@ -13,7 +13,7 @@ vi.mock("./api", async (original) => ({
       : api(...args),
 }));
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
-async function mount(allowed = true, missingChannel = false) {
+async function mount(allowed = true, missingChannel = false, disabled = false) {
   await act(async () =>
     root.render(
       <AnnouncementFullTest
@@ -32,6 +32,7 @@ async function mount(allowed = true, missingChannel = false) {
             : [{ id: "123456789012345678", name: "test-room", type: 0 }]
         }
         allowed={allowed}
+        disabled={disabled}
         clanNames={["Lazy.128", "Lazy.127"]}
       />,
     ),
@@ -213,3 +214,36 @@ it("replaces the result destination with Unknown channel when its name disappear
   );
   expect(api.mock.calls).toHaveLength(count);
 });
+
+it.each(["ready", "failed"])(
+  "keeps %s test progress through a transient bridge refresh",
+  async (status) => {
+    api.mockResolvedValue({
+      test: {
+        request_id: "refresh-run",
+        status,
+        next_step: 1,
+        steps: 4,
+        error: status === "failed" ? "Fixture stopped" : null,
+        channel_id: "123456789012345678",
+      },
+    });
+    await mount();
+    await choose();
+    await click("Test full post");
+    await click("Send full test");
+    await click("Close");
+    const expected =
+      status === "ready"
+        ? "Testing · 1 of 4 messages confirmed"
+        : "Full test stopped";
+    expect(host.textContent).toContain(expected);
+    await mount(true, false, true);
+    expect(host.textContent).toContain(expected);
+    expect(
+      host.querySelector<HTMLDetailsElement>(".announcement-test")?.open,
+    ).toBe(true);
+    await mount(true, false, false);
+    expect(host.textContent).toContain(expected);
+  },
+);

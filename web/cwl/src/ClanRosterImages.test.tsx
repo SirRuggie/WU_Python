@@ -420,3 +420,62 @@ it("polls queued/running image status visibly and stops for terminal state witho
     vi.useRealTimers();
   }
 });
+
+it("moves existing image test controls to the page Tests target without duplicate reads", async () => {
+  const target = document.createElement("div");
+  document.body.append(target);
+  await act(async () =>
+    root.render(
+      <ClanRosterImages seasonId="1" version={1} testsTarget={target} />,
+    ),
+  );
+  expect(host.textContent).not.toContain("Test all…");
+  expect(target.textContent).toContain("Test all…");
+  expect(target.textContent).toContain("Single-clan test");
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.filter(([path]) => path.endsWith("/roster-image-posts")),
+  ).toHaveLength(1);
+  target.remove();
+});
+
+it("reports active image test panel attention and clears it on close", async () => {
+  const attention = vi.fn();
+  await act(async () =>
+    root.render(
+      <ClanRosterImages
+        seasonId="1"
+        version={1}
+        onTestAttentionChange={attention}
+      />,
+    ),
+  );
+  await act(async () => button("Test all…").click());
+  expect(attention).toHaveBeenLastCalledWith(true);
+  await act(async () => button("Close test").click());
+  expect(attention).toHaveBeenLastCalledWith(false);
+});
+
+it("opening embedded Clan images first never exposes tests outside Tests", async () => {
+  await act(async () =>
+    root.render(<ClanRosterImages seasonId="1" version={1} embeddedTests />),
+  );
+  expect(host.textContent).not.toContain("Test all…");
+  expect(host.textContent).not.toContain("Single-clan test");
+  const target = document.createElement("div");
+  document.body.append(target);
+  await act(async () =>
+    root.render(
+      <ClanRosterImages
+        seasonId="1"
+        version={1}
+        embeddedTests
+        testsTarget={target}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain("Test all…");
+  expect(target.textContent).toContain("Test all…");
+  target.remove();
+});

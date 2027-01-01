@@ -1138,6 +1138,24 @@ Sending still requires `Send pings`. Posted receipts link to their Discord
 messages. After checking Discord, staff can close an interrupted receipt
 through a confirmation that explains the action sends nothing.
 
+**Part C — Announcements.** After both pools' announcements, clan images and
+closing notes are confirmed, show `Main and Lazy sent` and offer Declaration check
+as the primary action. A failed, stopped, uncertain or deleted delivery does not
+complete the month. When only one pool is complete, name the pool still pending.
+
+Keep the pool cards and their actions in place during later status reads. Disable
+actions while their status is unknown and keep the last status if a read fails.
+Each card presents the applicable status and next action, Preview, and one Edit.
+Before sending, Edit opens the message draft. After sending, it opens the post
+editor. Tests start closed and stay open for an active or failed test.
+
+One page-level review offers all ready pools selected by default. Staff can
+deselect a pool; at least one must remain selected to send. Show each destination,
+notified roles and post count, with the first line beside the closed preview and
+the image order closed. Keep Cancel and Send visible. Revalidate the selected
+pools at confirmation, and show one result for the selected pools. Recovery and
+repeat sends still require explicit confirmation.
+
 ## Read-only not-on-roster flags
 
 Declaration check separately reads the current official member list for Lazy

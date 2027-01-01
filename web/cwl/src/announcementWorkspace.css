@@ -277,3 +277,170 @@
     padding: var(--wu-space-4);
   }
 }
+
+.announcement-status-line,
+.announcement-status-line > [role="status"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wu-space-2);
+}
+.announcement-status-line {
+  min-height: 44px;
+}
+.announcement-pool-status.is-neutral {
+  color: var(--wu-text-muted);
+}
+.announcement-pool-status.is-info {
+  color: var(--wu-info);
+}
+.announcement-pool-status.is-success {
+  color: var(--wu-success);
+}
+.announcement-pool-status.is-warning {
+  color: var(--wu-warning);
+}
+.announcement-pool-status.is-danger {
+  color: var(--wu-danger);
+}
+.announcement-status-details {
+  color: var(--wu-text);
+}
+.announcement-status-details summary,
+.announcement-tests > summary {
+  min-height: 44px;
+  padding-block: var(--wu-space-3);
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.announcement-status-details p {
+  overflow-wrap: anywhere;
+}
+.announcement-page-action p:empty {
+  display: none;
+}
+.announcement-tests {
+  margin-block: var(--wu-space-4);
+}
+.announcement-tests > section + section {
+  margin-top: var(--wu-space-4);
+}
+.shell .announcement-next-complete .cwl-next-cue {
+  background: var(--wu-accent);
+  color: var(--wu-accent-ink);
+  -webkit-text-fill-color: var(--wu-accent-ink);
+  border-color: var(--wu-accent);
+}
+
+.announcement-update-failure {
+  position: relative;
+  white-space: nowrap;
+  line-height: 20px;
+  height: 20px;
+}
+.announcement-update-failure > summary {
+  cursor: pointer;
+}
+.announcement-update-details {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: calc(100% + 12px);
+  inset-inline-end: 0;
+  width: min(300px, 80vw);
+  padding: 12px;
+  border: 1px solid var(--wu-border);
+  border-radius: 8px;
+  background: var(--wu-surface);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Native Announcements keeps the same season/status/refresh baseline without
+   reserving an extra error row. Workflow headers have their own shared grid. */
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  .refresh-control {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  .refresh-control-status {
+  font-size: var(--wu-text-xs);
+  white-space: nowrap;
+  max-width: none;
+  width: 16ch;
+  min-width: max-content;
+  flex: 0 0 auto;
+}
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  > .publication-header-refresh {
+  flex: 0 0 auto;
+}
+@media (max-width: 480px) {
+  .shell
+    .publication-workspace.announce-step
+    .publication-page-header:not(.cwl-flow-header)
+    > .roster-menu {
+    flex: 1 1 100px;
+    min-width: 0;
+    max-width: none;
+  }
+  .shell
+    .publication-workspace.announce-step
+    .publication-page-header:not(.cwl-flow-header)
+    > .roster-menu
+    .roster-menu-trigger {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .shell
+    .publication-workspace.announce-step
+    .publication-page-header:not(.cwl-flow-header)
+    .roster-menu-current {
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+}
+
+/* The failed-read control uses the existing 44px native controls row. Its
+   popup anchors below the entire header, never to the narrow timestamp slot. */
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header) {
+  position: relative;
+}
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  .announcement-update-failure {
+  position: static;
+}
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  .announcement-update-failure
+  > summary {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  margin-block: -12px;
+}
+.shell
+  .publication-workspace.announce-step
+  .publication-page-header:not(.cwl-flow-header)
+  .announcement-update-details {
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(300px, calc(100vw - 32px));
+  max-width: 100%;
+  box-sizing: border-box;
+}

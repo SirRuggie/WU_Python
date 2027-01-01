@@ -23,7 +23,7 @@ const bridge = (count = 0, status = "ready"): ManageBridge => {
     buttons: [],
     role_ids: [],
     enabled: true,
-    delivery: null,
+    delivery: status === "complete" ? { status: "sent" as const } : null,
     roster_url: "https://example.test/roster",
   };
   return {
@@ -41,6 +41,10 @@ const bridge = (count = 0, status = "ready"): ManageBridge => {
           version: 2,
           channel_id: pool.channel_id,
           error: status === "stopped" ? "Fixture stop" : null,
+          closing:
+            status === "complete"
+              ? { request_id: "closing-request", status: "posted", error: null }
+              : undefined,
           clans: ["Alpha", "Bravo"].map((name, index) => ({
             tag: `#${name}`,
             name,
@@ -63,6 +67,8 @@ async function mount(seasonId = "1") {
     ),
   );
 }
+const mainStatus = () =>
+  host.querySelector(".announcement-pool-card [role=status]")?.textContent;
 async function tick(ms: number) {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
 }
@@ -107,9 +113,9 @@ it("continues to Done after one 503 without a user action", async () => {
   await tick(5000);
   expect(host.textContent).toContain("Temporarily unavailable");
   await tick(5000);
-  expect(host.textContent).toContain("Posting clan images · 1 of 2");
+  expect(host.textContent).toContain("Posting 2 of 4");
   await tick(5000);
-  expect(host.textContent).toContain("Clan images and closing note posted");
+  expect(mainStatus()).toBe("Sent");
   expect(reads).toHaveBeenCalledTimes(4);
   expect(api.mock.calls.every((call) => !call[1])).toBe(true);
 });
@@ -196,9 +202,9 @@ it("serializes slow reads and repeated visibility events", async () => {
   });
   await tick(15000);
   expect(reads).toHaveBeenCalledTimes(2);
-  expect(host.textContent).toContain("Posting clan images · 1 of 2");
+  expect(host.textContent).toContain("Posting 2 of 4");
   await act(async () => finish(bridge(2, "complete")));
-  expect(host.textContent).toContain("Clan images and closing note posted");
+  expect(mainStatus()).toBe("Sent");
   await tick(60000);
   expect(reads).toHaveBeenCalledTimes(2);
 });
@@ -221,8 +227,8 @@ it("discards a late old-season result and serializes the new-season read", async
   await act(async () => finish(bridge(2, "complete")));
   expect(reads).toHaveBeenCalledTimes(3);
   expect(reads.mock.calls[2][0]).toBe("/seasons/2/manage-bridge");
-  expect(host.textContent).toContain("Posting clan images · 1 of 2");
-  expect(host.textContent).not.toContain("Clan images and closing note posted");
+  expect(host.textContent).toContain("Posting 2 of 4");
+  expect(mainStatus()).toBe("Posting 2 of 4");
 });
 
 it("discards a late result after unmount and leaves no poll timer", async () => {
@@ -376,9 +382,9 @@ it("keeps polling when Main finishes and Lazy starts", async () => {
     .mockResolvedValueOnce(bothDone);
   await mount();
   await tick(5000);
-  expect(host.textContent).toContain("Posting clan images · 0 of 2");
+  expect(host.textContent).toContain("Posting 1 of 4");
   await tick(5000);
-  expect(host.textContent).not.toContain("Posting clan images");
+  expect(host.textContent).not.toContain("Posting 1 of 4");
   await tick(60000);
   expect(reads).toHaveBeenCalledTimes(3);
 });
@@ -387,7 +393,7 @@ it("does not decrease an active sequence count on a later stale response", async
   reads.mockResolvedValueOnce(bridge(1)).mockResolvedValueOnce(bridge(0));
   await mount();
   await tick(5000);
-  expect(host.textContent).toContain("Posting clan images · 1 of 2");
+  expect(host.textContent).toContain("Posting 2 of 4");
 });
 
 it.each(["sequence", "publication", "channel", "cycle", "season"])(
@@ -404,7 +410,7 @@ it.each(["sequence", "publication", "channel", "cycle", "season"])(
     await mount();
     if (scope === "season") await mount("2");
     else await tick(5000);
-    expect(host.textContent).toContain("Posting clan images · 0 of 2");
+    expect(host.textContent).toContain("Posting 1 of 4");
   },
 );
 
@@ -416,10 +422,8 @@ it.each(["stopped", "complete"])(
       .mockResolvedValueOnce(bridge(0, status));
     await mount();
     await tick(5000);
-    expect(host.textContent).toContain(
-      status === "stopped"
-        ? "Stopped at Bravo"
-        : "Clan images and closing note posted",
+    expect(mainStatus()).toBe(
+      status === "stopped" ? "Stopped at Bravo" : "Sent",
     );
     await tick(30000);
     expect(reads).toHaveBeenCalledTimes(2);
@@ -445,7 +449,10 @@ function recovering(kind: string) {
 const namedButton = (name: string, scope: ParentNode = document) =>
   [...scope.querySelectorAll<HTMLButtonElement>("button")]
     .reverse()
-    .find((button) => button.textContent === name)!;
+    .find(
+      (button) =>
+        button.textContent === (name === "Check first" ? "Open Discord" : name),
+    )!;
 
 it.each(["Resume", "Check first", "Post clan images now"])(
   "%s stays usable during a healthy read",
@@ -502,7 +509,9 @@ it.each(["uncertain", "failed", "deleted_confirmed"])(
     reads.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
     await mount();
     await tick(5000);
-    expect(host.textContent).toContain("Stopped at Alpha");
+    expect(host.textContent).toContain(
+      status === "uncertain" ? "Check Discord" : "Stopped at Alpha",
+    );
     if (status === "uncertain")
       expect(namedButton("Check first")).toBeDefined();
   },
@@ -516,7 +525,7 @@ it("does not carry a receipt into a different request", async () => {
   reads.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
   await mount();
   await tick(5000);
-  expect(host.textContent).toContain("Posting clan images · 0 of 2");
+  expect(host.textContent).toContain("Posting 1 of 4");
 });
 
 it("aborts a hung read at thirty seconds and permits manual refresh", async () => {
@@ -545,5 +554,5 @@ it("aborts a hung read at thirty seconds and permits manual refresh", async () =
   )!;
   await act(async () => retry.click());
   expect(reads).toHaveBeenCalledTimes(3);
-  expect(host.textContent).toContain("Posting clan images · 1 of 2");
+  expect(host.textContent).toContain("Posting 2 of 4");
 });

@@ -53,9 +53,11 @@ it("checks read-only and requires explicit ping-again confirmation", async () =>
   expect(host.textContent).toContain("Previous post was deleted");
   await click("Send again");
   expect(api).toHaveBeenCalledTimes(1);
-  expect(document.body.textContent).toContain("earlier image posts stay in Discord");
+  expect(document.body.textContent).toContain(
+    "earlier image posts stay in Discord",
+  );
   expect(document.body.textContent).toContain("Lazy.128");
-  await click("Send again");
+  await click("Send Lazy");
   expect(api.mock.calls[1]).toEqual([
     "/seasons/1/manage-bridge/lazy/send",
     "POST",
