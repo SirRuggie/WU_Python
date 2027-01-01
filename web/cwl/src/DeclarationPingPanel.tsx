@@ -16,6 +16,7 @@ export default function DeclarationPingPanel({
   seasonId,
   pool,
   missing,
+  allStarted = false,
   locationStatus,
   onDirty = () => {},
   onWorking = () => {},
@@ -24,6 +25,7 @@ export default function DeclarationPingPanel({
   seasonId: string;
   pool: "main" | "lazy";
   missing: number;
+  allStarted?: boolean;
   locationStatus?: "checking" | "unavailable";
   onDirty?: (dirty: boolean) => void;
   onWorking?: (working: boolean) => void;
@@ -342,35 +344,39 @@ export default function DeclarationPingPanel({
                   </button>
                 </>
               )}
-              <button
-                aria-busy={
-                  locationStatus === "checking" ||
-                  (!locationStatus && busy) ||
-                  undefined
-                }
-                disabled={
-                  busy ||
-                  edited ||
-                  !!active ||
-                  state.test_running ||
-                  !!reason ||
-                  waiting > 0 ||
-                  !!state.lineup_changes?.length ||
-                  missing === 0 ||
-                  !!locationStatus
-                }
-                onClick={() => void prepare("live")}
-              >
-                {locationStatus
-                  ? locationStatus === "checking"
-                    ? "Checking locations…"
-                    : "Locations unavailable"
-                  : busy
-                    ? "Checking…"
-                    : state.history.length
-                      ? "Send again"
-                      : `Ping ${missing} missing`}
-              </button>
+              {allStarted ? (
+                <p role="status">CWL started</p>
+              ) : (
+                <button
+                  aria-busy={
+                    locationStatus === "checking" ||
+                    (!locationStatus && busy) ||
+                    undefined
+                  }
+                  disabled={
+                    busy ||
+                    edited ||
+                    !!active ||
+                    state.test_running ||
+                    !!reason ||
+                    waiting > 0 ||
+                    !!state.lineup_changes?.length ||
+                    missing === 0 ||
+                    !!locationStatus
+                  }
+                  onClick={() => void prepare("live")}
+                >
+                  {locationStatus
+                    ? locationStatus === "checking"
+                      ? "Checking locations…"
+                      : "Locations unavailable"
+                    : busy
+                      ? "Checking…"
+                      : state.history.length
+                        ? "Send again"
+                        : `Ping ${missing} missing`}
+                </button>
+              )}
             </div>
             {reason && <p>{reason}</p>}
             {edited && (

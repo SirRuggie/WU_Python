@@ -501,7 +501,13 @@ export default function ArrivalCheck({
   const visible = poolGroups.filter(
     (g) =>
       (!onlyNotReady ||
-        (!g.started && (g.checkingCount > 0 || !g.readiness.ready))) &&
+        (!g.started &&
+          (g.checkingCount > 0 ||
+            !g.readiness.ready ||
+            (g.pool === "lazy" &&
+              !validDeclarationExtraMembers(
+                extras.data?.clans.find((c) => c.tag === g.tag),
+              ))))) &&
       (pool !== "lazy" ||
         !onlyExtras ||
         !!extras.data?.clans.find(
@@ -804,23 +810,24 @@ export default function ArrivalCheck({
                         label: (
                           <>
                             {p === "main" ? "Main" : "Lazy"}
-                            {checking || data.arrival.updating ? (
-                              <>
-                                {" · "}Checking…{" "}
-                                {
-                                  pendingHosts.filter(
-                                    (g) =>
-                                      g.pool === p &&
-                                      !locationStatus(g) &&
-                                      g.readiness.ready,
-                                  ).length
-                                }{" "}
-                                of{" "}
-                                {
-                                  pendingHosts.filter((g) => g.pool === p)
-                                    .length
-                                }
-                              </>
+                            {checking ||
+                            data.arrival.updating ||
+                            (p === "lazy" &&
+                              (extras.loading ||
+                                (!extras.data && !extras.error))) ? (
+                              <>{" · "}Checking…</>
+                            ) : p === "lazy" &&
+                              (extras.error ||
+                                pendingHosts.some(
+                                  (g) =>
+                                    g.pool === p &&
+                                    !validDeclarationExtraMembers(
+                                      extras.data?.clans.find(
+                                        (c) => c.tag === g.tag,
+                                      ),
+                                    ),
+                                )) ? (
+                              <> · Fillers not checked</>
                             ) : pendingHosts.some(
                                 (g) => g.pool === p && !!locationStatus(g),
                               ) ? null : (
@@ -920,7 +927,13 @@ export default function ArrivalCheck({
                 search={needle}
                 extra={extras.data?.clans.find((c) => c.tag === group.tag)}
                 extraLoading={extras.loading}
-                extraError={extras.error}
+                extraError={
+                  extras.error ||
+                  (extras.data &&
+                  !extras.data.clans.some((c) => c.tag === group.tag)
+                    ? "Fillers not checked"
+                    : "")
+                }
                 request={{
                   seasonId,
                   viewOnly: "declaration",
@@ -1008,9 +1021,16 @@ export default function ArrivalCheck({
               seasonId={seasonId}
               pool={pool}
               onAttentionChange={setPingAttention}
-              missing={poolGroups.reduce((n, g) => n + g.missingCount, 0)}
+              missing={selectedPendingHosts.reduce(
+                (n, g) => n + g.missingCount,
+                0,
+              )}
+              allStarted={
+                hosts.some((g) => g.pool === pool) &&
+                !selectedPendingHosts.length
+              }
               locationStatus={
-                poolGroups.some((g) => !!locationStatus(g))
+                selectedPendingHosts.some((g) => !!locationStatus(g))
                   ? checking || data?.arrival.updating
                     ? "checking"
                     : "unavailable"

@@ -59,10 +59,19 @@ async def fresh_groups(request, pool):
     if not snapshot["publication_available"] or snapshot["source"] != "published":
         raise PingConflict("Publish the roster before reviewing pings")
     checked = declaration_lineup.require_reviewed(request, pool, snapshot["accounts"])
-    groups = missing_groups(snapshot["accounts"], pool)
+    started = {
+        row["clan_tag"].upper()
+        for row in snapshot.get("cwl_clans", [])
+        if row.get("state") in {"PREPARATION", "INWAR", "WAR", "ENDED"}
+    }
+    eligible = [
+        row for row in snapshot["accounts"]
+        if str(row.get("assigned_clan_tag") or "").upper() not in started
+    ]
+    groups = missing_groups(eligible, pool)
     unknown = sum(
         1
-        for row in snapshot["accounts"]
+        for row in eligible
         if (row.get("hosting_pool") or row.get("pool")) == pool
         and not row.get("didnt_join")
         and row.get("arrival_status") == "unknown"
@@ -74,6 +83,8 @@ async def fresh_groups(request, pool):
         "absence_tags": sorted(row["tag"] for row in snapshot["accounts"]
                                if (row.get("hosting_pool") or row.get("pool")) == pool),
     }
+    if not groups and missing_groups(snapshot["accounts"], pool):
+        version["all_missing_started"] = True
     return groups, version, unknown, checked["signature"]
 
 
@@ -166,6 +177,8 @@ async def preview(request):
     groups, version, unknown, _ = await fresh_groups(request, pool)
     if not groups:
         raise PingConflict(
+            "All clans with missing players have started CWL."
+            if version.get("all_missing_started") else
             "No confirmed missing players in this pool. Unavailable locations are excluded."
         )
     async with mongo(request) as client:
@@ -257,6 +270,8 @@ async def send(request):
             raise PingConflict("The destination changed. Review again.")
         groups, version, _, reviewed_lineup = await fresh_groups(request, pool)
         fresh = fingerprint(groups, version, channel, review["revision"])
+        if fresh != review.get("fingerprint", fresh):
+            raise PingConflict("Arrivals or clan CWL state changed. Review again.")
         await destinations.destination(request, channel["id"])
         if not await destinations.authorized(request, actor):
             raise web.HTTPForbidden(text="Send permission was removed")
