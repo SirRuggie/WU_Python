@@ -45,6 +45,8 @@ async def _account_response(request, result):
     """Decorate outgoing copies after policy and fingerprint calculations."""
     from .cwl_strike_records import fwa_accounts
 
+    # Clan schedule metadata is consumed by the status adapter only.
+    result = {key: value for key, value in result.items() if key != 'main_progress'}
     cycle = result.get('cycle')
     try:
         fwa = await fwa_accounts(request, cycle, locations=False) if cycle else {}
@@ -185,8 +187,7 @@ def _bonus_status(db, sid):
                 **({'eligible': (sum(1 for account in accounts if not account.get('source_no_show') and account.get('main_rules', {}).get('eligible'))
                              if pool == 'main' and view.get('main_rules_version') in (2, 5) else
                              sum(1 for account in accounts if lazy_eligibility(account) is None) if pool == 'lazy' else meets),
-                'progress': next((account['main_outcome'] for account in accounts
-                                  if account.get('main_outcome', {}).get('progress_label')), None),
+                'progress': view.get('main_progress', {}).get(tag) if pool == 'main' else None,
                 'winners': winners.get((pool, tag), 0)} if split_counts else {}),
                 'results_state': 'captured' if complete == len(accounts) else 'partial' if complete else 'not_checked',
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',

@@ -91,9 +91,7 @@ it("uses progress and unset minimum without a zero eligibility claim", () => {
       clan({
         eligible: 0,
         progress: {
-          state: "in_progress",
-          failures: [],
-          reasons: [],
+          results_missing: false,
           completed_wars: 0,
           total_wars: 7,
           progress_label: "Before the first war",
@@ -135,48 +133,73 @@ it.each([
   },
 );
 
-it("preserves lifecycle precedence over progress including inactive Main progress", () => {
-  const progress = {
-    state: "in_progress" as const,
-    failures: [],
-    reasons: [],
-    completed_wars: 1,
-    total_wars: 7,
-    progress_label: "War 1 of 7",
-  };
-  expect(
-    bonusClanCardText(clan({ active: false, eligible: 0, progress })),
-  ).toBe("In progress");
-  expect(bonusClanCardText(clan({ active: false, eligible: 0 }))).toBe(
-    "0 eligible · Inactive",
-  );
-  expect(
-    bonusClanCardText(
-      clan({
-        active: false,
-        eligible: 0,
-        progress: { ...progress, state: "missing" },
-      }),
-    ),
-  ).toBe("0 eligible · Inactive");
-  for (const [status, label] of [
-    ["sending", "Posting"],
-    ["uncertain", "Check Discord"],
-    ["sent", "Already posted"],
-  ] as const) {
-    const shared_post = {
-      request_id: "a",
-      status,
-      scope: "one" as const,
-      at: null,
-      clans: ["#2YQ"],
-      channel_id: null,
-      urls: [],
-      message_ids: [],
-      failure: null,
+it.each([false, true])(
+  "preserves lifecycle precedence with clan missing results %s",
+  (results_missing) => {
+    const progress = {
+      results_missing,
+      completed_wars: 1,
+      total_wars: 7,
+      progress_label: "War 1 of 7",
     };
     expect(
-      bonusClanCardText(clan({ eligible: 3, progress, shared_post })),
-    ).toBe(`3 eligible · ${label}`);
+      bonusClanCardText(clan({ active: false, eligible: 0, progress })),
+    ).toBe(results_missing ? "Results missing" : "In progress");
+    expect(bonusClanCardText(clan({ active: false, eligible: 0 }))).toBe(
+      "0 eligible · Inactive",
+    );
+    expect(
+      bonusClanCardText(
+        clan({
+          active: false,
+          eligible: 0,
+          progress: null,
+        }),
+      ),
+    ).toBe("0 eligible · Inactive");
+    for (const [status, label] of [
+      ["sending", "Posting"],
+      ["uncertain", "Check Discord"],
+      ["sent", "Already posted"],
+    ] as const) {
+      const shared_post = {
+        request_id: "a",
+        status,
+        scope: "one" as const,
+        at: null,
+        clans: ["#2YQ"],
+        channel_id: null,
+        urls: [],
+        message_ids: [],
+        failure: null,
+      };
+      expect(
+        bonusClanCardText(clan({ eligible: 3, progress, shared_post })),
+      ).toBe(`3 eligible · ${label}`);
+    }
+  },
+);
+
+it("shows clan result gaps while preserving saved draw and post states", () => {
+  const progress = {
+    completed_wars: 3,
+    total_wars: 7,
+    progress_label: "CWL in progress · War 4 of 7",
+    results_missing: true,
+  };
+  expect(bonusClanCardText(clan({ eligible: 0, progress }))).toBe(
+    "Results missing",
+  );
+  expect(
+    bonusClanCardText(clan({ eligible: 0, active: false, progress })),
+  ).toBe("Results missing");
+  for (const [draw_state, label] of [
+    ["saved", "Draw saved"],
+    ["approved", "Approved"],
+    ["sent", "Sent"],
+  ] as const) {
+    expect(bonusClanCardText(clan({ eligible: 0, progress, draw_state }))).toBe(
+      `0 eligible · ${label}`,
+    );
   }
 });

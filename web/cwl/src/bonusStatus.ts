@@ -1,9 +1,15 @@
 import type { LazyAnnouncementPost } from "./lazyAnnouncement";
 import { api, type Pool } from "./api";
-import { countText, type MainOutcome } from "./participationOutcome";
+import { countText } from "./participationOutcome";
 
 export type BonusDrawState =
   "none" | "saved" | "approved" | "sent" | "cancelled";
+export type BonusClanProgress = {
+  results_missing: boolean;
+  progress_label: string;
+  completed_wars: number;
+  total_wars: number;
+};
 export type BonusStatusClan = {
   tag: string;
   name: string;
@@ -12,7 +18,7 @@ export type BonusStatusClan = {
   meets_rule: number | null;
   eligible?: number | null;
   winners?: number;
-  progress?: MainOutcome | null;
+  progress?: BonusClanProgress | null;
   results_state: "captured" | "partial" | "not_checked";
   allowance_ready: boolean;
   draw_state: BonusDrawState;
@@ -140,11 +146,9 @@ export function bonusClanCardText(clan: BonusStatusClan) {
   if (
     bonusClanState(clan) === (clan.active ? "Draft" : "Inactive") &&
     !["saved", "approved", "sent"].includes(clan.draw_state) &&
-    clan.progress?.state === "in_progress" &&
-    clan.progress?.progress_label &&
-    clan.progress.reasons.length === 0
+    clan.progress?.progress_label
   )
-    return "In progress";
+    return clan.progress.results_missing ? "Results missing" : "In progress";
   if (clan.eligible != null && clan.meets_rule !== null)
     return `${clan.eligible} eligible · ${bonusClanState(clan)}`;
   if (["saved", "approved", "sent"].includes(clan.draw_state))

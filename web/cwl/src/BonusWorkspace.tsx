@@ -291,7 +291,7 @@ export default function BonusWorkspace({
   const inProgress =
     pool === "main" &&
     !!hostStatus?.progress?.progress_label &&
-    hostStatus.progress.reasons.length === 0 &&
+    !hostStatus.progress.results_missing &&
     resultAccounts.every(
       (account) =>
         !!account.main_outcome &&

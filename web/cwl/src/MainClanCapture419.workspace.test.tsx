@@ -21,17 +21,22 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
 });
-for (const mode of ["ongoing", "gap", "excluded_gap", "legacy"] as const) {
+for (const mode of [
+  "ongoing",
+  "gap",
+  "gap_first",
+  "excluded_gap",
+  "legacy",
+  "failure_first",
+  "failure_last",
+] as const) {
   it(`uses all clan accounts for the Results blocker: ${mode}`, async () => {
     const progress = {
-      state: "in_progress",
-      failures: [],
-      reasons: [],
-      completed_wars: 4,
+      completed_wars: 3,
       total_wars: 7,
       progress_label: "CWL in progress · War 4 of 7",
     };
-    const make = (tag: string, gap: boolean) => ({
+    const make = (tag: string, gap: boolean, failed = false) => ({
       tag,
       player_name: tag,
       pool: "main",
@@ -53,6 +58,16 @@ for (const mode of ["ongoing", "gap", "excluded_gap", "legacy"] as const) {
         : {
             main_outcome: {
               ...progress,
+              state: failed ? "does_not_meet_rule" : "in_progress",
+              failures: failed
+                ? [
+                    {
+                      code: "missed_attack",
+                      message: "Missed an ended war attack",
+                    },
+                  ]
+                : [],
+              reasons: [],
               ...(gap
                 ? {
                     state: "missing",
@@ -85,7 +100,14 @@ for (const mode of ["ongoing", "gap", "excluded_gap", "legacy"] as const) {
       policies: { main: 7, lazy: null },
       policy: {},
       clans: [{ tag: "#PQQ", name: "Family", slots: 5 }],
-      accounts: [make("#PYY", false), make("#PYQ", mode !== "ongoing")],
+      accounts: [
+        make("#PYY", mode === "gap_first", mode === "failure_first"),
+        make(
+          "#PYQ",
+          mode === "gap" || mode === "excluded_gap" || mode === "legacy",
+          mode === "failure_last",
+        ),
+      ],
       draws: [],
       history: [],
       cycle_confirmed: [],
@@ -109,7 +131,14 @@ for (const mode of ["ongoing", "gap", "excluded_gap", "legacy"] as const) {
             results_state: "partial",
             allowance_ready: false,
             draw_state: "none",
-            ...(mode === "legacy" ? {} : { progress }),
+            ...(mode === "legacy"
+              ? {}
+              : {
+                  progress: {
+                    ...progress,
+                    results_missing: mode === "gap" || mode === "gap_first",
+                  },
+                }),
           },
         ],
         lazy: [],
@@ -133,13 +162,24 @@ for (const mode of ["ongoing", "gap", "excluded_gap", "legacy"] as const) {
       ),
     );
     const blocker = host.querySelector(".bonus-blockers")?.textContent || "";
-    if (mode === "gap" || mode === "legacy")
+    if (mode === "gap" || mode === "gap_first" || mode === "legacy")
       expect(blocker).toContain("Results not captured");
     else expect(blocker).not.toContain("Results not captured");
-    if (mode === "gap")
+    if (mode === "gap" || mode === "gap_first")
       expect(host.textContent).toContain("Ended war member details missing");
-    if (mode !== "legacy")
+    if (mode !== "legacy") {
       expect(host.textContent).toContain(progress.progress_label);
+      expect(
+        host.querySelector('select[name="clan"] option[value="#PQQ"]')
+          ?.textContent,
+      ).toBe(
+        mode === "gap" || mode === "gap_first"
+          ? "Family · Results missing"
+          : "Family · In progress",
+      );
+    }
+    if (mode === "failure_first" || mode === "failure_last")
+      expect(host.textContent).toContain("Missed an ended war attack");
     expect(
       api.mock.calls.filter((call) => call[1] && call[1] !== "GET"),
     ).toHaveLength(0);
