@@ -606,29 +606,19 @@ export default function ReturnReminderOverview({
                   </span>
                 </label>
                 <div>
-                  <strong
-                    className={
-                      row.return_status!.last_result === "failed"
-                        ? "return-last-failed"
-                        : undefined
-                    }
-                  >
-                    {row.return_status!.last_result === "failed" &&
-                    row.return_status!.state === "scheduled"
-                      ? "Needs attention"
-                      : row.return_status!.label}
-                  </strong>
-                  {lastReturnRun(row.return_status!) && (
-                    <small
-                      className={
-                        row.return_status!.last_result === "failed"
-                          ? "return-last-failed"
-                          : undefined
-                      }
-                    >
-                      {lastReturnRun(row.return_status!)}
-                    </small>
-                  )}
+                  <strong>{row.return_status!.label}</strong>
+                  {row.return_status!.last_result !== "sent" &&
+                    lastReturnRun(row.return_status!) && (
+                      <small
+                        className={
+                          row.return_status!.last_result === "failed"
+                            ? "return-last-failed"
+                            : undefined
+                        }
+                      >
+                        {lastReturnRun(row.return_status!)}
+                      </small>
+                    )}
                   <small>
                     {section === "FWA"
                       ? row.return_status!.every_minutes

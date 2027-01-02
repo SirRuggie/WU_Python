@@ -101,7 +101,7 @@ def test_failed_run_is_saved_and_good_run_clears_attention(monkeypatch, reason):
     with pytest.raises(service.ReminderPreflightError):asyncio.run(service.remind_now('#ABC'))
     saved=asyncio.run(store.get_by_id(mongo,'result'))
     state=return_status(saved,'FWA',now=now)
-    assert state['state']=='needs_attention' and state['last_error']==reason
+    assert state['state']=='scheduled' and state['attention'] and state['last_error']==reason
     assert state['last_run_at'] and state['automatic_enabled']
     monkeypatch.setattr(service,'_remind_now',AsyncMock(return_value=dict(ok=True,sent=False)))
     asyncio.run(service.remind_now('#ABC'))
@@ -302,3 +302,56 @@ def test_staff_resume_after_disable_keeps_new_job(monkeypatch):
     asyncio.run(service.reminder_job('resume-late'))
     assert 'lazycwl_reminder_resume-late' in scheduler.jobs
     assert not scheduler.removed
+
+
+def test_start_january_seven_reopens_january_five_end_to_january_sixteen():
+    doc=_list_doc('ended',expires_at=EXPIRY)
+    doc['reminders'].update(enabled=False,every_minutes=30,started_at=JAN2,
+                             schedule_end_at=JAN2.replace(day=5))
+    mongo=_Mongo([doc])
+    saved=asyncio.run(store.set_reminders(mongo,'#ABC',enabled=True,every_minutes=None,
+        start_now=True,expected_reminders=doc['reminders'],now=JAN2.replace(day=7)))
+    assert saved['reminders']['schedule_start_at']==JAN2.replace(day=7)
+    assert saved['reminders']['schedule_end_at']==EXPIRY
+    assert saved['reminders']['started_at']==JAN2
+    assert saved['reminders']['every_minutes']==30
+    with pytest.raises(ValueError,match='expired'):
+        asyncio.run(store.set_reminders(mongo,'#ABC',enabled=True,every_minutes=None,
+                                       start_now=True,now=EXPIRY))
+
+
+@pytest.mark.parametrize('mode', ['idle','paused','future','ended'])
+def test_failure_mark_preserves_state_and_restart_stop(mode):
+    doc=_list_doc('state',expires_at=EXPIRY)
+    settings=doc['reminders']
+    settings.update(enabled=False,last_result='failed',last_error='Channel',last_run_at=JAN2)
+    expected=mode
+    if mode=='paused':settings['started_at']=JAN2
+    if mode=='future':
+        settings.update(enabled=True,started_at=JAN2.replace(day=9),schedule_start_at=JAN2.replace(day=9),schedule_end_at=JAN2.replace(day=12))
+        expected='scheduled'
+    if mode=='ended':
+        settings.update(started_at=JAN2,schedule_end_at=JAN2.replace(day=5))
+        expected='expired'
+    result=return_status(doc,'FWA',now=JAN2.replace(day=7))
+    assert result['state']==expected and result['attention']
+    assert not result['list_expired']
+    assert result['future_start']==(mode=='future')
+    stop=JAN2.replace(day=12) if mode=='future' else EXPIRY
+    assert result['start_expires_at']==stop.isoformat()
+    if mode=='ended':assert result['label']=='Window ended'
+
+
+def test_resume_uses_own_frequency_and_expired_refusal_is_preflight(monkeypatch):
+    now=datetime.now(timezone.utc)
+    doc=_list_doc('cadence',expires_at=now+timedelta(days=2))
+    doc['reminders'].update(every_minutes=30,started_at=now-timedelta(hours=1),enabled=False)
+    mongo=_fake_mongo([doc])
+    scheduler=FakeScheduler()
+    _wire(monkeypatch,mongo=mongo,scheduler=scheduler,links={})
+    result=asyncio.run(service.set_reminders('#ABC',True,None,expected_list_id='cadence'))
+    assert result['ok']
+    assert scheduler.jobs['lazycwl_reminder_cadence'][1]['trigger'].interval==timedelta(minutes=30)
+    mongo.lazy_cwl_lists.documents['cadence']['expires_at']=now-timedelta(seconds=1)
+    with pytest.raises(service.ReminderPreflightError):
+        asyncio.run(service.set_reminders('#ABC',True,None,start_now=True))

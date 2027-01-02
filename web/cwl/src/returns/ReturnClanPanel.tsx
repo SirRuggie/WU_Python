@@ -78,9 +78,10 @@ export default function ReturnClanPanel(
   const allSelected =
     matching.length > 0 && selectedMatching === matching.length;
   const expired =
-    status.state === "expired" &&
-    (!status.list_expires_at ||
-      new Date(status.list_expires_at).getTime() <= Date.now());
+    status.list_expired ??
+    (status.state === "expired" &&
+      (!status.list_expires_at ||
+        new Date(status.list_expires_at).getTime() <= Date.now()));
   const absent = status.state === "not_saved";
   const fwa = draft.section === "FWA";
   const busy = props.busy || !!props.statusUrl;
@@ -95,7 +96,7 @@ export default function ReturnClanPanel(
   const channelName =
     channel && !/^\d+$/.test(channel)
       ? `#${channel.replace(/^#/, "")}`
-      : "Channel unavailable";
+      : "the return channel";
   const interval = Number(draft.every_minutes || 60);
   const running =
     (status.state === "scheduled" ||
@@ -106,19 +107,17 @@ export default function ReturnClanPanel(
     status.state === "scheduled" && status.label === "Scheduled to start";
   const stateLabel = absent
     ? "No saved list"
-    : status.last_result === "failed" && status.state !== "paused"
-      ? "Needs attention"
-      : expired
-        ? `Ended ${displayDate(status.expires_at)}`
-        : scheduled
-          ? `Starts ${displayDate(status.starts_at)}`
-          : running
-            ? `Running · ${returnFrequency(status.every_minutes || 60).toLowerCase()}`
-            : status.state === "manual"
-              ? "Manual sends"
-              : status.state === "paused"
-                ? "Paused"
-                : "Not started";
+    : status.state === "expired"
+      ? "Window ended"
+      : scheduled
+        ? `Starts ${displayDate(status.starts_at)}`
+        : running
+          ? `Running · ${returnFrequency(status.every_minutes || 60).toLowerCase()}`
+          : status.state === "manual"
+            ? "Manual sends"
+            : status.state === "paused"
+              ? "Paused"
+              : "Not started";
   useEffect(() => {
     if (selectAll.current)
       selectAll.current.indeterminate = selectedMatching > 0 && !allSelected;
@@ -202,6 +201,12 @@ export default function ReturnClanPanel(
       const key = `${String(draft.section)}:${String(draft.clan_tag)}`;
       if (!sendReviewMatches(review, document.revision, [key]))
         throw new Error("The clan changed. Refresh and review Send now again.");
+      if (review.clans[0].away_count === 0) {
+        props.setActionResult({
+          message: `${review.clans[0].clan_name}: nobody away. Nothing sent.`,
+        });
+        return;
+      }
       const names = Object.fromEntries(
         (channelField?.options || []).map((option) => [
           option.value,
@@ -326,8 +331,13 @@ export default function ReturnClanPanel(
   return (
     <section className="return-clan-panel" aria-label="Clan return reminders">
       <div className="return-clan-status">
-        {lastReturnRun(status) && (
+        <p>
+          <strong>{stateLabel}</strong>
+          {!absent && <> · {countLabel(status.players, "player")}</>}
+        </p>
+        {status.last_result !== "sent" && lastReturnRun(status) && (
           <p
+            style={{ fontSize: "var(--wu-text-sm)" }}
             className={
               status.last_result === "failed" ? "return-last-failed" : "muted"
             }
@@ -335,24 +345,22 @@ export default function ReturnClanPanel(
             {lastReturnRun(status)}
           </p>
         )}
-        <p>
-          <strong>{stateLabel}</strong>
-          {!absent && <> · {countLabel(status.players, "player")}</>}
-        </p>
         {!absent && (
           <p className="muted">
-            Last send{" "}
+            Last sent{" "}
             {status.last_sent_at
               ? displayDate(status.last_sent_at)
               : "not recorded"}{" "}
-            · {fwa ? "Ends" : "List ends"} {displayDate(status.expires_at)} ·{" "}
-            {channelName} · {String(draft.clan_tag || "")}
+            · Stops {displayDate(status.expires_at)} · {channelName} ·{" "}
+            {String(draft.clan_tag || "")}
           </p>
         )}
         <p className="muted">
           {fwa
             ? document.return_expiry_window_available === true
-              ? "Stops at the list expiry unless an earlier end is saved."
+              ? status.state === "idle" || status.state === "expired"
+                ? `Start stops ${displayDate(status.start_expires_at || status.expires_at || status.list_expires_at)}`
+                : ""
               : "The saved reminder window is shown above."
             : "Main reminders are manual."}
         </p>
@@ -396,15 +404,17 @@ export default function ReturnClanPanel(
                     status.state === "paused" ||
                     running) &&
                   frequency}
-                {fwa && status.state === "idle" && (
-                  <button
-                    className="primary return-clan-main-action"
-                    disabled={actionDisabled("start")}
-                    onClick={() => void execute("start")}
-                  >
-                    Start reminders
-                  </button>
-                )}
+                {fwa &&
+                  (status.state === "idle" ||
+                    (status.state === "expired" && !expired)) && (
+                    <button
+                      className="primary return-clan-main-action"
+                      disabled={actionDisabled("start")}
+                      onClick={() => void execute("start")}
+                    >
+                      Start reminders
+                    </button>
+                  )}
                 {fwa && status.state === "paused" && (
                   <button
                     className="primary return-clan-main-action"
@@ -448,7 +458,7 @@ export default function ReturnClanPanel(
                   className={
                     fwa ? undefined : "primary return-clan-main-action"
                   }
-                  disabled={actionDisabled("send") || !channel}
+                  disabled={actionDisabled("send") || !draft.destination}
                   onClick={() => void send()}
                 >
                   {fwa ? "Send now" : "Send reminder now"}

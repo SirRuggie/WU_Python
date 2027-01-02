@@ -44,6 +44,10 @@ export type ManagementField = {
 };
 export type ReturnStatus = {
   automatic_enabled?: boolean;
+  attention?: boolean;
+  future_start?: boolean;
+  list_expired?: boolean;
+  start_expires_at?: string | null;
   last_run_at?: string | null;
   last_result?: "sent" | "nobody_away" | "failed" | null;
   last_error?: string | null;
@@ -77,6 +81,7 @@ export type ManagementSection = {
 export type ManagementDocument = ManagementSection & {
   return_recipient_review_available?: boolean;
   return_expiry_window_available?: boolean;
+  return_retry_operation?: string;
   role_revision?: number;
   partial_result?: {
     registry_saved: boolean;

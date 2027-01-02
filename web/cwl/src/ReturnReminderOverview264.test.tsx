@@ -200,7 +200,7 @@ it("keeps the Channels tab read-only and preserves clan selection when returning
   )!;
   expect(panel.textContent).toContain("#FWA returns");
   expect(panel.textContent).toContain("#Main returns");
-  expect(panel.textContent).toContain(
+  expect(panel.textContent).not.toContain(
     "Return reminders use the configured channels",
   );
   expect(panel.querySelector("h2")).toBeNull();

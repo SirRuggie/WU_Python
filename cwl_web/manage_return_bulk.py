@@ -1,6 +1,7 @@
 """Reviewed multi-clan actions using independent native worker jobs."""
 from utils.clan_directory import active_clan_query, is_active_clan
 import time
+import asyncio
 import re
 from datetime import datetime, timezone
 import uuid
@@ -22,7 +23,7 @@ async def available(db):
         for row in await store.list_active(db,section=section):
             if not is_active_clan(await db.clans.find_one({'tag': row['clan_tag']}) or {}):
                 continue
-            result[section+':'+row['clan_tag']]=dict(section=section,tag=row['clan_tag'],name=row.get('clan_name') or row['clan_tag'],revision=fingerprint(row),active=True,reminders_enabled=bool((row.get('reminders') or {}).get('enabled')),reminders_started=any(isinstance((row.get('reminders') or {}).get(field),datetime) for field in ('started_at','schedule_start_at')))
+            result[section+':'+row['clan_tag']]=dict(section=section,tag=row['clan_tag'],name=row.get('clan_name') or row['clan_tag'],revision=fingerprint(row),active=True,every_minutes=(row.get('reminders') or {}).get('every_minutes') or 60,saved_player_count=len(row.get('players') or []),reminders_enabled=bool((row.get('reminders') or {}).get('enabled')),reminders_started=any(isinstance((row.get('reminders') or {}).get(field),datetime) for field in ('started_at','schedule_start_at')))
     directory=await db.clans.find(active_clan_query({'archived': {'$ne': True}, 'removed': {'$ne': True}})).to_list(length=201)
     if len(directory)>200:raise web.HTTPServiceUnavailable(text='Clan directory is too large. Narrow it in Discord first.')
     from .providers import tag
@@ -53,7 +54,7 @@ async def page(request):
     revision=fingerprint({'items':items,'channels':channels})
     fields=[dict(key='clans',label="Select clans",type='multiselect',value=[],required=True,options=[dict(value=key,label=f"{item['name']} · {item['section']}",paused_before_group_pause=key in previous_paused) for key,item in sorted(items.items(),key=lambda pair:pair[1]['name'].casefold())])]
     if operation in ('start','resume'):
-        fields.append(dict(key='every_minutes',label='Reminder interval',type='select',value='60',options=[dict(value='30',label='Every 30 minutes'),dict(value='60',label='Every hour'),dict(value='120',label='Every 2 hours')]))
+        fields.append(dict(key='every_minutes',label='Reminder interval',type='select',value='keep' if operation=='resume' else '60',options=([dict(value='keep',label="Keep each clan’s frequency")] if operation=='resume' else [])+[dict(value='30',label='Every 30 minutes'),dict(value='60',label='Every hour'),dict(value='120',label='Every 2 hours')]))
     effective=destinations.channels(channels)
     return web.json_response(dict(id='return-bulk-'+operation,label=LABELS[operation],description='Each clan has its own result. Completed clans are never included in failed-only retries.'+ (f" Main channel: {effective['MAIN']}. FWA channel: {effective['FWA']}." if operation=='send' else ''),group='War',revision=revision,fields=fields,action_only=True,return_recipient_review_available=review_available,return_expiry_window_available=review_available,
         warning='Select Main or FWA clans below. Main scheduled reminders are not available.' if operation not in ('start','pause','resume','schedule') else 'FWA clans only. The saved end and list expiry bound resumed reminders.',
@@ -68,7 +69,7 @@ def checked_send_preview(previews, item, destination):
             or not re.fullmatch(r'[0-9a-f]{64}', review['recipient_revision'])
             or not isinstance(review.get('away_count'), int)
             or isinstance(review['away_count'], bool)
-            or not 0 <= review['away_count'] <= 50
+            or not 0 <= review['away_count'] <= item.get('saved_player_count',review.get('saved_player_count',-1))
             or review.get('review_token') != return_bulk.send_review_token(
                 item, destination, review['recipient_revision'], review['away_count'])):
         raise web.HTTPConflict(text='Review the away players and return channel before sending.')
@@ -97,8 +98,6 @@ async def preview_clan(request, db, item, current):
             players = list(players.values())
         away = [{**player, 'tag':tag(player['tag'])} for player in players
                 if tag(player['tag']) not in present]
-        if len(away) > 50:
-            raise ValueError()
     except Exception as exc:
         raise web.HTTPServiceUnavailable(text='Clash is unavailable. No reminder was queued. Try again.') from exc
     owners = {}
@@ -122,7 +121,7 @@ async def preview_clan(request, db, item, current):
     destination = await destinations.destination(db, item['section'])
     recipient_hash = return_bulk.recipient_revision(recipients)
     return dict(key=item['section']+':'+item['tag'],clan_name=item['name'],
-                destination=str(destination),away_count=len(away),recipient_revision=recipient_hash,
+                destination=str(destination),away_count=len(away),saved_player_count=len(players),recipient_revision=recipient_hash,
                 review_token=return_bulk.send_review_token(item,destination,recipient_hash,len(away)))
 
 
@@ -144,13 +143,18 @@ async def send_preview(request):
         if any(key not in items for key in selected):
             raise web.HTTPBadRequest(text='A selected clan is not available for this action.')
         await require_recipient_review_worker(db)
-        results = []
-        for key in selected:
-            item = items[key]
-            current = await store.get_active(db,item['tag'],section=item['section'])
-            if current is None or fingerprint(current) != item['revision']:
-                raise web.HTTPConflict(text='A clan list changed. Refresh and review again.')
-            results.append(await preview_clan(request,db,item,current))
+        semaphore = asyncio.Semaphore(4)
+        async def review_one(key):
+            async with semaphore:
+                item = items[key]
+                current = await store.get_active(db,item['tag'],section=item['section'])
+                if current is None or fingerprint(current) != item['revision']:
+                    raise web.HTTPConflict(text='A clan list changed. Refresh and review again.')
+                return await preview_clan(request,db,item,current)
+        results = await asyncio.gather(*(review_one(key) for key in selected), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
         # A destination update while providers were read invalidates the review.
         if await destinations.load(db) != channels:
             raise web.HTTPConflict(text='A return channel changed. Refresh and review again.')
@@ -197,9 +201,9 @@ async def run(request):
     if not isinstance(body,dict) or not isinstance(body.get('values'),dict):raise web.HTTPBadRequest()
     rid=request_id(body); values=body['values']; selected=values.get('clans')
     if set(values)-{'clans','every_minutes','schedule_start','schedule_end','send_preview'} or not isinstance(selected,list) or not 1<=len(selected)<=50 or any(not isinstance(x,str) for x in selected) or len(set(selected))!=len(selected):raise web.HTTPBadRequest(text='Select between 1 and 50 different clans.')
-    try:minutes=int(values.get('every_minutes',60))
+    try:minutes=None if operation=='resume' and values.get('every_minutes','keep')=='keep' else int(values.get('every_minutes',60))
     except (TypeError,ValueError):raise web.HTTPBadRequest(text="Select a reminder interval.") from None
-    if minutes not in (30,60,120):raise web.HTTPBadRequest(text="Select 30 minutes, 1 hour, or 2 hours.")
+    if minutes is not None and minutes not in (30,60,120):raise web.HTTPBadRequest(text="Select 30 minutes, 1 hour, or 2 hours.")
     async with shared.mongo(request) as db:
         # Return an existing receipt before comparing new live state: network retries
         # after completed mutations must not fail merely because those mutations worked.
@@ -225,6 +229,8 @@ async def run(request):
         snapshots=[]
         for key in selected:
             item=dict(items[key])
+            if operation=='resume' and minutes is None:
+                item['every_minutes']=item.get('every_minutes') or 60
             if operation == 'schedule':
                 from utils.return_schedule import validate_window
                 current = await store.get_active(db,item['tag'],section=item['section'])
@@ -244,7 +250,14 @@ async def run(request):
                     await require_recipient_review_worker(db)
                     review = checked_send_preview(values['send_preview'], item, destination)
                     item['expected_recipient_revision'] = review['recipient_revision']
+                    current = await store.get_active(db,item['tag'],section=item['section'])
+                    if fingerprint(current) != item['revision']:
+                        raise web.HTTPConflict(text='A clan list changed. Refresh and review again.')
+                    item['retry_list_revision'] = return_bulk.retry_list_revision(current)
+                    item['nobody_away'] = review['away_count'] == 0
             snapshots.append(item)
+        if operation == 'send' and snapshots and all(item.get('nobody_away') for item in snapshots):
+            raise web.HTTPBadRequest(text='Nobody away. Nothing sent.')
         key=await return_bulk.queue(db,user_id=actor['user_id'],guild_id=shared.GUILD_ID,request_id=rid,operation=operation,items=snapshots,minutes=minutes,selection_key=selection_key)
     return response(key)
 
@@ -272,7 +285,39 @@ async def status(request):
     actions=[]
     if result['status']=='done' and return_bulk.retryable(rows):
         actions=[dict(id='retry',label='Retry failed clans only',confirm='Retry only failed clans? Completed and uncertain actions are excluded.',endpoint='/manage/return-batches/'+value['_id']+'/retry')]
-    return web.json_response(dict(id=value['_id'],label=LABELS[value['operation']],description=result['message'],group='War',revision=fingerprint(rows),readonly=True,fields=[dict(key='results',label='Clan results',type='textarea',value=result['result']['details'])],warning='Any clan marked “Check Discord” is excluded from retry. Refresh to update results.',actions=actions))
+    return web.json_response(dict(id=value['_id'],label=LABELS[value['operation']],description=result['message'],group='War',revision=fingerprint(rows),readonly=True,return_retry_operation=value['operation'],fields=[dict(key='results',label='Clan results',type='textarea',value=result['result']['details'])],warning='Any clan marked “Check Discord” is excluded from retry. Refresh to update results.',actions=actions))
+
+
+async def retry_preview(request):
+    actor=await shared.require_manage(request,'cwl_rosters',write=True)
+    body=await request.json()
+    if not isinstance(body,dict):raise web.HTTPBadRequest()
+    async with shared.mongo(request) as db:
+        value=await parent(request,db,actor)
+        rows=await return_bulk.children(db,value)
+        if value['operation']!='send' or body.get('revision')!=fingerprint(rows) or return_bulk.summary(value,rows)['status']!='done':
+            raise web.HTTPConflict(text='Results changed. Refresh before retrying.')
+        failed=return_bulk.retryable(rows)
+        if not failed:raise web.HTTPBadRequest(text='There are no failed clans to retry.')
+        await require_recipient_review_worker(db)
+        semaphore=asyncio.Semaphore(4)
+        async def review_child(child):
+            async with semaphore:
+                pool=child['values']['section'];clan_tag=child['values']['clan_tag']
+                current=await store.get_active(db,clan_tag,section=pool)
+                reviewed=child['values'].get('retry_list_revision')
+                if current is None or (reviewed != return_bulk.retry_list_revision(current) if reviewed else child['revision']!=fingerprint(current)):
+                    raise web.HTTPConflict(text='A failed clan list changed. Start a new review for that clan.')
+                destination=await destinations.destination(db,pool)
+                if destination!=child['values'].get('destination'):
+                    raise web.HTTPConflict(text='A return channel changed. Start a new review.')
+                item=dict(section=pool,tag=clan_tag,name=child['clan_name'],revision=fingerprint(current),
+                          saved_player_count=len(current.get('players') or []))
+                return await preview_clan(request,db,item,current)
+        results=await asyncio.gather(*(review_child(child) for child in failed),return_exceptions=True)
+        for result in results:
+            if isinstance(result,BaseException):raise result
+    return web.json_response(dict(revision=fingerprint(rows),clans=results,operation='send'))
 
 
 async def retry(request):
@@ -282,6 +327,7 @@ async def retry(request):
     rid=request_id(body)
     async with shared.mongo(request) as db:
         value=await parent(request,db,actor);rows=await return_bulk.children(db,value)
+        send_previews=(body.get('values') or {}).get('send_preview') if isinstance(body.get('values'),dict) else None
         selection_key=return_bulk.digest(['retry',value['_id'],body.get('revision')])
         # One retry batch per reviewed result, even across tabs or different UUIDs.
         rid=str(uuid.uuid5(uuid.NAMESPACE_URL,selection_key))
@@ -298,21 +344,44 @@ async def retry(request):
         snapshots=[]
         for child in failed:
             pool=child['values']['section'];tag=child['values']['clan_tag'];current=await store.get_active(db,tag,section=pool)
-            if fingerprint(current)!=child['revision']:raise web.HTTPConflict(text='A failed clan list changed. Start a new review for that clan.')
-            item=dict(section=pool,tag=tag,name=child['clan_name'],revision=child['revision'])
+            reviewed = child['values'].get('retry_list_revision')
+            unchanged = reviewed == return_bulk.retry_list_revision(current) if reviewed and value['operation']=='send' else child['revision'] == fingerprint(current)
+            if not unchanged:raise web.HTTPConflict(text='A failed clan list changed. Start a new review for that clan.')
+            item=dict(section=pool,tag=tag,name=child['clan_name'],revision=fingerprint(current),saved_player_count=len((current or {}).get('players') or []))
             if value['operation']=='send':
                 item['destination']=await destinations.destination(db,pool)
                 if item['destination']!=child['values'].get('destination'):raise web.HTTPConflict(text='A return channel changed. Start a new review.')
-            if value['operation'] == 'send' and child['values'].get('expected_recipient_revision'):
-                item['expected_recipient_revision'] = child['values']['expected_recipient_revision']
+            if value['operation'] == 'send':
+                if send_previews is None:
+                    raise web.HTTPConflict(text='Away players changed. Review again.')
+                await require_recipient_review_worker(db)
+                review=checked_send_preview(send_previews,item,item['destination'])
+                item.update(expected_recipient_revision=review['recipient_revision'],
+                            retry_list_revision=return_bulk.retry_list_revision(current),
+                            nobody_away=review['away_count']==0)
+            if value['operation']=='resume':
+                item['every_minutes']=child['values'].get('every_minutes') or ((current or {}).get('reminders') or {}).get('every_minutes') or 60
             for field in ('schedule_start','schedule_end'):
                 if field in child['values']: item[field] = child['values'][field]
             snapshots.append(item)
+        if value['operation']=='send' and all(item.get('nobody_away') for item in snapshots):
+            raise web.HTTPBadRequest(text='Nobody away. Nothing sent.')
         await ready(db)
         if value['operation'] in ('start','schedule'):
             await require_expiry_window_worker(db)
-        key=await return_bulk.queue(db,user_id=actor['user_id'],guild_id=shared.GUILD_ID,request_id=rid,operation=value['operation'],items=snapshots,minutes=value['minutes'],retry_of=value['_id'],selection_key=selection_key)
+        try:
+            key=await return_bulk.queue(db,user_id=actor['user_id'],guild_id=shared.GUILD_ID,request_id=rid,operation=value['operation'],items=snapshots,minutes=value['minutes'],retry_of=value['_id'],selection_key=selection_key)
+        except ValueError:
+            # A concurrent review may have inserted a different fresh recipient
+            # snapshot for this same failed result. The first manifest owns it.
+            existing=await db.bot_config.find_one({'_id':key,'kind':return_bulk.BATCH_KIND})
+            if not existing or existing.get('selection_key')!=selection_key:
+                raise
+            if existing.get('state')=='building':
+                await return_bulk.queue(db,user_id=existing['user_id'],guild_id=existing['guild_id'],
+                    request_id=rid,operation=existing['operation'],items=existing['items'],
+                    minutes=existing['minutes'],retry_of=existing.get('retry_of'),selection_key=selection_key)
     return response(key)
 
 
-routes=[web.post(API+'/return-bulk/send/preview',send_preview),web.get(API+'/return-bulk/{operation}',page),web.post(API+'/return-bulk/{operation}/run',run),web.get(API+'/return-batches',history),web.get(API+'/return-batches/{batch_id}',status),web.get(API+'/return-batches/{batch_id}/status',status),web.post(API+'/return-batches/{batch_id}/retry',retry)]
+routes=[web.post(API+'/return-batches/{batch_id}/retry/preview',retry_preview),web.post(API+'/return-bulk/send/preview',send_preview),web.get(API+'/return-bulk/{operation}',page),web.post(API+'/return-bulk/{operation}/run',run),web.get(API+'/return-batches',history),web.get(API+'/return-batches/{batch_id}',status),web.get(API+'/return-batches/{batch_id}/status',status),web.post(API+'/return-batches/{batch_id}/retry',retry)]

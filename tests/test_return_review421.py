@@ -377,3 +377,210 @@ def test_available_preserves_schedule_start_evidence(monkeypatch):
         rows=await api.available(db)
         assert [rows['FWA:'+doc['clan_tag']]['reminders_started'] for doc in docs]==[True,True,False,True]
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('count',[51,53])
+def test_large_away_list_preview_to_queue(monkeypatch,count):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        alphabet='0289PYLQGRJCUV'
+        current['players']=[dict(tag='#PY'+alphabet[i//14]+alphabet[i%14]+'8',name='Player') for i in range(count)]
+        items['FWA:#P2Y'].update(revision=fingerprint(current),saved_player_count=count)
+        providers.clan_roster.return_value={'members':[]}
+        providers.home_roster_links.return_value=[]
+        result=json.loads((await api.send_preview(preview_request(items,providers))).text)
+        preview=result['clans'][0]
+        assert preview['away_count']==count
+        await api.run(request(dict(request_id='5529ece3-9d38-4c0f-9c80-92b5c1e63456',
+                                  revision=result['revision'],
+                                  values=dict(clans=list(items),send_preview={'FWA:#P2Y':preview})),operation='send'))
+        child=next(x for x in db.bot_config.rows.values() if x.get('parent_id'))
+        assert child['action']=='send_reviewed'
+        assert child['values']['expected_recipient_revision']==preview['recipient_revision']
+    asyncio.run(run())
+
+
+def test_selected_reviews_limit_four_and_keep_order(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        keys=['FWA:#'+tag for tag in ['P2Y','Q2Y','G2Y','R2Y','J2Y','C2Y','V2Y']]
+        rows={key:dict(items['FWA:#P2Y'],tag=key.split(':')[1]) for key in keys}
+        monkeypatch.setattr(api,'available',AsyncMock(return_value=rows))
+        active=0;maximum=0
+        async def preview(request,db,item,current):
+            nonlocal active,maximum
+            active+=1;maximum=max(maximum,active)
+            await asyncio.sleep(.01 if item['tag']=='#P2Y' else .001)
+            active-=1
+            return {'key':'FWA:'+item['tag']}
+        monkeypatch.setattr(api,'preview_clan',preview)
+        req=request(dict(revision=fingerprint(dict(items=rows,channels={})),values=dict(clans=keys)))
+        req.app={'providers':providers}
+        result=json.loads((await api.send_preview(req)).text)
+        assert maximum==4
+        assert [row['key'] for row in result['clans']]==keys
+    asyncio.run(run())
+
+
+def test_all_home_send_rejected_and_mixed_home_child_never_dispatched(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        providers.clan_roster.return_value={'members':current['players']}
+        reply=json.loads((await api.send_preview(preview_request(items,providers))).text)
+        body=dict(request_id='5529ece3-9d38-4c0f-9c80-92b5c1e63456',revision=reply['revision'],
+                  values=dict(clans=list(items),send_preview={'FWA:#P2Y':reply['clans'][0]}))
+        with pytest.raises(web.HTTPBadRequest):
+            await api.run(request(body,operation='send'))
+        assert not any(x.get('parent_id') for x in db.bot_config.rows.values())
+        home=dict(section='FWA',tag='#P2Y',name='Home',revision='r',nobody_away=True)
+        away=dict(section='FWA',tag='#Q2Y',name='Away',revision='r',expected_recipient_revision='a'*64)
+        key=await return_bulk.queue(db,user_id='123',guild_id=1,request_id='mixed',operation='send',items=[home,away])
+        assert db.bot_config.rows[key+':0']['status']=='done'
+        assert db.bot_config.rows[key+':1']['status']=='pending'
+    asyncio.run(run())
+
+
+
+
+
+
+def test_preview_waits_for_other_selected_reads_before_reporting_failure(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        keys=['FWA:#P2Y','FWA:#Q2Y']
+        rows={key:dict(items['FWA:#P2Y'],tag=key.split(':')[1]) for key in keys}
+        monkeypatch.setattr(api,'available',AsyncMock(return_value=rows))
+        finished=[]
+        async def preview(request,db,item,current):
+            if item['tag']=='#P2Y':
+                raise web.HTTPServiceUnavailable()
+            await asyncio.sleep(.01)
+            finished.append(item['tag'])
+            return {}
+        monkeypatch.setattr(api,'preview_clan',preview)
+        req=request(dict(revision=fingerprint(dict(items=rows,channels={})),values=dict(clans=keys)))
+        req.app={'providers':providers}
+        with pytest.raises(web.HTTPServiceUnavailable):
+            await api.send_preview(req)
+        assert finished==['#Q2Y']
+    asyncio.run(run())
+
+
+def test_failed_send_retry_uses_new_review_after_real_saved_result(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        current.update(status='active',section='FWA')
+        stable=return_bulk.retry_list_revision(current)
+        old_revision=fingerprint(current)
+        from utils import lazy_cwl_store as store
+        from tests.test_lazy_cwl_service import _fake_mongo
+        persisted=dict(current,status='active',section='FWA')
+        saved_db=_fake_mongo([persisted])
+        await store.record_reminder_result(saved_db,current['_id'],result='failed',reason='Clash',
+                                          now=datetime.now(timezone.utc))
+        current.update(await store.get_by_id(saved_db,current['_id']))
+        parent=dict(_id='batch',kind=return_bulk.BATCH_KIND,user_id='123',operation='send',minutes=60,items=[1])
+        db.bot_config.rows['batch']=parent
+        db.bot_config.rows['child']=dict(_id='child',parent_id='batch',status='failed',clan_name='Funnies',
+            revision=old_revision,values=dict(section='FWA',clan_tag='#P2Y',destination=123,
+            retry_list_revision=stable,expected_recipient_revision='0'*64))
+        rows=await return_bulk.children(db,parent)
+        req=request(dict(revision=fingerprint(rows)),batch_id='batch');req.app={'providers':providers}
+        preview=json.loads((await api.retry_preview(req)).text)
+        assert preview['clans'][0]['away_count']==1
+        body=dict(request_id='5529ece3-9d38-4c0f-9c80-92b5c1e63456',revision=fingerprint(rows),
+                  values=dict(send_preview={'FWA:#P2Y':preview['clans'][0]}))
+        await api.retry(request(body,batch_id='batch'))
+        child=next(row for row in db.bot_config.rows.values() if row.get('parent_id') and row['parent_id']!='batch')
+        assert child['revision']==fingerprint(current)
+        assert child['values']['expected_recipient_revision']==preview['clans'][0]['recipient_revision']
+        assert child['values']['expected_recipient_revision']!='0'*64
+    asyncio.run(run())
+
+
+def test_shared_revision_keeps_result_fields_and_resume_keeps_each_frequency(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        before=fingerprint(current)
+        current['reminders']['last_result']='failed'
+        assert fingerprint(current)!=before
+        rows={'FWA:#P2Y':dict(items['FWA:#P2Y'],every_minutes=30),
+              'FWA:#Q2Y':dict(items['FWA:#P2Y'],tag='#Q2Y',every_minutes=120)}
+        monkeypatch.setattr(api,'available',AsyncMock(return_value=rows))
+        await api.run(request(dict(request_id='5529ece3-9d38-4c0f-9c80-92b5c1e63456',
+            revision=fingerprint(dict(items=rows,channels={})),values=dict(clans=list(rows),every_minutes='keep')),operation='resume'))
+        children=[r for r in db.bot_config.rows.values() if r.get('parent_id')]
+        assert [r['values']['every_minutes'] for r in children]==[30,120]
+        doc=json.loads((await api.page(request({},operation='resume'))).text)
+        field=next(f for f in doc['fields'] if f['key']=='every_minutes')
+        assert field['value']=='keep'
+        assert field['options'][0]['value']=='keep'
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('action',['start','resume','schedule'])
+def test_known_refused_window_action_is_failed_before_send(monkeypatch,action):
+    async def run():
+        from utils import manage_web_worker as worker
+        from extensions.commands.fwa import lazy_cwl_service as service
+        db,current,items,providers=seeded(monkeypatch)
+        setter=AsyncMock(side_effect=service.ReminderPreflightError('Saved end is invalid.','Channel'))
+        monkeypatch.setattr(service,'set_reminders',setter)
+        now=datetime.now(timezone.utc)
+        row=dict(section='cwl_rosters',action=action,user_id='123',revision=fingerprint(current),
+                 values=dict(section='FWA',clan_tag='#P2Y',every_minutes=60,
+                             schedule_start=now.isoformat(),schedule_end=current['expires_at'].isoformat()))
+        with pytest.raises(ValueError):
+            await worker.dispatch(None,db,row,None)
+        setter.assert_awaited_once()
+    asyncio.run(run())
+
+
+def test_two_tabs_with_different_fresh_retry_targets_share_one_batch(monkeypatch):
+    async def run():
+        db,current,items,providers=seeded(monkeypatch)
+        original=dict(_id='batch',kind=return_bulk.BATCH_KIND,user_id='123',operation='send',minutes=60,items=[1])
+        db.bot_config.rows['batch']=original
+        db.bot_config.rows['child']=dict(_id='child',parent_id='batch',status='failed',clan_name='Funnies',
+            revision=fingerprint(current),values=dict(section='FWA',clan_tag='#P2Y',destination=123,
+            retry_list_revision=return_bulk.retry_list_revision(current)))
+        rows=await return_bulk.children(db,original)
+        revision=fingerprint(rows)
+        item=dict(section='FWA',tag='#P2Y',revision=fingerprint(current))
+        first=dict(away_count=1,recipient_revision='a'*64,
+                   review_token=return_bulk.send_review_token(item,123,'a'*64,1))
+        second=dict(away_count=2,recipient_revision='b'*64,
+                    review_token=return_bulk.send_review_token(item,123,'b'*64,2))
+        body=lambda preview,rid:dict(request_id=rid,revision=revision,values=dict(send_preview={'FWA:#P2Y':preview}))
+        original_queue=return_bulk.queue
+        both=asyncio.Event()
+        arrived=0
+        async def simultaneous_queue(*args,**kwargs):
+            nonlocal arrived
+            arrived+=1
+            if arrived==2:both.set()
+            await both.wait()
+            return await original_queue(*args,**kwargs)
+        monkeypatch.setattr(return_bulk,'queue',simultaneous_queue)
+        one,concurrent=await asyncio.gather(
+            api.retry(request(body(first,'5529ece3-9d38-4c0f-9c80-92b5c1e63456'),batch_id='batch')),
+            api.retry(request(body(second,'171170c3-349b-4b96-a2e4-0cc594819dd3'),batch_id='batch')))
+        assert one.text==concurrent.text
+        monkeypatch.setattr(return_bulk,'queue',original_queue)
+        first_parent=next(r for r in db.bot_config.rows.values() if r.get('retry_of')=='batch')
+        chosen=first_parent['items'][0]['expected_recipient_revision']
+        # A manifest interrupted before release must recover its original recipients.
+        first_parent['state']='building'
+        two=await api.retry(request(body(second,'171170c3-349b-4b96-a2e4-0cc594819dd3'),batch_id='batch'))
+        assert one.text==two.text
+        retry_parents=[r for r in db.bot_config.rows.values() if r.get('retry_of')=='batch']
+        assert len(retry_parents)==1
+        retry_children=[r for r in db.bot_config.rows.values() if r.get('parent_id')==first_parent['_id']]
+        assert len(retry_children)==1
+        assert retry_children[0]['values']['expected_recipient_revision']==chosen
+        assert first_parent['state']=='queued'
+        retry_children[0]['status']='done'
+        again=await api.retry(request(body(second,'171170c3-349b-4b96-a2e4-0cc594819dd3'),batch_id='batch'))
+        assert again.text==one.text
+        assert retry_children[0]['status']=='done'
+    asyncio.run(run())

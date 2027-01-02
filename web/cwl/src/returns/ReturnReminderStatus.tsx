@@ -31,14 +31,11 @@ export default function ReturnReminderStatus({
   const paused = automatic.filter(
     (clan) => clan.return_status?.state === "paused",
   );
-  const running = scheduled.filter(
-    (clan) =>
-      clan.return_status?.label === "Running" &&
-      (clan.return_status.last_result === "sent" ||
-        clan.return_status.last_result === "nobody_away"),
-  );
+  const running = scheduled;
   const failed = scheduled.filter(
-    (clan) => clan.return_status?.last_result === "failed",
+    (clan) =>
+      clan.return_status?.attention ||
+      clan.return_status?.last_result === "failed",
   );
   const action = scheduled.length ? "pause" : "resume";
   const targets = (action === "pause" ? scheduled : paused).filter((clan) =>
@@ -76,7 +73,11 @@ export default function ReturnReminderStatus({
                   : "Off"}
       </StatusPill>
       {!unavailable && scheduled.length > 0 && (
-        <span> · {formatNumber(running.length)} running</span>
+        <span>
+          {failed.length > 0 &&
+            `${formatNumber(failed.length)} needs attention · `}
+          {formatNumber(running.length)} running
+        </span>
       )}
       <button
         type="button"

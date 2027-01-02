@@ -560,7 +560,7 @@ async def set_reminders(
     started = previous.get("started_at")
     if enabled and now >= _utc(current["expires_at"]):
         raise ValueError("This saved member list has expired; no more pings are allowed.")
-    if enabled and not dates and window_end(previous) and now >= window_end(previous):
+    if enabled and not dates and not start_now and window_end(previous) and now >= window_end(previous):
         raise ValueError("The return reminder window has ended. Select a later end before resuming.")
     update: dict[str, Any] = {
         "reminders.enabled": enabled,
@@ -571,7 +571,7 @@ async def set_reminders(
         # a restart or resume until staff explicitly edit the dates.
         anchor = min(_utc(started), now) if started else now
         end = _utc(current["expires_at"])
-        if started and window_end(previous):
+        if window_end(previous) and window_end(previous) > now:
             end = min(end, window_end(previous))
         update.update({"reminders.started_at": anchor,
                        "reminders.schedule_start_at": now,

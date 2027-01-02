@@ -666,8 +666,8 @@ def test_set_reminders_enable_adds_job(monkeypatch):
     assert refreshed["reminders"]["enabled"] is True
 
 
-def test_set_reminders_enabled_without_every_minutes_rejected(monkeypatch):
-    """builder-05 NOTED 7: return ok False before touching the store."""
+def test_set_reminders_without_frequency_uses_default_for_new_list(monkeypatch):
+    """A new list defaults to hourly; saved lists retain their own cadence."""
     doc = _list_doc("list-1", clan_tag="ABC")
     mongo = _fake_mongo([doc])
     scheduler = FakeScheduler()
@@ -675,10 +675,13 @@ def test_set_reminders_enabled_without_every_minutes_rejected(monkeypatch):
 
     result = asyncio.run(service.set_reminders("#ABC", True, every_minutes=None))
 
-    assert result == {"ok": False, "error": "Select how often."}
-    assert scheduler.add_job_calls == []
+    assert result == {"ok": True, "error": None}
+    saved = asyncio.run(store.get_by_id(mongo, "list-1"))
+    assert saved["reminders"]["every_minutes"] == 60
+    assert scheduler.add_job_calls[0][1]["trigger"].interval == timedelta(minutes=60)
+    assert len(scheduler.add_job_calls) == 1
     refreshed = asyncio.run(store.get_by_id(mongo, "list-1"))
-    assert refreshed["reminders"]["enabled"] is False
+    assert refreshed["reminders"]["enabled"] is True
 
 
 def test_set_reminders_add_job_failure_rolls_back(monkeypatch):

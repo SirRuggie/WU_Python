@@ -48,7 +48,11 @@ export default function ReturnBatch({
   const [attempt, setAttempt] = useState(0);
   const [minutes, setMinutes] = useState(
     String(
-      clans.length === 1 ? clans[0].return_status?.every_minutes || 60 : 60,
+      action === "resume" && clans.length > 1
+        ? "keep"
+        : clans.length === 1
+          ? clans[0].return_status?.every_minutes || 60
+          : 60,
     ),
   );
   const [start, setStart] = useState(
@@ -59,7 +63,15 @@ export default function ReturnBatch({
   const [end, setEnd] = useState(
     clans.length === 1 && clans[0].return_status?.expires_at
       ? localDate(clans[0].return_status.expires_at)
-      : "",
+      : clans.length > 1 &&
+          clans.every(
+            (clan) =>
+              clan.return_status?.list_expires_at &&
+              clan.return_status.list_expires_at ===
+                clans[0].return_status?.list_expires_at,
+          )
+        ? localDate(clans[0].return_status!.list_expires_at!)
+        : "",
   );
   const [review, setReview] = useState<Record<string, unknown> | null>(null);
   const [sendPreview, setSendPreview] = useState<ReturnSendReview | null>(null);
@@ -206,7 +218,7 @@ export default function ReturnBatch({
       reviewedScope.current = scope;
       const values = {
         clans: targets.map(clanKey),
-        every_minutes: Number(minutes),
+        every_minutes: minutes === "keep" ? "keep" : Number(minutes),
         ...(action === "schedule"
           ? scheduleValues(
               start,
@@ -239,7 +251,11 @@ export default function ReturnBatch({
             "The selected clans changed. Refresh and review Send now again.",
           );
         setSendPreview(preview);
-        setReview({ ...values, send_preview: sendReviewValues(preview.clans) });
+        setReview(
+          preview.clans.every((clan) => clan.away_count === 0)
+            ? null
+            : { ...values, send_preview: sendReviewValues(preview.clans) },
+        );
       } else setReview(values);
     } catch (cause) {
       if (alive.current)
@@ -266,7 +282,10 @@ export default function ReturnBatch({
         </button>
       </div>
       <div className="return-review-scope" aria-label="Selected clans">
-        <p>{targets.length} clans will change.</p>
+        <p>
+          {countLabel(targets.length, "clan")} will{" "}
+          {action === "away" ? "be checked" : "change"}.
+        </p>
         <ul>
           {targets.map((clan) => (
             <li key={clan.id}>
@@ -299,6 +318,12 @@ export default function ReturnBatch({
           Start and schedule changes are temporarily unavailable while WU Wizard
           is being updated. Check away players, Pause, Resume and Send now
           remain available.
+        </p>
+      )}
+      {sendPreview?.clans.every((clan) => clan.away_count === 0) && (
+        <p role="status" className="return-results">
+          {sendReviewText(sendPreview.clans, channelNames)}
+          {"\n"}Nobody away. Nothing sent.
         </p>
       )}
       {error && (
@@ -347,6 +372,9 @@ export default function ReturnBatch({
                   value={minutes}
                   onChange={(event) => setMinutes(event.target.value)}
                 >
+                  {action === "resume" && clans.length > 1 && (
+                    <option value="keep">Keep each clan’s frequency</option>
+                  )}
                   <option value="30">Every 30 minutes</option>
                   <option value="60">Every hour</option>
                   <option value="120">Every 2 hours</option>
@@ -400,19 +428,32 @@ export default function ReturnBatch({
               <>
                 <p>
                   {captureCount
-                    ? `${captureCount} clans: capture their current members first. `
+                    ? `${countLabel(captureCount, "clan")}: capture current members first. `
                     : ""}
                   {clans.length > captureCount &&
-                    `${clans.length - captureCount} clans: keep their saved member lists. `}
+                    `${countLabel(clans.length - captureCount, "clan")}: keep the saved member lists. `}
                   {captureCount > 0 &&
                     "Only members currently in a clan can be captured; accounts already away are not included in a new list."}
                 </p>
                 <p>
                   Starts now. Repeats{" "}
-                  {returnFrequency(Number(minutes)).toLowerCase()}. Stops at the
-                  list expiry unless an earlier end is saved.
+                  {returnFrequency(Number(minutes)).toLowerCase()}.
                 </p>
               </>
+            )}
+            {action === "start" && (
+              <ul>
+                {targets.map((clan) => (
+                  <li key={clan.id}>
+                    {clan.clan_name || clan.label} · Stops{" "}
+                    {formatDateTime(
+                      clan.return_status?.start_expires_at ||
+                        clan.return_status?.expires_at ||
+                        clan.return_status?.list_expires_at,
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
             {action === "save" && (
               <p>
@@ -464,7 +505,7 @@ export default function ReturnBatch({
           text={
             action === "send" && sendPreview
               ? sendReviewText(sendPreview.clans, channelNames)
-              : `${actionLabels[action]} for ${targets.map((clan) => clan.clan_name || clan.label).join(", ")}?${skipped.length ? ` Skipped: ${skipped.map(({ clan, reason }) => `${clan.clan_name || clan.label}: ${reason}`).join("; ")}` : ""}${action === "schedule" ? ` Start ${formatDateTime(new Date(String(review.schedule_start)))}; stop ${formatDateTime(new Date(String(review.schedule_end)))}; ${returnFrequency(Number(minutes)).toLowerCase()}.` : ""}${action === "start" ? ` Capture current members for ${countLabel(captureCount, "clan")} without a list; keep all existing lists. Start now and repeat ${returnFrequency(Number(minutes)).toLowerCase()}. This can send Discord messages immediately and replaces any future start; an existing saved end stays until staff change it.` : ""}${action === "frequency" ? ` ${returnFrequency(Number(minutes))}. The existing stop time stays unchanged.` : ""}${action === "send" ? " This sends Discord messages. Away players and account links are checked again when sent." : ""}${action === "schedule" || action === "start" || action === "resume" ? " Automatic reminders will be enabled." : ""}`
+              : `${actionLabels[action]} for ${targets.map((clan) => clan.clan_name || clan.label).join(", ")}?${skipped.length ? ` Skipped: ${skipped.map(({ clan, reason }) => `${clan.clan_name || clan.label}: ${reason}`).join("; ")}` : ""}${action === "schedule" ? ` Start ${formatDateTime(new Date(String(review.schedule_start)))}; stop ${formatDateTime(new Date(String(review.schedule_end)))}; ${returnFrequency(Number(minutes)).toLowerCase()}.` : ""}${action === "start" ? `${captureCount ? ` Capture current members for ${countLabel(captureCount, "clan")} without a list.` : ""} Start now and repeat ${returnFrequency(Number(minutes)).toLowerCase()}. This can send Discord messages immediately and replaces any future start; ${targets.map((clan) => `${clan.clan_name || clan.label} stops ${formatDateTime(clan.return_status?.start_expires_at || clan.return_status?.expires_at || clan.return_status?.list_expires_at)}`).join("; ")}.` : ""}${action === "resume" && minutes === "keep" ? " Keep each clan’s frequency." : ""}${action === "frequency" ? ` ${returnFrequency(Number(minutes))}. The existing stop time stays unchanged.` : ""}${action === "send" ? " This sends Discord messages. Away players and account links are checked again when sent." : ""}${action === "schedule" || action === "start" || action === "resume" ? " Automatic reminders will be enabled." : ""}`
           }
         />
       )}

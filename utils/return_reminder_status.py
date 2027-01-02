@@ -36,11 +36,19 @@ def return_status(current, section, *, now=None):
     last_run = _date(reminders.get('last_run_at'))
     last_result = reminders.get('last_result')
     last_error = reminders.get('last_error')
-    if last_result == 'failed' and state not in {'expired', 'paused'}:
-        state, label = 'needs_attention', 'Needs attention'
     last = _date(reminders.get('last_sent_at'))
     start = _date(reminders.get('schedule_start_at')) or started
+    list_expiry = _date(current.get('expires_at'))
+    restart_end = window_end(reminders)
+    if restart_end is None or restart_end <= now:
+        restart_end = list_expiry
+    elif list_expiry:
+        restart_end = min(restart_end, list_expiry)
     return dict(state=state, label=label, automatic_enabled=bool(reminders.get("enabled")), players=len(current.get('players') or []),
+                attention=last_result == 'failed',
+                future_start=bool(start and start > now),
+                list_expired=bool(list_expiry and list_expiry <= now),
+                start_expires_at=restart_end.isoformat() if restart_end else None,
                 starts_at=start.isoformat() if start else None,
                 list_expires_at=_date(current.get('expires_at')).isoformat() if _date(current.get('expires_at')) else None,
                 expires_at=expiry.isoformat() if expiry else None,

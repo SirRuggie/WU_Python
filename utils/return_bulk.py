@@ -13,6 +13,17 @@ def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,default=str).encode()).hexdigest()
 
 
+def retry_list_revision(current):
+    """Compare a failed send with its reviewed list while allowing its saved outcome."""
+    if current is None:
+        return digest(None)
+    row = dict(current)
+    if isinstance(row.get('reminders'), dict):
+        row['reminders'] = {key:value for key,value in row['reminders'].items()
+                            if key not in {'last_run_at','last_result','last_error'}}
+    return digest(row)
+
+
 def recipient_revision(players):
     """Bind a reviewed target set to its normalized player and mention identities."""
     from utils.clash_tags import normalize
@@ -57,14 +68,20 @@ async def queue(db, *, user_id, guild_id, request_id, operation, items, minutes=
         for field in ('schedule_start', 'schedule_end'):
             if field in item: values[field] = item[field]
         if 'destination' in item:values['destination']=item['destination']
+        if 'retry_list_revision' in item:
+            values['retry_list_revision']=item['retry_list_revision']
+        if 'every_minutes' in item:
+            values['every_minutes']=item['every_minutes']
         if 'expected_recipient_revision' in item:
             values['expected_recipient_revision']=item['expected_recipient_revision']
         queued_action = {'start':'start_expiry','schedule':'schedule_expiry'}.get(operation,operation)
         if operation == 'send' and item.get('expected_recipient_revision'):
             queued_action = 'send_reviewed'
         child=dict(_id=key+':'+str(index),kind='manage_web_request',parent_id=key,section='cwl_rosters',action=queued_action,
-                   values=values,revision=item['revision'],user_id=str(user_id),guild_id=guild_id,status='held',created_at=created,
+                   values=values,revision=item['revision'],user_id=str(user_id),guild_id=guild_id,status='done' if item.get('nobody_away') else 'held',created_at=created,
                    expires_at=created+900,clan_name=item['name'])
+        if item.get('nobody_away'):
+            child.update(message='Nobody away. Nothing sent.',result=dict(sent=False,away_count=0))
         try:await db.bot_config.insert_one(child)
         except DuplicateKeyError:pass
     await db.bot_config.update_one({'_id':key,'state':'building'},{'$set':{'state':'ready'}})
@@ -99,7 +116,8 @@ def summary(parent,rows):
         outcome = labels.get(row['status'], row['status'])
         if row.get('message'):
             outcome = row['message'] if row['status'] == 'done' else outcome + ' — ' + row['message']
-        lines.append(f"{row.get('clan_name') or row['values']['clan_tag']}: {outcome}")
+        name=row.get('clan_name') or row['values']['clan_tag']
+        lines.append(outcome if outcome.startswith(name+':') else f'{name}: {outcome}')
     details = '\n'.join(lines)
     return {'status':'pending' if pending else 'done','message':message,'result':{'message':message,'details':details}}
 

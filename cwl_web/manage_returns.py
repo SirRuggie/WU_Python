@@ -5,7 +5,7 @@ from aiohttp import web
 from .server_management import API, mongo, require_manage, queue_action
 from .manage_content import fingerprint
 from utils import lazy_cwl_store as store
-from utils import return_reminder_settings
+from utils import return_bulk, return_reminder_settings
 from utils.return_reminder_status import return_status
 from .providers import tag
 
@@ -73,25 +73,34 @@ async def action(request):
             if not isinstance(selected,list) or not 1<=len(selected)<=50:raise ValueError('Select 1 to 50 players.')
             values['player_tags']=[tag(x) for x in selected]
         if request.match_info['action'] in ('start','resume'):
-            interval=int(values.get('every_minutes',60))
-            if interval not in (30,60,120):raise ValueError("Select 30 minutes, 1 hour, or 2 hours.")
+            interval=None if request.match_info['action']=='resume' and values.get('every_minutes','keep')=='keep' else int(values.get('every_minutes',60))
+            if interval is not None and interval not in (30,60,120):raise ValueError("Select 30 minutes, 1 hour, or 2 hours.")
             values['every_minutes']=interval
             if values['section']!='FWA':raise ValueError('Main return reminders are sent manually.')
     except ValueError as exc:raise web.HTTPBadRequest(text=str(exc)) from exc
+    if request.match_info['action']=='resume' and values.get('every_minutes') is None:
+        async with mongo(request) as db:
+            current=await store.get_active(db,values['clan_tag'],section=values['section'])
+            if current is None or fingerprint(current)!=body.get('revision'):
+                raise web.HTTPConflict(text='The saved list changed. Refresh and review again.')
+            values['every_minutes']=(current.get('reminders') or {}).get('every_minutes') or 60
     if request.match_info['action'] == 'send':
         from .manage_return_bulk import checked_send_preview
         async with mongo(request) as db:
             current = await store.get_active(db, values['clan_tag'], section=values['section'])
             if current is None or fingerprint(current) != body.get('revision'):
                 raise web.HTTPConflict(text='The saved list changed. Refresh and review again.')
-            item = dict(section=values['section'], tag=values['clan_tag'], revision=fingerprint(current))
+            item = dict(section=values['section'], tag=values['clan_tag'], revision=fingerprint(current),saved_player_count=len(current.get('players') or []))
             destination = await return_reminder_settings.destination(db, values['section'])
             values['destination'] = destination
             if 'send_preview' in values:
                 from .manage_return_bulk import require_recipient_review_worker
                 await require_recipient_review_worker(db)
                 review = checked_send_preview(values['send_preview'], item, destination)
+                if review['away_count'] == 0:
+                    raise web.HTTPBadRequest(text='Nobody away. Nothing sent.')
                 values['expected_recipient_revision'] = review['recipient_revision']
+                values['retry_list_revision'] = return_bulk.retry_list_revision(current)
                 values.pop('send_preview')
     if request.match_info['action'] in ('start','schedule'):
         from .manage_return_bulk import require_expiry_window_worker
@@ -118,7 +127,7 @@ async def send_preview(request):
         if current is None or fingerprint(current) != body.get('revision'):
             raise web.HTTPConflict(text='The saved list changed. Refresh and review again.')
         item = dict(section=section, tag=clan_tag, name=current.get('clan_name') or clan_tag,
-                    revision=fingerprint(current))
+                    revision=fingerprint(current),saved_player_count=len(current.get('players') or []))
         await require_recipient_review_worker(db)
         result = await preview_clan(request, db, item, current)
     return web.json_response(dict(revision=body['revision'], clans=[result]))

@@ -109,10 +109,12 @@ export function sendReviewText(
 ) {
   return clans
     .map((clan) => {
-      const channel = names[clan.destination];
-      const destination = channel
-        ? `#${channel.replace(/^#/, "")}`
-        : `channel ${clan.destination}`;
+      if (clan.away_count === 0) return `${clan.clan_name}: nobody away`;
+      const channel = names[clan.destination]?.replace(/^#/, "").trim();
+      const destination =
+        channel && !/^\d+$/.test(channel)
+          ? `#${channel}`
+          : "the return channel";
       return `Send to ${clan.away_count} ${clan.away_count === 1 ? "player" : "players"} of ${clan.clan_name} in ${destination}?`;
     })
     .join("\n");

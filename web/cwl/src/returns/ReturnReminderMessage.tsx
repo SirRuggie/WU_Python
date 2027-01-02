@@ -13,7 +13,6 @@ export default function ReturnReminderMessage({
 }) {
   return (
     <section className="return-message-panel">
-      <p>Return reminders use the configured channels.</p>
       <button onClick={onChannels}>Return channels</button>
       <dl>
         {(["FWA", "MAIN"] as const).map((section) => {

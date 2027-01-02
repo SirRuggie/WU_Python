@@ -241,9 +241,7 @@ it.each([
   );
   if (action === "send") expect(host.textContent).toContain("Last sent");
   if (action === "start")
-    expect(host.textContent).toContain(
-      "Starts now. Repeats every hour. Stops at the list expiry unless an earlier end is saved.",
-    );
+    expect(host.textContent).toContain("Starts now. Repeats every hour.");
   await click("Review action");
   expect(button(`${actionLabels[action]} for 1 clan`)).toBeTruthy();
 });

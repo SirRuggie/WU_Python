@@ -248,7 +248,7 @@ it("counts resume clans and keeps failed automatic runs out of the running count
     ),
   );
   expect(host.textContent).toContain("Needs attention");
-  expect(host.textContent).toContain("0 running");
+  expect(host.textContent).toContain("1 running");
 });
 
 it("rejects changed selection after the confirmation is already open", async () => {
@@ -309,4 +309,129 @@ it("blocks an already open Start confirmation when worker capability changes", a
   expect(
     vi.mocked(api).mock.calls.some(([, method]) => method === "POST"),
   ).toBe(false);
+});
+
+it.each([51, 53])(
+  "reviews and submits %s away players without a client cap",
+  async (count) => {
+    const review = preview();
+    review.clans[0].away_count = count;
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/preview")
+        ? review
+        : path.endsWith("/run")
+          ? { status: "done", message: "Sent" }
+          : options(),
+    );
+    await renderBatch();
+    await click("Review action");
+    expect(document.querySelector("dialog")?.textContent).toContain(
+      `Send to ${count} players`,
+    );
+    await click("Send now for 1 clan");
+    expect(sends()[0][2]).toMatchObject({
+      values: { send_preview: { "FWA:#Funnies": { away_count: count } } },
+    });
+  },
+);
+it("shows all clans home without offering Send or queuing", async () => {
+  const review = preview();
+  review.clans[0].away_count = 0;
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/preview") ? review : options(),
+  );
+  await renderBatch();
+  await click("Review action");
+  expect(host.textContent).toContain("Funnies: nobody away");
+  expect(host.textContent).toContain("Nothing sent");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(button("Send now for 1 clan")).toBeUndefined();
+  expect(sends()).toHaveLength(0);
+});
+it("keeps mixed review counts and zero-clan feedback without showing a raw channel ID", async () => {
+  const review = preview();
+  review.clans.push({
+    ...review.clans[0],
+    key: "FWA:#Other",
+    clan_name: "Other",
+    away_count: 0,
+  });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/preview")
+      ? review
+      : path.endsWith("/run")
+        ? { status: "done", message: "Funnies: sent. Other: nobody away." }
+        : options(),
+  );
+  await act(async () =>
+    root.render(
+      <ReturnBatch
+        action="send"
+        clans={[clan(), clan("Other")]}
+        channelNames={{ "123": "123" }}
+        onClose={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    ),
+  );
+  await click("Review action");
+  const text = document.querySelector("dialog")?.textContent;
+  expect(text).toContain("Send to 7 players of Funnies in the return channel?");
+  expect(text).toContain("Other: nobody away");
+  expect(text).not.toContain("123");
+  await click("Send now for 2 clans");
+  expect(sends()[0][2]).toMatchObject({
+    values: {
+      clans: ["FWA:#Funnies", "FWA:#Other"],
+      send_preview: { "FWA:#Other": { away_count: 0 } },
+    },
+  });
+  expect(host.textContent).toContain("Other: nobody away");
+});
+
+it("keeps each frequency by default when resuming several clans", async () => {
+  const rows = [clan(), clan("Other")];
+  rows.forEach((row, index) => {
+    row.return_status = {
+      ...row.return_status!,
+      state: "paused",
+      label: "Paused",
+      every_minutes: index ? 30 : 120,
+    };
+  });
+  await renderBatch(rows, "resume");
+  expect(host.querySelector("select")?.value).toBe("keep");
+  await click("Review action");
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Keep each clan’s frequency",
+  );
+  await click("Resume for 2 clans");
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.find(([path]) => path.endsWith("/resume/run"))?.[2],
+  ).toMatchObject({ values: { every_minutes: "keep" } });
+});
+it("prefills a shared list expiry for a multi-clan schedule", async () => {
+  vi.mocked(api).mockResolvedValue({
+    ...options(),
+    return_expiry_window_available: true,
+  } as never);
+  await act(async () =>
+    root.render(
+      <ReturnBatch
+        action="schedule"
+        clans={[clan(), clan("Other")]}
+        onClose={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    ),
+  );
+  const inputs = host.querySelectorAll<HTMLInputElement>(
+    'input[type="datetime-local"]',
+  );
+  expect(inputs[1].value).not.toBe("");
+  expect(new Date(inputs[1].value).toISOString()).toBe(
+    "2099-01-16T00:00:00.000Z",
+  );
 });

@@ -671,15 +671,15 @@ async def set_reminders(clan_tag: str, enabled: bool, every_minutes: Optional[in
     section = store.normalize_section(section)
     if section == "MAIN":
         return {"ok": False, "error": "Main CWL reminders are manual only."}
-    if enabled and every_minutes is None:
-        return {"ok": False, "error": "Select how often."}
-
-    doc = await store.set_reminders(
-        mongo_client, clan_tag, enabled=enabled, every_minutes=every_minutes,
-        expected_list_id=expected_list_id, section=section, **({"schedule": schedule} if schedule is not None else {}),
-        **({"expected_reminders": expected_reminders} if expected_reminders is not None else {}),
-        **({"start_now": True} if start_now else {}),
-    )
+    try:
+        doc = await store.set_reminders(
+            mongo_client, clan_tag, enabled=enabled, every_minutes=every_minutes,
+            expected_list_id=expected_list_id, section=section, **({"schedule": schedule} if schedule is not None else {}),
+            **({"expected_reminders": expected_reminders} if expected_reminders is not None else {}),
+            **({"start_now": True} if start_now else {}),
+        )
+    except ValueError as exc:
+        raise ReminderPreflightError(str(exc), "Channel") from exc
     if doc is None:
         if expected_list_id is not None:
             return _stale_result()
@@ -693,7 +693,7 @@ async def set_reminders(clan_tag: str, enabled: bool, every_minutes: Optional[in
     try:
         scheduler.add_job(
             reminder_job,
-            trigger=IntervalTrigger(minutes=every_minutes),
+            trigger=IntervalTrigger(minutes=doc["reminders"]["every_minutes"]),
             args=[doc["_id"]],
             id=job_id,
             replace_existing=True,

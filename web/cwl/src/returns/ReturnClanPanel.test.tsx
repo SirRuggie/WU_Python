@@ -454,3 +454,82 @@ it("gates Start during worker rollout and preserves other controls", async () =>
   await click("Start reminders");
   expect(posts()).toHaveLength(0);
 });
+
+it("uses a named fallback when the configured channel label is numeric", async () => {
+  saved = returnClanDocument();
+  saved.fields.find((field) => field.key === "destination")!.options = [
+    { value: "123", label: "123" },
+  ];
+  await act(async () => root.render(<Harness />));
+  await click("Send now");
+  expect(confirmation()).toContain("Send to the return channel now?");
+  expect(confirmation()).not.toContain("123");
+});
+it("shows a home clan without confirmation or a queued send", async () => {
+  saved = returnClanDocument();
+  saved.return_recipient_review_available = true;
+  transport.mockImplementation(async (path) =>
+    path.endsWith("/preview")
+      ? {
+          revision: saved.revision,
+          clans: [
+            {
+              key: "FWA:#AAA",
+              clan_name: "Lazy Dragons",
+              destination: "123",
+              away_count: 0,
+              recipient_revision: "r",
+              review_token: "t",
+            },
+          ],
+        }
+      : saved,
+  );
+  await act(async () => root.render(<Harness />));
+  await click("Send now");
+  expect(ask).not.toHaveBeenCalled();
+  expect(posts().filter(([path]) => !path.endsWith("/preview"))).toHaveLength(
+    0,
+  );
+  expect(host.textContent).toContain(
+    "Lazy Dragons: nobody away. Nothing sent.",
+  );
+});
+
+it.each(["idle", "scheduled"])(
+  "retains the real %s controls after a failed send",
+  async (mode) => {
+    saved = returnClanDocument(mode);
+    Object.assign(saved.return_status!, {
+      last_result: "failed",
+      last_error: "Channel",
+      last_run_at: "2027-01-02T00:00:00Z",
+      attention: true,
+    });
+    await act(async () => root.render(<Harness />));
+    expect(
+      button(mode === "idle" ? "Start reminders" : "Start now"),
+    ).toBeTruthy();
+    expect(
+      host.querySelector(".return-clan-status strong")?.textContent,
+    ).not.toBe("Needs attention");
+    expect(host.querySelector(".return-last-failed")?.textContent).toContain(
+      "Channel",
+    );
+  },
+);
+it("shows Window ended and Start while the list remains valid", async () => {
+  saved = returnClanDocument("idle");
+  Object.assign(saved.return_status!, {
+    state: "expired",
+    label: "Window ended",
+    list_expired: false,
+    list_expires_at: "2099-01-16T00:00:00Z",
+    start_expires_at: "2099-01-16T00:00:00Z",
+  });
+  await act(async () => root.render(<Harness />));
+  expect(host.querySelector(".return-clan-status strong")?.textContent).toBe(
+    "Window ended",
+  );
+  expect(button("Start reminders")).toBeTruthy();
+});
