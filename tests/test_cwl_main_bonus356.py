@@ -609,7 +609,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
                 events.append('restore')
             def publish(self,db):
                 test.assertEqual(db.execute('SELECT status FROM bonus_raffle_deliveries WHERE draw_id=?',(draw['id'],)).fetchone()[0],'uncertain')
-                test.assertEqual(db.execute('SELECT status FROM bonus_raffle_deliveries WHERE draw_id=?',(legacy_draw,)).fetchone()[0],'sending')
+                test.assertEqual(db.execute('SELECT status FROM bonus_raffle_deliveries WHERE draw_id=?',(legacy_draw,)).fetchone()[0],'uncertain')
                 with test.assertRaises(DashboardDurabilityAttention):
                     with database_lock(store.path):
                         test.fail('A second backend acquired the live database lock')

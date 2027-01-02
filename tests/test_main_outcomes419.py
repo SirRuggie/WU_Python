@@ -68,9 +68,9 @@ def test_one_detail_load_per_main_clan_and_meets_count_survives_approval():
         from utils.cwl_bonus_allowance import AllowanceStore
         original = AllowanceStore.saved_war_details
         reads = []
-        def counted(owner, sources=None):
+        def counted(owner, sources=None, **kwargs):
             reads.append(tuple(sorted(sources or {})))
-            return original(owner, sources)
+            return original(owner, sources, **kwargs)
         with patch.object(AllowanceStore, 'saved_war_details', counted):
             response = await fixture.call('GET', f'/seasons/{fixture.sid}/participation', fixture.owner)
             assert response.status == 200

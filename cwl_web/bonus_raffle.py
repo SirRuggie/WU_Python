@@ -588,7 +588,7 @@ async def send(request):
                 await persist_delivery_result(_store(request).run_tx(
                     lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_delivery)))
             except (Exception, asyncio.CancelledError):
-                logging.getLogger(__name__).warning('Cancelled Main bonus receipt cleanup unavailable')
+                logging.getLogger(__name__).warning('Main bonus receipt cleanup unavailable')
     try:
         prior: object
         def _send_transaction_2(db):
@@ -610,7 +610,7 @@ async def send(request):
             _require_draft(db, sid, _fail)
             messages = RaffleStore(db, sid).reserve_delivery(draw_id, channel_id, actor, retry=body.get('retry', False))
             saved = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if saved['pool'] == 'lazy' or (saved['pool'] == 'main' and saved.get('rules_version') in (2, 5)):
+            if saved['pool'] == 'lazy' or (saved['pool'] == 'main' and saved.get('rules_version') in (None, 1, 2, 5)):
                 claimed_delivery = RaffleStore(db, sid).main_delivery_attempt(draw_id)
                 _store(request).bonus_delivery_started(('main', sid, draw_id, claimed_delivery))
         await _store(request).run_tx(_send_transaction_3)
@@ -662,6 +662,9 @@ async def send(request):
             result = _state(db, sid)
         await _store(request).run_tx(_send_transaction_1)
         return await _account_response(request, result)
+    except Exception:
+        await interrupt_claim()
+        raise
     finally:
         if claimed_delivery:
             _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_delivery), page_results=known_pages.items())

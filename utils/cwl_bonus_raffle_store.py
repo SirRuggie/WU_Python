@@ -1450,7 +1450,7 @@ class RaffleStore:
                    for _, sid, request_id in RaffleStore.pending_lazy_posts(db))
 
     def record_main_delivery_attempt(self, draw, channel_id, actor):
-        if draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)):
+        if draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (None, 1, 2, 5)):
             return
         self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,NULL,?,?)',
                         (self.sid, actor, 'lazy_delivery_claim' if draw['pool'] == 'lazy' else 'main_delivery_claim', json.dumps({
@@ -1461,7 +1461,7 @@ class RaffleStore:
         draw = self.get(draw_id)
         if expected_attempt is not None and self.main_delivery_attempt(draw_id) != expected_attempt:
             return False
-        if ((draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)))
+        if ((draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (None, 1, 2, 5)))
                 or not draw['delivery'] or draw['delivery']['status'] != 'sending'):
             return False
         for page, message in (page_results if draw['pool'] == 'lazy' else ()):

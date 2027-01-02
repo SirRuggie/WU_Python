@@ -624,6 +624,61 @@ class MainPostRecoveryTests(unittest.IsolatedAsyncioTestCase):
     base, approved_main = _fixture.base, _fixture.approved_main
     del _fixture
 
+    async def test_final_publish_and_immediate_recovery_failure_close_on_later_writer_without_get(self):
+        await self.failed_publish_recovers_on_later_writer()
+
+    async def test_legacy_main_publish_failure_closes_on_later_writer_without_get(self):
+        await self.failed_publish_recovers_on_later_writer(legacy_version=1)
+
+    async def test_unversioned_main_publish_failure_closes_on_later_writer_without_get(self):
+        await self.failed_publish_recovers_on_later_writer(legacy_version=None)
+
+    async def failed_publish_recovers_on_later_writer(self, legacy_version=5):
+        from utils.cwl_bonus_raffle_store import RaffleStore
+
+        draw = await self.approved_main()
+        store = self.app['store']
+        if legacy_version != 5:
+            with store.tx() as db:
+                row = db.execute('SELECT snapshot_json FROM bonus_raffle_draws WHERE id=?', (draw['id'],)).fetchone()
+                snapshot = json.loads(row['snapshot_json'])
+                if legacy_version is None:
+                    snapshot.pop('rules_version')
+                else:
+                    snapshot['rules_version'] = legacy_version
+                db.execute('UPDATE bonus_raffle_draws SET snapshot_json=? WHERE id=?',
+                           (json.dumps(snapshot), draw['id']))
+        failed_publishes = []
+
+        def publish(db):
+            delivery = db.execute(
+                'SELECT status FROM bonus_raffle_deliveries WHERE draw_id=?', (draw['id'],)
+            ).fetchone()
+            if delivery and delivery['status'] == 'sent':
+                failed_publishes.append(delivery['status'])
+                raise RuntimeError('Synthetic durable publication unavailable')
+
+        durability = SimpleNamespace(check=lambda: None, publish=publish, poisoned=False)
+        with patch.object(store, 'durability', durability):
+            response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                       json={'channel_id': MAIN_CHANNEL})
+        self.assertEqual(response.status, 500, await response.text())
+        self.assertEqual(failed_publishes, ['sent', 'sent'])
+        self.assertEqual(len(self.transport.calls), 1)
+        with store.read() as db:
+            pending = RaffleStore(db, self.sid).get(draw['id'])['delivery']
+            self.assertEqual(pending['status'], 'sending')
+            message = pending['pages'][0]['message_id']
+            self.assertTrue(message)
+
+        # A later writer drains the abandoned attempt without a page read or send.
+        await store.run_tx(lambda db: db.execute('SELECT 1').fetchone())
+        with store.read() as db:
+            recovered = RaffleStore(db, self.sid).get(draw['id'])['delivery']
+            self.assertEqual(recovered['status'], 'sent')
+            self.assertEqual(recovered['pages'][0]['message_id'], message)
+        self.assertEqual(len(self.transport.calls), 1)
+
     async def test_main_failed_page_and_failure_save_recovers_on_next_read_without_restart(self):
         draw = await self.approved_main()
         original = self.app['store'].run_tx
@@ -636,8 +691,15 @@ class MainPostRecoveryTests(unittest.IsolatedAsyncioTestCase):
                                        json={'channel_id': MAIN_CHANNEL})
         self.assertEqual(response.status, 500, await response.text())
         self.assertEqual(len(self.transport.calls), 1)
-        saved = (await self.state())['draws'][0]
+        with self.app['store'].read() as db:
+            from utils.cwl_bonus_raffle_store import RaffleStore
+            self.assertEqual(RaffleStore(db, self.sid).get(draw['id'])['delivery']['status'], 'uncertain')
+            before = list(db.iterdump())
+        with patch.object(self.app['store'], 'run_tx', side_effect=AssertionError('GET entered writer')):
+            saved = (await self.state())['draws'][0]
         self.assertEqual(saved['delivery']['status'], 'uncertain')
+        with self.app['store'].read() as db:
+            self.assertEqual(list(db.iterdump()), before)
         response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
                                    json={'channel_id': MAIN_CHANNEL, 'retry': True})
         self.assertEqual(response.status, 200, await response.text())
@@ -655,7 +717,14 @@ class MainPostRecoveryTests(unittest.IsolatedAsyncioTestCase):
                                        json={'channel_id': MAIN_CHANNEL})
         self.assertEqual(response.status, 500, await response.text())
         self.assertEqual(len(self.transport.calls), 1)
-        saved = (await self.state())['draws'][0]
+        with self.app['store'].read() as db:
+            from utils.cwl_bonus_raffle_store import RaffleStore
+            self.assertEqual(RaffleStore(db, self.sid).get(draw['id'])['delivery']['status'], 'sent')
+            before = list(db.iterdump())
+        with patch.object(self.app['store'], 'run_tx', side_effect=AssertionError('GET entered writer')):
+            saved = (await self.state())['draws'][0]
         self.assertEqual(saved['delivery']['status'], 'sent')
         self.assertTrue(saved['delivery']['pages'][0]['message_id'])
         self.assertEqual(len(self.transport.calls), 1)
+        with self.app['store'].read() as db:
+            self.assertEqual(list(db.iterdump()), before)
