@@ -143,6 +143,15 @@ def _valid_tag(value):
     return isinstance(value, str) and re.fullmatch(r'#[0289PYLQGRJCUV]{3,15}', value) is not None
 
 
+def _evidence_clan_tags(value):
+    if not isinstance(value, dict):
+        return set()
+    sides = value.get('sides')
+    sides = (sides if isinstance(sides, list) else []) + [value.get('clan'), value.get('opponent')]
+    return {side['tag'] for side in sides
+            if isinstance(side, dict) and isinstance(side.get('tag'), str)}
+
+
 class AllowanceStore:
     def __init__(self, db, sid, cycle):
         self.db, self.sid, self.cycle = db, sid, cycle
@@ -215,25 +224,42 @@ class AllowanceStore:
                 hosts.add(row['tag'])
         return hosts
 
-    def saved_war_sources(self, *, pool='main', clan_tag=None):
+    def saved_groups(self, clan_tags):
+        """Read selected hosts' saved groups once, before selecting war evidence."""
+        tags = sorted(set(clan_tags))
+        if not tags:
+            return {}
+        marks = ','.join('?' for _ in tags)
+        return {row['clan_tag']: row for row in self.db.execute(
+            'SELECT * FROM participation_group_observations '
+            f'WHERE season_id=? AND cycle=? AND clan_tag IN ({marks})',
+            (self.sid, self.cycle, *tags))}
+
+    def saved_score_wars(self, war_tags):
+        """Decode only the saved final scores referenced by selected groups."""
+        tags = sorted(set(war_tags))
+        if not tags:
+            return {}
+        marks = ','.join('?' for _ in tags)
+        return {row['war_tag']: json.loads(row['evidence_json']) for row in self.db.execute(
+            'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+            f'WHERE season_id=? AND cycle=? AND war_tag IN ({marks}) ORDER BY war_tag',
+            (self.sid, self.cycle, *tags))}
+
+    def saved_war_sources(self, *, pool='main', clan_tag=None, groups=None, evidence=None, host_tags=None):
         """Read saved final wars referenced by this season's selected hosts."""
         if pool != 'main' or (clan_tag is not None and not _valid_tag(clan_tag)):
             raise ValueError('Select a valid Main CWL clan')
-        hosts = self.main_host_tags()
+        hosts = self.main_host_tags() if host_tags is None else set(host_tags)
         if clan_tag is not None:
             hosts.intersection_update({clan_tag})
         if len(hosts) > 100:
             raise ValueError('Too many saved Main clans')
-        # Delay decoding until a selected group's saved tag references a row.
-        evidence = {row['war_tag']: row['evidence_json'] for row in self.db.execute(
-            'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
-            'WHERE season_id=? AND cycle=? ORDER BY war_tag', (self.sid, self.cycle))}
-        selected = {}
+        if groups is None:
+            groups = self.saved_groups(hosts)
+        references = {}
         for host in sorted(hosts):
-            group = self.db.execute(
-                'SELECT season,war_tags_json FROM participation_group_observations '
-                'WHERE season_id=? AND cycle=? AND clan_tag=?',
-                (self.sid, self.cycle, host)).fetchone()
+            group = groups.get(host)
             if group is None:
                 continue
             try:
@@ -250,15 +276,19 @@ class AllowanceStore:
             tags = set(values)
             if len(tags) > 28:
                 raise ValueError('Invalid saved Main league war tags')
+            references[host] = tags
+        if evidence is None:
+            evidence = self.saved_score_wars(tag for tags in references.values() for tag in tags)
+        selected = {}
+        for host, tags in references.items():
             for war_tag in sorted(tags):
-                encoded = evidence.get(war_tag)
-                if encoded is None:
+                value = evidence.get(war_tag)
+                if value is None:
                     continue
                 try:
-                    value = json.loads(encoded)
                     pair = tuple(sorted(side['tag'] for side in value['sides']))
                     size = value['team_size']
-                except (ValueError, TypeError, KeyError):
+                except (TypeError, KeyError):
                     raise ValueError('Invalid saved final war evidence') from None
                 if (len(pair) != 2 or len(set(pair)) != 2
                         or not all(_valid_tag(tag) for tag in pair)
@@ -305,14 +335,65 @@ class AllowanceStore:
             (self.sid, self.cycle, war_tag, json.dumps(details, sort_keys=True)))
         return result.rowcount == 1
 
-    def saved_war_details(self, sources=None):
-        """Read complete season/month-bound Main evidence without changing it."""
-        result = {}
+    def grouped_war_detail_keys(self, clan_tags):
+        """Return relevant group keys plus details absent from every saved group."""
+        clans = set(clan_tags)
+        if not clans:
+            return set()
+        grouped, selected = set(), set()
         for row in self.db.execute(
-                'SELECT war_tag,evidence_json FROM bonus_main_war_details WHERE season_id=? AND cycle=?',
-                (self.sid, self.cycle)):
+                'SELECT clan_tag,war_tags_json FROM participation_group_observations '
+                'WHERE season_id=? AND cycle=?', (self.sid, self.cycle)):
             try:
-                details = final_war_details(json.loads(row['evidence_json']))
+                rounds = json.loads(row['war_tags_json'])
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(rounds, list) or any(not isinstance(tags, list) for tags in rounds):
+                continue
+            keys = {tag for tags in rounds for tag in tags if _valid_tag(tag)}
+            grouped.update(keys)
+            if row['clan_tag'] in clans:
+                selected.update(keys)
+        return selected | (self.existing_war_detail_tags() - grouped)
+
+    def saved_war_details(self, sources=None, *, clan_tags=None, captured_clan_tags=None):
+        """Read relevant group keys and ungrouped legacy details once.
+
+        Legacy rows absent from every saved group retain their independent side
+        identity. Their payloads determine the sides before lineup normalization.
+        Saved scores and observation identities never prune these candidates.
+        """
+        result = {}
+        tags = set(sources) if sources is not None else None
+        clans = set(clan_tags) if clan_tags is not None else None
+        if clans is not None:
+            if not clans:
+                return result
+            if tags is None:
+                tags = self.grouped_war_detail_keys(clans)
+        conditions = ['season_id=?', 'cycle=?']
+        parameters = [self.sid, self.cycle]
+        if tags is not None:
+            if not tags:
+                return result
+            tags = sorted(tags)
+            conditions.append('war_tag IN (' + ','.join('?' for _ in tags) + ')')
+            parameters.extend(tags)
+        for row in self.db.execute(
+                'SELECT war_tag,evidence_json FROM bonus_main_war_details WHERE '
+                + ' AND '.join(conditions), parameters):
+            try:
+                decoded = json.loads(row['evidence_json'])
+                if captured_clan_tags is not None:
+                    captured_clan_tags.update(_evidence_clan_tags(decoded))
+                if clans is not None:
+                    actual_sides = {side['tag'] for key in ('clan', 'opponent')
+                                    if isinstance(decoded, dict)
+                                    and isinstance((side := decoded.get(key)), dict)
+                                    and isinstance(side.get('tag'), str)}
+                    if not clans.intersection(actual_sides):
+                        continue
+                details = final_war_details(decoded)
             except (ValueError, TypeError):
                 continue
             if sources is not None:
@@ -324,6 +405,29 @@ class AllowanceStore:
             if details is not None and details['complete']:
                 result[row['war_tag']] = details
         return result
+
+    def saved_score_clan_tags(self, clan_tags, *, score_evidence=None):
+        """Keep ungrouped score evidence in the legacy first-war display proof."""
+        clans = set(clan_tags)
+        if not clans:
+            return set()
+        scores = score_evidence or {}
+        keys = self.captured_wars()
+        result = set()
+        for tag in keys.intersection(scores):
+            result.update(_evidence_clan_tags(scores[tag]))
+        missing = sorted(keys - set(scores))
+        if missing:
+            marks = ','.join('?' for _ in missing)
+            for row in self.db.execute(
+                    'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+                    f'WHERE season_id=? AND cycle=? AND war_tag IN ({marks})',
+                    (self.sid, self.cycle, *missing)):
+                try:
+                    result.update(_evidence_clan_tags(json.loads(row['evidence_json'])))
+                except (ValueError, TypeError):
+                    continue
+        return result.intersection(clans)
 
     def captured_wars(self):
         return {r['war_tag'] for r in self.db.execute(
@@ -349,7 +453,7 @@ class AllowanceStore:
                 continue
         return result
 
-    def view(self, clan_tag):
+    def view(self, clan_tag, *, groups=None, evidence=None):
         result = {'status': 'unavailable', 'total': None, 'base': None, 'wins': 0,
                   'completed_wars': 0, 'rounds': None, 'league': None, 'team_size': None,
                   'rules_version': RULES_VERSION, 'reason': ''}
@@ -357,15 +461,16 @@ class AllowanceStore:
                                  (self.sid, self.cycle, clan_tag)).fetchone()
         if league:
             result['league'] = league['league']
-        group = self.db.execute('SELECT * FROM participation_group_observations WHERE season_id=? AND cycle=? AND clan_tag=?',
-                                (self.sid, self.cycle, clan_tag)).fetchone()
+        group = (groups.get(clan_tag) if groups is not None else self.db.execute(
+            'SELECT * FROM participation_group_observations WHERE season_id=? AND cycle=? AND clan_tag=?',
+            (self.sid, self.cycle, clan_tag)).fetchone())
         if not group:
             result['reason'] = 'Refresh Clash results to check the allowance.'
             return result
         rounds = json.loads(group['war_tags_json'])
         result['rounds'] = len(rounds)
-        evidence = {r['war_tag']: json.loads(r['evidence_json']) for r in self.db.execute(
-            'SELECT war_tag,evidence_json FROM bonus_allowance_wars WHERE season_id=? AND cycle=?', (self.sid, self.cycle))}
+        if evidence is None:
+            evidence = self.saved_score_wars(tag for tags in rounds for tag in tags)
         seen, sizes = set(), set()
         for tags in rounds:
             matches = [(tag, evidence[tag]) for tag in tags if tag in evidence and any(s['tag'] == clan_tag for s in evidence[tag]['sides'])]
@@ -385,7 +490,7 @@ class AllowanceStore:
         if not group_final and clan_tag in self.main_host_tags():
             from utils.cwl_participation_status import saved_removed_group_wars
             group_final = bool(saved_removed_group_wars(
-                self.db, self.sid, self.cycle, clan_tag, pool='main'))
+                self.db, self.sid, self.cycle, clan_tag, pool='main', score_evidence=evidence))
         if result['base'] is None:
             result['reason'] = 'Season league or supported war format was not captured. Confirm the total shown in Clash.'
         elif len(rounds) not in (5, 7) or len(seen) != len(rounds) or not group_final:

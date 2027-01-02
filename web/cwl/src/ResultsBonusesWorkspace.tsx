@@ -1,5 +1,6 @@
-import { lazy, useState } from "react";
+import { lazy, useMemo, useState } from "react";
 import type { Season } from "./api";
+import { createBonusStatusReader } from "./bonusStatus";
 import { parseResultsState } from "./resultsUrlState";
 
 const ParticipationWorkspace = lazy(() => import("./ParticipationWorkspace"));
@@ -48,6 +49,10 @@ export default function ResultsBonusesWorkspace({
   onAddStrike,
   ...page
 }: Props) {
+  const readBonusStatus = useMemo(
+    () => createBonusStatusReader(),
+    [page.seasonId, grants.results, grants.bonuses],
+  );
   const [mode, setMode] = useState(() =>
     resultsPageMode(urlState, null, grants),
   );
@@ -66,6 +71,7 @@ export default function ResultsBonusesWorkspace({
   return effective === "list" ? (
     <ParticipationWorkspace
       {...page}
+      readBonusStatus={readBonusStatus}
       urlState={urlState}
       onUrlState={onUrlState}
       onAddStrike={onAddStrike}
@@ -74,6 +80,7 @@ export default function ResultsBonusesWorkspace({
   ) : (
     <BonusWorkspace
       {...page}
+      readBonusStatus={readBonusStatus}
       urlState={urlState}
       onUrlState={onUrlState}
       onResults={grants.results ? open("list") : undefined}

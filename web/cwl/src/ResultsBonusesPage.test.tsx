@@ -4,7 +4,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { resultsPageMode } from "./ResultsBonusesWorkspace";
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+import type { BonusStatusReader } from "./bonusStatus";
+const { api, readers } = vi.hoisted(() => ({
+  api: vi.fn(),
+  readers: {
+    list: undefined as BonusStatusReader | undefined,
+    steps: undefined as BonusStatusReader | undefined,
+  },
+}));
 vi.mock("./api", async (original) => ({ ...(await original<object>()), api }));
 // The two views show which one the page chose and what it was given.
 vi.mock("./ParticipationWorkspace", () => ({
@@ -12,47 +19,57 @@ vi.mock("./ParticipationWorkspace", () => ({
     urlState,
     onBonus,
     onDirty,
+    readBonusStatus,
   }: {
+    readBonusStatus?: BonusStatusReader;
     urlState?: string;
     onBonus?: (state?: string) => void;
     onDirty?: (value: boolean) => void;
-  }) => (
-    <section data-testid="list">
-      <h1>List view</h1>
-      <p data-testid="list-state">{urlState}</p>
-      <button onClick={() => onDirty?.(true)}>Hold list edit</button>
-      {onBonus ? (
-        <button onClick={() => onBonus("pool=lazy&clan=%232YQ&step=draw")}>
-          Open steps
-        </button>
-      ) : (
-        <p>No steps</p>
-      )}
-    </section>
-  ),
+  }) => {
+    readers.list = readBonusStatus;
+    return (
+      <section data-testid="list">
+        <h1>List view</h1>
+        <p data-testid="list-state">{urlState}</p>
+        <button onClick={() => onDirty?.(true)}>Hold list edit</button>
+        {onBonus ? (
+          <button onClick={() => onBonus("pool=lazy&clan=%232YQ&step=draw")}>
+            Open steps
+          </button>
+        ) : (
+          <p>No steps</p>
+        )}
+      </section>
+    );
+  },
 }));
 vi.mock("./BonusWorkspace", () => ({
   default: ({
     urlState,
     onResults,
+    readBonusStatus,
   }: {
+    readBonusStatus?: BonusStatusReader;
     urlState?: string;
     onResults?: (state?: string) => void;
-  }) => (
-    <section data-testid="steps">
-      <h1>Steps view</h1>
-      <p data-testid="steps-state">{urlState}</p>
-      {onResults ? (
-        <button
-          onClick={() => onResults("pool=lazy&clan=%232YQ&outcome=partial")}
-        >
-          Open list
-        </button>
-      ) : (
-        <p>No list</p>
-      )}
-    </section>
-  ),
+  }) => {
+    readers.steps = readBonusStatus;
+    return (
+      <section data-testid="steps">
+        <h1>Steps view</h1>
+        <p data-testid="steps-state">{urlState}</p>
+        {onResults ? (
+          <button
+            onClick={() => onResults("pool=lazy&clan=%232YQ&outcome=partial")}
+          >
+            Open list
+          </button>
+        ) : (
+          <p>No list</p>
+        )}
+      </section>
+    );
+  },
 }));
 vi.mock("./ExportWorkspace", () => ({
   default: () => <h1>Exports fixture</h1>,
@@ -283,4 +300,27 @@ describe("resultsPageMode", () => {
     expect(resultsPageMode("clan=%232YQ", "steps", all)).toBe("steps");
     expect(resultsPageMode("", "steps", all)).toBe("list");
   });
+});
+
+it("reuses a fresh Results status when opening a clan's steps", async () => {
+  const { settle, button } = await mount(
+    "/cwl/results?season=1&pool=lazy",
+    both,
+  );
+  const value = {
+    season_id: 1,
+    cycle: "2027-01",
+    archived: false,
+    main_minimum: 3,
+    pools: { main: [], lazy: [] },
+  };
+  api.mockResolvedValueOnce(value);
+  expect(await readers.list!("1")).toEqual(value);
+  await act(async () => button("Open steps")!.click());
+  await settle();
+  expect(readers.steps).toBe(readers.list);
+  expect(await readers.steps!("1")).toEqual(value);
+  expect(
+    api.mock.calls.filter(([route]) => route.endsWith("/bonus-status")),
+  ).toHaveLength(1);
 });

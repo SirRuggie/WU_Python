@@ -76,3 +76,16 @@ sorted season, and empty lists keep no season. Back, member season defaults,
 stored labels and endpoint/URL values remain unchanged.
 Range From and To also list newest first, while preserving their latest-To and
 earliest-From-within-twelve-month defaults and explicit user choices.
+
+2027-01-02 — Ruggie's decision, 421B. Excel downloads capture one query-only
+SQLite snapshot outside the writer queue. Workbook rendering then runs in a
+worker thread using detached dictionaries and lists, after the connection has
+closed. Concurrent downloads build separate workbooks. Cell formatting reuses
+immutable style objects while preserving the saved values and workbook layout.
+
+## Load behavior, January 2, 2027
+
+Ruggie's decision for 421B loads the Published roster first. Opening the page
+requests Working only when the Published roster is unavailable. Staff can also
+select Working for an active season. If the season becomes archived during that
+read, the page keeps the official Published results.

@@ -173,6 +173,22 @@ it("hides the step bar until one hosting clan is selected", async () => {
   );
 });
 
+it("starts the status read while the participation read is still pending", async () => {
+  let finish!: (value: unknown) => void;
+  const held = new Promise((resolve) => (finish = resolve));
+  api.mockImplementation((route: string) =>
+    route.endsWith("/participation") ? held : Promise.resolve(status(3)),
+  );
+  await mount("pool=lazy&clan=%232YQ");
+  expect(api.mock.calls.map(([route]) => route)).toEqual([
+    "/seasons/1/participation",
+    "/seasons/1/bonus-status",
+  ]);
+  expect(names()).toEqual([]);
+  await act(async () => finish(participation));
+  expect(names()).toEqual(["Alpha", "Bravo"]);
+});
+
 it("renders the list before the status read resolves and never calls the full bonus read", async () => {
   await mount("pool=lazy&clan=%232YQ");
   expect(names()).toEqual(["Alpha", "Bravo"]);

@@ -3286,3 +3286,12 @@ destination when the return worker supports recipient review. The worker
 checks the current list, channel and recipients again before delivery. Retry
 of a failed send opens a fresh recipient review and queues the current saved
 list revision after confirmation.
+
+### 421B dashboard read performance, January 2, 2027
+
+Ruggie's decision runs independent clan data and bonus-status reads together.
+The Results page reuses a matching bonus-status result for 30 seconds. Staff
+actions and an explicit refresh read current status again. Exports opens with
+Published and falls back to Working when the Published roster is unavailable.
+The Results and Exports headers reserve space while reads finish. Player cards
+use browser content visibility with a remembered 96 px estimate.

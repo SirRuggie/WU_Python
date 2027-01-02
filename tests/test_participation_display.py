@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import sqlite3
+from unittest.mock import patch
 
 from cwl_web.participation_display import (
     participation_evidence, decorate_participation_accounts,
@@ -279,3 +280,55 @@ def test_sync_month_mismatch_precedes_saved_failure_and_unchecked_status():
         assert output['display_status']['warning'] == 'The CWL month from Clash does not match this month.'
         assert {key: value for key, value in output.items() if key not in ('display_status', 'did_not_join')} == original
         assert row == original
+
+
+def test_removed_group_score_evidence_is_one_bounded_shared_read():
+    db = fixture()
+    db.execute('ALTER TABLE participation_group_observations ADD COLUMN season')
+    db.execute("UPDATE participation_group_observations SET season='2026-11'")
+    db.execute('ALTER TABLE bonus_allowance_wars ADD COLUMN evidence_json')
+    db.execute("UPDATE bonus_allowance_wars SET evidence_json='{}'")
+    db.execute("INSERT INTO bonus_allowance_wars VALUES(1,'2026-11','#UNRELATED','malformed')")
+    rows = [{**accounts()[0], 'assigned_clan_tag': clan,
+             'source_warning': 'Final results saved', 'source_complete': True}
+            for clan in ('#A', '#B')]
+    db.commit()
+    db.execute('PRAGMA query_only=ON')
+    before = list(db.iterdump())
+    statements = []
+    mappings = []
+    db.set_trace_callback(statements.append)
+
+    def removed(db, sid, cycle, clan, *, score_evidence):
+        mappings.append(score_evidence)
+        assert score_evidence == {'#END': '{}'}
+        return frozenset({'#END'})
+
+    with patch('cwl_web.participation_display.saved_final_group_wars', return_value=frozenset()), patch(
+        'cwl_web.participation_display.saved_removed_group_wars', side_effect=removed
+    ):
+        result = participation_evidence(db, 1, '2026-11', now=NOW, accounts=rows)
+    score_reads = [sql for sql in statements if sql.startswith('SELECT war_tag,evidence_json')]
+    assert len(score_reads) == 1
+    assert 'war_tag IN (' in score_reads[0]
+    assert '#UNRELATED' not in score_reads[0]
+    assert mappings[0] is mappings[1]
+    assert result['#A'].final_results_saved and result['#B'].final_results_saved
+    assert list(db.iterdump()) == before
+
+
+def test_score_payloads_stay_unread_without_a_removed_group_proof():
+    for marker, direct in ((False, frozenset()), (True, frozenset({'#END'}))):
+        db = fixture()
+        db.execute('ALTER TABLE participation_group_observations ADD COLUMN season')
+        db.execute("UPDATE participation_group_observations SET season='2026-11'")
+        rows = [{**accounts()[0], 'source_complete': True,
+                 'source_warning': 'Final results saved' if marker else None}]
+        statements = []
+        db.set_trace_callback(statements.append)
+        with patch('cwl_web.participation_display.saved_final_group_wars', return_value=direct), patch(
+            'cwl_web.participation_display.saved_removed_group_wars'
+        ) as removed:
+            participation_evidence(db, 1, '2026-11', now=NOW, accounts=rows)
+        assert not any('evidence_json' in sql for sql in statements)
+        removed.assert_not_called()

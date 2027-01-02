@@ -1,5 +1,11 @@
 # Lazy CWL bonus review
 
+2027-01-02 — Ruggie's decision, 421B. Participation response decoration reads a
+query-only snapshot off the event loop. The Lazy history preview reads stored
+data outside the writer queue and renders its PNG in a worker thread. Sending
+also loads the footer and renders the history attachment in worker threads
+before the existing durable delivery claim.
+
 ## Rule source
 
 The participation rule lives in `utils/cwl_lazy_rule.py` and
@@ -363,3 +369,11 @@ The existing Lazy participation rule, FWA Rep weighting, sit-out periods
 and saved infraction decisions continue to determine their respective
 outcomes. The new shared Main outcome and CWL-progress presentation
 apply to January 2027 and later Main seasons.
+
+## Read performance, January 2, 2027
+
+Ruggie's decision for 421B runs the bonus-raffle, bonus-status and Lazy
+infractions reads and the bonus preview POST through `run_read`. These reads
+use query-only snapshots and can finish while the writer is saving another
+request. Prior Lazy wins are loaded once for the response. Explicit save,
+draw, approval and send operations retain their writer transaction boundary.

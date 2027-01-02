@@ -131,7 +131,7 @@ it("uses the four plain dataset names and formats only preview values", async ()
     "Results history",
     "Bonus winners",
   ]);
-  expect(host.querySelector(".roster-menu-current")?.textContent).toBe(
+  expect(host.querySelector(".roster-menu-full-current")?.textContent).toBe(
     "November 2026",
   );
   expect(host.textContent).toContain("179k");
@@ -146,6 +146,41 @@ it("uses the four plain dataset names and formats only preview values", async ()
   expect(host.textContent).not.toContain("placements and weights are frozen");
   expect(host.textContent).not.toContain("Saved working placements use");
 });
+
+it("reads Published first and uses no Working request when it exists", async () => {
+  await render();
+  expect(api.mock.calls.map(([route]) => route)).toEqual([
+    "/seasons/1/export-preview?kind=accounts&basis=published",
+  ]);
+});
+
+it("reads Working only after the published preview reports no publication", async () => {
+  api.mockImplementation(async (path: string) => {
+    if (path.endsWith("basis=published"))
+      throw new ApiError(
+        "Publish a roster before exporting its official version",
+        409,
+      );
+    return sample("accounts", "current", 1, false);
+  });
+  await render();
+  expect(api.mock.calls.map(([route]) => route)).toEqual([
+    "/seasons/1/export-preview?kind=accounts&basis=published",
+    "/seasons/1/export-preview?kind=accounts&basis=current",
+  ]);
+  expect(button("Working").getAttribute("aria-pressed")).toBe("true");
+});
+
+it.each([403, 500])(
+  "does not fall back to Working for a %i failure",
+  async (status) => {
+    api.mockRejectedValue(new ApiError("Fixture failure", status));
+    await render();
+    expect(api.mock.calls.map(([route]) => route)).toEqual([
+      "/seasons/1/export-preview?kind=accounts&basis=published",
+    ]);
+  },
+);
 
 it("defaults Published and keeps working rows hidden until a requested published read completes", async () => {
   await render();
@@ -396,3 +431,22 @@ it.each([
     ).toBe(true);
   },
 );
+
+it("uses the publication if a Working read finds the season was archived", async () => {
+  await render();
+  api.mockImplementation(async (path: string) => {
+    const requested = new URLSearchParams(path.split("?")[1]).get("basis")!;
+    const value = sample("accounts", requested);
+    value.summary.season_status = "archived";
+    value.rows[0].player_name =
+      requested === "published" ? "Official archive" : "Working archive";
+    return value;
+  });
+  await change("Roster version", "current");
+  expect(api.mock.calls.slice(-2).map(([route]) => route)).toEqual([
+    "/seasons/1/export-preview?kind=accounts&basis=current",
+    "/seasons/1/export-preview?kind=accounts&basis=published",
+  ]);
+  expect(host.textContent).toContain("Official archive");
+  expect(host.textContent).not.toContain("Working archive");
+});

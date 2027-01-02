@@ -11,7 +11,11 @@ import ExportDownloads from "./ExportDownloads";
 import ExportRosterView from "./ExportRosterView";
 import ExportWinnersView from "./ExportWinnersView";
 import type { ExportKind } from "./exportHistory";
-import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
+import {
+  monthSeasons,
+  seasonMonthLabel,
+  seasonShortLabel,
+} from "./seasonLabels";
 import { useDashboardPermission } from "./DashboardPermissions";
 import "./ExportWorkspace.css";
 import { exportDateText as dateText } from "./exportPreview";
@@ -119,24 +123,44 @@ export default function ExportWorkspace({
       api<ExportPreview>(
         `/seasons/${encodeURIComponent(seasonId)}/export-preview?${new URLSearchParams({ kind, basis: requested })}`,
       );
-    // The existing current read supplies publication availability. Never render
-    // working rows while a requested published snapshot is still being read.
-    read("current")
-      .then(async (current) => {
-        if (request !== previewRequest.current) return;
-        const available = current.summary.published_available;
-        const archived = current.summary.season_status === "archived";
-        const result =
+    const requested: Basis =
+      kind === "accounts" &&
+      (basis === "published" ||
+        seasons.find((season) => String(season.id) === seasonId)?.status ===
+          "archived")
+        ? "published"
+        : "current";
+    const loadPreview = async () => {
+      try {
+        const result = await read(requested);
+        if (request !== previewRequest.current) return null;
+        if (requested === "published" && !result.summary.published_available)
+          return read("current");
+        if (
           kind === "accounts" &&
-          (basis === "published" || archived) &&
-          available
-            ? await read("published")
-            : current;
-        if (request !== previewRequest.current) return;
-        setPublication({
-          season: seasonId,
-          available,
-        });
+          requested === "current" &&
+          result.summary.season_status === "archived" &&
+          result.summary.published_available
+        )
+          return read("published");
+        return result;
+      } catch (cause) {
+        if (request !== previewRequest.current) return null;
+        if (
+          requested === "published" &&
+          cause instanceof ApiError &&
+          cause.status === 409
+        )
+          return read("current");
+        throw cause;
+      }
+    };
+    void loadPreview()
+      .then((result) => {
+        if (!result || request !== previewRequest.current) return;
+        const available = result.summary.published_available;
+        const archived = result.summary.season_status === "archived";
+        setPublication({ season: seasonId, available });
         setPreview(
           kind === "accounts" && archived && !available
             ? { ...result, rows: [], counts: { rows: 0 } }
@@ -187,7 +211,8 @@ export default function ExportWorkspace({
   const rows = (displayedPreview?.rows || []).filter(
     (row) => kind !== "bonus-history" || !row.voided_at,
   );
-  const effectiveBasis = publishedAvailable ? basis : "current";
+  const effectiveBasis =
+    currentPublication && !publishedAvailable ? "current" : basis;
   const selectedSeason = seasons.find(
     (season) => String(season.id) === seasonId,
   );
@@ -210,7 +235,7 @@ export default function ExportWorkspace({
             </p>
           </HelpButton>
         }
-        className="export-page-head"
+        className="export-page-head cwl-flow-header"
         title={<h1>Exports &amp; history</h1>}
       >
         <RosterMenu
@@ -219,10 +244,11 @@ export default function ExportWorkspace({
           disabled={false}
           onValueChange={changeSeason}
           options={[
-            { value: "", label: "Select a season" },
+            { value: "", label: "Select a season", compactLabel: "Select" },
             ...monthSeasons(seasons).map((season) => ({
               value: String(season.id),
               label: seasonMonthLabel(season),
+              compactLabel: seasonShortLabel(season),
             })),
           ]}
         />
@@ -260,30 +286,28 @@ export default function ExportWorkspace({
                   ))}
               </select>
             </label>
-            {kind === "accounts" &&
-              selectedSeason?.status !== "archived" &&
-              currentPublication && (
-                <FilterChips
-                  className="export-roster-switch"
-                  label="Roster basis"
-                  role="group"
-                  value={effectiveBasis}
-                  disabled={previewLoading}
-                  options={[
-                    {
-                      value: "published",
-                      label: "Published",
-                      disabled: !publishedAvailable,
-                    },
-                    { value: "current", label: "Working" },
-                  ]}
-                  onChange={(value) => {
-                    if (value === effectiveBasis) return;
-                    setPreview(null);
-                    setBasis(value);
-                  }}
-                />
-              )}
+            {kind === "accounts" && selectedSeason?.status !== "archived" && (
+              <FilterChips
+                className="export-roster-switch"
+                label="Roster basis"
+                role="group"
+                value={effectiveBasis}
+                disabled={previewLoading || !currentPublication}
+                options={[
+                  {
+                    value: "published",
+                    label: "Published",
+                    disabled: !publishedAvailable,
+                  },
+                  { value: "current", label: "Working" },
+                ]}
+                onChange={(value) => {
+                  if (value === effectiveBasis) return;
+                  setPreview(null);
+                  setBasis(value);
+                }}
+              />
+            )}
             <p>{choices.find((choice) => choice.kind === kind)?.description}</p>
           </div>
           {previewLoading && <p role="status">Loading exports & history…</p>}

@@ -1,7 +1,10 @@
 """Real XLSX contracts, read-only snapshots and authorization boundaries."""
 
+import asyncio
 from io import BytesIO
 import json
+import sqlite3
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -262,6 +265,71 @@ class WorkbookEndpointTests(unittest.IsolatedAsyncioTestCase):
             ).status,
             404,
         )
+
+    async def test_simultaneous_downloads_use_detached_read_snapshots_and_worker_threads(self):
+        await self.setup_published()
+        background = [task for task in asyncio.all_tasks()
+                      if task.get_name() == 'home-roster-snapshots']
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        store = self.app['store']
+        with store.tx() as db:
+            db.execute('UPDATE roster_entries SET manual_weight=179000 WHERE season_id=?', (self.sid,))
+            before = list(db.iterdump())
+        loop_thread = threading.get_ident()
+        started = threading.Barrier(2, timeout=10)
+        thread_ids = []
+
+        def detached(value):
+            self.assertNotIsInstance(value, (sqlite3.Connection, sqlite3.Cursor, sqlite3.Row))
+            if isinstance(value, dict):
+                for child in value.values():
+                    detached(child)
+            elif isinstance(value, (list, tuple)):
+                for child in value:
+                    detached(child)
+
+        def build(snapshots, include_all=False):
+            detached(snapshots)
+            thread_ids.append(threading.get_ident())
+            started.wait()
+            return workbook(snapshots, include_all)
+
+        with patch('cwl_web.export_workbook.workbook', side_effect=build), patch.object(
+            store, 'run_tx', side_effect=AssertionError('Download entered the writer queue')
+        ):
+            published, working = await asyncio.gather(
+                self.read_book(f'/seasons/{self.sid}/export.xlsx'),
+                self.read_book(f'/seasons/{self.sid}/export.xlsx?basis=current'),
+            )
+        self.assertEqual(len(set(thread_ids)), 2)
+        self.assertNotIn(loop_thread, thread_ids)
+        self.assertNotEqual(published[0].worksheets[0]['E4'].value, 179000)
+        self.assertEqual(working[0].worksheets[0]['E4'].value, 179000)
+        with store.read() as db:
+            self.assertEqual(list(db.iterdump()), before)
+
+    async def test_range_download_uses_query_only_snapshot_outside_writer(self):
+        await self.setup_published()
+        store = self.app['store']
+        original = store.run_read
+        snapshots = []
+
+        async def read(operation):
+            def check(db):
+                self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 1)
+                snapshots.append(threading.get_ident())
+                return operation(db)
+            return await original(check)
+
+        with patch.object(store, 'run_read', side_effect=read), patch.object(
+            store, 'run_tx', side_effect=AssertionError('Download entered the writer queue')
+        ):
+            book, _ = await self.read_book('/exports/range.xlsx?from=2026-10&to=2026-10')
+        self.assertEqual(len(snapshots), 1)
+        self.assertNotEqual(snapshots[0], threading.get_ident())
+        self.assertEqual(book.sheetnames[0], 'All winners')
 
     async def test_range_all_duplicates_all_gaps_and_clean_august_november(self):
         await self.setup_published()

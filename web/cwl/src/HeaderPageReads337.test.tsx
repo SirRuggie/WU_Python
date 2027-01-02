@@ -121,9 +121,9 @@ const cases: Case[] = [
     path: "/seasons/1/export-preview",
     value: {
       kind: "accounts",
-      basis: "current",
+      basis: "published",
       summary: {
-        published_available: false,
+        published_available: true,
         season_label: "December 2026",
         season_status: "draft",
       },

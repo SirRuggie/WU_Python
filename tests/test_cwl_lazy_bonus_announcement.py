@@ -1,7 +1,10 @@
 """Combined Lazy CWL bonus announcement: preview, scope, gates, mentions and durable send."""
+import asyncio
 import json
+import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUncertain
 import test_cwl_lazy_bonus_api as lazy_api
@@ -151,7 +154,25 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_image_route_is_staff_read_only_png(self):
         await self.approved_lazy()
-        response = await self.call('GET', self.url + '/history.png', self.owner)
+        background = [task for task in asyncio.all_tasks()
+                      if task.get_name() == 'home-roster-snapshots']
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        store = self.app['store']
+        with store.read() as db:
+            before = list(db.iterdump())
+        render_image = history_image.render
+        threads = []
+
+        def render_history(history):
+            threads.append(threading.get_ident())
+            return render_image(history)
+
+        with patch.object(history_image, 'render', side_effect=render_history), patch.object(
+            store, 'run_tx', side_effect=AssertionError('Image read entered the writer queue')
+        ):
+            response = await self.call('GET', self.url + '/history.png', self.owner)
         self.assertEqual(response.status, 200)
         self.assertEqual(response.content_type, 'image/png')
         self.assertTrue((await response.read()).startswith(b'\x89PNG'))
@@ -161,6 +182,10 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 405)
         self.assertEqual(self.transport.calls, [])
         self.assertEqual(self.audit(), [])
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], threading.get_ident())
+        with store.read() as db:
+            self.assertEqual(list(db.iterdump()), before)
 
     async def test_ping_notifies_this_months_winners_and_no_role(self):
         await self.approved_lazy()

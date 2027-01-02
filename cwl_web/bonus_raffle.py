@@ -19,17 +19,32 @@ from utils.cwl_main_bonuses import applies as main_rules_apply
 from .bonuses import _view, _require_draft, _bump, _validate_revision, _cas
 
 
-def _state(db, sid):
+def _state(db, sid, *, for_preview=False):
     from .app import _fail
-    result = _view(db, sid, current_roster=True)
+    from .participation_sync import settings_view, source_rows
+    source_results = source_rows(db, sid, settings_view(db, sid)['cycle'])
+    result = _view(db, sid, current_roster=True, source_results=source_results)
     if result is None:
         _fail(404, 'Season not found')
-    rounds = {r['clan_tag']: len(json.loads(r['war_tags_json'])) for r in db.execute('SELECT clan_tag,war_tags_json FROM participation_group_observations WHERE season_id=? AND cycle=?', (sid, result['cycle']))}
-    for account in result['accounts']:
-        account['season_rounds'] = rounds.get(account['assigned_clan_tag'])
     store = RaffleStore(db, sid)
     # enrich_view sets FWA Rep odds from the saved family-wide account list.
-    result = store.enrich_view(result)
+    allowance = AllowanceStore(db, sid, result['cycle'])
+    manual_clans = {row['clan_tag'] for row in db.execute(
+        'SELECT DISTINCT clan_tag FROM bonus_raffle_manual_candidates WHERE season_id=?', (sid,))}
+    groups = allowance.saved_groups(
+        {c['tag'] for c in result['clans']} | allowance.main_host_tags() | manual_clans)
+    rounds = {tag: len(json.loads(group['war_tags_json'])) for tag, group in groups.items()}
+    for account in result['accounts']:
+        account['season_rounds'] = rounds.get(account['assigned_clan_tag'])
+    score_wars = allowance.saved_score_wars(
+        tag for group in groups.values() for tags in json.loads(group['war_tags_json'])
+        for tag in tags)
+    allowances = {c['tag']: allowance.view(c['tag'], groups=groups, evidence=score_wars)
+                  for c in result['clans']}
+    if for_preview:
+        result['allowances'] = allowances
+    result = store.enrich_view(result, allowance=allowance, groups=groups,
+                               score_wars=score_wars, source_results=source_results)
     for account in result['accounts']:
         if account['pool'] == 'lazy':
             account['exclusion'] = lazy_eligibility(account)
@@ -38,7 +53,9 @@ def _state(db, sid):
             lines = evidence.get('failures', []) + evidence.get('reasons', [])
             account['exclusion'] = '; '.join(row['message'] for row in lines) or None
     return {**result, 'policies': store.policies(), 'policy_sources': store.policy_sources(), 'draws': store.draws(),
-            'allowances': {c['tag']: AllowanceStore(db, sid, result['cycle']).view(c['tag']) for c in result['clans']}}
+            'allowances': {c['tag']: allowances[c['tag']] if c['tag'] in allowances else
+                           allowance.view(c['tag'], groups=groups, evidence=score_wars)
+                           for c in result['clans']}}
 
 
 async def _account_response(request, result):
@@ -67,7 +84,7 @@ async def _account_response(request, result):
             return [decorate(child, inherited_cycle) for child in value]
         return deepcopy(value)
 
-    return participation_json_response(request, decorate(result, cycle))
+    return await participation_json_response(request, decorate(result, cycle))
 
 
 
@@ -77,7 +94,7 @@ async def _response(request, sid, *, strike_warning=None, strike_warning_tag=Non
     def __response_transaction_1(db):
         nonlocal result
         result = _state(db, sid)
-    await _store(request).run_tx(__response_transaction_1)
+    await _store(request).run_read(__response_transaction_1)
     if strike_warning:
         result['strike_warning'] = strike_warning
         result['strike_warning_tag'] = strike_warning_tag
@@ -210,7 +227,7 @@ async def bonus_status(request):
     def _bonus_status_transaction_1(db):
         nonlocal result
         result = _bonus_status(db, sid)
-    await _store(request).run_tx(_bonus_status_transaction_1)
+    await _store(request).run_read(_bonus_status_transaction_1)
     return web.json_response(result)
 
 
@@ -400,8 +417,7 @@ async def main_rules_preview(request):
         _fail(400, 'Select a valid Main clan')
     sid = _sid(request)
     store = _store(request)
-    with store.read() as db:
-        context = _main_rules_context(db, sid, clan_tag)
+    context = await store.run_read(lambda db: _main_rules_context(db, sid, clan_tag))
     fingerprint = _json_context_hash(context)
     semaphore = asyncio.Semaphore(3)
 
@@ -445,9 +461,10 @@ async def main_rules_preview(request):
             wars[war_tag] = war
     # Fetching can overlap a roster or result edit. Return a fresh review instead
     # of presenting eligibility against two different staff states.
-    with store.read() as db:
-        if _json_context_hash(_main_rules_context(db, sid, clan_tag)) != fingerprint:
-            _fail(409, 'Results or roster changed while loading. Open the preview again')
+    current_fingerprint = await store.run_read(
+        lambda db: _json_context_hash(_main_rules_context(db, sid, clan_tag)))
+    if current_fingerprint != fingerprint:
+        _fail(409, 'Results or roster changed while loading. Open the preview again')
     view = context['view']
     if minimum_override:
         view = {**view, 'policies': {**view['policies'], 'main': minimum}}
@@ -476,8 +493,8 @@ async def preview(request):
     def _preview_transaction_1(db):
         nonlocal result
         _require_draft(db, sid, _fail)
-        result = RaffleStore(db, sid).preview(_state(db, sid), *selection)
-    await _store(request).run_tx(_preview_transaction_1)
+        result = RaffleStore(db, sid).preview(_state(db, sid, for_preview=True), *selection, enriched=True)
+    await _store(request).run_read(_preview_transaction_1)
     return await _account_response(request, result)
 
 
