@@ -136,7 +136,7 @@ def _bonus_status(db, sid):
                 meets = None if minimum is None else sum(1 for a in accounts if eligibility(a, minimum) is None)
             # Did not join is a final result, so it never leaves results open.
             if pool == 'main' and view.get('main_rules_version') in (2, 5):
-                complete = sum(1 for account in accounts if account.get('source_no_show') or
+                complete = sum(1 for account in accounts if account.get('main_exclusion') or account.get('source_no_show') or
                                (bool(account.get('main_rules')) and not account['main_rules'].get('reasons')))
                 active = all(bool(account.get('main_rules')) for account in accounts)
             else:
@@ -313,11 +313,14 @@ def _main_rules_context(db, sid, clan_tag):
         )
     }
     saved = owner.saved_war_details(sources)
+    from utils.cwl_participation_status import saved_removed_group_wars
+    group_final = bool(group and group['state'] == 'ENDED') or bool(
+        saved_removed_group_wars(db, sid, view['cycle'], clan_tag, pool='main'))
     context = {
         'view': view, 'war_tags': war_tags, 'observations': observations,
         'sources': sources,
         'saved': {tag: saved[tag] for tag in war_tags if tag in saved},
-        'expected_wars': len(rounds) if group and group['state'] == 'ENDED' else 0,
+        'expected_wars': len(rounds) if group_final else 0,
         'war_numbers': {tag: number for number, tags in enumerate(round_matches, 1)
                         for tag in tags if tag not in repeated_tags},
         'missing_rounds': [number for number, tags in enumerate(round_matches, 1)

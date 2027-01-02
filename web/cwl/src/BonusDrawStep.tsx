@@ -17,6 +17,7 @@ type Props = {
   /** Extra fix beside one blocking reason of the preview. */
   reasonFix: (reason: string) => ReactNode;
   onDraw: () => void;
+  error?: ReactNode;
 };
 
 /** Step 3: the preview loads on its own; one button saves the winners. */
@@ -31,6 +32,7 @@ export default function BonusDrawStep({
   canSave,
   reasonFix,
   onDraw,
+  error,
 }: Props) {
   if (draw)
     return (
@@ -256,6 +258,7 @@ export default function BonusDrawStep({
                 : "Draw and save winners"}
         </button>
       </div>
+      {error}
       {blocker && <p className="bonus-action-blocker">{blocker}</p>}
     </section>
   );

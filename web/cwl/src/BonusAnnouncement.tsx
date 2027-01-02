@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { countLabel } from "./countLabel";
 import { useDashboardPermission } from "./DashboardPermissions";
 import LoadError from "./LoadError";
@@ -11,6 +12,7 @@ import type { SavedDraw } from "./bonusRaffle";
 type Props = {
   draw: SavedDraw;
   disabled: boolean;
+  actionError?: ReactNode;
   configuredChannel?: string;
   onSend: (channel: string, retry?: boolean) => void;
 };
@@ -18,6 +20,7 @@ type Props = {
 export default function BonusAnnouncement({
   draw,
   disabled,
+  actionError,
   configuredChannel,
   onSend,
 }: Props) {
@@ -197,6 +200,7 @@ export default function BonusAnnouncement({
           </div>
         </>
       )}
+      {actionError}
     </section>
   );
 }

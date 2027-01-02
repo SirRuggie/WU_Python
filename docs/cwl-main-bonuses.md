@@ -178,3 +178,27 @@ that matches the existing SQLite database. It does not initialize a database or
 restore a checkpoint. Resolve an uncertain checkpoint write before retrying.
 After capture, the read-only preview uses validated stored details first and
 only requests wars whose details are missing.
+
+## Saved draw approval and final war evidence, January 2, 2027
+
+Ruggie's decision, approved through Shaka on January 2, 2027, keeps the full
+preview freshness check when a Main draw is created. Approving an existing
+draw checks the rule inputs that determined eligibility, rank, chances and
+bonus count. A changed input blocks approval and identifies what changed.
+The saved draw and its winners remain available for review. Names, Town
+Hall levels, channel selection, display state, check times and roster
+publication version do not block approval by themselves. Announcing uses
+the clan channel saved when the announcement is made.
+
+A saved staff exclusion releases an incomplete account from the Main
+draw's unchecked-results count. An archived group can use saved final
+results after a definitive Clash group 404 for the same month, with the
+current assignment and complete ended own-clan wars for every expected
+round. If the assignment token changed, the result is recomputed from the
+saved wars for that account's current assignment.
+
+Main and Lazy approval both require a confirmation dialog. Cancel, Back
+and Escape close it without submitting approval. Errors appear beside
+the action. Load latest retrieves the saved state and preserves the
+typed draft fields. If the outcome of a request is unclear, the page
+reads the saved result and asks staff to check it before retrying.

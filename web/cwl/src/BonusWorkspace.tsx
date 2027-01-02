@@ -130,6 +130,14 @@ export default function BonusWorkspace({
   const [busy, setBusy] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState<{
+    step: BonusStep;
+    action: string;
+    message: string;
+    conflict: boolean;
+    uncertain: boolean;
+  } | null>(null);
+  const preservedMinimum = useRef<string | null>(null);
   const [notice, setNotice] = useState("");
   const [clanTag, setClanTag] = useState(initial.current.clan || "");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -272,7 +280,8 @@ export default function BonusWorkspace({
   // A saved staff reason covers a player with nothing captured.
   const unchecked = resultAccounts.filter((account) =>
     liveMainRules
-      ? !account.main_rules || account.main_rules.reasons.length > 0
+      ? !account.main_exclusion &&
+        (!account.main_rules || account.main_rules.reasons.length > 0)
       : (account.attacks === null || !account.source_complete) &&
         !(
           account.attacks === null &&
@@ -284,7 +293,8 @@ export default function BonusWorkspace({
     resultAccounts.length > 0 &&
     resultAccounts.every((account) =>
       liveMainRules
-        ? !account.main_rules || account.main_rules.reasons.length > 0
+        ? !account.main_exclusion &&
+          (!account.main_rules || account.main_rules.reasons.length > 0)
         : account.attacks === null || !account.source_complete,
     );
   const clanWide = clanWideReasons(clanAccounts);
@@ -503,6 +513,8 @@ export default function BonusWorkspace({
     setPreview(null);
   };
   const resetContext = (source = data, nextPool = pool) => {
+    setActionError(null);
+    preservedMinimum.current = null;
     lookupGeneration.current += 1;
     lookupPending.current = false;
     setLookingUp(false);
@@ -649,7 +661,10 @@ export default function BonusWorkspace({
     if (candidateOpen) candidateTagInput.current?.focus();
   }, [candidateOpen]);
   useEffect(() => {
-    if (data) setMinimum(String(data.policies[pool] ?? ""));
+    if (data) {
+      setMinimum(preservedMinimum.current ?? String(data.policies[pool] ?? ""));
+      preservedMinimum.current = null;
+    }
   }, [data, pool]);
   // A clan from another pool or season is dropped; no clan shows the cards only.
   useEffect(() => {
@@ -669,6 +684,7 @@ export default function BonusWorkspace({
     setBusy(true);
     setError("");
     setNotice("");
+    setActionError(null);
     const request = ++generation.current;
     const sid = seasonId;
     try {
@@ -683,11 +699,49 @@ export default function BonusWorkspace({
       void loadStatus();
       return true;
     } catch (cause) {
-      if (request !== generation.current) return false;
-      if (cause instanceof ApiError && [401, 403].includes(cause.status))
+      if (request !== generation.current || activeSeason.current !== sid)
+        return false;
+      if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
         setData(null);
-      clearPreview();
-      setError(errorText(cause));
+        setError(errorText(cause));
+        return false;
+      }
+      const step: BonusStep = suffix.endsWith("/draw")
+        ? "draw"
+        : /\/(approve|cancel)$/.test(suffix)
+          ? "approve"
+          : "rules";
+      const uncertain = !(cause instanceof ApiError) || cause.status === 0;
+      const message = uncertain
+        ? "Check the result before you try again"
+        : errorText(cause);
+      setActionError({
+        step,
+        action: suffix.split("/").at(-1) || "",
+        message,
+        conflict: cause instanceof ApiError && cause.status === 409,
+        uncertain,
+      });
+      if (uncertain) {
+        try {
+          const result = await api<RaffleData>(path);
+          if (request === generation.current && activeSeason.current === sid) {
+            preservedMinimum.current = minimum;
+            setData(result);
+            void loadStatus();
+          }
+        } catch (readError) {
+          if (request !== generation.current || activeSeason.current !== sid)
+            return false;
+          if (
+            readError instanceof ApiError &&
+            [401, 403].includes(readError.status)
+          ) {
+            setData(null);
+            setError(errorText(readError));
+          }
+        }
+      }
       return false;
     } finally {
       if (request === generation.current) {
@@ -695,6 +749,12 @@ export default function BonusWorkspace({
         setBusy(false);
       }
     }
+  };
+  const loadActionLatest = async () => {
+    if (working.current) return;
+    preservedMinimum.current = minimum;
+    await load();
+    setActionError(null);
   };
   const canDiscard = async () =>
     (!unsaved && !cancelReason) ||
@@ -786,6 +846,7 @@ export default function BonusWorkspace({
     setLookingUp(true);
     setCandidateLookup(null);
     setError("");
+    setActionError(null);
     try {
       const result = await api<PlayerLookup>(
         `/seasons/${encodeURIComponent(seasonId)}/staff-signups/player?tag=${encodeURIComponent(candidateTag.trim())}`,
@@ -813,10 +874,12 @@ export default function BonusWorkspace({
   };
   // The Review panel returns focus to the control that opened it.
   const closeReview = () => {
+    setActionError(null);
     setReviewTag("");
     setReviewDirty(false);
   };
   const closeCandidate = () => {
+    setActionError(null);
     setCandidateOpen(false);
     setCandidateTag("");
     setCandidateReason("");
@@ -838,6 +901,7 @@ export default function BonusWorkspace({
     setReviewTag(account.tag);
     clearPreview();
     setError("");
+    setActionError(null);
   };
   const openFirstUnchecked = async () => {
     if (unchecked[0]) await openReview(unchecked[0], null);
@@ -887,6 +951,21 @@ export default function BonusWorkspace({
     approve: "Winners approved",
     announce: "Announcement sent",
   };
+  const actionFailure = (action: string) =>
+    actionError?.action === action ? (
+      <div className="notice error" role="alert">
+        <p>{actionError.message}</p>
+        {actionError.conflict && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void loadActionLatest()}
+          >
+            Load latest
+          </button>
+        )}
+      </div>
+    ) : null;
   const panel = (id: BonusStep, children: ReactNode) => {
     const view = stepViews.find((item) => item.id === id)!;
     return (
@@ -902,6 +981,28 @@ export default function BonusWorkspace({
         headingRef={drawHeading}
       >
         {children}
+        {id === "rules" &&
+          actionError?.step === id &&
+          ![
+            "account-review",
+            "main-exclusion",
+            "manual-candidates",
+            "send",
+            "refresh-results",
+          ].includes(actionError.action) && (
+            <div className="notice error" role="alert">
+              <p>{actionError.message}</p>
+              {actionError.conflict && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void loadActionLatest()}
+                >
+                  Load latest
+                </button>
+              )}
+            </div>
+          )}
       </BonusStepPanel>
     );
   };
@@ -950,6 +1051,16 @@ export default function BonusWorkspace({
           onRefresh={refresh}
         />
       </CwlPageHeader>
+      {actionError?.uncertain &&
+        actionError.action !== "refresh-results" &&
+        (!data ||
+          (actionError.action === "draw" && !!draw) ||
+          (actionError.action === "approve" && (!draw || !!draw.approved_at)) ||
+          (actionError.action === "cancel" && !draw)) && (
+          <p className="notice error" role="alert">
+            {actionError.message}
+          </p>
+        )}
       {data && (
         <div className="bonus-context">
           <p>
@@ -1014,6 +1125,8 @@ export default function BonusWorkspace({
           }}
         />
       )}
+      {actionError?.action === "refresh-results" &&
+        actionFailure("refresh-results")}
       {error && !(data && (candidateOpen || reviewAccount)) && (
         <div className="notice error" role="alert">
           {error}{" "}
@@ -1242,6 +1355,7 @@ export default function BonusWorkspace({
                           lookingUp={lookingUp}
                           canManage={canManage}
                           error={error}
+                          actionError={actionFailure("manual-candidates")}
                           tag={candidateTag}
                           reason={candidateReason}
                           lookup={candidateLookup}
@@ -1251,6 +1365,7 @@ export default function BonusWorkspace({
                             setCandidateOpen((current) => !current);
                             setCandidateLookup(null);
                             setError("");
+                            setActionError(null);
                           }}
                           onTag={(value) => {
                             setCandidateTag(value);
@@ -1321,6 +1436,7 @@ export default function BonusWorkspace({
                         </>
                       ) : null
                     }
+                    error={actionFailure("draw")}
                     onDraw={() =>
                       void mutate(
                         "/draw",
@@ -1347,6 +1463,8 @@ export default function BonusWorkspace({
                     }
                     cancelReason={cancelReason}
                     onCancelReason={setCancelReason}
+                    approvalError={actionFailure("approve")}
+                    cancelError={actionFailure("cancel")}
                     onApprove={() =>
                       void mutate(
                         `/${draw!.id}/approve`,
@@ -1372,6 +1490,7 @@ export default function BonusWorkspace({
                     configuredChannel={
                       mainRules ? mainSetting?.channel_id || "" : undefined
                     }
+                    actionError={actionFailure("send")}
                     onSend={(channel, retry = false) =>
                       void mutate(
                         `/${draw!.id}/send`,
@@ -1389,6 +1508,7 @@ export default function BonusWorkspace({
                     busy={busy}
                     readOnly={!!draw || !canManage || !!archived}
                     error={error}
+                    actionError={actionFailure("main-exclusion")}
                     onDirty={setReviewDirty}
                     onCancel={async () => {
                       if (await canLeaveEditor()) closeReview();
@@ -1451,6 +1571,10 @@ export default function BonusWorkspace({
                         : undefined
                     }
                     error={error}
+                    actionError={
+                      actionFailure("account-review") ||
+                      actionFailure("manual-candidates")
+                    }
                     strikeWarning={
                       data.strike_warning_tag === reviewAccount.tag
                         ? data.strike_warning

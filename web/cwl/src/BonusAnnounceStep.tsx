@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import BonusAnnouncement from "./BonusAnnouncement";
 import type { SavedDraw } from "./bonusRaffle";
 
@@ -5,6 +6,7 @@ type Props = {
   gate: string;
   draw: SavedDraw | undefined;
   disabled: boolean;
+  actionError?: ReactNode;
   configuredChannel?: string;
   onSend: (channel: string, retry?: boolean) => void;
 };
@@ -14,6 +16,7 @@ export default function BonusAnnounceStep({
   gate,
   draw,
   disabled,
+  actionError,
   configuredChannel,
   onSend,
 }: Props) {
@@ -28,6 +31,7 @@ export default function BonusAnnounceStep({
         draw={draw}
         disabled={disabled}
         configuredChannel={configuredChannel}
+        actionError={actionError}
         onSend={onSend}
       />
     </>

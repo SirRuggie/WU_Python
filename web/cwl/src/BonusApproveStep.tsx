@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import useConfirmDialog from "./useConfirmDialog";
 import BonusAccountList from "./BonusAccountList";
 import type { SavedDraw } from "./bonusRaffle";
 import { resultDateText } from "./participationOutcome";
@@ -12,6 +14,8 @@ type Props = {
   onCancelReason: (value: string) => void;
   onApprove: () => void;
   onCancel: () => void;
+  approvalError?: ReactNode;
+  cancelError?: ReactNode;
 };
 
 /** Step 4: the saved winners, Approve winners, and Cancel this draw. */
@@ -25,10 +29,25 @@ export default function BonusApproveStep({
   onCancelReason,
   onApprove,
   onCancel,
+  approvalError,
+  cancelError,
 }: Props) {
+  const { confirm, dialog } = useConfirmDialog(`${draw?.id}:${disabled}`);
+  const approve = async () => {
+    if (!draw || disabled) return;
+    const count = draw.snapshot.winners.length;
+    if (
+      await confirm(
+        `Approve ${count} ${count === 1 ? "winner" : "winners"} for ${draw.snapshot.clan_name}? You cannot cancel this draw after approval.`,
+        "Approve winners",
+      )
+    )
+      onApprove();
+  };
   if (!draw) return <p className="bonus-action-blocker">{gate}</p>;
   return (
     <>
+      {dialog}
       <p className="bonus-step-note">
         Saved {resultDateText(draw.created_at)} ·{" "}
         {draw.approved_at ? "Approved" : "Awaiting staff approval"}
@@ -48,11 +67,12 @@ export default function BonusApproveStep({
               type="button"
               className="primary"
               disabled={disabled}
-              onClick={onApprove}
+              onClick={() => void approve()}
             >
               Approve winners
             </button>
           </div>
+          {approvalError}
           {blocker && <p className="bonus-action-blocker">{blocker}</p>}
           <details className="bonus-secondary">
             <summary>Cancel this draw</summary>
@@ -74,6 +94,7 @@ export default function BonusApproveStep({
             <button type="button" disabled={cancelDisabled} onClick={onCancel}>
               Confirm cancellation
             </button>
+            {cancelError}
           </details>
         </>
       )}

@@ -71,3 +71,16 @@ malformed/nonfinite scores, final-result caching, season isolation, stale league
 capture, preview/draw/approval races, and explicit manual fallback. The isolated
 real Mongo restart drill restores both a saved league and a final war score onto
 a replacement SQLite database. No live notifications were sent.
+
+## Main final allowance after group removal, January 2, 2027
+
+Ruggie's decision, approved through Shaka on January 2, 2027, allows a Main
+clan to use its calculated final bonus allowance when Clash removes the
+group before it reports ENDED. This requires a definitive group 404 in
+the matching season and month, a saved group with every expected round,
+and a complete saved ended war with the clan's own side in each round.
+The saved proof must match a current assignment. An incomplete round,
+mismatched month or a different provider error does not establish a
+final allowance. The existing league, war-format and win calculation
+still applies. Lazy allowance and already-ended group rules retain
+their existing behavior.

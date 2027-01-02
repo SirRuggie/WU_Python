@@ -381,9 +381,14 @@ class AllowanceStore:
         if len(sizes) == 1:
             result['team_size'] = next(iter(sizes))
         result['base'] = base_allowance(result['league'], result['team_size'], self.cycle)
+        group_final = str(group['state']).upper().replace('_', '') == 'ENDED'
+        if not group_final and clan_tag in self.main_host_tags():
+            from utils.cwl_participation_status import saved_removed_group_wars
+            group_final = bool(saved_removed_group_wars(
+                self.db, self.sid, self.cycle, clan_tag, pool='main'))
         if result['base'] is None:
             result['reason'] = 'Season league or supported war format was not captured. Confirm the total shown in Clash.'
-        elif len(rounds) not in (5, 7) or len(seen) != len(rounds) or str(group['state']).upper().replace('_', '') != 'ENDED':
+        elif len(rounds) not in (5, 7) or len(seen) != len(rounds) or not group_final:
             result['status'] = 'pending'
             result['reason'] = 'Waiting for complete final CWL results. The bonus total is not final yet.'
         else:

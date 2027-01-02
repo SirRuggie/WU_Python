@@ -145,6 +145,93 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def _main_reason_inputs(rows):
+    # Human wording can contain a name. Codes and captured rule evidence decide.
+    return sorted(({
+        key: value for key, value in row.items() if key != 'message'
+    } for row in rows or []), key=lambda row: json.dumps(row, sort_keys=True))
+
+
+def main_approval_inputs(preview, *, saved=False):
+    """Project rule evidence without rewriting a historical saved preview."""
+    result = {key: preview.get(key) for key in (
+        'season_id', 'cycle', 'clan_tag', 'rules_version', 'selection_rule',
+        'minimum', 'slots', 'available', 'allowance_source', 'confirmed',
+    )}
+    if preview.get('rules_version') == 2:
+        result['sit_out_months'] = preview.get('sit_out_months')
+    allowance = preview.get('allowance') or {}
+    if preview.get('allowance_source') == 'automatic':
+        result['allowance'] = {'total': allowance.get('total')}
+    for group in ('eligible', 'excluded'):
+        for account in sorted(preview.get(group, []), key=lambda row: row['tag']):
+            tag = account['tag']
+            prefix = f'account {tag}'
+            rules = account.get('main_rules') or {}
+            fields = {
+                'assignment': (account.get('pool'), account.get('assigned_clan_tag')),
+                'attacks': (account.get('attacks'), rules.get('attacks')),
+                'stars': (account.get('stars'), rules.get('stars')),
+                'destruction': (account.get('destruction'), rules.get('destruction')),
+                'eligibility': (group == 'eligible', rules.get('eligible')),
+                'reasons': _main_reason_inputs(rules.get('reasons')),
+                'failures': _main_reason_inputs(rules.get('failures')),
+                'draw chance': (account.get('main_draw_chance') or {}).get('tickets'),
+                'multiplier': account.get('multiplier'),
+                'staff exclusion': (account.get('main_exclusion') or {}).get('reason'),
+            }
+            if preview.get('rules_version') == 2:
+                fields['cooldown'] = (account.get('main_cooldown') or {}).get('three_cycle_cooldown')
+            for field, value in fields.items():
+                result[f'{prefix} {field}'] = value
+    # Drawing adds resolved winners to top_three and tie_draws. Recover the
+    # original deterministic preview groups for comparison with current rules.
+    if saved:
+        top, ties, pool = cwl_main_bonuses.selection(
+            preview['eligible'], preview['available'],
+            legacy=preview.get('rules_version') == 2,
+        )
+    else:
+        top, ties, pool = (preview.get(key, []) for key in ('top_three', 'top_ties', 'draw_pool'))
+    result['top_three'] = sorted(row['tag'] for row in top)
+    result['top_ties'] = sorted(({
+        'spots': tie.get('spots'), 'first_rank': tie.get('first_rank'),
+        'accounts': sorted(row['tag'] for row in tie.get('accounts', [])),
+    } for tie in ties), key=lambda row: json.dumps(row, sort_keys=True))
+    result['draw_pool'] = sorted(row['tag'] for row in pool)
+    return result
+
+
+def main_approval_change(saved, current):
+    before = main_approval_inputs(saved, saved=True)
+    after = main_approval_inputs(current)
+    fields = list(dict.fromkeys([*before, *after]))
+
+    def message_priority(field):
+        if not field.startswith('account '):
+            return 5 if field in ('top_three', 'top_ties', 'draw_pool') else -1
+        label = field.split(' ', 2)[2]
+        if label in ('assignment', 'staff exclusion'):
+            return ('assignment', 'staff exclusion').index(label)
+        if label in ('attacks', 'stars', 'destruction'):
+            old, fresh = before.get(field) or (), after.get(field) or ()
+            if any(a is not None and b is not None and a != b for a, b in zip(old, fresh)):
+                return 2
+        return 3 if label == 'eligibility' else 4
+
+    for field in sorted(fields, key=message_priority):
+        if before.get(field) != after.get(field):
+            if field.startswith('account '):
+                _, tag, label = field.split(' ', 2)
+                account = next((row for group in ('eligible', 'excluded')
+                                for row in saved.get(group, []) if row['tag'] == tag), {})
+                player = account.get('player_name') or tag
+                return f'{label.capitalize()} changed for {player}. Load latest and review the saved draw'
+            label = field.replace('_', ' ').capitalize()
+            return f'{label} changed. Load latest and review the saved draw'
+    return None
+
+
 class RaffleStore:
     def __init__(self, db, season_id):
         self.db, self.sid = db, season_id
@@ -560,6 +647,28 @@ class RaffleStore:
         by_tag = {account['tag']: account for account in accounts}
         reviews = self.account_reviews()
         cycle = view.get('cycle')
+        if cycle:
+            from utils.cwl_participation_status import saved_removed_group_wars
+            from utils.cwl_working_roster import account_token, working_accounts
+            identities = working_accounts(self.db, self.sid)
+            no_show_sources = {row['tag']: row for row in self.db.execute(
+                "SELECT tag,roster_token FROM participation_source_results "
+                "WHERE season_id=? AND cycle=? AND status='no_data' "
+                "AND attacks IS NULL AND stars IS NULL", (self.sid, cycle))}
+            removed_hosts = {}
+            for account in accounts:
+                if account.get('pool') != 'main' or account.get('source_no_show'):
+                    continue
+                identity = identities.get(account['tag'])
+                source = no_show_sources.get(account['tag'])
+                if (not identity or source is None
+                        or source['roster_token'] != account_token(identity)):
+                    continue
+                host = identity['assigned_clan_tag']
+                if host not in removed_hosts:
+                    removed_hosts[host] = bool(saved_removed_group_wars(
+                        self.db, self.sid, cycle, host, pool='main'))
+                account['source_no_show'] = removed_hosts[host]
         active_hosts = {row['tag'] for row in self.db.execute(
             f"SELECT c.tag FROM clans c JOIN lineup l ON l.tag=c.tag {SEASON_POOL_JOIN} WHERE l.season_id=? AND {ACTIVE_IN_SEASON} AND {LAZY_SEASON_POOL}",
             (self.sid,),
@@ -767,7 +876,7 @@ class RaffleStore:
         cycle = view['cycle']
         for clan_tag, setting in settings.items():
             owner = AllowanceStore(self.db, self.sid, cycle)
-            group = self.db.execute('SELECT state,war_tags_json FROM participation_group_observations '
+            group = self.db.execute('SELECT * FROM participation_group_observations '
                                     'WHERE season_id=? AND cycle=? AND clan_tag=?',
                                     (self.sid, cycle, clan_tag)).fetchone()
             rounds = json.loads(group['war_tags_json']) if group else []
@@ -782,14 +891,21 @@ class RaffleStore:
                        for tag in tags if counts[tag] == 1}
             missing = [index for index, tags in enumerate(matches, 1)
                        if len(tags) != 1 or any(counts[tag] != 1 for tag in tags)]
-            observations = {row['war_tag']: {'ended': bool(row['ended']), 'members': json.loads(row['attacks_json'])}
-                            for row in self.db.execute('SELECT * FROM participation_war_observations '
-                                                      'WHERE season_id=? AND cycle=? AND clan_tag=?',
-                                                      (self.sid, cycle, clan_tag))}
+            war_rows = self.db.execute('SELECT * FROM participation_war_observations '
+                                       'WHERE season_id=? AND cycle=? AND clan_tag=?',
+                                       (self.sid, cycle, clan_tag)).fetchall()
+            observations = {row['war_tag']: {'ended': bool(row['ended']),
+                                           'members': json.loads(row['attacks_json'])}
+                            for row in war_rows}
+            from utils.cwl_participation_status import saved_removed_group_wars
+            group_final = bool(group and (
+                group['state'] == 'ENDED'
+                or saved_removed_group_wars(self.db, self.sid, cycle, clan_tag, pool='main')
+            ))
             detail = preview_main_rules(
                 season_id=self.sid, view={**view, 'policies': {**self.policies(), 'main': minimum}}, clan_tag=clan_tag,
                 war_tags=list(sources), wars=wars, observations=observations,
-                expected_wars=len(rounds) if group and group['state'] == 'ENDED' else 0,
+                expected_wars=len(rounds) if group_final else 0,
                 unavailable_wars=[], war_numbers=numbers, missing_rounds=missing)
             rows = detail['top_three'] + detail['draw_pool'] + detail['failed_accounts'] + detail['incomplete_accounts']
             rows += [account for tie in detail['top_ties'] for account in tie['accounts']]
@@ -900,13 +1016,15 @@ class RaffleStore:
         snapshot = draw['snapshot']
         if view['cycle'] != snapshot['cycle']:
             raise RaffleConflict('The CWL month changed. Restore the original month before approving')
-        self.enrich_main(view, minimum=snapshot['minimum'])
+        minimum = self.policies()['main']
+        self.enrich_main(view, minimum=minimum)
         current = self.main_preview(view, snapshot['clan_tag'],
                                     None if snapshot['allowance_source'] == 'automatic' else snapshot['slots'],
-                                    ignore_draw_id=draw['id'], minimum=snapshot['minimum'],
+                                    ignore_draw_id=draw['id'], minimum=minimum,
                                     legacy=snapshot.get('rules_version') == 2)
-        if current['fingerprint'] != snapshot['fingerprint']:
-            raise RaffleConflict('Results or rules changed. Review again; winners have not been rerolled')
+        changed = main_approval_change(snapshot, current)
+        if changed:
+            raise RaffleConflict(changed)
         if current['blocking_reasons']:
             raise RaffleConflict('; '.join(current['blocking_reasons']))
         batch = self.db.execute('INSERT INTO bonus_batches(season_id,cycle,base_revision,fingerprint,snapshot_json,confirmed_by,confirmed_at) VALUES (?,?,?,?,?,?,?)',
