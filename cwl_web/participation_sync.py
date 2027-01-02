@@ -916,10 +916,15 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
         cached_fetches: object
         cached_groups: object
         captured_scores: object
+        captured_details: object
+        main_hosts: object
         cached_wars: object
         def _sync_season_transaction_3(db):
-            nonlocal cached_fetches, cached_groups, captured_scores, cached_wars
-            captured_scores = AllowanceStore(db, season_id, cycle).captured_wars()
+            nonlocal cached_fetches, cached_groups, captured_scores, captured_details, main_hosts, cached_wars
+            allowances = AllowanceStore(db, season_id, cycle)
+            captured_scores = allowances.captured_wars()
+            captured_details = allowances.complete_war_detail_tags()
+            main_hosts = allowances.main_host_tags()
             cached_groups = _group_rows(db, season_id, cycle)
             cached_wars = _war_rows(db, season_id, cycle)
             cached_fetches = {
@@ -958,7 +963,19 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                 all_tags.update(round_tags)
         if len(all_tags) > MAX_WARS:
             _fail(400, "Too many CWL wars for one sync")
+        # A confirmed missing war cannot supply its final Main details. Keep
+        # this process-local cache bounded; a restart safely checks once again.
+        missing_cache = app.setdefault("participation_missing_main_details", {})
+        cache_key = (season_id, cycle)
+        for key in list(missing_cache):
+            if key[0] == season_id and key != cache_key:
+                del missing_cache[key]
+        if cache_key not in missing_cache and len(missing_cache) >= MAX_CLANS:
+            del missing_cache[next(iter(missing_cache))]
+        missing_details = missing_cache.setdefault(cache_key, set())
+        missing_details.intersection_update(all_tags)
         to_fetch = []
+        detail_retries = set()
         for war_tag in sorted(all_tags):
             cached = cached_fetches.get(war_tag)
             scanned = set(json.loads(cached["scanned_clans_json"])) if cached else set()
@@ -968,10 +985,22 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                 and set(clans) <= scanned
                 and war_tag in captured_scores
             ):
-                continue
+                if (not main_hosts.intersection(known_sides.get(war_tag, set()))
+                        or war_tag in captured_details or war_tag in missing_details):
+                    continue
+                detail_retries.add(war_tag)
             to_fetch.append(war_tag)
         war_fetches = await _fetch_wars(app["providers"], to_fetch, diagnostics=fetch_diagnostics)
+        missing_details.update(
+            item['tag'] for item in fetch_diagnostics
+            if item['phase'] == 'war' and item['tag'] in detail_retries
+            and item['error_type'] == 'ProviderUnavailable'
+            and isinstance(item['http_status'], int)
+            and not isinstance(item['http_status'], bool) and item['http_status'] == 404
+        )
         _log_war_months(war_fetches, cycle)
+        detail_fetches = [item for item in war_fetches if item[0] in detail_retries]
+        war_fetches = [item for item in war_fetches if item[0] not in detail_retries]
         for war_tag, war, _ in war_fetches:
             if isinstance(war, dict):
                 tags = {side['tag'] for key in ('clan', 'opponent')
@@ -1126,11 +1155,16 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                         stamp,
                     ),
                 )
+            capture_main_hosts = allowances.main_host_tags()
+            for war_tag, war, _ in detail_fetches:
+                if war is not None and _month_matches(war.get('season'), cycle):
+                    allowances.capture_war_details(
+                        war_tag, war, main_hosts=capture_main_hosts, require_saved_score=True)
             for war_tag, war, error in war_fetches:
                 if war is None:
                     continue
                 if _month_matches(war.get("season"), cycle):
-                    allowances.capture_war(war_tag, war)
+                    allowances.capture_war(war_tag, war, main_hosts=capture_main_hosts)
                 db.execute(
                     "INSERT INTO participation_war_fetches("
                     "season_id,cycle,war_tag,ended,scanned_clans_json,observed_at"

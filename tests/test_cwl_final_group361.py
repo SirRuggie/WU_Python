@@ -38,6 +38,7 @@ class FinalGroupTests(unittest.IsolatedAsyncioTestCase):
     setup_published = sync_fixtures.SyncTests.setup_published
     set_group = sync_fixtures.SyncTests.set_group
     set_war = sync_fixtures.SyncTests.set_war
+    save_complete_main_details = sync_fixtures.SyncTests.save_complete_main_details
     sync = sync_fixtures.SyncTests.sync
     account = sync_fixtures.SyncTests.account
 
@@ -52,6 +53,8 @@ class FinalGroupTests(unittest.IsolatedAsyncioTestCase):
         self.set_war('#Y2Q', clan_side='opponent', attacks=(2,))
         with patch('cwl_web.participation_sync.datetime', CapturedOctober):
             self.assertEqual((await self.sync()).status, 200)
+        if pool == 'main':
+            self.save_complete_main_details(['#Y2Y', '#Y2Q'])
         self.league.group_calls.clear()
         self.league.war_calls.clear()
 

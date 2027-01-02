@@ -2494,6 +2494,7 @@ def create_app(*, db_path=None, durability=None, providers=None, oauth=None, sec
     app["member_timing_cache"] = {}
     app["member_timing_state"] = {"task": None}
     app["participation_sync_locks"] = {}
+    app["participation_missing_main_details"] = {}
     app["dashboard_accounts_cache"] = {}
     app["dashboard_accounts_inflight"] = {}
     app["todo_cache"] = {}

@@ -30,6 +30,7 @@ def test_sources_use_saved_group_and_effective_main_pool(tmp_path):
     store = seeded_store(tmp_path)
     with store.read() as db:
         owner = AllowanceStore(db, 1, '2026-12')
+        assert owner.main_host_tags() == {'#C2Y'}
         assert owner.saved_war_sources() == {
             '#Y2Y': {'side_tags': ('#C2Y', '#J2Y'), 'team_size': 15, 'clan_tags': ('#C2Y',)}}
         assert owner.saved_war_sources(clan_tag='#J2Y') == {}
@@ -49,6 +50,7 @@ def test_shared_war_is_selected_once_and_unrelated_wars_are_excluded(tmp_path):
         sources = AllowanceStore(db, 1, '2026-12').saved_war_sources()
         assert list(sources) == ['#Y2Y']
         assert sources['#Y2Y']['clan_tags'] == ('#C2Y', '#J2Y')
+        assert AllowanceStore(db, 1, '2026-12').main_host_tags() == {'#C2Y', '#J2Y'}
 
 
 def test_insert_preserves_existing_and_legacy_rows(tmp_path):

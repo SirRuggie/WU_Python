@@ -102,6 +102,16 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def sync(self):
         return await self.call("POST", self.base + "/sync", self.owner, json={})
 
+    def save_complete_main_details(self, tags):
+        from test_main_bonus_capture355 import detailed_war
+        from utils.cwl_bonus_allowance import AllowanceStore
+        with self.app['store'].tx() as db:
+            owner = AllowanceStore(db, self.sid, '2026-10')
+            for tag in tags:
+                war = detailed_war()
+                war.update(tag=tag, season='2026-10')
+                owner.insert_war_details(tag, war, expected_side_tags=('#C2Y', '#J2Y'))
+
     def legacy_override(self, **values):
         # Staff corrections are no longer saved; seed one made before results became read only.
         with self.app["store"].tx() as db:
@@ -240,6 +250,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         first, _ = await self.account()
         self.assertFalse(first['source_complete'])
         self.assertEqual(self.league.war_calls, sorted(tags))
+        self.save_complete_main_details(tags[:6])
 
         self.set_group([[tag] for tag in tags], state='ENDED')
         self.set_war(tags[-1], state='ENDED', attacks=(3,))
@@ -255,6 +266,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(eligibility(final, 4))
         self.assertIsNone(lazy_eligibility({**final, 'pool': 'lazy'}))
 
+        self.save_complete_main_details(tags)
         # A later check skips all seven; completeness and eligibility persist.
         self.assertEqual((await self.sync()).status, 200)
         self.assertEqual(self.league.war_calls, sorted(tags) + [tags[-1]])
@@ -364,6 +376,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["source_status"], "complete")
         checked = first["source_checked_at"]
         successful = data["sync"]["last_success_at"]
+        self.save_complete_main_details(["#Y2Y"])
         self.league.fail_wars.add("#Y2Y")
         self.assertEqual((await self.sync()).status, 200)
         self.assertEqual(self.league.war_calls, ["#Y2Y"])  # Finalized evidence is cached.
