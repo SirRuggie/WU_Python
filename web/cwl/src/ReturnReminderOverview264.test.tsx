@@ -77,6 +77,7 @@ function mockRows(rows: ReturnClan[]) {
     if (path.startsWith("/manage/return-bulk/"))
       return {
         revision: "r264",
+        return_expiry_window_available: true,
         fields: [
           {
             key: "clans",
@@ -186,22 +187,25 @@ it("shows Paused and opens the existing Resume review for all paused FWA clans",
     vi.mocked(api).mock.calls.some(([, method]) => method === "POST"),
   ).toBe(false);
 });
-it("keeps the Message tab read-only and preserves clan selection when returning", async () => {
+it("keeps the Channels tab read-only and preserves clan selection when returning", async () => {
   mockRows([row("A")]);
   await render();
   await act(async () =>
     host.querySelector<HTMLInputElement>('[aria-label="Select A"]')!.click(),
   );
   const reads = vi.mocked(api).mock.calls.length;
-  await act(async () => tab("Message").click());
+  await act(async () => tab("Channels").click());
   const panel = host.querySelector(
     '[aria-labelledby="return-sections-tab-message"]',
   )!;
   expect(panel.textContent).toContain("#FWA returns");
   expect(panel.textContent).toContain("#Main returns");
-  expect(panel.textContent).toContain("Message text is not editable");
+  expect(panel.textContent).toContain(
+    "Return reminders use the configured channels",
+  );
   expect(panel.querySelector("h2")).toBeNull();
-  expect(panel.querySelector("input,textarea,button")).toBeNull();
+  expect(panel.querySelector("input,textarea")).toBeNull();
+  expect(panel.querySelector("button")?.textContent).toBe("Return channels");
   expect(api).toHaveBeenCalledTimes(reads);
   await act(async () => tab("Clans").click());
   expect(
@@ -233,7 +237,7 @@ it("clears clan and destination data when history loses permission", async () =>
   vi.mocked(api).mockRejectedValue(new ApiError("Access lost", 403));
   await act(async () => tab("History").click());
   expect(host.textContent).not.toContain("Private clan");
-  await act(async () => tab("Message").click());
+  await act(async () => tab("Channels").click());
   expect(host.textContent).not.toContain("#FWA returns");
   expect(
     host.querySelector(".return-scheduling-status")?.textContent,

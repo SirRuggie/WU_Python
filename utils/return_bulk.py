@@ -13,6 +13,31 @@ def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,default=str).encode()).hexdigest()
 
 
+def recipient_revision(players):
+    """Bind a reviewed target set to its normalized player and mention identities."""
+    from utils.clash_tags import normalize
+    import re
+    recipients = {}
+    for player in players:
+        player_tag = normalize(player.get('tag'))
+        if not re.fullmatch(r'#[0289PYLQGRJCUV]{3,15}', player_tag):
+            raise ValueError('The saved player list contains an invalid account.')
+        raw = player.get('discord_id')
+        user_id = str(raw) if raw is not None else None
+        if user_id is not None and (not user_id.isdigit() or int(user_id) <= 0):
+            raise ValueError('Account links are not available. Review again.')
+        if player_tag in recipients:
+            raise ValueError('The saved player list contains duplicate accounts.')
+        recipients[player_tag] = user_id
+    return digest(sorted(recipients.items()))
+
+
+def send_review_token(item, destination, recipient_hash, away_count):
+    """Bind target evidence to the reviewed list and configured destination."""
+    return digest([item['section'], item['tag'], item['revision'],
+                   str(destination), recipient_hash, away_count])
+
+
 async def queue(db, *, user_id, guild_id, request_id, operation, items, minutes=60, retry_of=None, selection_key=None):
     if operation not in OPERATIONS or not 1<=len(items)<=MAX_CLANS:
         raise ValueError('Choose an action and 1 to 50 clans.')
@@ -32,7 +57,12 @@ async def queue(db, *, user_id, guild_id, request_id, operation, items, minutes=
         for field in ('schedule_start', 'schedule_end'):
             if field in item: values[field] = item[field]
         if 'destination' in item:values['destination']=item['destination']
-        child=dict(_id=key+':'+str(index),kind='manage_web_request',parent_id=key,section='cwl_rosters',action=operation,
+        if 'expected_recipient_revision' in item:
+            values['expected_recipient_revision']=item['expected_recipient_revision']
+        queued_action = {'start':'start_expiry','schedule':'schedule_expiry'}.get(operation,operation)
+        if operation == 'send' and item.get('expected_recipient_revision'):
+            queued_action = 'send_reviewed'
+        child=dict(_id=key+':'+str(index),kind='manage_web_request',parent_id=key,section='cwl_rosters',action=queued_action,
                    values=values,revision=item['revision'],user_id=str(user_id),guild_id=guild_id,status='held',created_at=created,
                    expires_at=created+900,clan_name=item['name'])
         try:await db.bot_config.insert_one(child)
@@ -64,7 +94,13 @@ def summary(parent,rows):
     message=f"{counts['done']} completed · {counts['failed']} failed · {counts['uncertain']} need checking"
     if pending:message+=' · Still working'
     labels={'done':'Completed','failed':'Failed. Review it. Then try again.','uncertain':'Check Discord. Do not try again.','running':'Working','pending':'Waiting','held':'Waiting'}
-    details='\n'.join(f"{r.get('clan_name') or r['values']['clan_tag']}: {labels.get(r['status'],r['status'])}"+(f" — {r['message']}" if r.get('message') and r['status']!='done' else '') for r in rows)
+    lines = []
+    for row in rows:
+        outcome = labels.get(row['status'], row['status'])
+        if row.get('message'):
+            outcome = row['message'] if row['status'] == 'done' else outcome + ' — ' + row['message']
+        lines.append(f"{row.get('clan_name') or row['values']['clan_tag']}: {outcome}")
+    details = '\n'.join(lines)
     return {'status':'pending' if pending else 'done','message':message,'result':{'message':message,'details':details}}
 
 

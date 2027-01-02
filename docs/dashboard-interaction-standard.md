@@ -289,7 +289,7 @@ reminders; those require their own scheduling and delivery work.
 - Return reminder status is derived from the existing saved list and scheduler
   limits, never from a second storage system. Scheduled describes configuration,
   not worker health. Manual, paused, not started, no-list, and expired states are
-  distinct. List expiry and the seven-day window take precedence over enabled.
+  distinct. The saved schedule end and list expiry take precedence over enabled.
 
 Validation: 173 frontend tests; 60 affected CWL backend tests; 13 return status/
 settings tests; the required war-reminder gate (149 backend and 32 focused UI
@@ -399,9 +399,10 @@ selected clans; editing one clan uses the same editor as a batch. Main remains
 manual. Existing channel, member-list maintenance, and durable result/retry flows
 are reused. Signup reminders are outside this change.
 
-Scheduling stores UTC dates and displays the viewer’s timezone. Windows cannot
-exceed seven days or a saved list’s seasonal cutoff; editing an already-started
-window cannot extend its original seven-day deadline. Future schedules survive
+Scheduling stores UTC dates and displays the viewer’s timezone. Ruggie’s
+decision, 2027-01-01 (421A): staff can edit the scheduled end up to the saved
+list’s seasonal cutoff. An existing saved end stays in effect until staff
+change it. Future schedules survive
 restarts and the sender rechecks the current start/stop window before delivery.
 Storage compares the previous reminder settings to reject concurrent edits.
 Reviewing or opening an editor never sends a message or starts a schedule.
@@ -436,8 +437,9 @@ The routine FWA journey is now select clans → Start return reminders → choos
 frequency → confirm. No dates are required. Shared and individual date overrides
 remain behind Optional scheduling settings, while status and automatic stop times
 remain visible. Main stays manual. Explicit Start replaces a future start and
-queues the first check immediately, preserving earlier stop dates, seasonal expiry,
-and an already-started seven-day deadline. Resume retains the saved cadence.
+queues the first check immediately. The seasonal expiry is the default stop
+time. Staff can set an earlier stop time. Resume retains the saved schedule
+and cadence.
 
 Validation: 129 focused backend tests, 187 frontend tests and production build.
 Added regressions cover future-to-immediate activation, preserving an active

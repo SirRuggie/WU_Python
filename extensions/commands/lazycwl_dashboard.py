@@ -10,6 +10,7 @@ from utils.clan_directory import active_clan_query
 import logging
 import secrets
 from datetime import datetime, timezone, timedelta
+from utils.return_schedule import window_end
 from typing import Any, Optional
 
 import coc
@@ -220,8 +221,9 @@ def _ping_controls(docs, token, tag, now, destination_channel):
     for doc in docs:
         settings = doc.get("reminders") or {}
         end = store._utc(doc["expires_at"])
-        if settings.get("started_at"):
-            end = min(end, store._utc(settings["started_at"]) + timedelta(days=7))
+        stop = window_end(settings)
+        if stop:
+            end = min(end, stop)
         ends.append(end)
         if settings.get("enabled"):
             nxt = service.calculate_next_run(doc, now)
@@ -234,8 +236,8 @@ def _ping_controls(docs, token, tag, now, destination_channel):
         f"Destination: <#{destination_channel}>\n"
         f"Next check: {_fmt_time(min(next_runs)) if next_runs else 'None scheduled'}\n"
         f"{'Stops' if len(set(ends)) == 1 else 'Earliest stop'}: {_fmt_time(min(ends))}\n"
-        "Return pings stop 7 days after the first start, or on the 16th at 00:00 UTC, whichever comes first. "
-        "If everyone is home, the ping is skipped and checking continues. Pausing or changing the frequency does not start the timer again.")
+        "Return pings stop at the saved end or when the member list expires. "
+        "If everyone is home, nothing is sent and checking continues. Pausing or changing the frequency keeps the saved end.")
     return [Text(content=summary), ActionRow(components=[TextSelectMenu(
         custom_id=_id("lazycwl_frequency_save", token, tag), placeholder="Ping frequency · saves automatically",
         max_values=1, options=[SelectOption(label=label, value=str(minutes), is_default=minutes == frequency) for minutes, label in choices],

@@ -1,0 +1,312 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import ReturnBatch from "./ReturnBatch";
+import ReturnReminderStatus from "./ReturnReminderStatus";
+import { api } from "../api";
+import type { ReturnClan, ReturnSendReview } from "./model";
+
+vi.mock("../api", () => ({ api: vi.fn() }));
+const clan = (name = "Funnies"): ReturnClan => ({
+  id: `FWA#${name}`,
+  clan_name: name,
+  clan_tag: `#${name}`,
+  label: name,
+  group: "War",
+  description: "Fixture",
+  return_section: "FWA",
+  return_status: {
+    state: "scheduled",
+    label: "Running",
+    players: 12,
+    expires_at: "2099-01-16T00:00:00Z",
+    list_expires_at: "2099-01-16T00:00:00Z",
+    last_sent_at: null,
+    every_minutes: 60,
+  },
+});
+const options = (capable = true) => ({
+  revision: "review-421",
+  return_recipient_review_available: capable,
+  fields: [
+    {
+      key: "clans",
+      options: ["Funnies", "Other"].map((name) => ({ value: `FWA:#${name}` })),
+    },
+  ],
+});
+const preview = (): ReturnSendReview => ({
+  revision: "review-421",
+  clans: [
+    {
+      key: "FWA:#Funnies",
+      clan_name: "Funnies",
+      destination: "123",
+      away_count: 7,
+      recipient_revision: "recipient-proof",
+      review_token: "scope-proof",
+    },
+  ],
+});
+let host: HTMLDivElement, root: Root;
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (item) => item.textContent?.trim() === name,
+  )!;
+const click = async (name: string) => {
+  await act(async () => button(name).click());
+};
+const renderBatch = async (
+  clans = [clan()],
+  action: "send" | "resume" = "send",
+) => {
+  await act(async () =>
+    root.render(
+      <ReturnBatch
+        action={action}
+        clans={clans}
+        channelNames={{ "123": "return-home" }}
+        onClose={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    ),
+  );
+};
+const sends = () =>
+  vi.mocked(api).mock.calls.filter(([path]) => path.endsWith("/send/run"));
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  vi.mocked(api)
+    .mockReset()
+    .mockImplementation(async (path) =>
+      path.endsWith("/preview")
+        ? preview()
+        : path.endsWith("/run")
+          ? { status: "done", message: "Sent" }
+          : options(),
+    );
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+it("reviews actual recipients and destination before the only send write", async () => {
+  await renderBatch();
+  await click("Review action");
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Send to 7 players of Funnies in #return-home?",
+  );
+  expect(sends()).toHaveLength(0);
+  await click("Send now for 1 clan");
+  expect(sends()).toHaveLength(1);
+  expect(sends()[0][2]).toMatchObject({
+    revision: "review-421",
+    values: {
+      clans: ["FWA:#Funnies"],
+      send_preview: { "FWA:#Funnies": preview().clans[0] },
+    },
+  });
+});
+it("cancels the recipient review without a send", async () => {
+  await renderBatch();
+  await click("Review action");
+  const cancel = [
+    ...document.querySelectorAll<HTMLButtonElement>("dialog button"),
+  ].find((item) => item.textContent === "Cancel")!;
+  await act(async () => cancel.click());
+  expect(sends()).toHaveLength(0);
+});
+it("keeps a preview failure visible and queues no send", async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path.endsWith("/preview")) throw new Error("Clash unavailable");
+    return options();
+  });
+  await renderBatch();
+  await click("Review action");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Clash unavailable",
+  );
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(sends()).toHaveLength(0);
+});
+it("rejects a stale preview revision", async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/preview") ? { ...preview(), revision: "newer" } : options(),
+  );
+  await renderBatch();
+  await click("Review action");
+  expect(host.textContent).toContain("Refresh and review Send now again");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(sends()).toHaveLength(0);
+});
+it("rejects a late preview after the selected clans change", async () => {
+  let finish!: (value: ReturnSendReview) => void;
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/preview")
+      ? new Promise<ReturnSendReview>((resolve) => {
+          finish = resolve;
+        })
+      : options(),
+  );
+  await renderBatch();
+  await click("Review action");
+  await renderBatch([clan("Other")]);
+  await act(async () => finish(preview()));
+  expect(host.textContent).toContain("The selected clans changed");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(sends()).toHaveLength(0);
+});
+it("supports the old worker with the generic live-recheck confirmation", async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/run")
+      ? { status: "done", message: "Nobody away. Nothing sent." }
+      : options(false),
+  );
+  await renderBatch();
+  await click("Review action");
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "Away players and account links are checked again when sent.",
+  );
+  expect(
+    vi.mocked(api).mock.calls.some(([path]) => path.endsWith("/preview")),
+  ).toBe(false);
+  await click("Send now for 1 clan");
+  expect(sends()[0][2]).toMatchObject({ values: { clans: ["FWA:#Funnies"] } });
+  expect(
+    (sends()[0][2] as { values: Record<string, unknown> }).values.send_preview,
+  ).toBeUndefined();
+  expect(host.textContent).toContain("Nobody away. Nothing sent.");
+});
+it("marks a clan that was paused before the group pause", async () => {
+  vi.mocked(api).mockResolvedValue({
+    ...options(),
+    fields: [
+      {
+        key: "clans",
+        options: [{ value: "FWA:#Funnies", paused_before_group_pause: true }],
+      },
+    ],
+  } as never);
+  const paused = clan();
+  paused.return_status = {
+    ...paused.return_status!,
+    state: "paused",
+    label: "Paused",
+  };
+  await renderBatch([paused], "resume");
+  expect(host.textContent).toContain("Paused before the last group pause");
+});
+it("counts resume clans and keeps failed automatic runs out of the running count", async () => {
+  const rows = [clan(), clan("Other")];
+  for (const row of rows)
+    row.return_status = {
+      ...row.return_status!,
+      state: "paused",
+      label: "Paused",
+    };
+  await act(async () =>
+    root.render(
+      <ReturnReminderStatus
+        clans={rows}
+        loading={false}
+        error=""
+        busy={false}
+        onAction={vi.fn()}
+      />,
+    ),
+  );
+  expect(button("Resume 2 clans")).toBeTruthy();
+  rows[0].return_status = {
+    ...rows[0].return_status!,
+    state: "needs_attention",
+    label: "Needs attention",
+    automatic_enabled: true,
+    last_result: "failed",
+    last_error: "Channel",
+    last_run_at: "2099-01-02T00:00:00Z",
+  };
+  await act(async () =>
+    root.render(
+      <ReturnReminderStatus
+        clans={rows}
+        loading={false}
+        error=""
+        busy={false}
+        onAction={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("Needs attention");
+  expect(host.textContent).toContain("0 running");
+});
+
+it("rejects changed selection after the confirmation is already open", async () => {
+  await renderBatch();
+  await click("Review action");
+  await renderBatch([clan("Other")]);
+  await click("Send now for 1 clan");
+  expect(host.textContent).toContain(
+    "The selected clans changed. Review the action again.",
+  );
+  expect(sends()).toHaveLength(0);
+});
+
+it.each(["start", "schedule"] as const)(
+  "blocks expiry-window %s for the old worker",
+  async (action) => {
+    vi.mocked(api).mockResolvedValue({
+      ...options(),
+      return_expiry_window_available: false,
+    } as never);
+    await act(async () =>
+      root.render(
+        <ReturnBatch
+          action={action}
+          clans={[clan()]}
+          onClose={vi.fn()}
+          onDone={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain(
+      "temporarily unavailable while WU Wizard is being updated",
+    );
+    expect(host.querySelector("fieldset")?.disabled).toBe(true);
+    expect(
+      vi.mocked(api).mock.calls.some(([, method]) => method === "POST"),
+    ).toBe(false);
+  },
+);
+it("blocks an already open Start confirmation when worker capability changes", async () => {
+  const config = { ...options(), return_expiry_window_available: true };
+  vi.mocked(api).mockResolvedValue(config as never);
+  const view = () => (
+    <ReturnBatch
+      action="start"
+      clans={[clan()]}
+      onClose={vi.fn()}
+      onDone={vi.fn()}
+    />
+  );
+  await act(async () => root.render(view()));
+  await click("Review action");
+  expect(button("Start return reminders for 1 clan")).toBeTruthy();
+  config.return_expiry_window_available = false;
+  await act(async () => root.render(view()));
+  await click("Start return reminders for 1 clan");
+  expect(host.textContent).toContain("The selected clans changed");
+  expect(
+    vi.mocked(api).mock.calls.some(([, method]) => method === "POST"),
+  ).toBe(false);
+});

@@ -33,11 +33,19 @@ def return_status(current, section, *, now=None):
         state, label = 'paused', 'Paused'
     else:
         state, label = 'idle', 'Not started'
+    last_run = _date(reminders.get('last_run_at'))
+    last_result = reminders.get('last_result')
+    last_error = reminders.get('last_error')
+    if last_result == 'failed' and state not in {'expired', 'paused'}:
+        state, label = 'needs_attention', 'Needs attention'
     last = _date(reminders.get('last_sent_at'))
     start = _date(reminders.get('schedule_start_at')) or started
-    return dict(state=state, label=label, players=len(current.get('players') or []),
+    return dict(state=state, label=label, automatic_enabled=bool(reminders.get("enabled")), players=len(current.get('players') or []),
                 starts_at=start.isoformat() if start else None,
                 list_expires_at=_date(current.get('expires_at')).isoformat() if _date(current.get('expires_at')) else None,
                 expires_at=expiry.isoformat() if expiry else None,
                 last_sent_at=last.isoformat() if last else None,
+                last_run_at=last_run.isoformat() if last_run else None,
+                last_result=last_result if last_result in {'sent', 'nobody_away', 'failed'} else None,
+                last_error=last_error if last_error in {'Account links', 'Channel', 'Clash', 'Maintenance'} else None,
                 every_minutes=(reminders.get('every_minutes') or 60) if section == 'FWA' else None)

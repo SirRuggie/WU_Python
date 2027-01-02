@@ -21,13 +21,13 @@ def test_paused_and_never_started_are_distinct():
     assert return_status(row(enabled=False, started_at=NOW), 'FWA', now=NOW)['state'] == 'paused'
 
 
-def test_seven_day_limit_wins_over_enabled_configuration():
+def test_old_start_without_saved_stop_runs_until_list_expiry():
     result = return_status(row(enabled=True, started_at=NOW-timedelta(days=7)), 'FWA', now=NOW)
-    assert result['state'] == 'expired'
-    assert result['expires_at'] == NOW.isoformat()
+    assert result['state'] == 'scheduled'
+    assert result['expires_at'] == (NOW + timedelta(days=15)).isoformat()
 
 
-def test_seasonal_cutoff_wins_over_seven_day_window():
+def test_seasonal_cutoff_stops_enabled_reminders():
     current = row(enabled=True, started_at=NOW)
     current['expires_at'] = NOW - timedelta(seconds=1)
     assert return_status(current, 'FWA', now=NOW)['state'] == 'expired'

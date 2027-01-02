@@ -78,6 +78,8 @@ export default function useManagementActionRunner(
     action: NonNullable<ManagementDocument["actions"]>[number],
     options: {
       values?: Record<string, ManagementValue>;
+      reviewedValues?: Record<string, unknown>;
+      isReviewCurrent?: () => boolean;
       confirm?: string;
       label?: string;
       danger?: boolean;
@@ -121,6 +123,10 @@ export default function useManagementActionRunner(
     )
       return false;
     if (writing.current || turn !== sequence.current) return false;
+    if (options.isReviewCurrent && !options.isReviewCurrent()) {
+      setError("The reviewed action changed. Refresh and review again.");
+      return false;
+    }
     writing.current = true;
     setBusy(true);
     setError("");
@@ -130,10 +136,11 @@ export default function useManagementActionRunner(
       action.endpoint ||
         `${sectionEndpoint(selected)}/actions/${encodeURIComponent(action.id)}`,
     );
+    const requestValues = { ...options.reviewedValues, ...values };
     const requestKey = requestIds.current.key(
       actionEndpoint,
       document.revision,
-      values,
+      requestValues,
     );
     try {
       const outcome = await api<{
@@ -149,7 +156,7 @@ export default function useManagementActionRunner(
         return_label?: string;
       }>(actionEndpoint, "POST", {
         revision: document.revision,
-        values,
+        values: requestValues,
         request_id: requestIds.current.get(requestKey),
       });
       if (outcome.status_url) {

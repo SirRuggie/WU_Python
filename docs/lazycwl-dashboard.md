@@ -15,7 +15,7 @@ Open `/manage` → **CWL Return Pings**. It starts on **FWA → All FWA clans**;
 - **Replace Saved Members** appears for an individual saved clan and reviews the replacement before applying it. The old tracking and reminders stop; current members form the replacement. Failed replacements keep the original list.
 - **Send Ping Now** immediately checks current recipients and sends only for clans with players away. It does not start automatic pings or reset the timer. The existing public ping format is unchanged.
 - FWA offers **Start Return Pings**, **Pause Return Pings**, and **Resume Return Pings**. Frequency choices are 30 minutes, 1 hour, and 2 hours and save automatically. Paused pings stay paused when frequency changes.
-- Automatic checks end seven days after the original start, or at saved-list expiry on the 16th at 00:00 UTC, whichever comes first. Pause/resume and frequency changes never extend that deadline. Everyone home skips one ping but keeps future checks running.
+- Automatic checks stop at the saved end or the list expiry, whichever comes first. When starting a schedule, the default end is list expiry on the 16th at 00:00 UTC. Staff can save an earlier end or move a running window later up to expiry. Existing saved ends stay in effect until staff edit them. Everyone home skips that send and keeps future checks running.
 - Bulk failures show the affected clans and offer **Retry Failed Clans** without restarting successful clans.
 - Main has manual return pings only. Saved-member editing remains a secondary tool; no extra player browser is required for routine pinging.
 
@@ -51,15 +51,39 @@ scheduled reminder jobs.
 
 ## Reminders
 
-An enabled FWA reminder runs at its chosen interval for up to seven days. The
-scheduler records successful sends and restores the next future run after a
-restart, without replaying missed intervals. A scheduler registration failure
+Ruggie’s decision, 2027-01-01 (421A): saved-list expiry is the hard stop.
+Automatic reminders run at the chosen interval inside the saved window. Send
+now remains available until list expiry, including after the scheduled window
+ends. The list season determines its expiry, including a list saved for a
+later season. The scheduler restores the next future run after a restart
+without replaying missed intervals. A scheduler registration failure
 is retried by the startup reconciler; the database never claims that a newly
 enabled reminder is running when its job could not be registered.
 
 Manual reminders in both sections and scheduled FWA reminders recompute the
 current away players from the Clash API. Both sections refresh Discord links before every send. Links come from ClashKing and ClashPerk; a player with two different owners is not mentioned. If either link source is unavailable, nothing is sent.
-If nobody is away, no Discord message is sent.
+If nobody is away, the review result is “Nobody away. Nothing sent.” Scheduled
+checks continue until their saved end. The list records the time and outcome of
+each completed attempt. Staff see the most recent failure with a short reason
+and its time. The scheduled state is Running, Needs attention or Paused.
+
+## Dashboard and WU Wizard rollout
+
+Deploy the dashboard before updating WU Wizard. Choose a restart time at
+least ten minutes away from host-clan war starts, war ends and CWL reminder
+times. While the old worker is running, staff can view and check lists,
+pause or resume reminders, and use
+the legacy Send now review. Start and Edit schedule become available when
+the worker reports support for expiry-based windows. A supported worker
+also enables the recipient count and channel review for Send now. It
+rechecks the saved list, channel and recipient identities before delivery.
+
+The old worker rejects queued actions that require the new expiry-window
+or recipient-review behavior before it can change a list or send. The old
+dashboard continues to use supported legacy actions on the new worker.
+If a dashboard rollback is needed, the updated worker can remain active.
+Downgrading the worker reintroduces its earlier schedule limit for active
+windows. Previously saved dates and list expiry remain in storage.
 
 ## Safe dashboard actions
 

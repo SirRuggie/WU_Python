@@ -169,7 +169,7 @@ export default function ReturnReminderHistory({
     <section className="return-history-panel">
       <div className="section-heading return-history-first-row">
         <p className="small" tabIndex={-1} ref={heading}>
-          Latest 20 staff actions.
+          Your latest 20 group actions.
         </p>
         <RefreshButton
           label="Refresh return history"

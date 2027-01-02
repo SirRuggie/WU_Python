@@ -45,6 +45,8 @@ class Collection:
 
 def setup_api(monkeypatch):
     db = SimpleNamespace(bot_config=Collection())
+    checked_at=time.time()
+    db.bot_config.rows[api.WORKER_ID]=dict(_id=api.WORKER_ID,checked_at=checked_at,return_recipient_review_at=checked_at)
     @asynccontextmanager
     async def mongo(request): yield db
     monkeypatch.setattr(api.shared,'mongo',mongo)
@@ -337,6 +339,6 @@ def test_start_multiple_clans_without_dates_and_replay_keeps_one_batch(monkeypat
         children = [row for row in db.bot_config.rows.values() if row.get('parent_id')]
         assert len(children) == 2
         assert {row['values']['clan_tag'] for row in children} == {'#P0', '#P2'}
-        assert all(row['action'] == 'start' and row['status'] == 'pending' for row in children)
+        assert all(row['action'] == 'start_expiry' and row['status'] == 'pending' for row in children)
         assert all('schedule_start' not in row['values'] and 'schedule_end' not in row['values'] for row in children)
     asyncio.run(scenario())

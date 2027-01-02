@@ -38,7 +38,7 @@ The main panel remains compact: scope, saved-list status, away count when availa
 
 ### Manual pings
 
-**Send Ping Now** rechecks the selected clan(s) and sends immediately to those with players away. There is no extra confirmation. If everyone is home, it reports that no ping was needed. This action does not start automatic pings or reset their seven-day timer.
+**Send Ping Now** rechecks the selected clans and sends to players who are still away after staff confirm. If everyone is home, it reports that no ping was needed. The automatic schedule is preserved.
 
 The existing public ping format is unchanged, including clickable Discord mentions and player details. Staff can continue opening the mentioned Discord account to DM a player.
 
@@ -48,7 +48,7 @@ Keep **Every 30 minutes**, **Every 1 hour**, and **Every 2 hours**. Frequency se
 
 **Start Return Pings** begins the window. **Pause Return Pings** suspends checking. **Resume Return Pings** continues within the original window. Neither resuming nor changing frequency resets the original start timestamp.
 
-Check for seven days from first start, or until saved-list expiry, whichever comes first. Expiry remains **00:00 UTC at the start of the 16th**, the evening of the 15th in Eastern time. Never extend expiry to complete seven days. No pings may be sent after expiry, including manual sends or requests whose player lookup crosses the cutoff.
+Ruggie’s decision, 2027-01-01 (421A): automatic checks run through the saved window. The list expires at **00:00 UTC at the start of the 16th**, the evening of the 15th in Eastern time, and sets the latest possible end. The sender checks expiry again after player lookup, before delivery.
 
 When everyone is home, skip that ping and continue checking. If players leave again, include them in the next scheduled ping while the window is still open. Everyone being home does not mark the process complete or disable monitoring.
 

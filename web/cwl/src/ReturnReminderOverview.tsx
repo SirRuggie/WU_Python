@@ -2,7 +2,7 @@ import { Input } from "./rosterUi/primitives";
 import { countLabel } from "./countLabel";
 import RefreshControl, { type RefreshControlProps } from "./RefreshControl";
 import { searchInputProps } from "./inputProps";
-import { formatDateTime, formatTime } from "./format";
+import { formatDateTime } from "./format";
 import SectionTabs, { SectionTabPanel } from "./SectionTabs";
 import ReturnReminderStatus from "./returns/ReturnReminderStatus";
 import ReturnReminderMessage from "./returns/ReturnReminderMessage";
@@ -11,6 +11,7 @@ import ListToolbar from "./rosterUi/ListToolbar";
 import FiltersTrigger from "./rosterUi/FiltersTrigger";
 import ActionPanel from "./ActionPanel";
 import LoadError from "./LoadError";
+import EmptyState from "./EmptyState";
 import SelectionActionBar from "./SelectionActionBar";
 import ActionMenu, { type ActionMenuItem } from "./rosterUi/ActionMenu";
 import { createPortal } from "react-dom";
@@ -24,6 +25,7 @@ import {
   canApply,
   clanSection,
   displayDate,
+  lastReturnRun,
   type ReturnAction,
   type ReturnClan,
 } from "./returns/model";
@@ -43,20 +45,27 @@ export function ReturnStatusSummary({ status }: { status: ReturnStatus }) {
     <div className="return-status-grid">
       <article>
         <strong>{status.label}</strong>
+        {lastReturnRun(status) && (
+          <small
+            className={
+              status.last_result === "failed" ? "return-last-failed" : undefined
+            }
+          >
+            {lastReturnRun(status)}
+          </small>
+        )}
         <span>{countLabel(status.players, "saved player")}</span>
         {status.every_minutes && (
           <span>{returnFrequency(status.every_minutes)}</span>
         )}
         <small>
-          Last recorded send:{" "}
+          Last sent{" "}
           {status.last_sent_at
             ? formatDateTime(new Date(status.last_sent_at))
             : "None recorded"}
         </small>
         {status.expires_at && (
-          <small>
-            Window ends: {formatDateTime(new Date(status.expires_at))}
-          </small>
+          <small>Stops {formatDateTime(new Date(status.expires_at))}</small>
         )}
       </article>
     </div>
@@ -289,6 +298,7 @@ export default function ReturnReminderOverview({
           "send",
           "away",
           "start",
+          "schedule",
           ...(pauseAction === "pause" &&
           chosen.some((row) => row.return_status?.state === "paused")
             ? ["resume" as const]
@@ -302,7 +312,10 @@ export default function ReturnReminderOverview({
     visible.some((row) => selected.includes(row.id) && canApply(row, action));
   const menuAction = (action: ReturnAction): ActionMenuItem => ({
     id: action,
-    label: actionLabels[action],
+    label:
+      action === "resume"
+        ? `Resume ${countLabel(chosen.filter((clan) => canApply(clan, action)).length, "clan")}`
+        : actionLabels[action],
     disabled: chosen.length > 50 || !applicable(action),
     onAction: () => openBatch(action),
     danger: action === "replace" || action === "clear",
@@ -349,7 +362,7 @@ export default function ReturnReminderOverview({
         label="Return reminder sections"
         items={[
           { id: "clans", label: "Clans" },
-          { id: "message", label: "Message" },
+          { id: "message", label: "Channels" },
           { id: "history", label: "History" },
         ]}
         value={tab}
@@ -396,6 +409,7 @@ export default function ReturnReminderOverview({
         <ReturnBatch
           key={batch.action + batch.clans.map((row) => row.id).join(",")}
           {...batch}
+          channelNames={channelNames}
           onClose={() => {
             setBatch(null);
             requestAnimationFrame(() => focusTarget.current?.focus());
@@ -497,6 +511,7 @@ export default function ReturnReminderOverview({
                   {(section === "FWA"
                     ? [
                         ["scheduled", "Running / scheduled"],
+                        ["needs_attention", "Needs attention"],
                         ["paused", "Paused"],
                         ["idle", "Not started"],
                         ["not_saved", "No saved list"],
@@ -566,24 +581,6 @@ export default function ReturnReminderOverview({
           {chosen.length > 50 && (
             <p role="alert">Select up to 50 clans per action.</p>
           )}
-          {section === "FWA" && chosen.length > 0 && (
-            <details className="return-maintenance">
-              <summary>Optional scheduling settings</summary>
-              <p>
-                Need a different window? Select one or more clans, then set
-                their start and stop dates.
-              </p>
-              <button
-                disabled={
-                  chosen.length > 50 ||
-                  chosen.some((row) => !canApply(row, "schedule"))
-                }
-                onClick={() => openBatch("schedule")}
-              >
-                Schedule for later ({chosen.length})
-              </button>
-            </details>
-          )}
           <div className="return-clan-list">
             {visible.map((row) => (
               <article key={row.id} className="return-clan-row">
@@ -609,7 +606,29 @@ export default function ReturnReminderOverview({
                   </span>
                 </label>
                 <div>
-                  <strong>{row.return_status!.label}</strong>
+                  <strong
+                    className={
+                      row.return_status!.last_result === "failed"
+                        ? "return-last-failed"
+                        : undefined
+                    }
+                  >
+                    {row.return_status!.last_result === "failed" &&
+                    row.return_status!.state === "scheduled"
+                      ? "Needs attention"
+                      : row.return_status!.label}
+                  </strong>
+                  {lastReturnRun(row.return_status!) && (
+                    <small
+                      className={
+                        row.return_status!.last_result === "failed"
+                          ? "return-last-failed"
+                          : undefined
+                      }
+                    >
+                      {lastReturnRun(row.return_status!)}
+                    </small>
+                  )}
                   <small>
                     {section === "FWA"
                       ? row.return_status!.every_minutes
@@ -619,22 +638,13 @@ export default function ReturnReminderOverview({
                   </small>
                 </div>
                 <div className="return-window">
-                  {section === "FWA" && row.return_status!.starts_at && (
-                    <small>
-                      Started / scheduled:{" "}
-                      {displayDate(row.return_status!.starts_at)}
-                    </small>
-                  )}
                   {row.return_status!.expires_at && (
                     <small>
-                      {section === "FWA"
-                        ? "Automatically stops"
-                        : "List expires"}
-                      : {displayDate(row.return_status!.expires_at)}
+                      Stops {displayDate(row.return_status!.expires_at)}
                     </small>
                   )}
                   <small>
-                    Last sent:{" "}
+                    Last sent{" "}
                     {row.return_status!.last_sent_at
                       ? displayDate(row.return_status!.last_sent_at)
                       : "None recorded"}
@@ -650,38 +660,20 @@ export default function ReturnReminderOverview({
           </div>
         </fieldset>
         {!loading && !error && !visible.length && (
-          <p>
-            {group.length
-              ? "No clans match these filters."
-              : "No home clans are available yet."}
-          </p>
+          <EmptyState
+            title={
+              group.length
+                ? "No clans match these filters"
+                : "No home clans yet"
+            }
+            line={
+              group.length
+                ? "Change the search or filters to see other clans."
+                : "Home clans will appear when they are configured."
+            }
+          />
         )}
-        <p className="return-health-note">
-          {loadedAt && `Updated ${formatTime(loadedAt)}. `}Times are in your
-          time zone.
-        </p>
-        <details className="return-maintenance">
-          <summary>Recent actions &amp; list maintenance</summary>
-          <div>
-            <button
-              disabled={!!batch}
-              onClick={() => utility("return-history")}
-            >
-              Recent actions and results
-            </button>
-            {["replace", "clear"].map((operation) => (
-              <button
-                key={operation}
-                disabled={!!batch}
-                onClick={() => utility("return-bulk-" + operation)}
-              >
-                {operation === "replace"
-                  ? "Replace saved member lists"
-                  : "Clear member list"}
-              </button>
-            ))}
-          </div>
-        </details>
+        <p className="return-health-note">Times are in your time zone.</p>
       </SectionTabPanel>
       <SectionTabPanel
         id="return-sections"
@@ -693,6 +685,7 @@ export default function ReturnReminderOverview({
           names={channelNames}
           loading={destinationLoading}
           error={destinationError}
+          onChannels={() => utility("return-channels")}
         />
       </SectionTabPanel>
       <SectionTabPanel

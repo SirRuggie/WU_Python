@@ -76,8 +76,9 @@ Expired-window lists that remain storage-active support Replace with current
 members and Close. Fixture verification called the actual manage page and store
 replacement for FWA and Main. Once the expiry worker has marked the stored list
 expired, the endpoint instead returns No saved list with Save current members.
-Expired rows remain read only. The panel retains the seven-day/cutoff rule for
-FWA and manual-send explanation for Main.
+Expired rows remain read only. Under the 2027-01-01 return-reminder decision,
+FWA schedules use the saved stop time and seasonal cutoff. Main sends remain
+manual.
 
 Later: show per-player away/home marks after Check who is away. This requires a
 backend response change and stays outside the panel redesign.

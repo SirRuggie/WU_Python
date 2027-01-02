@@ -1,5 +1,5 @@
 import { formatDateTime } from "../format";
-import type { ManagementSection } from "../serverManagement";
+import type { ManagementSection, ReturnStatus } from "../serverManagement";
 export type ReturnClan = ManagementSection & {
   return_section?: "MAIN" | "FWA";
   clan_tag?: string;
@@ -39,20 +39,88 @@ export function canApply(row: ReturnClan, action: ReturnAction) {
   if (action === "frequency")
     return (
       clanSection(row) === "FWA" &&
-      state === "scheduled" &&
-      row.return_status?.label === "Running"
+      (state === "scheduled" ||
+        (state === "needs_attention" &&
+          row.return_status?.automatic_enabled === true)) &&
+      row.return_status?.label !== "Scheduled to start"
     );
   if (action === "resume")
     return clanSection(row) === "FWA" && state === "paused";
   if (action === "save") return state === "not_saved";
   if (action === "start" && state === "not_saved")
     return clanSection(row) === "FWA";
-  if (!state || state === "not_saved" || state === "expired") return false;
+  const windowEndedWithList =
+    state === "expired" &&
+    row.return_status?.list_expires_at &&
+    new Date(row.return_status.list_expires_at).getTime() > Date.now();
+  if (
+    !state ||
+    state === "not_saved" ||
+    (state === "expired" && !windowEndedWithList)
+  )
+    return false;
   return (
     !["start", "schedule", "pause", "resume"].includes(action) ||
     clanSection(row) === "FWA"
   );
 }
+export type ReturnSendClan = {
+  key: string;
+  clan_name: string;
+  destination: string;
+  away_count: number;
+  recipient_revision: string;
+  review_token: string;
+};
+export type ReturnSendReview = {
+  revision: string | number;
+  clans: ReturnSendClan[];
+};
+export function sendReviewMatches(
+  review: ReturnSendReview,
+  revision: string | number,
+  keys: string[],
+) {
+  return (
+    review.revision === revision &&
+    Array.isArray(review.clans) &&
+    review.clans.length === keys.length &&
+    new Set(review.clans.map((clan) => clan.key)).size === keys.length &&
+    review.clans.every(
+      (clan) =>
+        keys.includes(clan.key) &&
+        typeof clan.clan_name === "string" &&
+        clan.clan_name.trim() &&
+        typeof clan.destination === "string" &&
+        clan.destination.trim() &&
+        Number.isInteger(clan.away_count) &&
+        clan.away_count >= 0 &&
+        typeof clan.review_token === "string" &&
+        clan.review_token &&
+        typeof clan.recipient_revision === "string" &&
+        clan.recipient_revision,
+    )
+  );
+}
+
+export function sendReviewText(
+  clans: ReturnSendClan[],
+  names: Record<string, string> = {},
+) {
+  return clans
+    .map((clan) => {
+      const channel = names[clan.destination];
+      const destination = channel
+        ? `#${channel.replace(/^#/, "")}`
+        : `channel ${clan.destination}`;
+      return `Send to ${clan.away_count} ${clan.away_count === 1 ? "player" : "players"} of ${clan.clan_name} in ${destination}?`;
+    })
+    .join("\n");
+}
+export function sendReviewValues(clans: ReturnSendClan[]) {
+  return Object.fromEntries(clans.map((clan) => [clan.key, clan]));
+}
+
 export function localDate(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -61,7 +129,11 @@ export function localDate(value: string) {
         .toISOString()
         .slice(0, 16);
 }
-export function scheduleValues(start: string, end: string) {
+export function scheduleValues(
+  start: string,
+  end: string,
+  cutoffs: string[] = [],
+) {
   const first = new Date(start),
     last = new Date(end);
   if (
@@ -73,13 +145,30 @@ export function scheduleValues(start: string, end: string) {
     throw new Error("Select both start and end dates.");
   if (last <= first || last.getTime() <= Date.now())
     throw new Error("End must be after start and still in the future.");
-  if (last.getTime() - first.getTime() > 7 * 86400000)
-    throw new Error("Select a window of up to seven days.");
+  if (
+    cutoffs.some(
+      (cutoff) =>
+        !Number.isFinite(new Date(cutoff).getTime()) || last > new Date(cutoff),
+    )
+  )
+    throw new Error("Stop must be at or before every selected list’s expiry.");
   return {
     schedule_start: first.toISOString(),
     schedule_end: last.toISOString(),
   };
 }
+export function lastReturnRun(status: ReturnStatus) {
+  if (!status.last_result)
+    return status.automatic_enabled ? "Awaiting first run" : "";
+  const result =
+    status.last_result === "failed"
+      ? `Last send failed${status.last_error ? ` · ${status.last_error}` : ""}`
+      : status.last_result === "nobody_away"
+        ? "Nobody away"
+        : "Last send succeeded";
+  return `${result} · ${status.last_run_at ? displayDate(status.last_run_at) : "Time unavailable"}`;
+}
+
 export function displayDate(value?: string | null) {
   return value
     ? formatDateTime(new Date(value), {

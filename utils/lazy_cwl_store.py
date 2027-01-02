@@ -11,6 +11,7 @@ deletes. This is the only module allowed to touch the
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -122,11 +123,23 @@ def _normalize_player(player: dict, *, now: datetime, added_manually_default: bo
     }
 
 
-def expires_at_for(saved_at: datetime, *, section: str = DEFAULT_SECTION) -> datetime:
-    """00:00 UTC on the 16th of saved_at's month, or the next month's 16th
-    if saved_at falls on or after the 16th."""
+def expires_at_for(saved_at: datetime, *, section: str = DEFAULT_SECTION, cwl_season: str | None = None) -> datetime:
+    """Use the selected season's future cutoff, or the capture-date cutoff.
+
+    Old snapshot callers may pass an archived cycle. Their capture-date expiry
+    remains compatible. Captures from the 16th use the following month.
+    """
     saved_at = _utc(saved_at)
     expiry_day = SECTION_POLICY[normalize_section(section)]["expiry_day"]
+    if cwl_season is not None:
+        if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", cwl_season):
+            raise ValueError("Select a valid CWL season")
+        year, month = map(int, cwl_season.split("-"))
+        expiry = datetime(year, month, expiry_day, tzinfo=timezone.utc)
+        if expiry > saved_at:
+            return expiry
+        # Older callers also label newly captured home snapshots with an
+        # archived cycle. Preserve their capture-date expiry compatibility.
     year = saved_at.year
     month = saved_at.month
     if saved_at.day >= expiry_day:
@@ -295,7 +308,7 @@ async def save_list(
     if existing is not None:
         raise AlreadySavedError(existing)
 
-    expires_at = expires_at_for(now, section=section)
+    expires_at = expires_at_for(now, section=section, cwl_season=cwl_season)
     document = {
         "schema_version": SCHEMA_VERSION,
         "section": section,
@@ -364,7 +377,7 @@ async def replace_list(
     now = _utc(now)
     section = normalize_section(section)
     clan_tag = _normalize_tag(clan_tag)
-    expires_at = expires_at_for(now, section=section)
+    expires_at = expires_at_for(now, section=section, cwl_season=cwl_season)
     document = {
         "schema_version": SCHEMA_VERSION, "section": section,
         "cwl_season": cwl_season or cwl_season_for(now, section=section),
@@ -528,7 +541,7 @@ async def set_reminders(
     start_now: bool = False,
     expected_reminders: dict | None = None,
 ) -> dict | None:
-    """Save frequency and running state without extending the original window."""
+    """Save frequency and running state within the saved list’s expiry."""
     now = _utc(now)
     section = normalize_section(section)
     if section == "MAIN":
@@ -548,16 +561,17 @@ async def set_reminders(
     if enabled and now >= _utc(current["expires_at"]):
         raise ValueError("This saved member list has expired; no more pings are allowed.")
     if enabled and not dates and window_end(previous) and now >= window_end(previous):
-        raise ValueError("The seven-day return-ping window has ended.")
+        raise ValueError("The return reminder window has ended. Select a later end before resuming.")
     update: dict[str, Any] = {
         "reminders.enabled": enabled,
         "reminders.every_minutes": every_minutes or previous.get("every_minutes") or 60,
     }
     if start_now and enabled:
-        # Starting now supersedes a future start, but never extends an existing stop.
+        # A new start runs to the list expiry. Existing saved ends survive
+        # a restart or resume until staff explicitly edit the dates.
         anchor = min(_utc(started), now) if started else now
-        end = min(_utc(current["expires_at"]), anchor + timedelta(days=7))
-        if window_end(previous):
+        end = _utc(current["expires_at"])
+        if started and window_end(previous):
             end = min(end, window_end(previous))
         update.update({"reminders.started_at": anchor,
                        "reminders.schedule_start_at": now,
@@ -588,6 +602,33 @@ async def record_reminder_sent(mongo: MongoClient, list_id, now: datetime | None
         },
         return_document=ReturnDocument.AFTER,
     )
+
+
+async def record_reminder_result(mongo: MongoClient, list_id, *, result: str, reason: str | None = None,
+                                 now: datetime | None = None) -> None:
+    """Persist the newest completed attempt on its original saved list."""
+    if result not in {"sent", "nobody_away", "failed"}:
+        raise ValueError("Invalid return reminder result")
+    if reason is not None and reason not in {"Account links", "Channel", "Clash", "Maintenance"}:
+        raise ValueError("Invalid return reminder failure reason")
+    now = _utc(now)
+    while True:
+        current = await _coll(mongo).find_one({"_id": list_id})
+        if current is None:
+            return
+        previous = (current.get("reminders") or {}).get("last_run_at")
+        if previous is not None and _utc(previous) > now:
+            return
+        updated = await _coll(mongo).find_one_and_update(
+            {"_id": list_id, "reminders.last_run_at": previous},
+            {"$set": {"reminders.last_run_at": now, "reminders.last_result": result,
+                      "reminders.last_error": reason if result == "failed" else None}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is not None:
+            return
+        # Another attempt won this version. Re-read before deciding whether
+        # this result is newer; a failed CAS never silently drops it.
 
 
 async def finish(mongo: MongoClient, clan_tag: str, now: datetime | None = None, *, expected_list_id=None, section: str = DEFAULT_SECTION) -> dict | None:

@@ -169,7 +169,9 @@ for (const [mode, label, id] of [
     if (id === "replace")
       expect(ask.mock.calls[0][2]).toEqual({ danger: true });
     if (id === "send")
-      expect(confirmation()).toBe("Send to #main-come-home now?");
+      expect(confirmation()).toBe(
+        "Send to #main-come-home now? Away players and account links are checked again when sent.",
+      );
   });
 it("removes one row with only its tag and red named confirmation", async () => {
   await render();
@@ -378,4 +380,77 @@ it("double row removal keeps the first pending focus request", async () => {
   expect(window.document.activeElement?.getAttribute("aria-label")).toBe(
     "Remove محارب العائلة",
   );
+});
+
+it("previews recipient count and channel before the single-clan send", async () => {
+  saved = returnClanDocument();
+  saved.return_recipient_review_available = true;
+  const reviewed = {
+    key: "FWA:#AAA",
+    clan_name: "Lazy Dragons",
+    destination: "123",
+    away_count: 7,
+    recipient_revision: "players-current",
+    review_token: "review-current",
+  };
+  transport.mockImplementation(async (url, method) =>
+    url.endsWith("/send/preview")
+      ? { revision: saved.revision, clans: [reviewed] }
+      : method
+        ? { message: "Sent" }
+        : saved,
+  );
+  await act(async () => root.render(<Harness />));
+  await click("Send now");
+  expect(confirmation()).toBe(
+    "Send to 7 players of Lazy Dragons in #fwa-come-home?",
+  );
+  const writes = posts().filter(([path]) => !path.endsWith("/preview"));
+  expect(writes).toHaveLength(1);
+  expect(writes[0][2]).toMatchObject({
+    values: {
+      send_preview: { "FWA:#AAA": reviewed },
+      clan_tag: "#AAA",
+      section: "FWA",
+    },
+  });
+});
+it("blocks a single-clan send when the recipient preview fails", async () => {
+  saved = returnClanDocument();
+  saved.return_recipient_review_available = true;
+  transport.mockImplementation(async (url) => {
+    if (url.endsWith("/preview")) throw new Error("Account links unavailable");
+    return saved;
+  });
+  await act(async () => root.render(<Harness />));
+  await click("Send now");
+  expect(ask).not.toHaveBeenCalled();
+  expect(posts().filter(([path]) => !path.endsWith("/preview"))).toHaveLength(
+    0,
+  );
+});
+it("keeps the failed result and reason visible while paused", async () => {
+  saved = returnClanDocument("paused");
+  Object.assign(saved.return_status!, {
+    last_run_at: "2027-01-02T00:00:00Z",
+    last_result: "failed",
+    last_error: "Channel",
+  });
+  await act(async () => root.render(<Harness />));
+  expect(host.textContent).toContain("Last send failed · Channel");
+  expect(host.textContent).toContain("Paused");
+  expect(button("Resume")).toBeTruthy();
+});
+
+it("gates Start during worker rollout and preserves other controls", async () => {
+  saved = returnClanDocument("idle");
+  saved.return_expiry_window_available = false;
+  await act(async () => root.render(<Harness />));
+  expect(button("Start reminders").disabled).toBe(true);
+  expect(button("Send now").disabled).toBe(false);
+  expect(host.textContent).toContain(
+    "temporarily unavailable while WU Wizard is being updated",
+  );
+  await click("Start reminders");
+  expect(posts()).toHaveLength(0);
 });
