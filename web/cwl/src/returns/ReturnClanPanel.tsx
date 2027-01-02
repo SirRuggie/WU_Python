@@ -99,9 +99,8 @@ export default function ReturnClanPanel(
       : "the return channel";
   const interval = Number(draft.every_minutes || 60);
   const running =
-    (status.state === "scheduled" ||
-      (status.state === "needs_attention" &&
-        status.automatic_enabled === true)) &&
+    status.state === "scheduled" &&
+    !status.future_start &&
     status.label !== "Scheduled to start";
   const scheduled =
     status.state === "scheduled" && status.label === "Scheduled to start";
@@ -351,15 +350,16 @@ export default function ReturnClanPanel(
             {status.last_sent_at
               ? displayDate(status.last_sent_at)
               : "not recorded"}{" "}
-            · Stops {displayDate(status.expires_at)} · {channelName} ·{" "}
+            · {status.state === "expired" ? "Stopped" : "Stops"}{" "}
+            {displayDate(status.expires_at)} · {channelName} ·{" "}
             {String(draft.clan_tag || "")}
           </p>
         )}
         <p className="muted">
           {fwa
             ? document.return_expiry_window_available === true
-              ? status.state === "idle" || status.state === "expired"
-                ? `Start stops ${displayDate(status.start_expires_at || status.expires_at || status.list_expires_at)}`
+              ? status.state === "expired" && status.starts_at
+                ? `A new start runs until ${displayDate(status.start_expires_at || status.expires_at || status.list_expires_at)}`
                 : ""
               : "The saved reminder window is shown above."
             : "Main reminders are manual."}
@@ -402,6 +402,7 @@ export default function ReturnClanPanel(
                 {fwa &&
                   (status.state === "idle" ||
                     status.state === "paused" ||
+                    (status.state === "expired" && !expired) ||
                     running) &&
                   frequency}
                 {fwa &&

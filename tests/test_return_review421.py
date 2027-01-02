@@ -584,3 +584,41 @@ def test_two_tabs_with_different_fresh_retry_targets_share_one_batch(monkeypatch
         assert again.text==one.text
         assert retry_children[0]['status']=='done'
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('operation,selected',[('resume',30),('resume',60),('resume',120),
+                                              ('resume','keep'),('start',30),('start',120)])
+def test_real_available_cadences_obey_explicit_or_keep_and_retry(monkeypatch,operation,selected):
+    async def run():
+        actual_available=api.available
+        db,current,items,providers=seeded(monkeypatch)
+        from tests.test_return_bulk_api_redteam import Cursor
+        docs=[dict(current,clan_tag=tag,clan_name='Clan '+tag,
+                   _id='saved'+tag,reminders=dict(current['reminders'],every_minutes=rate))
+              for tag,rate in [('#P2Y',60),('#Q2Y',30),('#G2Y',120)]]
+        db.clans.find=lambda _:Cursor([])
+        monkeypatch.setattr(api.store,'list_active',AsyncMock(side_effect=lambda db,section:docs if section=='FWA' else []))
+        monkeypatch.setattr(api,'available',actual_available)
+        monkeypatch.setattr(api.store,'get_active',AsyncMock(side_effect=lambda db,tag,section:next(row for row in docs if row['clan_tag']==tag)))
+        real_items=api.eligible(await api.available(db),operation)
+        assert [item['every_minutes'] for item in real_items.values()]==[60,30,120]
+        body=dict(request_id='5529ece3-9d38-4c0f-9c80-92b5c1e63456',
+                  revision=fingerprint(dict(items=real_items,channels={})),
+                  values=dict(clans=list(real_items),every_minutes=selected))
+        response=await api.run(request(body,operation=operation))
+        parent=next(row for row in db.bot_config.rows.values() if row.get('kind')==return_bulk.BATCH_KIND)
+        expected=[60,30,120] if selected=='keep' else [selected]*3
+        children=await return_bulk.children(db,parent)
+        assert [row['values']['every_minutes'] for row in children]==expected
+        assert [item.get('every_minutes') for item in parent['items']]==([60,30,120] if selected=='keep' else [None]*3)
+        for row in db.bot_config.rows.values():
+            if row.get('parent_id')==parent['_id']:
+                row['status']='failed'
+        failed=await return_bulk.children(db,parent)
+        await api.retry(request(dict(request_id='171170c3-349b-4b96-a2e4-0cc594819dd3',
+                                     revision=fingerprint(failed)),batch_id=parent['_id']))
+        retry_parent=next(row for row in db.bot_config.rows.values() if row.get('retry_of')==parent['_id'])
+        retry_children=await return_bulk.children(db,retry_parent)
+        assert [row['values']['every_minutes'] for row in retry_children]==expected
+        assert [item.get('every_minutes') for item in retry_parent['items']]==([60,30,120] if selected=='keep' else [None]*3)
+    asyncio.run(run())

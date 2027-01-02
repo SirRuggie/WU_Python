@@ -39,9 +39,7 @@ export function canApply(row: ReturnClan, action: ReturnAction) {
   if (action === "frequency")
     return (
       clanSection(row) === "FWA" &&
-      (state === "scheduled" ||
-        (state === "needs_attention" &&
-          row.return_status?.automatic_enabled === true)) &&
+      state === "scheduled" &&
       row.return_status?.label !== "Scheduled to start"
     );
   if (action === "resume")

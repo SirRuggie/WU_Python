@@ -23,10 +23,7 @@ export default function ReturnReminderStatus({
 }) {
   const automatic = clans.filter((clan) => clanSection(clan) === "FWA");
   const scheduled = automatic.filter(
-    (clan) =>
-      clan.return_status?.state === "scheduled" ||
-      (clan.return_status?.state === "needs_attention" &&
-        clan.return_status.automatic_enabled === true),
+    (clan) => clan.return_status?.state === "scheduled",
   );
   const paused = automatic.filter(
     (clan) => clan.return_status?.state === "paused",
@@ -65,7 +62,7 @@ export default function ReturnReminderStatus({
           : error
             ? "Status unavailable"
             : failed.length
-              ? "Needs attention"
+              ? `${formatNumber(failed.length)} ${failed.length === 1 ? "needs" : "need"} attention`
               : scheduled.length
                 ? "On"
                 : paused.length
@@ -73,11 +70,7 @@ export default function ReturnReminderStatus({
                   : "Off"}
       </StatusPill>
       {!unavailable && scheduled.length > 0 && (
-        <span>
-          {failed.length > 0 &&
-            `${formatNumber(failed.length)} needs attention · `}
-          {formatNumber(running.length)} running
-        </span>
+        <span>· {formatNumber(running.length)} on</span>
       )}
       <button
         type="button"

@@ -1,3 +1,8 @@
+import generatedStatuses from "../../tests/fixtures/return-status421.json";
+import type { ReturnStatus } from "../serverManagement";
+const statuses = generatedStatuses as {
+  cases: { id: string; status: ReturnStatus }[];
+};
 // @vitest-environment happy-dom
 import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -520,16 +525,15 @@ it.each(["idle", "scheduled"])(
 );
 it("shows Window ended and Start while the list remains valid", async () => {
   saved = returnClanDocument("idle");
-  Object.assign(saved.return_status!, {
-    state: "expired",
-    label: "Window ended",
-    list_expired: false,
-    list_expires_at: "2099-01-16T00:00:00Z",
-    start_expires_at: "2099-01-16T00:00:00Z",
-  });
+  saved.return_status = statuses.cases.find(
+    (item) => item.id === "ended",
+  )!.status;
   await act(async () => root.render(<Harness />));
   expect(host.querySelector(".return-clan-status strong")?.textContent).toBe(
     "Window ended",
   );
   expect(button("Start reminders")).toBeTruthy();
+  expect(host.textContent).toContain("Stopped");
+  expect(host.textContent).toContain("A new start runs until");
+  expect(host.querySelector(".return-clan-frequency")).not.toBeNull();
 });

@@ -498,7 +498,7 @@ export default function ReturnBatch({
       )}
       {review && (
         <ConfirmDialog
-          confirmLabel={`${actionLabels[action]} for ${countLabel(targets.length, "clan")}`}
+          confirmLabel={`${actionLabels[action]} for ${countLabel(action === "send" && sendPreview ? sendPreview.clans.filter((clan) => clan.away_count > 0).length : targets.length, "clan")}`}
           onCancel={() => setReview(null)}
           onConfirm={() => void submit()}
           preserveLines

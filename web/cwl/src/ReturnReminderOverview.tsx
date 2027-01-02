@@ -232,7 +232,10 @@ export default function ReturnReminderOverview({
   const group = clans.filter((row) => clanSection(row) === section);
   const visible = group.filter(
     (row) =>
-      (filter === "all" || row.return_status?.state === filter) &&
+      (filter === "all" ||
+        (filter === "needs_attention"
+          ? row.return_status?.attention === true
+          : row.return_status?.state === filter)) &&
       `${row.label} ${row.id}`
         .toLowerCase()
         .includes(query.trim().toLowerCase()),

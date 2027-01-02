@@ -231,6 +231,8 @@ async def run(request):
             item=dict(items[key])
             if operation=='resume' and minutes is None:
                 item['every_minutes']=item.get('every_minutes') or 60
+            else:
+                item.pop('every_minutes',None)
             if operation == 'schedule':
                 from utils.return_schedule import validate_window
                 current = await store.get_active(db,item['tag'],section=item['section'])
@@ -359,7 +361,7 @@ async def retry(request):
                 item.update(expected_recipient_revision=review['recipient_revision'],
                             retry_list_revision=return_bulk.retry_list_revision(current),
                             nobody_away=review['away_count']==0)
-            if value['operation']=='resume':
+            if value['operation']=='resume' and value['minutes'] is None:
                 item['every_minutes']=child['values'].get('every_minutes') or ((current or {}).get('reminders') or {}).get('every_minutes') or 60
             for field in ('schedule_start','schedule_end'):
                 if field in child['values']: item[field] = child['values'][field]

@@ -1,3 +1,8 @@
+import generatedStatuses from "../tests/fixtures/return-status421.json";
+import type { ReturnStatus } from "./serverManagement";
+const statuses = generatedStatuses as {
+  cases: { id: string; status: ReturnStatus }[];
+};
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -242,4 +247,37 @@ it("clears clan and destination data when history loses permission", async () =>
   expect(
     host.querySelector(".return-scheduling-status")?.textContent,
   ).toContain("Status unavailable");
+});
+
+it("filters attention independently from the real Python return state", async () => {
+  const rows = statuses.cases.map((item) => ({
+    ...row(item.id),
+    return_status: item.status,
+  }));
+  mockRows(rows);
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".roster-filters-trigger")!.click(),
+  );
+  const select = window.document.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    select.value = "needs_attention";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelectorAll(".return-clan-row")).toHaveLength(
+    statuses.cases.filter((item) => item.status.attention).length,
+  );
+  expect(
+    [...host.querySelectorAll(".return-clan-row")].every((node) =>
+      node.textContent?.includes("Last send failed"),
+    ),
+  ).toBe(true);
+  await act(async () => {
+    select.value = "paused";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelectorAll(".return-clan-row")).toHaveLength(1);
+  expect(host.querySelector(".return-clan-row")?.textContent).toContain(
+    "Paused",
+  );
 });

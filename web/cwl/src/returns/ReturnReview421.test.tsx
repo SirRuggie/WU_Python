@@ -1,3 +1,8 @@
+import generatedStatuses from "../../tests/fixtures/return-status421.json";
+import type { ReturnStatus } from "../serverManagement";
+const statuses = generatedStatuses as {
+  cases: { id: string; status: ReturnStatus }[];
+};
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -227,15 +232,9 @@ it("counts resume clans and keeps failed automatic runs out of the running count
     ),
   );
   expect(button("Resume 2 clans")).toBeTruthy();
-  rows[0].return_status = {
-    ...rows[0].return_status!,
-    state: "needs_attention",
-    label: "Needs attention",
-    automatic_enabled: true,
-    last_result: "failed",
-    last_error: "Channel",
-    last_run_at: "2099-01-02T00:00:00Z",
-  };
+  rows[0].return_status = statuses.cases.find(
+    (item) => item.id === "running_failure",
+  )!.status;
   await act(async () =>
     root.render(
       <ReturnReminderStatus
@@ -247,8 +246,8 @@ it("counts resume clans and keeps failed automatic runs out of the running count
       />,
     ),
   );
-  expect(host.textContent).toContain("Needs attention");
-  expect(host.textContent).toContain("1 running");
+  expect(host.textContent).toContain("1 needs attention");
+  expect(host.textContent).toContain("1 on");
 });
 
 it("rejects changed selection after the confirmation is already open", async () => {
@@ -379,7 +378,7 @@ it("keeps mixed review counts and zero-clan feedback without showing a raw chann
   expect(text).toContain("Send to 7 players of Funnies in the return channel?");
   expect(text).toContain("Other: nobody away");
   expect(text).not.toContain("123");
-  await click("Send now for 2 clans");
+  await click("Send now for 1 clan");
   expect(sends()[0][2]).toMatchObject({
     values: {
       clans: ["FWA:#Funnies", "FWA:#Other"],
@@ -434,4 +433,30 @@ it("prefills a shared list expiry for a multi-clan schedule", async () => {
   expect(new Date(inputs[1].value).toISOString()).toBe(
     "2099-01-16T00:00:00.000Z",
   );
+});
+
+it("uses real future and failed status outputs for header grammar and on count", async () => {
+  const make = (id: string) => ({
+    ...clan(id),
+    return_status: statuses.cases.find((item) => item.id === id)!.status,
+  });
+  const rows = [
+    make("running_failure"),
+    make("running_failure_other"),
+    make("future_start"),
+  ];
+  await act(async () =>
+    root.render(
+      <ReturnReminderStatus
+        clans={rows}
+        loading={false}
+        error=""
+        busy={false}
+        onAction={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("2 need attention");
+  expect(host.textContent).toContain("3 on");
+  expect(host.textContent).not.toContain("running");
 });
