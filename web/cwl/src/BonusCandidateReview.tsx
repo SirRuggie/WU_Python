@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import LoadError from "./LoadError";
 import CwlReturnStatus from "./CwlReturnStatus";
 import { formatDateTime } from "./format";
 import PriorWinner from "./PriorWinner";
@@ -19,7 +20,13 @@ type Props = {
   actionError?: ReactNode;
   onCancel: () => void;
   onDirty: (dirty: boolean) => void;
-  onSave: (flags: string[], overrideReason: string) => Promise<boolean>;
+  onSave: (
+    flags: string[],
+    overrideReason: string,
+    clearFlags: string[],
+    retryStrike: boolean,
+  ) => Promise<boolean>;
+  onRetry?: () => void;
   onRemove?: () => Promise<void>;
   /** After the clan's draw is saved the flags can be read but not changed. */
   readOnly?: boolean;
@@ -37,16 +44,20 @@ export default function BonusCandidateReview({
   onCancel,
   onDirty,
   onSave,
+  onRetry,
   onRemove,
   readOnly = false,
   strikeWarning,
 }: Props) {
   const [recoveredWarning, setRecoveredWarning] = useState("");
   const effectiveWarning = strikeWarning || recoveredWarning;
-  const { flags, setFlags, reason, setReason, dirty } = useInfractionDraft(
-    account.bonus_review,
-    account.fwa_member === true,
-  );
+  const membershipKnown = account.fwa_membership_known === true;
+  const { flags, setFlags, clearFlags, reason, setReason, dirty } =
+    useInfractionDraft(
+      account.bonus_review,
+      account.fwa_member === true,
+      membershipKnown,
+    );
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
@@ -84,10 +95,18 @@ export default function BonusCandidateReview({
               className="primary"
               disabled={
                 busy ||
+                !membershipKnown ||
                 (!dirty && !effectiveWarning) ||
                 (!!reason && !reason.trim())
               }
-              onClick={() => void onSave(flags, reason.trim())}
+              onClick={() =>
+                void onSave(
+                  flags,
+                  reason.trim(),
+                  clearFlags,
+                  !!effectiveWarning,
+                )
+              }
             >
               {effectiveWarning ? "Retry strike" : "Save infractions"}
             </button>
@@ -144,11 +163,20 @@ export default function BonusCandidateReview({
       {readOnly && (
         <p className="bonus-review-readonly">Draw saved · read only</p>
       )}
+      {!membershipKnown && (
+        <LoadError
+          message="FWA return membership could not be checked."
+          onRetry={onRetry}
+          busy={busy}
+          retryContext="FWA return membership"
+        />
+      )}
       <InfractionFields
         fwaMember={account.fwa_member === true}
+        membershipKnown={membershipKnown}
         flags={flags}
         reason={reason}
-        disabled={busy || readOnly}
+        disabled={busy || readOnly || !membershipKnown}
         onFlags={setFlags}
         onReason={setReason}
       />

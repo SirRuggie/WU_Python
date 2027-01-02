@@ -1,3 +1,4 @@
+import LoadError from "./LoadError";
 import CwlReturnStatus from "./CwlReturnStatus";
 import { useEffect, useId } from "react";
 import InfractionFields, { useInfractionDraft } from "./InfractionFields";
@@ -8,11 +9,13 @@ import type { Infractions } from "./useInfractions";
 export type InfractionsDraft = {
   dirty: boolean;
   flags: string[];
+  clearFlags?: string[];
   reason: string;
 };
 export const noInfractionsDraft: InfractionsDraft = {
   dirty: false,
   flags: [],
+  clearFlags: [],
   reason: "",
 };
 
@@ -33,6 +36,7 @@ type Props = {
 
 type EditorProps = {
   fwaMember: boolean;
+  membershipKnown: boolean;
   review: BonusReview | null | undefined;
   readOnly: boolean;
   busy: boolean;
@@ -41,25 +45,25 @@ type EditorProps = {
 
 function InfractionsEditor({
   fwaMember,
+  membershipKnown,
   review,
   readOnly,
   busy,
   onDraft,
 }: EditorProps) {
-  const { flags, setFlags, reason, setReason, dirty } = useInfractionDraft(
-    review,
-    fwaMember,
-  );
+  const { flags, setFlags, clearFlags, reason, setReason, dirty } =
+    useInfractionDraft(review, fwaMember, membershipKnown);
   useEffect(() => {
-    onDraft({ dirty, flags, reason });
+    onDraft({ dirty, flags, clearFlags, reason });
     return () => onDraft(noInfractionsDraft);
-  }, [dirty, flags, reason, onDraft]);
+  }, [dirty, flags, clearFlags, reason, onDraft]);
   return (
     <InfractionFields
       fwaMember={fwaMember}
+      membershipKnown={membershipKnown}
       flags={flags}
       reason={reason}
-      disabled={busy || readOnly}
+      disabled={busy || readOnly || !membershipKnown}
       onFlags={setFlags}
       onReason={setReason}
     />
@@ -116,8 +120,17 @@ export default function InfractionsSection({
           )}
           {locked === "draw" && <p>Draw saved · read only</p>}
           {locked === "locked" && <p>Read only</p>}
+          {account.fwa_membership_known !== true && (
+            <LoadError
+              message="FWA return membership could not be checked."
+              onRetry={load}
+              busy={busy || state === "loading"}
+              retryContext="FWA return membership"
+            />
+          )}
           <InfractionsEditor
             fwaMember={account.fwa_member === true}
+            membershipKnown={account.fwa_membership_known === true}
             key={`${resetKey}:${account.bonus_review?.revision ?? 0}:${account.bonus_review?.updated_at ?? ""}`}
             review={account.bonus_review}
             readOnly={!!locked}

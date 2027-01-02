@@ -84,8 +84,11 @@ def test_manual_selection_names_did_not_join_without_refresh_hint():
 
 
 def test_bonus_status_counts_did_not_join_as_captured():
+    from contextlib import closing
+    import sqlite3
     from unittest.mock import patch
     from cwl_web import bonus_raffle
+    from cwl_web.store import SCHEMA
     base = dict(pool='lazy', assigned_clan_tag='#A', assigned_clan_name='Clan A',
                 host_valid=True, in_current_roster=True)
     state = dict(policies={'main': None}, clans=[dict(tag='#A', name='Clan A')],
@@ -93,13 +96,16 @@ def test_bonus_status_counts_did_not_join_as_captured():
                            dict(base, tag='#Q', source_complete=False, source_no_show=True,
                                 attacks=None, stars=None)],
                  allowances={}, draws=[], cycle='2026-11', season_status='draft')
-    with patch.object(bonus_raffle, '_state', return_value=state):
-        status = bonus_raffle._bonus_status(None, 1)
-    assert status['pools']['lazy'][0]['results_state'] == 'captured'
-    state['accounts'][1]['source_no_show'] = False
-    with patch.object(bonus_raffle, '_state', return_value=state):
-        status = bonus_raffle._bonus_status(None, 1)
-    assert status['pools']['lazy'][0]['results_state'] == 'partial'
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        with patch.object(bonus_raffle, '_state', return_value=state):
+            status = bonus_raffle._bonus_status(db, 1)
+        assert status['pools']['lazy'][0]['results_state'] == 'captured'
+        state['accounts'][1]['source_no_show'] = False
+        with patch.object(bonus_raffle, '_state', return_value=state):
+            status = bonus_raffle._bonus_status(db, 1)
+        assert status['pools']['lazy'][0]['results_state'] == 'partial'
 
 
 def test_did_not_join_status_is_final_not_incomplete():

@@ -12,6 +12,8 @@ const account = {
   tag: "#PYY",
   player_name: "Fixture",
   pool: "lazy",
+  fwa_member: true,
+  fwa_membership_known: true,
   assigned_clan_tag: "#PQQ",
   assigned_clan_name: "Family",
   town_hall: 16,

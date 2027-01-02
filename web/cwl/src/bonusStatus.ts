@@ -12,6 +12,7 @@ export type BonusStatusClan = {
   results_state: "captured" | "partial" | "not_checked";
   allowance_ready: boolean;
   draw_state: BonusDrawState;
+  posted_with_all?: boolean;
 };
 export type BonusStatus = {
   season_id: number;
@@ -114,6 +115,8 @@ export function bonusStepStates(
 
 /** Card state on Results & bonuses: Draft, Draw saved, Approved, Sent or Inactive. */
 export function bonusClanState(clan: BonusStatusClan) {
+  if (clan.posted_with_all && clan.draw_state === "sent")
+    return "Posted with all clans";
   if (clan.draw_state === "sent") return "Sent";
   if (clan.draw_state === "approved") return "Approved";
   if (clan.draw_state === "saved") return "Draw saved";

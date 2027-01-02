@@ -8,6 +8,7 @@ type Props = {
   disabled: boolean;
   actionError?: ReactNode;
   configuredChannel?: string;
+  postedWithAll?: boolean;
   onSend: (channel: string, retry?: boolean) => void;
 };
 
@@ -18,8 +19,15 @@ export default function BonusAnnounceStep({
   disabled,
   actionError,
   configuredChannel,
+  postedWithAll,
   onSend,
 }: Props) {
+  if (postedWithAll)
+    return (
+      <p className="bonus-step-note" role="status">
+        Posted with all clans
+      </p>
+    );
   if (!draw || gate) return <p className="bonus-action-blocker">{gate}</p>;
   return (
     <>

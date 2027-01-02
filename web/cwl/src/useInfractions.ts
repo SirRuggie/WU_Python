@@ -15,6 +15,8 @@ export type Infractions = {
     tag: string,
     flags: string[],
     reason: string,
+    clearFlags?: string[],
+    retryStrike?: boolean,
   ) => Promise<string | void>;
   /** Why a Lazy clan's infractions cannot change, if they cannot. */
   lock: (clanTag: string | null | undefined) => InfractionsLock;
@@ -64,8 +66,19 @@ export default function useInfractions(
   }, [path, seasonId]);
 
   const save = useCallback(
-    async (tag: string, flags: string[], reason: string) => {
+    async (
+      tag: string,
+      flags: string[],
+      reason: string,
+      clearFlags: string[] = [],
+      retryStrike = false,
+    ) => {
       if (!data) throw new Error("Infractions are not loaded. Try again.");
+      const account = data.accounts.find((row) => row.tag === tag);
+      if (account?.fwa_membership_known !== true)
+        throw new Error(
+          "FWA return membership could not be checked. Try again.",
+        );
       const sid = seasonId;
       try {
         const result = await api<RaffleData>(
@@ -74,6 +87,8 @@ export default function useInfractions(
           {
             tag,
             flags,
+            clear_flags: clearFlags,
+            ...(retryStrike ? { retry_strike: true } : {}),
             override_reason: reason,
             revision: data.revision,
           },

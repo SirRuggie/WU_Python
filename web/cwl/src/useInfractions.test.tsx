@@ -12,7 +12,7 @@ const raffle = {
   cycle: "2026-11",
   season_status: "draft",
   draws: [],
-  accounts: [],
+  accounts: [{ tag: "#P1", fwa_membership_known: true }],
 };
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement;
 let current: Infractions;
@@ -73,6 +73,7 @@ it("saves with the same PATCH and revision, then keeps the fresh data", async ()
     {
       tag: "#P1",
       flags: ["lingering"],
+      clear_flags: [],
       override_reason: "Played",
       revision: 4,
     },
@@ -104,4 +105,40 @@ it("locks after a draw, for archived seasons and without the manage grant", asyn
   expect(current.lock("#H")).toBe("locked");
   await mount({ archived: true });
   expect(current.lock("#H")).toBe("locked");
+});
+
+it.each([false, undefined])(
+  "blocks saving with membership knowledge %s",
+  async (known) => {
+    api.mockResolvedValueOnce({
+      ...raffle,
+      accounts: [
+        { tag: "#P1", fwa_member: false, fwa_membership_known: known },
+      ],
+    });
+    await mount();
+    await act(async () => current.load());
+    await expect(current.save("#P1", [], "")).rejects.toThrow(
+      "FWA return membership could not be checked",
+    );
+    expect(api.mock.calls.filter((call) => call[1] === "PATCH")).toEqual([]);
+  },
+);
+
+it("sends explicit clear and retry intent only when supplied", async () => {
+  await mount();
+  await act(async () => current.load());
+  await act(async () => current.save("#P1", [], "", ["lingering"], true));
+  expect(api).toHaveBeenLastCalledWith(
+    "/seasons/1/bonus-raffle/account-review",
+    "PATCH",
+    {
+      tag: "#P1",
+      flags: [],
+      clear_flags: ["lingering"],
+      retry_strike: true,
+      override_reason: "",
+      revision: 4,
+    },
+  );
 });

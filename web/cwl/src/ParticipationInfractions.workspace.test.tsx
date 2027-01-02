@@ -71,6 +71,7 @@ const raffle = (revision: number, flags: string[]) => ({
     {
       ...row("#P1", "Alpha"),
       fwa_member: true,
+      fwa_membership_known: true,
       bonus_review: flags.length
         ? { flags, override_reason: "", revision, updated_at: "t" }
         : null,
@@ -181,3 +182,55 @@ it("saving infractions from Details rereads the status and updates the clan opti
   expect(statusReads).toBe(2);
   expect(optionText()).toContain("2 of 2 meet");
 });
+
+it.each([false, undefined])(
+  "shows saved marks and a shared retry while membership knowledge is %s",
+  async (known) => {
+    const original = api.getMockImplementation()!;
+    api.mockImplementation(async (route: string, method?: string) => {
+      if (route.endsWith("/bonus-raffle")) {
+        const data = raffle(1, ["missed_sync", "lingering"]);
+        return {
+          ...data,
+          accounts: data.accounts.map((account) => ({
+            ...account,
+            fwa_member: false,
+            fwa_membership_known: known,
+          })),
+        };
+      }
+      return original(route, method);
+    });
+    await mount();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Details for Alpha"]',
+        )!
+        .click(),
+    );
+    const section = host.querySelector(".participation-infractions")!;
+    expect(section.textContent).toContain(
+      "FWA return membership could not be checked.",
+    );
+    expect(
+      section.querySelector<HTMLFieldSetElement>("fieldset")!.disabled,
+    ).toBe(true);
+    const marks = [
+      ...section.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ];
+    expect(marks.slice(0, 2).every((mark) => mark.checked)).toBe(true);
+    const retry = [
+      ...section.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "Try again")!;
+    expect(retry).toBeTruthy();
+    expect(named("Save").disabled).toBe(true);
+    await act(async () => retry.click());
+    expect(
+      routes().filter((route) => route.endsWith("/bonus-raffle")),
+    ).toHaveLength(2);
+    expect(
+      routes().filter((route) => route.endsWith("/account-review")),
+    ).toEqual([]);
+  },
+);

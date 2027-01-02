@@ -1241,6 +1241,72 @@ class RaffleStore:
                 return saved['attempt_id']
         return None
 
+    def lazy_post_attempt(self, request_id):
+        rows = self.db.execute(
+            "SELECT after_json FROM bonus_audit WHERE season_id=? "
+            "AND action='lazy_bonus_announcement' AND json_extract(after_json,'$.request_id')=? ORDER BY id",
+            (self.sid, request_id))
+        return [json.loads(row['after_json']) for row in rows]
+
+    def lazy_post_records(self, cycle=None, clans=None):
+        """Latest durable state for each shared Lazy announcement request."""
+        records = {}
+        for row in self.db.execute(
+                "SELECT after_json,created_at FROM bonus_audit WHERE season_id=? "
+                "AND action='lazy_bonus_announcement' ORDER BY id", (self.sid,)):
+            record = json.loads(row['after_json'])
+            if cycle is not None and record.get('cycle') != cycle:
+                continue
+            request_id = record.get('request_id')
+            if not request_id or record.get('status') not in ('sending', 'sent', 'uncertain', 'failed'):
+                continue
+            records[request_id] = {**record, 'at': record.get('at') or row['created_at']}
+        selected = records.values()
+        if clans is not None:
+            selected = [record for record in selected if set(record.get('clans') or []) & set(clans)]
+        return sorted(selected, key=lambda record: (str(record['at']), record['request_id']), reverse=True)
+
+    def record_lazy_post(self, actor, record):
+        self.db.execute(
+            'INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) '
+            'VALUES (?,?,?,NULL,?,?)',
+            (self.sid, actor, 'lazy_bonus_announcement', json.dumps(record), now()))
+
+    def interrupt_lazy_post(self, request_id, *, message_ids=()):
+        prior = next((record for record in self.lazy_post_records()
+                      if record['request_id'] == request_id), None)
+        if prior is None or prior['status'] != 'sending':
+            return False
+        channel = str(prior.get('channel_id') or '')
+        confirmed = list(dict.fromkeys(
+            str(message) for message in [*(prior.get('message_ids') or []), *message_ids]
+            if re.fullmatch(r'[1-9][0-9]{14,21}', str(message))))
+        links = {}
+        if re.fullmatch(r'[1-9][0-9]{14,21}', channel):
+            links = {'message_ids': confirmed, 'urls': [
+                f'https://discord.com/channels/644963518025826315/{channel}/{message}'
+                for message in confirmed]}
+        self.record_lazy_post('delivery-recovery', {
+            **prior, **links, 'status': 'uncertain', 'recovered_at': now(),
+            'failure': 'Delivery interrupted. Check Discord first. The post can be there.',
+        })
+        return True
+
+    @staticmethod
+    def pending_lazy_posts(db):
+        """Read startup candidates before this runtime can accept a send."""
+        seasons = db.execute(
+            "SELECT DISTINCT season_id FROM bonus_audit WHERE action='lazy_bonus_announcement'")
+        return [('lazy', row['season_id'], record['request_id']) for row in seasons
+                for record in RaffleStore(db, row['season_id']).lazy_post_records()
+                if record['status'] == 'sending']
+
+    @staticmethod
+    def recover_lazy_posts(db):
+        """Close previous-runtime claims under the exclusive startup owner."""
+        return sum(RaffleStore(db, sid).interrupt_lazy_post(request_id)
+                   for _, sid, request_id in RaffleStore.pending_lazy_posts(db))
+
     def record_main_delivery_attempt(self, draw, channel_id, actor):
         if draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5):
             return

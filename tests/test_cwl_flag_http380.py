@@ -55,7 +55,8 @@ async def perform(bodies, *, member=True, fail_first=False, concurrent=False, sa
     app={'store':store}
     requests=[SimpleNamespace(app=app,body=body) for body in bodies]
     async def body(request):
-        return {'tag':'#P2Y','revision':0,'override_reason':'', 'flags':request.body}
+        return {'tag':'#P2Y','revision':0,'override_reason':'', 'flags':request.body,
+                'clear_flags': [flag for flag in ('missed_sync','lingering','left_family') if flag not in request.body]}
     with patch('cwl_web.app._require',return_value={'user_id':'123'}), patch('cwl_web.app._sid',return_value=1), \
          patch('cwl_web.app._json',body), patch.object(bonus_raffle,'_state',return_value={'cycle':'2027-01','accounts':[account],'draws':draws}), \
          patch.object(bonus_raffle,'_cas'), patch.object(bonus_raffle,'_bump'), patch.object(bonus_raffle,'_require_draft'), \

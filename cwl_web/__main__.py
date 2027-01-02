@@ -45,6 +45,7 @@ def main():
                 with sqlite3.connect(db_path) as db:
                     db.row_factory = sqlite3.Row
                     RaffleStore.recover_main_deliveries(db)
+                    RaffleStore.recover_lazy_posts(db)
                     durability.publish(db)
             web.run_app(app, host=host, port=int(os.getenv("CWL_WEB_PORT", "8767")), access_log=None)
         finally:
