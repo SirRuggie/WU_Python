@@ -2385,4 +2385,117 @@ describe("418B approval and recovery", () => {
         expect(writes()).toHaveLength(1);
       }
     });
+  for (const pool of ["lazy", "main"] as const) {
+    it(`closing a failed ${pool === "lazy" ? "Infractions" : "Main exclusion"} editor clears its error before another player opens`, async () => {
+      const data =
+        pool === "lazy"
+          ? base
+          : {
+              ...base,
+              main_rules_version: 5,
+              main_settings: [],
+              accounts: [
+                account("#P1", "Alpha", "#2YQ", {
+                  pool: "main",
+                  attacks: null,
+                  stars: null,
+                  source_complete: false,
+                }),
+                account("#P2", "Bravo", "#2YQ", {
+                  pool: "main",
+                  attacks: null,
+                  stars: null,
+                  source_complete: false,
+                }),
+              ],
+              allowances: { "#2YQ": allowance },
+            };
+      await mount(data, `pool=${pool}&clan=%232YQ&step=rules`);
+      const editor = () => document.querySelector(".bonus-review-editor")!;
+      const open = async (name: string) =>
+        act(async () =>
+          host
+            .querySelector<HTMLButtonElement>(`[aria-label="Review ${name}"]`)!
+            .click(),
+        );
+      await open("Alpha");
+      if (pool === "lazy") {
+        await act(async () =>
+          editor()
+            .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+            .click(),
+        );
+      } else {
+        await typeField(
+          editor().querySelector<HTMLTextAreaElement>("textarea")!,
+          "Alpha exclusion",
+        );
+      }
+      fail(
+        data,
+        pool === "lazy" ? "/account-review" : "/main-exclusion",
+        new ApiError("Alpha changed", 409),
+      );
+      const save = [
+        ...editor().querySelectorAll<HTMLButtonElement>("button"),
+      ].find((node) =>
+        /Save|Exclude from bonuses/.test(node.textContent || ""),
+      )!;
+      await act(async () => save.click());
+      expect(editor().textContent).toContain("Alpha changed");
+      await act(async () => button("Close", editor()).click());
+      const dialog = activeDialog();
+      if (dialog)
+        await act(async () =>
+          [...dialog.querySelectorAll("button")].at(-1)!.click(),
+        );
+      expect(document.querySelector(".bonus-review-editor")).toBeNull();
+      await open("Bravo");
+      expect(editor().textContent).toContain("Bravo");
+      expect(editor().textContent).not.toContain("Alpha changed");
+      expect(button("Load latest", editor())).toBeUndefined();
+      expect(writes()).toHaveLength(1);
+    });
+  }
+
+  it("Cancel and reopen clears a failed Add player action error", async () => {
+    await mount(base, "pool=lazy&clan=%232YQ&step=rules");
+    api.mockImplementation((route: string, method?: string) => {
+      if (route.includes("/staff-signups/player?"))
+        return Promise.resolve({
+          account: { tag: "#P9", name: "Delta", town_hall: 16 },
+        });
+      if (method === "POST" && route.endsWith("/manual-candidates"))
+        return Promise.reject(new ApiError("Delta refused", 409));
+      return Promise.resolve(route.endsWith("/bonus-status") ? status : base);
+    });
+    await act(async () => button("Add player by tag").click());
+    await typeField(
+      host.querySelector<HTMLInputElement>('input[name="player-tag"]')!,
+      "#P9",
+    );
+    await typeField(
+      host.querySelector<HTMLTextAreaElement>(
+        'textarea[name="candidate-reason"]',
+      )!,
+      "Reason text",
+    );
+    await act(async () => button("Find player").click());
+    await act(async () => button("Add candidate").click());
+    expect(host.querySelector(".bonus-add-candidate")!.textContent).toContain(
+      "Delta refused",
+    );
+    await act(async () => button("Cancel").click());
+    const dialog = activeDialog();
+    if (dialog)
+      await act(async () =>
+        [...dialog.querySelectorAll("button")].at(-1)!.click(),
+      );
+    await act(async () => button("Add player by tag").click());
+    expect(
+      host.querySelector(".bonus-add-candidate")!.textContent,
+    ).not.toContain("Delta refused");
+    expect(button("Load latest")).toBeUndefined();
+    expect(writes()).toHaveLength(1);
+  });
 });

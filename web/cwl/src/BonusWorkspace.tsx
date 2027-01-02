@@ -846,6 +846,7 @@ export default function BonusWorkspace({
     setLookingUp(true);
     setCandidateLookup(null);
     setError("");
+    setActionError(null);
     try {
       const result = await api<PlayerLookup>(
         `/seasons/${encodeURIComponent(seasonId)}/staff-signups/player?tag=${encodeURIComponent(candidateTag.trim())}`,
@@ -873,10 +874,12 @@ export default function BonusWorkspace({
   };
   // The Review panel returns focus to the control that opened it.
   const closeReview = () => {
+    setActionError(null);
     setReviewTag("");
     setReviewDirty(false);
   };
   const closeCandidate = () => {
+    setActionError(null);
     setCandidateOpen(false);
     setCandidateTag("");
     setCandidateReason("");
@@ -898,6 +901,7 @@ export default function BonusWorkspace({
     setReviewTag(account.tag);
     clearPreview();
     setError("");
+    setActionError(null);
   };
   const openFirstUnchecked = async () => {
     if (unchecked[0]) await openReview(unchecked[0], null);
@@ -1361,6 +1365,7 @@ export default function BonusWorkspace({
                             setCandidateOpen((current) => !current);
                             setCandidateLookup(null);
                             setError("");
+                            setActionError(null);
                           }}
                           onTag={(value) => {
                             setCandidateTag(value);
