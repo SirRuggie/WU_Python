@@ -1,9 +1,13 @@
 """Read-only CWL Excel snapshots, WU block layout and authorized HTTP downloads."""
 
+import asyncio
 import calendar
+from copy import copy
+from functools import lru_cache
 from io import BytesIO
 import math
 import re
+import time
 from urllib.parse import quote
 
 from aiohttp import web
@@ -22,6 +26,7 @@ MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 CLAN_TAG = re.compile(r"^#[0289PYLQGRJCUV]{3,15}$")
 TITLE, GOLD, HEADER = "19191D", "F2B62A", "242429"
 WHITE, ZEBRA, WINNER, EDGE = "FFFFFF", "F7F6F2", "FCEFCB", "D9D7D0"
+LINK_FONT = Font(name="Arial", size=10, color="8A6100", underline="single")
 
 
 def month_label(cycle):
@@ -194,21 +199,35 @@ def _sheet(book, title):
     return sheet
 
 
-def _style(cell, fill=WHITE, bold=False, title=False, numeric=False):
-    cell.font = Font(
+@lru_cache(maxsize=64)
+def _style_parts(fill, bold, title, numeric):
+    font = Font(
         name="Arial",
         size=14 if title else 10,
         bold=bold or title,
         color=GOLD if title else "F5F4F0" if fill == HEADER else "19191D",
     )
-    cell.fill = PatternFill("solid", fgColor=fill)
-    cell.alignment = Alignment(
+    background = PatternFill("solid", fgColor=fill)
+    alignment = Alignment(
         horizontal="right" if numeric else "left", vertical="center", wrap_text=True
     )
     edge = Side(style="thin", color=EDGE)
-    cell.border = Border(left=edge, right=edge, top=edge, bottom=edge)
+    border = Border(left=edge, right=edge, top=edge, bottom=edge)
+    return font, background, alignment, border
+
+
+def _style(cell, fill=WHITE, bold=False, title=False, numeric=False):
+    styles = cell.parent.parent._cwl_styles
+    key = (fill, bold, title, numeric)
+    if key in styles:
+        cell._style = styles[key]
+        return
+    cell.font, cell.fill, cell.alignment, cell.border = _style_parts(
+        fill, bold, title, numeric
+    )
     if numeric:
         cell.number_format = "#,##0"
+    styles[key] = cell._style
 
 
 def _blocks(book, snapshot, winners=False):
@@ -263,9 +282,8 @@ def _blocks(book, snapshot, winners=False):
                     "https://link.clashofclans.com/en?action=OpenClanProfile&tag="
                     + str(tag)[1:]
                 )
-                link.font = Font(
-                    name="Arial", size=10, color="8A6100", underline="single"
-                )
+                link._style = copy(link._style)
+                link.font = LINK_FONT
             sheet.row_dimensions[start_row + 1].height = 22
             for index, label in enumerate(columns):
                 cell = sheet.cell(start_row + 2, start_col + index)
@@ -289,6 +307,8 @@ def _blocks(book, snapshot, winners=False):
                     ),
                 )
             for index, row in enumerate(rows):
+                # Let request-loop threads run between detached workbook rows.
+                time.sleep(0)
                 r = start_row + 3 + index
                 is_winner = row.get("tag") in winning_tags
                 fill = WINNER if is_winner else ZEBRA if index % 2 else WHITE
@@ -369,6 +389,7 @@ def _blocks(book, snapshot, winners=False):
 
 def workbook(snapshots, include_all=False):
     book = Workbook()
+    book._cwl_styles = {}
     book.remove(book.active)
     book.properties.creator = "Warriors United"
     book.calculation = CalcProperties(
@@ -396,6 +417,7 @@ def workbook(snapshots, include_all=False):
                 for row in sorted(
                     rows, key=lambda row: str(row.get("player_name") or "").casefold()
                 ):
+                    time.sleep(0)
                     values = [
                         snapshot["label"],
                         name,
@@ -446,36 +468,34 @@ def _response(data, filename):
 async def export_season(request):
     from .app import _sid, _store
 
-    _authorize(request)
-    if set(request.query) - {"basis"} or request.query.get(
-        "basis", "published"
-    ) not in ("current", "published"):
-        raise web.HTTPBadRequest(text="Select Published or Working roster")
-    snapshot: object
-    def _export_season_transaction_1(db):
-        nonlocal snapshot
-        snapshot = season_snapshot(
-            db, _sid(request), request.query.get("basis", "published")
-        )
-    await _store(request).run_tx(_export_season_transaction_1)
-    return _response(workbook([snapshot]), "CWL " + snapshot["label"] + ".xlsx")
+    await asyncio.to_thread(_authorize, request)
+    def capture(db):
+        if set(request.query) - {"basis"} or request.query.get(
+            "basis", "published"
+        ) not in ("current", "published"):
+            raise web.HTTPBadRequest(text="Select Published or Working roster")
+        return season_snapshot(db, _sid(request), request.query.get("basis", "published"))
+
+    snapshot = await _store(request).run_read(capture)
+    data = await asyncio.to_thread(workbook, [snapshot])
+    return _response(data, "CWL " + snapshot["label"] + ".xlsx")
 
 
 async def export_range(request):
     from .app import _store
 
-    _authorize(request)
-    if set(request.query) != {"from", "to"}:
-        raise web.HTTPBadRequest(text="Select From and To months")
-    snapshots: object
-    def _export_range_transaction_1(db):
-        nonlocal snapshots
-        snapshots = range_snapshots(db, request.query["from"], request.query["to"])
-    await _store(request).run_tx(_export_range_transaction_1)
+    await asyncio.to_thread(_authorize, request)
+    def capture(db):
+        if set(request.query) != {"from", "to"}:
+            raise web.HTTPBadRequest(text="Select From and To months")
+        return range_snapshots(db, request.query["from"], request.query["to"])
+
+    snapshots = await _store(request).run_read(capture)
     start, end = request.query["from"], request.query["to"]
+    data = await asyncio.to_thread(workbook, snapshots, include_all=True)
     label = (
         f"{calendar.month_abbr[int(start[5:7])]}–{calendar.month_abbr[int(end[5:7])]} {end[:4]}"
         if start[:4] == end[:4]
         else f"{calendar.month_abbr[int(start[5:7])]} {start[:4]}–{calendar.month_abbr[int(end[5:7])]} {end[:4]}"
     )
-    return _response(workbook(snapshots, include_all=True), "CWL " + label + ".xlsx")
+    return _response(data, "CWL " + label + ".xlsx")

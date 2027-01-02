@@ -77,7 +77,8 @@ def saved_final_group_wars(group, wars, clan_tag, *, group_removed=False, score_
         if not ended:
             from utils.cwl_bonus_allowance import final_war
             try:
-                score = json.loads((score_evidence or {})[war['war_tag']])
+                encoded = (score_evidence or {})[war['war_tag']]
+                score = json.loads(encoded) if isinstance(encoded, str) else encoded
                 sides = score['sides']
                 if not isinstance(sides, list) or len(sides) != 2:
                     return frozenset()
@@ -92,7 +93,7 @@ def saved_final_group_wars(group, wars, clan_tag, *, group_removed=False, score_
     return frozenset(own_tags)
 
 
-def saved_removed_group_wars(db, season_id, cycle, clan_tag, *, pool=None):
+def saved_removed_group_wars(db, season_id, cycle, clan_tag, *, pool=None, score_evidence=None):
     """Revalidate the persisted group-404 proof against a current assignment."""
     from utils.cwl_working_roster import account_token, working_accounts
 
@@ -123,11 +124,25 @@ def saved_removed_group_wars(db, season_id, cycle, clan_tag, *, pool=None):
         'WHERE season_id=? AND cycle=? AND clan_tag=?',
         (season_id, cycle, clan_tag),
     )}
-    scores = {row['war_tag']: row['evidence_json'] for row in db.execute(
-        'SELECT war_tag,evidence_json FROM bonus_allowance_wars WHERE season_id=? AND cycle=?',
-        (season_id, cycle),
-    )}
-    return saved_final_group_wars(group, wars, clan_tag, group_removed=True, score_evidence=scores)
+    if score_evidence is None:
+        try:
+            rounds = json.loads(group['war_tags_json'])
+            if (not isinstance(rounds, list) or not 1 <= len(rounds) <= 7
+                    or any(not isinstance(tags, list) or not 1 <= len(tags) <= 4 for tags in rounds)):
+                return frozenset()
+            tags = sorted({tag for tags in rounds for tag in tags})
+            if not tags or any(not isinstance(tag, str) or not re.fullmatch(
+                    r'#[0289PYLQGRJCUV]{3,15}', tag) for tag in tags):
+                return frozenset()
+        except (ValueError, TypeError):
+            return frozenset()
+        marks = ','.join('?' for _ in tags)
+        score_evidence = {row['war_tag']: row['evidence_json'] for row in db.execute(
+            'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+            f'WHERE season_id=? AND cycle=? AND war_tag IN ({marks})',
+            (season_id, cycle, *tags))}
+    return saved_final_group_wars(group, wars, clan_tag, group_removed=True,
+                                  score_evidence=score_evidence)
 
 
 @dataclass(frozen=True)

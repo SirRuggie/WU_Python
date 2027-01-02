@@ -65,6 +65,30 @@ def participation_evidence(db, season_id, cycle, *, now=None, accounts=()):
         'SELECT war_tag FROM bonus_allowance_wars WHERE season_id=? AND cycle=?',
         (season_id, cycle),
     )}
+    marked_clans = {
+        account.get('assigned_clan_tag') for account in accounts
+        if account.get('source_warning') == 'Final results saved'
+        and account.get('source_complete')
+    }
+    final_groups = {
+        group['clan_tag']: saved_final_group_wars(group, wars, group['clan_tag'])
+        for group in groups
+        if group['clan_tag'] in marked_clans and group['season'] == cycle
+    }
+    removed_war_tags = sorted({
+        tag for group in groups
+        if group['clan_tag'] in final_groups and not final_groups[group['clan_tag']]
+        for round_tags in json.loads(group['war_tags_json']) for tag in round_tags
+        if tag != '#0'
+    })
+    score_evidence = {}
+    if removed_war_tags:
+        marks = ','.join('?' for _ in removed_war_tags)
+        score_evidence = {row['war_tag']: row['evidence_json'] for row in db.execute(
+            'SELECT war_tag,evidence_json FROM bonus_allowance_wars '
+            f'WHERE season_id=? AND cycle=? AND war_tag IN ({marks})',
+            (season_id, cycle, *removed_war_tags),
+        )}
     result = {}
     for group in groups:
         clan = group['clan_tag']
@@ -105,14 +129,10 @@ def participation_evidence(db, season_id, cycle, *, now=None, accounts=()):
                 active_current = active_current and fresh_fetch
                 if group_checked and not fresh_fetch:
                     failure = 'war_unavailable'
-        saved_final_marker = any(
-            account.get('assigned_clan_tag') == clan
-            and account.get('source_warning') == 'Final results saved'
-            and account.get('source_complete') for account in accounts)
         final_saved = bool(
-            saved_final_marker and group['season'] == cycle
-            and (saved_final_group_wars(group, wars, clan)
-                 or saved_removed_group_wars(db, season_id, cycle, clan))
+            clan in final_groups
+            and (final_groups[clan] or saved_removed_group_wars(
+                db, season_id, cycle, clan, score_evidence=score_evidence))
         )
         if final_saved:
             failure = None
@@ -238,17 +258,14 @@ def decorate_participation_payload(db, season_id, payload, *, now=None):
     return visit(payload, cycle)
 
 
-def participation_json_response(request, payload, *, db=None):
+async def participation_json_response(request, payload):
     """HTTP boundary after all policy, receipt and fingerprint calculations."""
     from aiohttp import web
     from .app import _sid, _store
 
-    sid = _sid(request)
-    if db is not None:
-        result = decorate_participation_payload(db, sid, payload)
-    else:
-        with _store(request).read() as connection:
-            result = decorate_participation_payload(connection, sid, payload)
+    result = await _store(request).run_read(
+        lambda db: decorate_participation_payload(db, _sid(request), payload)
+    )
     return web.json_response(result)
 
 

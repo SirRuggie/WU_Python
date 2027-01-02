@@ -340,7 +340,8 @@ def test_reply_decoration_copies_policy_values_and_binds_one_membership_read():
     original = deepcopy(payload)
     request = object()
     reader = AsyncMock(return_value={'#P2Y': {'state': 'away', 'away_days': 2}})
-    with patch('cwl_web.cwl_strike_records.fwa_accounts', reader),          patch.object(bonus_raffle, 'participation_json_response', side_effect=lambda request, result: result):
+    with patch('cwl_web.cwl_strike_records.fwa_accounts', reader),          patch.object(bonus_raffle, 'participation_json_response',
+                       AsyncMock(side_effect=lambda request, result: result)):
         result = asyncio.run(bonus_raffle._account_response(request, payload))
     assert payload == original
     assert result['fingerprint'] == original['fingerprint']

@@ -3,7 +3,11 @@ import { api, type Pool } from "./api";
 import { countText } from "./participationOutcome";
 
 export type BonusDrawState =
-  "none" | "saved" | "approved" | "sent" | "cancelled";
+  | "none"
+  | "saved"
+  | "approved"
+  | "sent"
+  | "cancelled";
 export type BonusClanProgress = {
   results_missing: boolean;
   progress_label: string;
@@ -45,6 +49,55 @@ export async function loadBonusStatus(seasonId: string): Promise<BonusStatus> {
   )
     throw new Error("Status unavailable");
   return result;
+}
+
+export type BonusStatusReader = ((
+  seasonId: string,
+  force?: boolean,
+) => Promise<BonusStatus>) & {
+  invalidate?: (seasonId: string) => void;
+};
+
+/** Keep status within one mounted, authorized Results page. Writes force a read. */
+export function createBonusStatusReader(): BonusStatusReader {
+  const reads = new Map<
+    string,
+    { at: number; value?: BonusStatus; pending?: Promise<BonusStatus> }
+  >();
+  const read: BonusStatusReader = (seasonId, force = false) => {
+    const previous = reads.get(seasonId);
+    if (!force && previous) {
+      if (previous.pending) return previous.pending;
+      if (previous.value && Date.now() - previous.at < 30_000)
+        return Promise.resolve(previous.value);
+    }
+    const entry: {
+      at: number;
+      value?: BonusStatus;
+      pending?: Promise<BonusStatus>;
+    } = { at: 0 };
+    const pending = loadBonusStatus(seasonId).then(
+      (value) => {
+        if (reads.get(seasonId) === entry) {
+          entry.value = value;
+          entry.at = Date.now();
+          delete entry.pending;
+        }
+        return value;
+      },
+      (cause) => {
+        if (reads.get(seasonId) === entry) reads.delete(seasonId);
+        throw cause;
+      },
+    );
+    entry.pending = pending;
+    reads.set(seasonId, entry);
+    return pending;
+  };
+  read.invalidate = (seasonId) => {
+    reads.delete(seasonId);
+  };
+  return read;
 }
 
 export type BonusStep = "results" | "rules" | "draw" | "approve" | "announce";

@@ -290,6 +290,20 @@ def settings_view(db, season_id: int) -> dict:
     }
 
 
+def source_rows(db, season_id: int, cycle: str | None):
+    """Read a season's source results and ended-group proof once per response."""
+    if not cycle:
+        return {}
+    rows = {row['tag']: row for row in db.execute(
+        'SELECT * FROM participation_source_results WHERE season_id=? AND cycle=?',
+        (season_id, cycle))}
+    if any(row['status'] == 'no_data' for row in rows.values()):
+        ended = ended_group_clans(db, season_id, cycle)
+        rows = {tag: {**dict(row), 'ended_clans': ended} if row['status'] == 'no_data' else row
+                for tag, row in rows.items()}
+    return rows
+
+
 def source_row(db, season_id: int, cycle: str | None, player_tag: str):
     if not cycle:
         return None

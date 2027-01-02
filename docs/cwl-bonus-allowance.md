@@ -84,3 +84,31 @@ mismatched month or a different provider error does not establish a
 final allowance. The existing league, war-format and win calculation
 still applies. Lazy allowance and already-ended group rules retain
 their existing behavior.
+
+## Read performance, January 2, 2027
+
+Ruggie's decision for 421B keeps bonus evaluation in a query-only SQLite
+snapshot outside the writer queue. Selected group war keys constrain score
+reads in SQL. Source-bound Main lineup reads select only their explicit saved
+war keys before decoding. Clan reads use the union of keys in the relevant
+clans' saved groups. A shared key is read once. Keyed wars belonging only to
+other groups are excluded before decoding. The legacy fallback contains only
+detail keys absent from every saved group in the requested season and month.
+Their saved identities are independent of score and observation rows. The
+payload query uses `war_tag IN (...)`, decodes each candidate once, filters its
+actual sides and normalizes only matching lineups. This preserves ungrouped
+legacy evidence even when its saved score names different clans. Keyed and
+legacy timing evidence is recorded separately.
+One response shares the decoded score and lineup maps across
+its clan evaluations. Source results, prior confirmations, Lazy wins and Main
+draw chances use bulk reads. Preview assembly supplies its allowances before
+its single enrichment so that the reviewed fingerprint matches draw validation.
+The request-local maps expire with the response.
+
+Removed-group final-result proof reads only its saved round keys and can reuse
+the response's score map. It still requires the current matching roster token,
+the saved final-result marker, seven complete ended rounds, each actual clan
+side and its compatible final score. Missing evidence keeps the proof false.
+A fresh presentation snapshot obtains its own bounded score map. Unbound
+legacy score or detail rows may require fallback decoding to preserve their
+existing display semantics. This changes no schema or saved row.

@@ -553,10 +553,20 @@ class RaffleStore:
         lengths = {row['tag']: row['months'] for row in self.sit_out_settings()}
         reviews = self.account_reviews()
         reps = self.rep_tags()
+        prior = {row['tag']: row['cycle'] for row in self.db.execute(
+            "SELECT tag,MAX(cycle) AS cycle FROM (SELECT tag,cycle FROM bonus_confirmations "
+            "WHERE pool='lazy' AND voided_at IS NULL AND cycle<? "
+            "UNION ALL SELECT player_tag AS tag,cycle FROM bonus_imported_winners WHERE cycle<?) "
+            "GROUP BY tag", (cycle, cycle))} if self.shift_cycle(cycle, 0) else {}
         for account in accounts:
             if account.get('pool') != 'lazy':
                 continue
-            account.update(self.sit_out(account['tag'], cycle, lengths.get(account.get('assigned_clan_tag'), 3)))
+            latest = prior.get(account['tag'])
+            months = lengths.get(account.get('assigned_clan_tag'), 3)
+            eligible = self.shift_cycle(latest, months + 1) if latest else None
+            account.update(prior_winner_cycle=latest, prior_winner_label=self.month_label(latest),
+                           sit_out_months=months, eligible_again=eligible,
+                           three_cycle_cooldown=bool(months and eligible and cycle < eligible))
             # FWA Rep accounts on the list at evaluation time do not sit out (237 D2).
             account['sit_out_exempt'] = bool(account['three_cycle_cooldown'] and account['tag'] in reps)
             if account['sit_out_exempt']:
@@ -655,20 +665,24 @@ class RaffleStore:
                  row['clan_tag'], row['clan_name'], actor, stamp)).rowcount
         return added
 
-    def enrich_view(self, view):
+    def enrich_view(self, view, *, allowance=None, groups=None, score_wars=None, source_results=None):
         """Attach Lazy review state and persisted manual candidates to the preview view."""
         accounts = list(view.get('accounts') or [])
         by_tag = {account['tag']: account for account in accounts}
         reviews = self.account_reviews()
         cycle = view.get('cycle')
+        sources = {}
         if cycle:
             from utils.cwl_participation_status import saved_removed_group_wars
             from utils.cwl_working_roster import account_token, working_accounts
             identities = working_accounts(self.db, self.sid)
-            no_show_sources = {row['tag']: row for row in self.db.execute(
-                "SELECT tag,roster_token FROM participation_source_results "
-                "WHERE season_id=? AND cycle=? AND status='no_data' "
-                "AND attacks IS NULL AND stars IS NULL", (self.sid, cycle))}
+            sources = source_results if source_results is not None else {
+                row['tag']: row for row in self.db.execute(
+                    'SELECT * FROM participation_source_results WHERE season_id=? AND cycle=?',
+                    (self.sid, cycle))}
+            no_show_sources = {tag: row for tag, row in sources.items()
+                               if row['status'] == 'no_data' and row['attacks'] is None
+                               and row['stars'] is None}
             removed_hosts = {}
             for account in accounts:
                 if account.get('pool') != 'main' or account.get('source_no_show'):
@@ -681,7 +695,7 @@ class RaffleStore:
                 host = identity['assigned_clan_tag']
                 if host not in removed_hosts:
                     removed_hosts[host] = bool(saved_removed_group_wars(
-                        self.db, self.sid, cycle, host, pool='main'))
+                        self.db, self.sid, cycle, host, pool='main', score_evidence=score_wars))
                 account['source_no_show'] = removed_hosts[host]
         active_hosts = {row['tag'] for row in self.db.execute(
             f"SELECT c.tag FROM clans c JOIN lineup l ON l.tag=c.tag {SEASON_POOL_JOIN} WHERE l.season_id=? AND {ACTIVE_IN_SEASON} AND {LAZY_SEASON_POOL}",
@@ -709,7 +723,7 @@ class RaffleStore:
                 conflict = {'tag': tag, 'clan_tag': row['clan_tag'], 'reason': 'Manual hosting clan is no longer an active Lazy clan in this season'}
                 if conflict not in conflicts:
                     conflicts.append(conflict)
-            source = self.db.execute('SELECT attacks,stars,status,complete,checked_at,warning,roster_token FROM participation_source_results WHERE season_id=? AND cycle=? AND tag=?', (self.sid, cycle, tag)).fetchone() if cycle else None
+            source = sources.get(tag)
             identity = {'tag': tag, 'user_id': row['user_id'], 'pool': 'lazy', 'assigned_clan_tag': row['clan_tag']}
             from utils.cwl_working_roster import account_token
             if source and source['roster_token'] == account_token(identity):
@@ -755,7 +769,7 @@ class RaffleStore:
         view['main_settings'] = self.main_settings()
         view['main_rules_version'] = 5 if cwl_main_bonuses.applies(cycle) else 1
         if cwl_main_bonuses.applies(cycle):
-            self.enrich_main(view)
+            self.enrich_main(view, allowance=allowance, groups=groups, score_wars=score_wars)
         return view
 
     def main_settings(self):
@@ -864,23 +878,26 @@ class RaffleStore:
         return {'prior_winner_cycle': latest, 'sit_out_months': months, 'eligible_again': eligible,
                 'three_cycle_cooldown': bool(months and eligible and cycle < eligible)}
 
-    def main_draw_chance(self, tag, cycle):
+    def main_draw_chances(self, cycle):
+        """Read prior draw wins for all accounts in this request once."""
         previous = [self.shift_cycle(cycle, -offset)
                     for offset in range(1, cwl_main_bonuses.MAIN_DRAW_REDUCTION_MONTHS + 1)]
-        row = self.db.execute(
-            "SELECT MAX(d.cycle) AS cycle FROM bonus_main_draw_awards a "
+        return {row['tag']: row['cycle'] for row in self.db.execute(
+            "SELECT a.tag,MAX(d.cycle) AS cycle FROM bonus_main_draw_awards a "
             "JOIN bonus_raffle_draws d ON d.id=a.draw_id "
             "JOIN bonus_confirmations c ON c.id=a.confirmation_id "
-            "WHERE a.tag=? AND a.award_type='draw' AND d.pool='main' "
+            "WHERE a.award_type='draw' AND d.pool='main' "
             "AND d.approved_at IS NOT NULL AND d.cancelled_at IS NULL "
             "AND d.cycle IN (?,?) AND d.cycle>='2027-01' "
             "AND c.voided_at IS NULL AND c.tag=a.tag AND c.pool='main' "
-            "AND c.cycle=d.cycle AND c.season_id=d.season_id", (tag, *previous)).fetchone()
-        latest = row['cycle']
+            "AND c.cycle=d.cycle AND c.season_id=d.season_id GROUP BY a.tag", previous)}
+
+    def main_draw_chance(self, tag, cycle):
+        latest = self.main_draw_chances(cycle).get(tag)
         return {'tickets': 1 if latest else cwl_main_bonuses.MAIN_DRAW_TICKETS,
                 'prior_winner_cycle': latest}
 
-    def enrich_main(self, view, *, minimum=None):
+    def enrich_main(self, view, *, minimum=None, allowance=None, groups=None, score_wars=None):
         from collections import Counter
         from utils.cwl_bonus_allowance import AllowanceStore
         from utils.cwl_main_bonus_preview import preview_main_rules
@@ -890,36 +907,52 @@ class RaffleStore:
         cycle = view['cycle']
         progress = {}
         captured_side_tags = None
+        owner = allowance or AllowanceStore(self.db, self.sid, cycle)
+        main_hosts = owner.main_host_tags()
+        if groups is None:
+            groups = owner.saved_groups(settings)
+        if score_wars is None:
+            score_wars = owner.saved_score_wars(
+                tag for group in groups.values() for tags in json.loads(group['war_tags_json'])
+                for tag in tags)
+        fetched_ended = {row['war_tag']: bool(row['ended']) for row in self.db.execute(
+            'SELECT war_tag,ended FROM participation_war_fetches '
+            'WHERE season_id=? AND cycle=?', (self.sid, cycle))}
+        war_observations = {}
+        for row in self.db.execute(
+                'SELECT * FROM participation_war_observations WHERE season_id=? AND cycle=?',
+                (self.sid, cycle)):
+            war_observations.setdefault(row['clan_tag'], []).append(row)
+        detail_clan_tags = set()
+        saved_details = owner.saved_war_details(
+            clan_tags=settings, captured_clan_tags=detail_clan_tags)
+        chances = self.main_draw_chances(cycle)
         for clan_tag, setting in settings.items():
-            owner = AllowanceStore(self.db, self.sid, cycle)
-            group = self.db.execute('SELECT * FROM participation_group_observations '
-                                    'WHERE season_id=? AND cycle=? AND clan_tag=?',
-                                    (self.sid, cycle, clan_tag)).fetchone()
+            group = groups.get(clan_tag)
             rounds = json.loads(group['war_tags_json']) if group else []
+            clan_details = saved_details
             try:
-                sources = owner.saved_war_sources(clan_tag=clan_tag)
-                saved_details = owner.saved_war_details()
+                sources = owner.saved_war_sources(clan_tag=clan_tag, groups=groups, evidence=score_wars, host_tags=main_hosts)
                 wars = {tag: war for tag, war in saved_details.items()
                         if tag in sources and tuple(sorted(war[side]['tag'] for side in ('clan', 'opponent'))) == sources[tag]['side_tags']
                         and war['team_size'] == sources[tag]['team_size']}
             except ValueError:
-                sources, wars, saved_details = {}, {}, {}
+                sources, wars, clan_details = {}, {}, {}
             matches = [[tag for tag in tags if tag in sources] for tags in rounds]
             counts = Counter(tag for tags in matches for tag in tags)
             numbers = {tag: index for index, tags in enumerate(matches, 1)
                        for tag in tags if counts[tag] == 1}
             missing = [index for index, tags in enumerate(matches, 1)
                        if len(tags) != 1 or any(counts[tag] != 1 for tag in tags)]
-            war_rows = self.db.execute('SELECT * FROM participation_war_observations '
-                                       'WHERE season_id=? AND cycle=? AND clan_tag=?',
-                                       (self.sid, cycle, clan_tag)).fetchall()
+            war_rows = war_observations.get(clan_tag, [])
             observations = {row['war_tag']: {'ended': bool(row['ended']),
                                            'members': json.loads(row['attacks_json'])}
                             for row in war_rows}
             from utils.cwl_participation_status import saved_removed_group_wars
             group_final = bool(group and (
                 group['state'] == 'ENDED'
-                or saved_removed_group_wars(self.db, self.sid, cycle, clan_tag, pool='main')
+                or saved_removed_group_wars(self.db, self.sid, cycle, clan_tag, pool='main',
+                                            score_evidence=score_wars)
             ))
             detail = preview_main_rules(
                 season_id=self.sid, view={**view, 'policies': {**self.policies(), 'main': minimum}}, clan_tag=clan_tag,
@@ -929,13 +962,10 @@ class RaffleStore:
             from utils.cwl_main_bonus_preview import _account, _public_account, main_outcome
             ended_tags = {tag for tag, row in observations.items() if row['ended']}
             ended_tags.update(sources)  # Score captures are validated final own-side evidence.
-            outcome_wars = {tag: war for tag, war in saved_details.items()
+            outcome_wars = {tag: war for tag, war in clan_details.items()
                             if any(war[side]['tag'] == clan_tag for side in ('clan', 'opponent'))}
             ended_tags.update(outcome_wars)
             # These rows describe scan completion, not the actual two war sides.
-            fetched_ended = {row['war_tag']: bool(row['ended']) for row in self.db.execute(
-                'SELECT war_tag,ended FROM participation_war_fetches '
-                'WHERE season_id=? AND cycle=?', (self.sid, cycle))}
             own_tags = set(sources) | set(observations)
             own_tags.update(outcome_wars)
             from utils.cwl_main_bonus_preview import saved_round_outcome_evidence
@@ -951,24 +981,9 @@ class RaffleStore:
                 and not observations and not outcome_wars)
             if before_first:
                 if captured_side_tags is None:
-                    # Load side identities once for all clans without a group.
-                    # Scan fetches carry no proof of either actual war side.
-                    captured_side_tags = set()
-                    for row in self.db.execute(
-                            'SELECT evidence_json FROM bonus_allowance_wars WHERE season_id=? AND cycle=? '
-                            'UNION ALL SELECT evidence_json FROM bonus_main_war_details '
-                            'WHERE season_id=? AND cycle=?', (self.sid, cycle, self.sid, cycle)):
-                        try:
-                            saved = json.loads(row['evidence_json'])
-                        except (TypeError, ValueError):
-                            continue
-                        if not isinstance(saved, dict):
-                            continue
-                        score_sides = saved.get('sides')
-                        sides = (score_sides if isinstance(score_sides, list) else []) + [
-                            saved.get('clan'), saved.get('opponent')]
-                        captured_side_tags.update(side['tag'] for side in sides
-                                                  if isinstance(side, dict) and isinstance(side.get('tag'), str))
+                    missing_groups = set(settings) - set(groups)
+                    captured_side_tags = detail_clan_tags | owner.saved_score_clan_tags(
+                        missing_groups, score_evidence=score_wars)
                 before_first = clan_tag not in captured_side_tags
             if cwl_main_bonuses.applies(cycle) and (active or before_first):
                 from utils.cwl_main_bonus_preview import main_progress
@@ -1019,7 +1034,10 @@ class RaffleStore:
                 account['main_rules'] = evidence
                 account['exclusion'] = '; '.join(row['message'] for row in evidence['failures'] + evidence['reasons']) or None
                 account['main_exclusion'] = exclusion
-                account['main_draw_chance'] = self.main_draw_chance(account['tag'], cycle)
+                latest = chances.get(account['tag'])
+                account['main_draw_chance'] = {
+                    'tickets': 1 if latest else cwl_main_bonuses.MAIN_DRAW_TICKETS,
+                    'prior_winner_cycle': latest}
                 account['multiplier'] = account['main_draw_chance']['tickets']
             if clan_tag in progress:
                 progress[clan_tag]['results_missing'] = any(
@@ -1150,8 +1168,9 @@ class RaffleStore:
         return {**metadata, 'snapshot': snapshot, 'messages': messages,
                 'delivery': {**dict(delivery), 'pages': pages} if delivery else None}
 
-    def preview(self, view, pool, clan_tag, slots):
-        view = self.enrich_view(view)
+    def preview(self, view, pool, clan_tag, slots, *, enriched=False):
+        if not enriched:
+            view = self.enrich_view(view)
         if pool == 'main' and cwl_main_bonuses.applies(view.get('cycle')):
             return self.main_preview(view, clan_tag, slots)
         minimum = self.policies()[pool]

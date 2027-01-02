@@ -143,14 +143,13 @@ async def preview(request):
 async def history_png(request):
     """Read-only PNG of the history image for the dashboard preview. Stored data only."""
     from .app import _require, _sid, _store
-    _require(request, 'editor')
-    sid = _sid(request)
-    data: object
-    def _history_png_transaction_1(db):
-        nonlocal data
-        _, _, data = collect(db, sid, 'all', None)
-    await _store(request).run_tx(_history_png_transaction_1)
-    return web.Response(body=history_image.render(data['history']), content_type='image/png',
+    def snapshot(db):
+        _require(request, 'editor')
+        return collect(db, _sid(request), 'all', None)[2]
+
+    data = await _store(request).run_read(snapshot)
+    image = await asyncio.to_thread(history_image.render, data['history'])
+    return web.Response(body=image, content_type='image/png',
                         headers={'Cache-Control': 'private, max-age=300'})
 
 
@@ -240,7 +239,11 @@ async def send(request):
         pages = render.messages(data, ping=ping)
     except ValueError as exc:
         _fail(409, str(exc))
-    files = {render.FOOTER_FILE: FOOTER_PATH.read_bytes(), history_image.FILE_NAME: history_image.render(data['history'])}
+    footer, image = await asyncio.gather(
+        asyncio.to_thread(FOOTER_PATH.read_bytes),
+        asyncio.to_thread(history_image.render, data['history']),
+    )
+    files = {render.FOOTER_FILE: footer, history_image.FILE_NAME: image}
     record = {'request_id': request_id, 'scope': scope, 'clan_tag': clan_tag, 'ping': ping,
               'channel_id': channel_id, 'cycle': data['cycle'], 'clans': [c['tag'] for c in data['clans']],
               'pages': len(pages), 'at': now()}

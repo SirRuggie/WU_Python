@@ -2,7 +2,11 @@ import RefreshControl, { useRefreshTime } from "./RefreshControl";
 import { searchInputProps } from "./inputProps";
 import { SectionTabPanel } from "./SectionTabs";
 import EmptyState from "./EmptyState";
-import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
+import {
+  monthSeasons,
+  seasonMonthLabel,
+  seasonShortLabel,
+} from "./seasonLabels";
 import LoadError from "./LoadError";
 import CwlPageHeader from "./CwlPageHeader";
 import { Input, Button } from "./rosterUi/primitives";
@@ -29,7 +33,11 @@ import useInfractions from "./useInfractions";
 import { useDashboardPermission } from "./DashboardPermissions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Pool, type Season } from "./api";
-import { loadBonusStatus, type BonusStatus } from "./bonusStatus";
+import {
+  loadBonusStatus,
+  type BonusStatus,
+  type BonusStatusReader,
+} from "./bonusStatus";
 import LazyAnnouncementCard from "./LazyAnnouncementCard";
 import {
   countText,
@@ -55,6 +63,7 @@ import {
 
 type Props = {
   seasonId: string;
+  readBonusStatus?: BonusStatusReader;
   seasons: Season[];
   onDirty?: (dirty: boolean) => void;
   /** Opens the bonus steps with pool, clan and step keys; absent without bonus access. */
@@ -73,6 +82,7 @@ const errorText = (error: unknown) =>
 
 export default function ParticipationWorkspace({
   seasonId,
+  readBonusStatus = loadBonusStatus,
   seasons,
   onSeasonChange,
   onDirty: reportDirty,
@@ -200,52 +210,70 @@ export default function ParticipationWorkspace({
       }),
     [],
   );
-  const clearProtected = () => {
-    setData(null);
-    setSettingsOpen(false);
-    setNotice(null);
-    setActiveEditorTag(null);
-    setDirtyTags(new Set());
-  };
-  const loadStatus = useCallback(async (sid: string) => {
-    const id = ++statusRequest.current;
-    setStatusFailed(false);
-    setStatusError("");
-    try {
-      const result = await loadBonusStatus(sid);
-      if (id !== statusRequest.current || currentSeason.current !== sid) return;
-      setStatus(result);
-    } catch (cause) {
-      if (id !== statusRequest.current || currentSeason.current !== sid) return;
-      setStatus(null);
-      setStatusFailed(true);
-      setStatusError(cause instanceof Error ? cause.message : "");
-    }
-  }, []);
-  const load = useCallback(async () => {
-    if (!seasonId) return;
-    const sid = seasonId;
-    const id = ++requestId.current;
-    setLoading(true);
-    setError("");
-    try {
-      const result = await api<ParticipationData>(
-        `/seasons/${encodeURIComponent(sid)}/participation`,
-      );
-      if (id !== requestId.current || currentSeason.current !== sid) return;
-      setData(result);
-      // The step bar reads after the list, so it never delays the players.
-      if (statusEnabled.current) void loadStatus(sid);
-    } catch (cause) {
-      if (id !== requestId.current || currentSeason.current !== sid) return;
-      setError(errorText(cause));
-      if (cause instanceof ApiError && [401, 403].includes(cause.status))
-        clearProtected();
-    } finally {
-      if (id === requestId.current && currentSeason.current === sid)
-        setLoading(false);
-    }
-  }, [seasonId, loadStatus]);
+  const clearProtected = useCallback(
+    (invalidateStatus = false) => {
+      if (invalidateStatus) {
+        statusRequest.current += 1;
+        readBonusStatus.invalidate?.(seasonId);
+        setStatus(null);
+        setStatusFailed(false);
+        setStatusError("");
+      }
+      setData(null);
+      setSettingsOpen(false);
+      setNotice(null);
+      setActiveEditorTag(null);
+      setDirtyTags(new Set());
+    },
+    [seasonId, readBonusStatus],
+  );
+  const loadStatus = useCallback(
+    async (sid: string, force = true) => {
+      const id = ++statusRequest.current;
+      setStatusFailed(false);
+      setStatusError("");
+      try {
+        const result = await readBonusStatus(sid, force);
+        if (id !== statusRequest.current || currentSeason.current !== sid)
+          return;
+        setStatus(result);
+      } catch (cause) {
+        if (id !== statusRequest.current || currentSeason.current !== sid)
+          return;
+        setStatus(null);
+        setStatusFailed(true);
+        setStatusError(cause instanceof Error ? cause.message : "");
+      }
+    },
+    [readBonusStatus],
+  );
+  const load = useCallback(
+    async (forceStatus = true) => {
+      if (!seasonId) return;
+      const sid = seasonId;
+      const id = ++requestId.current;
+      setLoading(true);
+      setError("");
+      try {
+        const reading = api<ParticipationData>(
+          `/seasons/${encodeURIComponent(sid)}/participation`,
+        );
+        if (statusEnabled.current) void loadStatus(sid, forceStatus);
+        const result = await reading;
+        if (id !== requestId.current || currentSeason.current !== sid) return;
+        setData(result);
+      } catch (cause) {
+        if (id !== requestId.current || currentSeason.current !== sid) return;
+        setError(errorText(cause));
+        if (cause instanceof ApiError && [401, 403].includes(cause.status))
+          clearProtected(true);
+      } finally {
+        if (id === requestId.current && currentSeason.current === sid)
+          setLoading(false);
+      }
+    },
+    [seasonId, loadStatus, clearProtected],
+  );
   useEffect(() => {
     requestId.current += 1;
     statusRequest.current += 1;
@@ -265,7 +293,7 @@ export default function ParticipationWorkspace({
       onUrlState?.(query, false);
     }
     loadedSeason.current = seasonId;
-    if (seasonId) void load();
+    if (seasonId) void load(false);
     return () => {
       requestId.current += 1;
     };
@@ -360,7 +388,7 @@ export default function ParticipationWorkspace({
     } catch (cause) {
       if (currentSeason.current === sid) {
         if (cause instanceof ApiError && [401, 403].includes(cause.status))
-          clearProtected();
+          clearProtected(true);
         setSyncError(errorText(cause));
       }
     } finally {
@@ -405,7 +433,7 @@ export default function ParticipationWorkspace({
     } catch (cause) {
       if (currentSeason.current === sid) {
         if (cause instanceof ApiError && [401, 403].includes(cause.status))
-          clearProtected();
+          clearProtected(true);
         if (cause instanceof ApiError && cause.status === 409) {
           setNotice({
             kind: "error",
@@ -458,7 +486,7 @@ export default function ParticipationWorkspace({
     } catch (cause) {
       if (currentSeason.current === sid) {
         if (cause instanceof ApiError && [401, 403].includes(cause.status))
-          clearProtected();
+          clearProtected(true);
         if (cause instanceof ApiError && cause.status === 409) {
           setNotice({
             kind: "error",
@@ -548,7 +576,7 @@ export default function ParticipationWorkspace({
     <div className="participation-workspace roster-ui page-wide">
       {confirmation}
       <CwlPageHeader
-        className="participation-page-head"
+        className="participation-page-head cwl-flow-header"
         title={<h1>Results &amp; bonuses</h1>}
         help={<BonusHelpPanel />}
       >
@@ -558,10 +586,11 @@ export default function ParticipationWorkspace({
           disabled={controlsLocked}
           onValueChange={(next) => void changeSeason(next)}
           options={[
-            { value: "", label: "Select a season" },
+            { value: "", label: "Select a season", compactLabel: "Select" },
             ...monthSeasons(seasons).map((season) => ({
               value: String(season.id),
               label: seasonMonthLabel(season),
+              compactLabel: seasonShortLabel(season),
             })),
           ]}
         />
@@ -574,7 +603,7 @@ export default function ParticipationWorkspace({
         />
       </CwlPageHeader>
       {/* The step bar tracks one hosting clan; with all clans it has no state. */}
-      {seasonId && onBonus && clan !== "all" && (
+      {data && seasonId && onBonus && clan !== "all" && (
         <BonusStepBar
           seasonId={seasonId}
           pool={pool}

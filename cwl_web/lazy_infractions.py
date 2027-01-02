@@ -49,7 +49,7 @@ async def preview(request):
     def _preview_transaction_1(db):
         nonlocal blockers, data
         blockers, data = collect(db, sid)
-    await _store(request).run_tx(_preview_transaction_1)
+    await _store(request).run_read(_preview_transaction_1)
     pages = []
     if data['clans']:
         try:

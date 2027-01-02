@@ -4,6 +4,8 @@
   --player-card-fill: var(--roster-card);
   --player-card-glow: var(--roster-card-glow-neutral);
   --player-card-edge: var(--roster-card-edge-neutral);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
   position: relative;
   display: block;
   min-width: 0;

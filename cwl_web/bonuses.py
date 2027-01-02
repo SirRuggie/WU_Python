@@ -7,10 +7,10 @@ import json
 from datetime import datetime, timezone
 
 from aiohttp import web
-from .participation_display import participation_json_response
+from .participation_display import decorate_participation_payload, participation_json_response
 
 from .participation import historical_account_view, _latest, current_account_view
-from .participation_sync import settings_view, source_row
+from .participation_sync import settings_view, source_rows
 from utils.cwl_working_roster import working_accounts
 
 POLICY_KEYS = {"min_attacks", "min_stars", "cooldown_months"}
@@ -77,7 +77,7 @@ def _history_row(row):
     }
 
 
-def _view(db, season_id, *, current_roster=True):
+def _view(db, season_id, *, current_roster=True, source_results=None):
     season = db.execute("SELECT status FROM seasons WHERE id=?", (season_id,)).fetchone()
     if season is None:
         return None
@@ -120,13 +120,23 @@ def _view(db, season_id, *, current_roster=True):
         "AND voided_at IS NULL AND cycle<>? ORDER BY cycle",
         (season_id, cycle or ""),
     ).fetchall()]
+    sources = source_rows(db, season_id, cycle) if source_results is None else source_results
+    account_tags = sorted(set(current) if current_roster else set(current) | set(saved))
+    earlier = {}
+    if cycle and account_tags:
+        marks = ','.join('?' for _ in account_tags)
+        for row in db.execute(
+                'SELECT tag,cycle,confirmed_at,season_id,clan_tag FROM bonus_confirmations '
+                f'WHERE cycle<? AND voided_at IS NULL AND tag IN ({marks}) '
+                'ORDER BY cycle DESC,id DESC', (cycle, *account_tags)):
+            earlier.setdefault(row['tag'], row)
     accounts = []
     clan_names = {}
     configured = all(policy[key] is not None for key in POLICY_KEYS)
-    for player_tag in sorted(set(current) if current_roster else set(current) | set(saved)):
+    for player_tag in account_tags:
         account = (current_account_view if current_roster else historical_account_view)(
             current.get(player_tag), saved.get(player_tag),
-            source_row(db, season_id, cycle, player_tag),
+            sources.get(player_tag),
             archived=season["status"] == "archived",
         )
         if current_roster:
@@ -137,14 +147,8 @@ def _view(db, season_id, *, current_roster=True):
         clan_tag = account["assigned_clan_tag"]
         if clan_tag:
             clan_names[clan_tag] = account["assigned_clan_name"] or clan_tag
-        previous = None
-        if cycle:
-            previous = db.execute(
-                "SELECT cycle,confirmed_at,season_id,clan_tag FROM bonus_confirmations "
-                "WHERE tag=? AND cycle<? AND voided_at IS NULL "
-                "ORDER BY cycle DESC,id DESC LIMIT 1", (player_tag, cycle),
-            ).fetchone()
-        prior = dict(previous) if previous else None
+        previous = earlier.get(player_tag)
+        prior = {key: previous[key] for key in ('cycle', 'confirmed_at', 'season_id', 'clan_tag')} if previous else None
         recommended = None
         reason = "Set all bonus rules to enable recommendations"
         if configured:
@@ -287,7 +291,7 @@ async def get_bonuses(request):
         if result is None:
             _fail(404, "Season not found")
     await _store(request).run_tx(_get_bonuses_transaction_1)
-    return participation_json_response(request, result)
+    return await participation_json_response(request, result)
 
 
 async def get_preview(request):
@@ -301,7 +305,7 @@ async def get_preview(request):
         if result is None:
             _fail(404, "Season not found")
     await _store(request).run_tx(_get_preview_transaction_1)
-    return participation_json_response(request, result)
+    return await participation_json_response(request, result)
 
 
 async def patch_settings(request):
@@ -352,7 +356,7 @@ async def patch_settings(request):
         result = _view(db, sid)
         _audit(db, sid, session["user_id"], "settings", before, {"policy": result["policy"], "clans": result["clans"]})
     await _store(request).run_tx(_patch_settings_transaction_1)
-    return participation_json_response(request, result)
+    return await participation_json_response(request, result)
 
 
 async def patch_draft(request):
@@ -391,7 +395,7 @@ async def patch_draft(request):
         result = _view(db, sid)
         _audit(db, sid, session["user_id"], "draft", before, selections)
     await _store(request).run_tx(_patch_draft_transaction_1)
-    return participation_json_response(request, result)
+    return await participation_json_response(request, result)
 
 
 async def confirm(request):
@@ -417,7 +421,7 @@ async def confirm(request):
                 (sid, revision, fingerprint),
             ).fetchone()
             if prior:
-                return (True, participation_json_response(request, _view(db, sid), db=db))
+                return (True, decorate_participation_payload(db, sid, _view(db, sid)))
         _cas(db, sid, revision, _fail)
         preview = _preview(db, sid)
         if preview["fingerprint"] != fingerprint:
@@ -465,8 +469,8 @@ async def confirm(request):
         _audit(db, sid, session["user_id"], "confirm", None, {"batch_id": batch_id, "tags": sorted(row["tag"] for row in preview["selected"])})
     _outcome = await _store(request).run_tx(_confirm_transaction_1)
     if _outcome is not None:
-        return _outcome[1]
-    return participation_json_response(request, result)
+        return web.json_response(_outcome[1])
+    return await participation_json_response(request, result)
 
 
 async def void_confirmation(request):
@@ -511,7 +515,7 @@ async def void_confirmation(request):
         result = _view(db, sid)
         _audit(db, sid, session["user_id"], "void", {"id": history_id, "tag": row["tag"]}, {"id": history_id, "reason": reason.strip()})
     await _store(request).run_tx(_void_confirmation_transaction_1)
-    return participation_json_response(request, result)
+    return await participation_json_response(request, result)
 
 
 def routes():

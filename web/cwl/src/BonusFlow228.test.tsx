@@ -247,6 +247,38 @@ const stepLink = (id: string) =>
   host.querySelector<HTMLAnchorElement>(`.bonus-step[data-step="${id}"] a`)!;
 
 describe("Bonus page loading", () => {
+  it("starts the status read before the full clan data resolves", async () => {
+    let finish!: (value: object) => void;
+    const held = new Promise<object>((resolve) => (finish = resolve));
+    api
+      .mockReset()
+      .mockImplementation((route: string) =>
+        route.endsWith("/bonus-status") ? Promise.resolve(status) : held,
+      );
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <BonusWorkspace
+          seasonId="1"
+          seasons={[
+            { id: 1, label: "January", status: "draft", signup_open: true },
+          ]}
+          onSeasonChange={() => {}}
+          urlState="pool=lazy&clan=%232YQ"
+        />,
+      ),
+    );
+    expect(api.mock.calls.map(([route]) => route)).toEqual([
+      "/seasons/1/bonus-raffle",
+      "/seasons/1/bonus-status",
+    ]);
+    expect(host.textContent).not.toContain("Alpha");
+    await act(async () => finish(base));
+    expect(host.textContent).toContain("Alpha");
+  });
+
   it("renders the candidate list while the status request is pending", async () => {
     let release!: (value: object) => void;
     const held = new Promise<object>((resolve) => (release = resolve));

@@ -1,7 +1,11 @@
 import RefreshControl from "./RefreshControl";
 import ListToolbar from "./rosterUi/ListToolbar";
 import { SectionTabPanel } from "./SectionTabs";
-import { monthSeasons, seasonMonthLabel } from "./seasonLabels";
+import {
+  monthSeasons,
+  seasonMonthLabel,
+  seasonShortLabel,
+} from "./seasonLabels";
 import LoadError from "./LoadError";
 import { participationSummary } from "./participation";
 import "./rosterUi/tokens.css";
@@ -46,6 +50,7 @@ import {
   bonusSteps,
   loadBonusStatus,
   type BonusStatus,
+  type BonusStatusReader,
   type BonusStep,
 } from "./bonusStatus";
 import { participationOutcome, resultDateText } from "./participationOutcome";
@@ -69,6 +74,7 @@ import "./BonusWorkspace.css";
 
 type Props = {
   seasonId: string;
+  readBonusStatus?: BonusStatusReader;
   seasons: Season[];
   onDirty?: (dirty: boolean) => void;
   onSeasonChange: (id: string) => void;
@@ -95,6 +101,7 @@ function errorText(cause: unknown) {
 
 export default function BonusWorkspace({
   seasonId,
+  readBonusStatus = loadBonusStatus,
   seasons,
   onDirty,
   onSeasonChange,
@@ -558,47 +565,65 @@ export default function BonusWorkspace({
     setNotice("");
   };
 
-  const loadStatus = useCallback(async () => {
-    const id = ++statusRequest.current;
-    const sid = seasonId;
+  const clearProtectedStatus = useCallback(() => {
+    statusRequest.current += 1;
+    readBonusStatus.invalidate?.(seasonId);
+    setStatus(null);
     setStatusFailed(false);
     setStatusError("");
-    try {
-      const result = await loadBonusStatus(sid);
-      if (id !== statusRequest.current || activeSeason.current !== sid) return;
-      setStatus(result);
-    } catch (cause) {
-      if (id !== statusRequest.current || activeSeason.current !== sid) return;
-      setStatus(null);
-      setStatusFailed(true);
-      setStatusError(cause instanceof Error ? cause.message : "");
-    }
-  }, [seasonId]);
-  const load = useCallback(async () => {
-    if (!seasonId || working.current) return;
-    working.current = true;
-    const request = ++generation.current;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await api<RaffleData>(path);
-      if (request !== generation.current) return;
-      setData(result);
-      setUpdatedAt(Date.now());
-      clearPreview();
-      // The step bar and clan states read after the list, never before it.
-      void loadStatus();
-    } catch (cause) {
-      if (request !== generation.current) return;
-      setData(null);
-      setError(errorText(cause));
-    } finally {
-      if (request === generation.current) {
-        working.current = false;
-        setBusy(false);
+  }, [seasonId, readBonusStatus]);
+
+  const loadStatus = useCallback(
+    async (force = true) => {
+      const id = ++statusRequest.current;
+      const sid = seasonId;
+      setStatusFailed(false);
+      setStatusError("");
+      try {
+        const result = await readBonusStatus(sid, force);
+        if (id !== statusRequest.current || activeSeason.current !== sid)
+          return;
+        setStatus(result);
+      } catch (cause) {
+        if (id !== statusRequest.current || activeSeason.current !== sid)
+          return;
+        setStatus(null);
+        setStatusFailed(true);
+        setStatusError(cause instanceof Error ? cause.message : "");
       }
-    }
-  }, [path, seasonId, loadStatus]);
+    },
+    [seasonId, readBonusStatus],
+  );
+  const load = useCallback(
+    async (forceStatus = true) => {
+      if (!seasonId || working.current) return;
+      working.current = true;
+      const request = ++generation.current;
+      setBusy(true);
+      setError("");
+      try {
+        const reading = api<RaffleData>(path);
+        void loadStatus(forceStatus);
+        const result = await reading;
+        if (request !== generation.current) return;
+        setData(result);
+        setUpdatedAt(Date.now());
+        clearPreview();
+      } catch (cause) {
+        if (request !== generation.current) return;
+        setData(null);
+        if (cause instanceof ApiError && [401, 403].includes(cause.status))
+          clearProtectedStatus();
+        setError(errorText(cause));
+      } finally {
+        if (request === generation.current) {
+          working.current = false;
+          setBusy(false);
+        }
+      }
+    },
+    [path, seasonId, loadStatus, clearProtectedStatus],
+  );
 
   useEffect(() => {
     generation.current += 1;
@@ -618,7 +643,7 @@ export default function BonusWorkspace({
     loadedSeason.current = seasonId;
     setError("");
     resetContext(null);
-    void load();
+    void load(false);
     return () => {
       generation.current += 1;
     };
@@ -727,6 +752,7 @@ export default function BonusWorkspace({
       if (request !== generation.current || activeSeason.current !== sid)
         return false;
       if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        clearProtectedStatus();
         setData(null);
         setError(errorText(cause));
         return false;
@@ -762,6 +788,7 @@ export default function BonusWorkspace({
             readError instanceof ApiError &&
             [401, 403].includes(readError.status)
           ) {
+            clearProtectedStatus();
             setData(null);
             setError(errorText(readError));
           }
@@ -838,8 +865,10 @@ export default function BonusWorkspace({
       if (current()) setPreview(result);
     } catch (cause) {
       if (current()) {
-        if (cause instanceof ApiError && [401, 403].includes(cause.status))
+        if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+          clearProtectedStatus();
           setData(null);
+        }
         setError(errorText(cause));
       }
     } finally {
@@ -886,8 +915,10 @@ export default function BonusWorkspace({
         lookup === lookupGeneration.current &&
         lookupSeason === activeSeason.current
       ) {
-        if (cause instanceof ApiError && [401, 403].includes(cause.status))
+        if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+          clearProtectedStatus();
           setData(null);
+        }
         setError(errorText(cause));
       }
     } finally {
@@ -1060,7 +1091,7 @@ export default function BonusWorkspace({
     <div className="bonus-workspace roster-ui">
       {confirmation}
       <CwlPageHeader
-        className="bonus-page-head"
+        className="bonus-page-head cwl-flow-header"
         title={<h1>Results &amp; bonuses</h1>}
         help={<BonusHelpPanel minimumAttacks={data?.policies.main} />}
       >
@@ -1072,10 +1103,11 @@ export default function BonusWorkspace({
             if (id !== seasonId && (await canDiscard())) onSeasonChange(id);
           }}
           options={[
-            { value: "", label: "Select a season" },
+            { value: "", label: "Select a season", compactLabel: "Select" },
             ...monthSeasons(seasons).map((season) => ({
               value: String(season.id),
               label: seasonMonthLabel(season),
+              compactLabel: seasonShortLabel(season),
             })),
           ]}
         />
