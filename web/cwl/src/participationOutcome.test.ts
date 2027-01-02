@@ -197,3 +197,60 @@ describe("shared current Main outcomes", () => {
     });
   }
 });
+
+it("Did not join precedes even a supplied Main outcome and never counts as meets", () => {
+  const row = {
+    ...main(7),
+    did_not_join: true,
+    main_outcome: {
+      state: "meets_rule" as const,
+      failures: [],
+      reasons: [],
+      completed_wars: 7,
+      total_wars: 7,
+      progress_label: "",
+    },
+  };
+  expect(participationOutcome(row, 7)).toBe("did_not_join");
+  expect(outcomeCounts([row], 7).meets).toBe(0);
+  expect(outcomeCounts([row], 7).did_not_join).toBe(1);
+  expect(
+    matchesOutcome(
+      {
+        ...row,
+        main_outcome: { ...row.main_outcome, state: "does_not_meet_rule" },
+      },
+      "did_not_join",
+      7,
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  [8, 24],
+  [4.5, 12],
+  [4, 13],
+  [4, -1],
+  [4, 8.5],
+  [Infinity, 12],
+  [4, NaN],
+])("Jan Lazy rejects invalid totals %s/%s", (attacks, stars) => {
+  const account = lazy(attacks, stars);
+  expect(participationOutcome(account, null, "2027-01")).toBe("partial");
+  expect(matchesOutcome(account, "meets", null, "2027-01")).toBe(false);
+  expect(outcomeCounts([account], null, "2027-01").meets).toBe(0);
+});
+it("preserves partial capture and no-show precedence and December fallback", () => {
+  expect(participationOutcome(lazy(4, 12, false), null, "2027-01")).toBe(
+    "partial",
+  );
+  expect(
+    participationOutcome(
+      { ...lazy(4, 12), did_not_join: true },
+      null,
+      "2027-01",
+    ),
+  ).toBe("did_not_join");
+  expect(participationOutcome(lazy(8, 24), null, "2026-12")).toBe("meets");
+  expect(participationOutcome(lazy(4, 12), null, "2027-01")).toBe("meets");
+});

@@ -35,6 +35,7 @@ type Props = {
   account: ParticipationAccount;
   /** Saved Main minimum; Main shows no outcome without one. */
   mainMinimum?: number | null;
+  cycle?: string | null;
   publicationVersion: number | null;
   readonly: boolean;
   locked: boolean;
@@ -87,6 +88,7 @@ export function participationMenuItems({
 export default function ParticipationRecord({
   account,
   mainMinimum = null,
+  cycle,
   publicationVersion,
   readonly,
   locked,
@@ -190,7 +192,7 @@ export default function ParticipationRecord({
     (account.source_stars !== null && account.source_stars !== undefined);
   // Results are read only; reconciling a changed assignment is the one reset.
   const canReset = !!account.roster_changed && canUseSyncedResults(account);
-  const outcome = participationOutcome(account, mainMinimum);
+  const outcome = participationOutcome(account, mainMinimum, cycle);
   const status = participationStatus(account);
 
   const latestBase = (row: ParticipationAccount) => ({

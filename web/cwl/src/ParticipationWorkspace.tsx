@@ -493,9 +493,9 @@ export default function ParticipationWorkspace({
     clan,
     sort,
   });
-  const counts = outcomeCounts(filtered, mainMinimum);
+  const counts = outcomeCounts(filtered, mainMinimum, data?.sync?.cycle);
   const visible = filtered.filter((account) =>
-    matchesOutcome(account, activeOutcome, mainMinimum),
+    matchesOutcome(account, activeOutcome, mainMinimum, data?.sync?.cycle),
   );
   // A new filter starts at50 on its first render, before the reset effect runs.
   const requestedCount = renderLimit.key === filterKey ? renderLimit.count : 50;
@@ -820,6 +820,12 @@ export default function ParticipationWorkspace({
                         counts[value] > 0 ||
                         activeOutcome === value,
                     )
+                    .filter(
+                      (value) =>
+                        pool !== "main" ||
+                        !["below", "partial", "not_checked"].includes(value) ||
+                        counts[value] > 0,
+                    )
                     .map((value) => ({
                       value,
                       label: value === "all" ? "All" : outcomeLabels[value],
@@ -908,6 +914,7 @@ export default function ParticipationWorkspace({
                         <ParticipationRecord
                           account={account}
                           mainMinimum={mainMinimum}
+                          cycle={data?.sync?.cycle}
                           publicationVersion={data.publication_version}
                           readonly={!!archived}
                           locked={

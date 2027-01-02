@@ -75,3 +75,108 @@ it("identifies only current sent draws covered by an all-clan post", () => {
     bonusClanCardText(clan({ draw_state: "approved", posted_with_all: true })),
   ).toBe("Approved");
 });
+
+it.each(["saved", "approved", "sent"] as const)(
+  "retains the %s state next to eligibility",
+  (draw_state) => {
+    const value = clan({ draw_state, eligible: 3 });
+    expect(bonusClanCardText(value)).toBe(
+      `3 eligible · ${draw_state === "saved" ? "Draw saved" : draw_state === "approved" ? "Approved" : "Sent"}`,
+    );
+  },
+);
+it("uses progress and unset minimum without a zero eligibility claim", () => {
+  expect(
+    bonusClanCardText(
+      clan({
+        eligible: 0,
+        progress: {
+          state: "in_progress",
+          failures: [],
+          reasons: [],
+          completed_wars: 0,
+          total_wars: 7,
+          progress_label: "Before the first war",
+        },
+      }),
+    ),
+  ).toBe("In progress");
+  expect(bonusClanCardText(clan({ eligible: 0, meets_rule: null }))).toBe(
+    "8 candidates · Draft",
+  );
+});
+
+it.each([
+  ["sent", "one", "Already posted"],
+  ["sent", "all", "Posted with all clans"],
+  ["uncertain", "one", "Check Discord"],
+] as const)(
+  "keeps shared post %s/%s beside the count",
+  (status, scope, label) => {
+    expect(
+      bonusClanCardText(
+        clan({
+          draw_state: "approved",
+          eligible: 3,
+          shared_post: {
+            request_id: "a",
+            status,
+            scope,
+            at: null,
+            clans: ["#2YQ"],
+            channel_id: null,
+            urls: [],
+            message_ids: [],
+            failure: null,
+          },
+        }),
+      ),
+    ).toBe(`3 eligible · ${label}`);
+  },
+);
+
+it("preserves lifecycle precedence over progress including inactive Main progress", () => {
+  const progress = {
+    state: "in_progress" as const,
+    failures: [],
+    reasons: [],
+    completed_wars: 1,
+    total_wars: 7,
+    progress_label: "War 1 of 7",
+  };
+  expect(
+    bonusClanCardText(clan({ active: false, eligible: 0, progress })),
+  ).toBe("In progress");
+  expect(bonusClanCardText(clan({ active: false, eligible: 0 }))).toBe(
+    "0 eligible · Inactive",
+  );
+  expect(
+    bonusClanCardText(
+      clan({
+        active: false,
+        eligible: 0,
+        progress: { ...progress, state: "missing" },
+      }),
+    ),
+  ).toBe("0 eligible · Inactive");
+  for (const [status, label] of [
+    ["sending", "Posting"],
+    ["uncertain", "Check Discord"],
+    ["sent", "Already posted"],
+  ] as const) {
+    const shared_post = {
+      request_id: "a",
+      status,
+      scope: "one" as const,
+      at: null,
+      clans: ["#2YQ"],
+      channel_id: null,
+      urls: [],
+      message_ids: [],
+      failure: null,
+    };
+    expect(
+      bonusClanCardText(clan({ eligible: 3, progress, shared_post })),
+    ).toBe(`3 eligible · ${label}`);
+  }
+});

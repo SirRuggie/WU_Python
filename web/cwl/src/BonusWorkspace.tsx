@@ -257,10 +257,12 @@ export default function BonusWorkspace({
     ? /^\d+$/.test(slots) && Number(slots) >= 1 && Number(slots) <= 50
     : allowance?.status === "ready";
   const clanAccounts =
-    data?.accounts.filter(
-      (account) =>
-        account.pool === pool && account.assigned_clan_tag === clanTag,
-    ) || [];
+    data?.accounts
+      .map((account) => ({ ...account, outcome_cycle: data.cycle }))
+      .filter(
+        (account) =>
+          account.pool === pool && account.assigned_clan_tag === clanTag,
+      ) || [];
   const reviewAccount = clanAccounts.find(
     (account) => account.tag === reviewTag,
   );
@@ -942,13 +944,19 @@ export default function BonusWorkspace({
           (account) => account.main_rules?.eligible && !account.main_exclusion,
         ).length
       : null;
-  const meetsRule = mainRules
-    ? mainMeetsRule
-    : pool === "main" && chipMinimum === null
-      ? null
-      : clanAccounts.filter(
-          (account) => participationOutcome(account, chipMinimum) === "meets",
-        ).length;
+  const usesSharedMeetCount =
+    !!data?.cycle &&
+    data.cycle >= "2027-01" &&
+    hostStatus?.meets_rule !== undefined;
+  const meetsRule = usesSharedMeetCount
+    ? hostStatus!.meets_rule
+    : mainRules
+      ? mainMeetsRule
+      : pool === "main" && chipMinimum === null
+        ? null
+        : clanAccounts.filter(
+            (account) => participationOutcome(account, chipMinimum) === "meets",
+          ).length;
   const total = draw
     ? draw.snapshot.slots
     : manualCount && countReady
@@ -959,20 +967,15 @@ export default function BonusWorkspace({
   const summaries: Record<BonusStep, string> = {
     results:
       hostStatus?.eligible != null
-        ? `${countLabel(clanAccounts.length, "player")} · ${meetsRule ?? "—"} meet rule · ${hostStatus.eligible} eligible${hostStatus.winners ? ` · ${hostStatus.winners} winners` : ""}`
+        ? `${countLabel(clanAccounts.length, "player")} · ${meetsRule ?? "—"} meet rule · ${hostStatus.eligible} eligible${hostStatus.winners ? ` · ${countLabel(hostStatus.winners, "winner")}` : ""}`
         : `${countLabel(clanAccounts.length, "player")}${
             liveMainRules
               ? mainMeetsRule === null
                 ? " · Main checks unavailable"
-                : `, ${mainMeetsRule} meet Main rules`
+                : `, ${usesSharedMeetCount ? meetsRule : mainMeetsRule} meet Main rules`
               : pool === "main" && savedMinimum === null
                 ? ""
-                : `, ${
-                    clanAccounts.filter(
-                      (account) =>
-                        participationOutcome(account, savedMinimum) === "meets",
-                    ).length
-                  } meet rule`
+                : `, ${usesSharedMeetCount ? meetsRule : clanAccounts.filter((account) => participationOutcome(account, savedMinimum) === "meets").length} meet rule`
           }`,
     rules: `${
       pool === "main" && savedMinimum !== null

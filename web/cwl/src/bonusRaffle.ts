@@ -12,6 +12,8 @@ export type BonusReview = {
 };
 
 export type RaffleAccount = BonusAccount & {
+  /** UI-only season context propagated to shared result cards. */
+  outcome_cycle?: string | null;
   fwa_member?: boolean;
   main_outcome?: MainOutcome;
   fwa_membership_known?: boolean;

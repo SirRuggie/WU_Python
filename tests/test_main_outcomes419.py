@@ -204,3 +204,245 @@ def test_live_war_four_range_hit_waits_for_saved_final_evidence_in_both_replies(
         assert any(row['code'] == 'out_of_range' and row['war_number'] == 4 for row in outcome['failures'])
         assert outcome['reasons'] == []
     asyncio.run(fixture_case(check))
+
+
+async def _four_war_round_fixture(fixture, *, total=7, fetched_per_ended=4):
+    """Model sync's season-wide scanned set without assigning every war to Main."""
+    import json
+    tags = (await _range_timing_fixture(fixture))[:total]
+    other = [[f'#{letter}{suffix}8' for suffix in 'PYL']
+             for letter in 'GRJCUVQ'[:total]]
+    rounds = [[tag, *other[index]] for index, tag in enumerate(tags)]
+    with fixture.app['store'].tx() as db:
+        db.execute("UPDATE participation_group_observations SET war_tags_json=? WHERE season_id=? AND clan_tag='#C2Y'",
+                   (json.dumps(rounds), fixture.sid))
+        for row in rounds[:3]:
+            for tag in row[:fetched_per_ended]:
+                db.execute("INSERT OR REPLACE INTO participation_war_fetches VALUES(?,'2027-01',?,1,?,'now')",
+                           (fixture.sid, tag, json.dumps(['#C2Y', '#J2Y'])))
+    return rounds
+
+
+@pytest.mark.parametrize('total', [5, 7])
+def test_full_rounds_ignore_three_other_wars_and_use_saved_round_count(total):
+    async def check(fixture):
+        await _four_war_round_fixture(fixture, total=total)
+        outcome = await _paired_outcome(fixture)
+        assert outcome['state'] == 'in_progress'
+        assert outcome['completed_wars'] == 3
+        assert outcome['total_wars'] == total
+        assert outcome['progress_label'] == f'CWL in progress · War 4 of {total}'
+        assert outcome['reasons'] == outcome['failures'] == []
+    asyncio.run(fixture_case(check))
+
+
+@pytest.mark.parametrize('ended_count', [1, 4])
+def test_unknown_own_round_needs_every_real_war_ended_before_one_numbered_gap(ended_count):
+    async def check(fixture):
+        import json
+        rounds = await _four_war_round_fixture(fixture)
+        with fixture.app['store'].tx() as db:
+            # No own observation/details exist for round 4. The first end proof
+            # belongs to another clan and has the same season-wide scanned set.
+            order = [*rounds[3][1:], rounds[3][0]]
+            for tag in order[:ended_count]:
+                db.execute("INSERT OR REPLACE INTO participation_war_fetches VALUES(?,'2027-01',?,1,?,'now')",
+                           (fixture.sid, tag, json.dumps(['#C2Y', '#J2Y'])))
+        outcome = await _paired_outcome(fixture)
+        if ended_count == 1:
+            assert outcome['state'] == 'in_progress'
+            assert outcome['reasons'] == []
+            assert outcome['completed_wars'] == 3
+        else:
+            assert outcome['state'] == 'missing'
+            assert len(outcome['reasons']) == 1
+            assert outcome['reasons'][0]['code'] == 'missing_war'
+            assert outcome['reasons'][0]['war_number'] == 4
+            assert outcome['completed_wars'] == 4
+    asyncio.run(fixture_case(check))
+
+
+def test_zero_placeholder_is_not_a_real_ended_war_or_capture_gap():
+    async def check(fixture):
+        import json
+        rounds = await _four_war_round_fixture(fixture)
+        rounds[3] = ['#0']
+        with fixture.app['store'].tx() as db:
+            db.execute("UPDATE participation_group_observations SET war_tags_json=? WHERE season_id=? AND clan_tag='#C2Y'",
+                       (json.dumps(rounds), fixture.sid))
+            db.execute("INSERT OR REPLACE INTO participation_war_fetches VALUES(?,'2027-01','#0',1,'[\"#C2Y\"]','now')",
+                       (fixture.sid,))
+        outcome = await _paired_outcome(fixture)
+        assert outcome['state'] == 'in_progress'
+        assert outcome['reasons'] == []
+        assert outcome['completed_wars'] == 3
+    asyncio.run(fixture_case(check))
+
+
+def test_real_sync_with_active_four_war_rounds_has_matching_saved_outcomes():
+    async def check(fixture):
+        from cwl_web.participation_sync import sync_season
+        from test_cwl_main_bonus_preview import detailed_fixture
+        import json
+        rounds = await _four_war_round_fixture(fixture)
+        group = {
+            'season': '2027-01', 'state': 'WAR',
+            'rounds': [{'war_tags': row} for row in rounds],
+            'clans': [{'tag': '#C2Y', 'members': [{'tag': '#P2Y'}]}],
+        }
+        wars = {}
+        for number, row in enumerate(rounds):
+            for index, tag in enumerate(row):
+                value = detailed_fixture(tag)
+                value.update(season='2027-01', state='ENDED' if number < 3 else 'WAR')
+                if index:
+                    value['clan']['tag'] = '#G2Y'
+                    value['opponent']['tag'] = '#R2Y'
+                wars[tag] = value
+        async def get_war(tag):
+            assert tag in wars
+            return deepcopy(wars[tag])
+        with patch.object(fixture.providers, 'league_group', AsyncMock(return_value=group), create=True), \
+                patch.object(fixture.providers, 'league_war', AsyncMock(side_effect=get_war), create=True):
+            await sync_season(fixture.app, fixture.sid, force=True)
+        with fixture.app['store'].read() as db:
+            fetched = db.execute("SELECT scanned_clans_json FROM participation_war_fetches WHERE season_id=? AND war_tag=?",
+                                 (fixture.sid, rounds[0][1])).fetchone()
+            assert fetched is not None
+            assert '#C2Y' in json.loads(fetched['scanned_clans_json'])
+        outcome = await _paired_outcome(fixture)
+        assert outcome['state'] == 'in_progress'
+        assert outcome['reasons'] == []
+        assert outcome['completed_wars'] == 3
+    asyncio.run(fixture_case(check))
+
+
+@pytest.mark.parametrize('saved_evidence', ['none', 'totals', 'wars'])
+def test_absent_group_is_prewar_only_without_month_evidence(saved_evidence):
+    async def check(fixture):
+        with fixture.app['store'].tx() as db:
+            db.execute('DELETE FROM participation_group_observations WHERE season_id=?', (fixture.sid,))
+            if saved_evidence != 'wars':
+                for table in ('bonus_allowance_wars', 'bonus_main_war_details',
+                              'participation_war_observations', 'participation_war_fetches'):
+                    db.execute(f'DELETE FROM {table} WHERE season_id=?', (fixture.sid,))
+            if saved_evidence != 'totals':
+                db.execute('DELETE FROM participation_source_results WHERE season_id=?', (fixture.sid,))
+                db.execute('DELETE FROM participation_records WHERE season_id=?', (fixture.sid,))
+        outcome = await _paired_outcome(fixture)
+        if saved_evidence == 'none':
+            assert outcome['state'] == 'in_progress'
+            assert outcome['progress_label'] == 'Before the first war'
+            assert outcome['completed_wars'] == 0
+            assert outcome['reasons'] == outcome['failures'] == []
+        else:
+            assert outcome['state'] == 'missing'
+            assert outcome['reasons']
+    asyncio.run(fixture_case(check))
+
+
+def test_january_lazy_meets_uses_totals_separately_from_draw_restrictions():
+    from cwl_web import bonus_raffle
+    from cwl_web.store import SCHEMA
+    from utils.cwl_bonus_raffle_store import SCHEMA as RAFFLE_SCHEMA, RaffleStore
+    from utils.cwl_bonus_raffle import lazy_eligibility
+    from contextlib import closing
+    import sqlite3
+    base = dict(pool='lazy', assigned_clan_tag='#C2Y', in_current_roster=True,
+                source_complete=True, source_status='complete', host_valid=True,
+                attacks=4, stars=9, player_name='Synthetic')
+    accounts = [
+        dict(base, tag='#P2Y', bonus_review={'flags': ['lingering'], 'override_reason': ''}),
+        dict(base, tag='#P2P', three_cycle_cooldown=True),
+        dict(base, tag='#P2L', already_confirmed_this_cycle=True),
+        dict(base, tag='#P2Q'),
+        dict(base, tag='#P2G', attacks=None, stars=None, source_complete=False,
+             bonus_review={'flags': [], 'override_reason': 'Staff checked missing results'}),
+    ]
+    state = dict(accounts=accounts, cycle='2027-01', policies={'main': 6}, draws=[],
+                 allowances={}, clans=[{'tag': '#C2Y', 'name': 'Synthetic'}],
+                 season_status='draft')
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        db.executescript(RAFFLE_SCHEMA)
+        with patch.object(bonus_raffle, '_state', return_value=state):
+            row = bonus_raffle._bonus_status(db, 1)['pools']['lazy'][0]
+        assert row['meets_rule'] == 4
+        assert row['eligible'] == sum(lazy_eligibility(account) is None for account in accounts)
+        assert row['eligible'] == 2
+        for account in accounts:
+            single = {**state, 'accounts': [account]}
+            with patch.object(bonus_raffle, '_state', return_value=single):
+                value = bonus_raffle._bonus_status(db, 1)['pools']['lazy'][0]
+            assert value['meets_rule'] == int(account['attacks'] is not None), account
+        mixed = deepcopy(accounts[:3] + [accounts[4]])
+        mixed[0].update(attacks=4, stars=0)
+        mixed[1].update(attacks=3, stars=8)
+        mixed[2].update(attacks=2, stars=4, already_confirmed_this_cycle=False, three_cycle_cooldown=True)
+        with patch.object(bonus_raffle, '_state', return_value={**state, 'accounts': mixed}):
+            value = bonus_raffle._bonus_status(db, 1)['pools']['lazy'][0]
+        assert value['meets_rule'] == 2
+        older = deepcopy(state)
+        older['cycle'] = '2026-12'
+        with patch.object(bonus_raffle, '_state', return_value=older):
+            old = bonus_raffle._bonus_status(db, 1)['pools']['lazy'][0]
+        assert old['meets_rule'] == sum(lazy_eligibility(account) is None for account in accounts)
+        assert 'eligible' not in old
+
+
+def test_main_no_show_never_increases_meets_or_eligible_count():
+    async def check(fixture):
+        from utils.cwl_working_roster import account_token, working_accounts
+        from datetime import datetime, timezone
+        response = await fixture.call('GET', f'/seasons/{fixture.sid}/bonus-status', fixture.owner)
+        before = (await response.json())['pools']['main'][0]
+        await fixture.signup('main', '#Q2Y')
+        with fixture.app['store'].tx() as db:
+            db.execute("INSERT INTO roster_entries(season_id,tag,assigned_clan_tag) VALUES (?,'#Q2Y','#C2Y')", (fixture.sid,))
+            token = account_token(working_accounts(db, fixture.sid)['#Q2Y'])
+            db.execute("INSERT INTO participation_source_results(season_id,cycle,tag,attacks,stars,status,complete,checked_at,warning,roster_token) VALUES (?,'2027-01','#Q2Y',NULL,NULL,'no_data',0,?,NULL,?)",
+                       (fixture.sid, datetime.now(timezone.utc).isoformat(), token))
+        await _paired_outcome(fixture)
+        state = await fixture.state()
+        no_show = next(row for row in state['accounts'] if row['tag'] == '#Q2Y')
+        assert no_show['source_no_show']
+        assert no_show.get('main_outcome', {}).get('state') != 'meets_rule'
+        response = await fixture.call('GET', f'/seasons/{fixture.sid}/bonus-status', fixture.owner)
+        after = (await response.json())['pools']['main'][0]
+        assert after['meets_rule'] == before['meets_rule']
+        assert after['eligible'] == before['eligible']
+    asyncio.run(fixture_case(check))
+
+
+@pytest.mark.parametrize('attacks,stars,complete', [
+    (4, 9, False),
+    (True, 3, True),
+    ('4', 9, True),
+    (8, 9, True),
+    (4, 22, True),
+    (2, 9, True),
+])
+def test_january_lazy_partial_or_invalid_totals_never_count_as_meeting_rule(attacks, stars, complete):
+    from contextlib import closing
+    import sqlite3
+    from cwl_web import bonus_raffle
+    from cwl_web.store import SCHEMA
+    from utils.cwl_bonus_raffle_store import SCHEMA as RAFFLE_SCHEMA
+    account = dict(tag='#P2Y', pool='lazy', assigned_clan_tag='#C2Y',
+                   in_current_roster=True, source_complete=complete,
+                   source_status='complete' if complete else 'partial',
+                   host_valid=True, attacks=attacks, stars=stars)
+    state = dict(accounts=[account], cycle='2027-01', policies={'main': 6},
+                 draws=[], allowances={}, clans=[{'tag': '#C2Y', 'name': 'Synthetic'}],
+                 season_status='draft')
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        db.executescript(RAFFLE_SCHEMA)
+        with patch.object(bonus_raffle, '_state', return_value=state):
+            row = bonus_raffle._bonus_status(db, 1)['pools']['lazy'][0]
+        assert row['meets_rule'] == 0
+        assert row['eligible'] == 0
+        if not complete:
+            assert row['results_state'] == 'not_checked'

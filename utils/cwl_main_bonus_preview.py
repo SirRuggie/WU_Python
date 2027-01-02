@@ -161,6 +161,23 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
     }
 
 
+def saved_round_outcome_evidence(rounds, own_tags, ended_tags, fetched_ended):
+    """Select own saved sides; scan scope never proves a clan played a war."""
+    numbers, missing, completed = {}, [], 0
+    total = len(rounds) if len(rounds) in (5, 7) else 7
+    for number, tags in enumerate(rounds, 1):
+        real = {tag for tag in tags if tag != '#0'}
+        own = real.intersection(own_tags)
+        if own:
+            ended = own.intersection(ended_tags)
+            numbers.update({tag: number for tag in ended})
+            completed += bool(ended) and ended == own
+        elif real and all(fetched_ended.get(tag) is True for tag in real):
+            missing.append(number)
+            completed += 1
+    return numbers, missing, completed, total
+
+
 def main_outcome(account, *, completed_wars, total_wars=7, in_progress=False):
     """Present shared rule evidence independently from draw reservations."""
     failures = account['failures']

@@ -41,29 +41,34 @@ export default function BonusAccountCard({
 }: Props) {
   const opener = useRef<HTMLButtonElement>(null);
   const missingMainChecks =
-    mainRulesActive && !account.main_rules && !account.main_outcome;
+    mainRulesActive &&
+    !account.main_rules &&
+    !account.main_outcome &&
+    !account.did_not_join;
   const outcome = missingMainChecks
     ? null
     : participationOutcome(account, minimum);
   // Clan-wide reasons show once in the clan notice, not per card.
   const mainRules = account.main_rules;
-  const reasons = missingMainChecks
+  const reasons = account.did_not_join
     ? []
-    : account.main_outcome
-      ? [
-          ...(account.main_exclusion ? ["Excluded by staff"] : []),
-          ...account.main_outcome.failures.map((issue) => issue.message),
-          ...account.main_outcome.reasons.map((issue) => issue.message),
-        ]
-      : mainRules
+    : missingMainChecks
+      ? []
+      : account.main_outcome
         ? [
             ...(account.main_exclusion ? ["Excluded by staff"] : []),
-            ...mainRules.failures.map((reason) => reason.message),
-            ...mainRules.reasons.map((reason) => reason.message),
+            ...account.main_outcome.failures.map((issue) => issue.message),
+            ...account.main_outcome.reasons.map((issue) => issue.message),
           ]
-        : account.exclusion
-          ? playerReasons(account)
-          : [bonusCandidateStatus(account, mode)].filter(Boolean);
+        : mainRules
+          ? [
+              ...(account.main_exclusion ? ["Excluded by staff"] : []),
+              ...mainRules.failures.map((reason) => reason.message),
+              ...mainRules.reasons.map((reason) => reason.message),
+            ]
+          : account.exclusion
+            ? playerReasons(account)
+            : [bonusCandidateStatus(account, mode)].filter(Boolean);
   const items: ActionMenuItem[] = [
     discordMessageItem(account.user_id),
     ...(onReview
@@ -119,7 +124,7 @@ export default function BonusAccountCard({
                 <StatusPill tone="warning">Main checks unavailable</StatusPill>
               ),
             }
-          : account.main_outcome && outcome
+          : (account.did_not_join || account.main_outcome) && outcome
             ? {
                 tone: "neutral",
                 content: (

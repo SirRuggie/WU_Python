@@ -109,3 +109,12 @@ describe("Results and Bonus URL state", () => {
     );
   });
 });
+
+it.each(["in_progress", "main_failed", "main_missing"] as const)(
+  "round trips %s outcome links",
+  (outcome) => {
+    expect(
+      parseResultsState(resultsStateQuery({ pool: "main", outcome })).outcome,
+    ).toBe(outcome);
+  },
+);

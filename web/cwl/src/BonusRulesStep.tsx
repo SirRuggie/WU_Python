@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { formatCycleMonth } from "./format";
-import { countLabel } from "./countLabel";
+import { countLabel, countNoun } from "./countLabel";
 import { LAZY_RULE_SHORT } from "./lazyRule";
 import { numericInputProps } from "./inputProps";
 import type { ReactNode, RefObject } from "react";
@@ -189,7 +189,7 @@ export default function BonusRulesStep({
         {winnersCount != null && winnersCount > 0 && (
           <div>
             <strong>{winnersCount}</strong>
-            <span>winners</span>
+            <span>{countNoun(winnersCount, "winner")}</span>
           </div>
         )}
       </div>

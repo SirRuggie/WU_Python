@@ -1,16 +1,21 @@
 """Legacy status replies remain identical across the January count cutover."""
 import asyncio
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 import test_cwl_lazy_bonus_api as fixtures
+from cwl_web import cwl_strike_records
 
 
 @pytest.mark.parametrize('cycle,prior', [('2026-10', '2026-09'), ('2026-12', '2026-11'), ('2027-01', '2026-12')])
 def test_lazy_status_cooldown_and_response_shape_follow_month_cutover(cycle, prior):
-    async def check():
+    async def check(cleanups):
         f = fixtures.PriorWinnerSettingsTests('runTest')
+        # This fixture runs outside unittest's async runner. Use explicit
+        # synchronous cleanups for the patches that ready_lazy registers.
+        f.addCleanup = cleanups.callback
         await f.asyncSetUp()
         try:
             await f.ready_lazy(rep=False)
@@ -49,5 +54,8 @@ def test_lazy_status_cooldown_and_response_shape_follow_month_cutover(cycle, pri
             assert f.transport.calls == []
         finally:
             await f.asyncTearDown()
-            f.doCleanups()
-    asyncio.run(check())
+
+    original_membership_lookup = cwl_strike_records.fwa_accounts
+    with ExitStack() as cleanups:
+        asyncio.run(check(cleanups))
+    assert cwl_strike_records.fwa_accounts is original_membership_lookup

@@ -896,9 +896,12 @@ class RaffleStore:
             rounds = json.loads(group['war_tags_json']) if group else []
             try:
                 sources = owner.saved_war_sources(clan_tag=clan_tag)
-                wars = owner.saved_war_details(sources)
+                saved_details = owner.saved_war_details()
+                wars = {tag: war for tag, war in saved_details.items()
+                        if tag in sources and tuple(sorted(war[side]['tag'] for side in ('clan', 'opponent'))) == sources[tag]['side_tags']
+                        and war['team_size'] == sources[tag]['team_size']}
             except ValueError:
-                sources, wars = {}, {}
+                sources, wars, saved_details = {}, {}, {}
             matches = [[tag for tag in tags if tag in sources] for tags in rounds]
             counts = Counter(tag for tags in matches for tag in tags)
             numbers = {tag: index for index, tags in enumerate(matches, 1)
@@ -923,17 +926,31 @@ class RaffleStore:
                 unavailable_wars=[], war_numbers=numbers, missing_rounds=missing)
             from utils.cwl_main_bonus_preview import _account, _public_account, main_outcome
             ended_tags = {tag for tag, row in observations.items() if row['ended']}
-            ended_tags.update(wars)
-            for fetched in self.db.execute(
-                    'SELECT war_tag,scanned_clans_json FROM participation_war_fetches '
-                    'WHERE season_id=? AND cycle=? AND ended=1', (self.sid, cycle)):
-                if clan_tag in json.loads(fetched['scanned_clans_json']):
-                    ended_tags.add(fetched['war_tag'])
+            ended_tags.update(sources)  # Score captures are validated final own-side evidence.
+            outcome_wars = {tag: war for tag, war in saved_details.items()
+                            if any(war[side]['tag'] == clan_tag for side in ('clan', 'opponent'))}
+            ended_tags.update(outcome_wars)
+            # These rows describe scan completion, not the actual two war sides.
+            fetched_ended = {row['war_tag']: bool(row['ended']) for row in self.db.execute(
+                'SELECT war_tag,ended FROM participation_war_fetches '
+                'WHERE season_id=? AND cycle=?', (self.sid, cycle))}
+            own_tags = set(sources) | set(observations)
+            own_tags.update(outcome_wars)
+            from utils.cwl_main_bonus_preview import saved_round_outcome_evidence
+            ended_numbers, outcome_missing, completed, total_wars = saved_round_outcome_evidence(
+                rounds, own_tags, ended_tags, fetched_ended)
             active = bool(group and group['season'] == cycle and not group_final
                           and str(group['state']).upper() in ('WAR', 'PREPARATION', 'PREPARATIONDAY', 'INWAR'))
-            ended_numbers = {tag: number for number, tags in enumerate(rounds, 1)
-                             for tag in tags if tag in ended_tags}
-            completed = len(set(ended_numbers.values()))
+            # A month with no captured group, wars or totals has not started.
+            clan_accounts = [a for a in view['accounts']
+                             if a['pool'] == 'main' and a['assigned_clan_tag'] == clan_tag]
+            before_first = bool(cwl_main_bonuses.applies(cycle) and not group
+                and not any(a.get('attacks') is not None or a.get('stars') is not None for a in clan_accounts)
+                and not any(self.db.execute(
+                    f'SELECT 1 FROM {table} WHERE season_id=? AND cycle=? LIMIT 1',
+                    (self.sid, cycle)).fetchone() for table in (
+                        'participation_war_observations', 'participation_war_fetches',
+                        'bonus_allowance_wars', 'bonus_main_war_details')))
             rows = detail['top_three'] + detail['draw_pool'] + detail['failed_accounts'] + detail['incomplete_accounts']
             rows += [account for tie in detail['top_ties'] for account in tie['accounts']]
             by_tag = {row['tag']: row for row in rows}
@@ -954,10 +971,15 @@ class RaffleStore:
                 outcome_evidence = evidence
                 if active:
                     outcome_evidence = _public_account(_account(
-                        account, minimum, clan_tag, list(ended_numbers), wars, observations,
-                        ended_numbers, set(), [], remaining_wars=max(0, 7 - completed)))
+                        account, minimum, clan_tag, list(ended_numbers), outcome_wars, observations,
+                        ended_numbers, set(), outcome_missing, remaining_wars=max(0, total_wars - completed)))
+                if before_first:
+                    outcome_evidence = {'failures': [], 'reasons': [], 'eligible': False}
                 account['main_outcome'] = main_outcome(
-                    outcome_evidence, completed_wars=completed, in_progress=active)
+                    outcome_evidence, completed_wars=completed, total_wars=total_wars,
+                    in_progress=active or before_first)
+                if cwl_main_bonuses.applies(cycle) and account.get('source_no_show'):
+                    account.pop('main_outcome', None)
                 exclusion = exclusions.get(account['tag'])
                 if exclusion:
                     evidence['eligible'] = False

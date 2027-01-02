@@ -14,7 +14,7 @@ from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementU
 from utils.cwl_bonus_raffle_store import LazyPostConflict, CLAN_REP_ROLE_ID, LAZY_SEASON_POOL, REP_NOTE_MAX, SEASON_POOL_JOIN, RaffleConflict, RaffleStore
 from utils.cwl_bonus_allowance import AllowanceStore
 from utils.cwl_bonus_raffle import eligibility, lazy_eligibility
-from utils.cwl_lazy_rule import RULE_SHORT
+from utils.cwl_lazy_rule import RULE_SHORT, lazy_qualifies
 from utils.cwl_main_bonuses import applies as main_rules_apply
 from .bonuses import _view, _require_draft, _bump, _validate_revision, _cas
 
@@ -161,9 +161,13 @@ def _bonus_status(db, sid):
         names = {c['tag']: c['name'] for c in view['clans']}
         for tag, accounts in by_clan.items():
             if pool == 'lazy':
-                meets = sum(1 for a in accounts if lazy_eligibility({**a, 'already_confirmed_this_cycle': False, 'three_cycle_cooldown': False} if split_counts else a) is None)
+                meets = (sum(1 for a in accounts if a.get('source_complete') and not a.get('source_no_show')
+                             and type(a.get('attacks')) is int and 0 <= a['attacks'] <= 7
+                             and type(a.get('stars')) is int and 0 <= a['stars'] <= a['attacks'] * 3
+                             and lazy_qualifies(a['attacks'], a['stars'])) if split_counts else
+                         sum(1 for a in accounts if lazy_eligibility(a) is None))
             elif view.get('main_rules_version') in (2, 5):
-                meets = None if minimum is None else sum(1 for a in accounts if (a.get('main_outcome', {}).get('state') == 'meets_rule' if split_counts else a.get('main_rules', {}).get('eligible')))
+                meets = None if minimum is None else sum(1 for a in accounts if not a.get('source_no_show') and (a.get('main_outcome', {}).get('state') == 'meets_rule' if split_counts else a.get('main_rules', {}).get('eligible')))
             else:
                 meets = None if minimum is None else sum(1 for a in accounts if eligibility(a, minimum) is None)
             # Did not join is a final result, so it never leaves results open.
@@ -178,7 +182,7 @@ def _bonus_status(db, sid):
                 'tag': tag, 'name': names.get(tag) or accounts[0].get('assigned_clan_name') or tag,
                 'active': active,
                 'candidates': len(accounts), 'meets_rule': meets,
-                **({'eligible': (sum(1 for account in accounts if account.get('main_rules', {}).get('eligible'))
+                **({'eligible': (sum(1 for account in accounts if not account.get('source_no_show') and account.get('main_rules', {}).get('eligible'))
                              if pool == 'main' and view.get('main_rules_version') in (2, 5) else
                              sum(1 for account in accounts if lazy_eligibility(account) is None) if pool == 'lazy' else meets),
                 'progress': next((account['main_outcome'] for account in accounts

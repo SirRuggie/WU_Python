@@ -30,6 +30,8 @@ export type OutcomeFilter = "all" | ParticipationOutcome;
 
 type OutcomeAccount = {
   pool: Pool;
+  /** UI-only season context for the Jan 2027 result contract. */
+  outcome_cycle?: string | null;
   main_outcome?: MainOutcome;
   attacks: number | null;
   stars: number | null;
@@ -90,7 +92,9 @@ const tones: Record<ParticipationOutcome, StatusTone> = {
 export function participationOutcome(
   account: OutcomeAccount,
   mainMinimum: number | null | undefined,
+  cycle?: string | null,
 ): ParticipationOutcome | null {
+  if (account.did_not_join === true) return "did_not_join";
   if (account.pool === "main" && account.main_outcome) {
     return {
       in_progress: "in_progress",
@@ -99,7 +103,6 @@ export function participationOutcome(
       missing: "main_missing",
     }[account.main_outcome.state] as ParticipationOutcome;
   }
-  if (account.did_not_join === true) return "did_not_join";
   if (account.assigned_clan_tag === null)
     return account.roster_filler === true ? "filler" : "not_assigned";
   if (account.pool === "main" && (mainMinimum ?? null) === null) return null;
@@ -109,6 +112,16 @@ export function participationOutcome(
   if (account.pool === "main")
     return account.attacks >= mainMinimum! ? "meets" : "below";
   if (account.stars === null) return "partial";
+  if (
+    (cycle ?? account.outcome_cycle ?? "") >= "2027-01" &&
+    (!Number.isInteger(account.attacks) ||
+      !Number.isInteger(account.stars) ||
+      account.attacks < 0 ||
+      account.attacks > 7 ||
+      account.stars < 0 ||
+      account.stars > account.attacks * 3)
+  )
+    return "partial";
   return lazyQualifies(account.attacks, account.stars) ? "meets" : "below";
 }
 
@@ -119,6 +132,7 @@ export function outcomeTone(outcome: ParticipationOutcome): StatusTone {
 export function outcomeCounts(
   accounts: OutcomeAccount[],
   mainMinimum: number | null | undefined,
+  cycle?: string | null,
 ): Record<OutcomeFilter, number> {
   const counts = {
     all: accounts.length,
@@ -134,7 +148,7 @@ export function outcomeCounts(
     not_assigned: 0,
   };
   for (const account of accounts) {
-    const outcome = participationOutcome(account, mainMinimum);
+    const outcome = participationOutcome(account, mainMinimum, cycle);
     if (outcome) counts[outcome] += 1;
   }
   return counts;
@@ -144,9 +158,11 @@ export function matchesOutcome(
   account: OutcomeAccount,
   filter: OutcomeFilter,
   mainMinimum: number | null | undefined,
+  cycle?: string | null,
 ): boolean {
   return (
-    filter === "all" || participationOutcome(account, mainMinimum) === filter
+    filter === "all" ||
+    participationOutcome(account, mainMinimum, cycle) === filter
   );
 }
 

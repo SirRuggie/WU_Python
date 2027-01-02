@@ -137,7 +137,16 @@ export function bonusClanState(clan: BonusStatusClan) {
 
 /** Card line: the meet count shows before a draw; a draw replaces it. */
 export function bonusClanCardText(clan: BonusStatusClan) {
-  if (clan.eligible != null) return `${clan.eligible} eligible`;
+  if (
+    bonusClanState(clan) === (clan.active ? "Draft" : "Inactive") &&
+    !["saved", "approved", "sent"].includes(clan.draw_state) &&
+    clan.progress?.state === "in_progress" &&
+    clan.progress?.progress_label &&
+    clan.progress.reasons.length === 0
+  )
+    return "In progress";
+  if (clan.eligible != null && clan.meets_rule !== null)
+    return `${clan.eligible} eligible · ${bonusClanState(clan)}`;
   if (["saved", "approved", "sent"].includes(clan.draw_state))
     return bonusClanState(clan);
   const count =
