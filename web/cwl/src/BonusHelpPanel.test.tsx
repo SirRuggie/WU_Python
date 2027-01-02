@@ -144,6 +144,18 @@ async function mount(seasonId = "1", step = "results") {
     ),
   );
 }
+function expectSeasonLabels(seasonId: string) {
+  const trigger = host.querySelector(".cwl-page-header .roster-menu-trigger");
+  const full = seasonId ? "November 2026" : "Select a season";
+  expect(trigger?.getAttribute("aria-label")).toBe(`Season: ${full}`);
+  expect(trigger?.querySelector(".roster-menu-full-current")?.textContent).toBe(
+    full,
+  );
+  const compact = trigger?.querySelector(".roster-menu-compact-current");
+  expect(compact?.textContent).toBe(seasonId ? "Nov 2026" : "Select");
+  expect(compact?.getAttribute("aria-hidden")).toBe("true");
+}
+
 it.each(["results", "rules", "draw", "approve", "announce"])(
   "keeps exactly one header help trigger on the %s step",
   async (step) => {
@@ -158,9 +170,7 @@ it.each(["results", "rules", "draw", "approve", "announce"])(
     expect(title.nextElementSibling).toBe(help());
     expect(help().title).toBe("How bonuses work");
     expect(help().type).toBe("button");
-    expect(
-      host.querySelector(".cwl-page-header .roster-menu-current")?.textContent,
-    ).toBe("November 2026");
+    expectSeasonLabels("1");
   },
 );
 it("is available with no season and without the Bonuses grant, with no reads or writes", async () => {
@@ -328,9 +338,7 @@ it.each([
       host.querySelectorAll('[aria-label="How bonuses work"]'),
     ).toHaveLength(1);
     expect(host.querySelector("h1")?.nextElementSibling).toBe(help());
-    expect(
-      host.querySelector(".cwl-page-header .roster-menu-current")?.textContent,
-    ).toBe(seasonId ? "November 2026" : "Select a season");
+    expectSeasonLabels(seasonId);
     const before = api.mock.calls.length;
     await act(async () => help().click());
     expect(panel()?.open).toBe(true);
@@ -341,9 +349,7 @@ it.each([
     await settle();
     expect(panel()).toBeNull();
     expect(document.activeElement).toBe(help());
-    expect(
-      host.querySelector(".cwl-page-header .roster-menu-current")?.textContent,
-    ).toBe(seasonId ? "November 2026" : "Select a season");
+    expectSeasonLabels(seasonId);
     expect(api.mock.calls).toHaveLength(before);
     expect(fetchMock).not.toHaveBeenCalled();
   },

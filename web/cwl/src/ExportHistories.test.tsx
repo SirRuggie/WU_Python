@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 vi.mock("./townHallRegistry", async () => {
-  const { townHallRegistryTestFixture } =
-    await import("./townHallRegistryTestFixture");
+  const { townHallRegistryTestFixture } = await import(
+    "./townHallRegistryTestFixture"
+  );
   return townHallRegistryTestFixture();
 });
 import { act } from "react";
@@ -170,7 +171,12 @@ it("uses the bound month before a free label, ISO fallback, then untouched free 
       <ExportWorkspace seasonId="1" seasons={rows} onSeasonChange={() => {}} />,
     ),
   );
-  expect(host.querySelector(".roster-menu-current")?.textContent).toBe(
+  const trigger = host.querySelector(".cwl-page-header .roster-menu-trigger");
+  expect(trigger?.getAttribute("aria-label")).toBe("Season: September 2026");
+  expect(trigger?.querySelector(".roster-menu-full-current")?.textContent).toBe(
     "September 2026",
   );
+  const compact = trigger?.querySelector(".roster-menu-compact-current");
+  expect(compact?.textContent).toBe("Sep 2026");
+  expect(compact?.getAttribute("aria-hidden")).toBe("true");
 });
