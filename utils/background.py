@@ -100,7 +100,7 @@ async def cancel_and_wait(tasks):
     return results
 
 
-async def run_periodic(name, job, interval, *, once=False, logger=None):
+async def run_periodic(name, job, interval, *, once=False, logger=None, stop_on_error=None):
     """Run serialized iterations, immediate first run then completion + interval.
 
     ``once=True`` observes exactly one iteration under an existing scheduler;
@@ -134,6 +134,9 @@ async def run_periodic(name, job, interval, *, once=False, logger=None):
                 raise
             except Exception as error:
                 state.last_error = type(error).__name__
+                if stop_on_error is not None and stop_on_error(error):
+                    logger.error("BLOCKED background job stopped job=%s error=%s", name, type(error).__name__)
+                    return False
                 log_failure(logger, name, error)
             else:
                 if result is not False:

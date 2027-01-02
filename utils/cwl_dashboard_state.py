@@ -5,8 +5,10 @@ in Mongo *before* its local commit/success response. Only one leased writer may
 publish. Ambiguous writes fence this process until authoritative recovery from Mongo.
 """
 
+import asyncio
 from contextlib import contextmanager
 from collections import OrderedDict
+from copy import deepcopy
 import threading
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -17,6 +19,7 @@ from pathlib import Path
 import sqlite3
 import shutil
 import tempfile
+import time
 import uuid
 import zlib
 from utils.ints import strict_int
@@ -224,26 +227,31 @@ def _current_snapshot(document):
                      else lease.astimezone(timezone.utc)) > utcnow())
 
 
-async def _snapshot_documents(collection, document):
+async def _snapshot_documents(collection, document, *, cached_parts=None):
     """Fetch complete immutable parts, rereading a missing manifest once."""
+    available = dict(cached_parts or {})
     for attempt in range(2):
         if not _current_snapshot(document):
             raise DashboardDurabilityError("CWL season hosting state unavailable.")
         if document.get("format") != 2:
             return document, None
         hashes = image_part_hashes(document)
-        cursor = collection.find({"_id": {"$in": hashes}})
-        try:
-            rows = await cursor.to_list(length=len(hashes) + 1)
-        finally:
-            await cursor.close()
-        parts = {}
-        expected = set(hashes)
+        parts = {digest: available[digest] for digest in hashes if digest in available}
+        missing = set(hashes) - set(parts)
+        rows = []
+        if missing:
+            cursor = collection.find({"_id": {"$in": [digest for digest in hashes if digest in missing]}})
+            try:
+                rows = await cursor.to_list(length=len(missing) + 1)
+            finally:
+                await cursor.close()
+        expected = missing
         for part in rows:
             if (not isinstance(part, dict) or not isinstance(part.get("_id"), str)
                     or part["_id"] not in expected or part["_id"] in parts):
                 raise DashboardDurabilityError("Unexpected or duplicate dashboard recovery part.")
             parts[part["_id"]] = part
+        available.update(parts)
         if len(parts) == len(hashes):
             return document, parts
         if attempt:
@@ -1099,7 +1107,40 @@ def lazy_hosting_clans(db):
         raise DashboardDurabilityError('Lazy CWL season unavailable.') from exc
 
 
-async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False):
+async def read_dashboard_snapshot_metadata(mongo):
+    """Read revision and lease fields without loading the recovery image."""
+    collection = mongo.cwl_dashboard_state.with_options(
+        read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
+    try:
+        document = await collection.find_one(
+            {'_id': 'warriors-united-dashboard'},
+            {'_id': 1, 'revision': 1, 'owner': 1, 'lease_until': 1, 'format': 1},
+        )
+        return _hosting_snapshot_metadata(document)
+    except DashboardDurabilityError:
+        raise
+    except Exception as exc:
+        raise DashboardDurabilityError('CWL season hosting state unavailable.') from exc
+
+
+def _hosting_snapshot_metadata(document):
+    """Validate metadata without requiring a currently active writer lease."""
+    if (not isinstance(document, dict)
+            or not strict_int(document.get('revision')) or document['revision'] < 0
+            or not isinstance(document.get('owner'), str) or not document['owner']
+            or not isinstance(document.get('lease_until'), datetime)
+            or not strict_int(document.get('format')) or document['format'] not in (1, 2)):
+        raise DashboardDurabilityError('CWL season hosting state unavailable.')
+    lease = document['lease_until']
+    lease = (lease.replace(tzinfo=timezone.utc) if lease.tzinfo is None
+             else lease.astimezone(timezone.utc))
+    return {'revision': int(document['revision']), 'owner': document['owner'],
+            'lease_until': lease, 'format': int(document['format'])}
+
+
+async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False,
+                                 include_metadata=False, cached_parts=None,
+                                 return_parts=False):
     """Read hosting rules from the published image without leasing or touching disk."""
     import asyncio
 
@@ -1112,18 +1153,101 @@ async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False):
         if not _current_snapshot(document):
             raise DashboardDurabilityError('CWL season hosting state unavailable.')
 
-        document, parts = await _snapshot_documents(collection, document)
+        document, parts = await _snapshot_documents(collection, document, cached_parts=cached_parts)
         def read():
             db = decode(document) if parts is None else decode(document, parts)
             try:
-                return read_rows(db)
+                result = read_rows(db)
+                if include_metadata:
+                    metadata = _hosting_snapshot_metadata(document)
+                    return {**result, 'snapshot_revision': metadata['revision'],
+                            'snapshot_owner': metadata['owner'],
+                            'snapshot_lease_until': metadata['lease_until']}
+                return result
             finally:
                 db.close()
-        return await asyncio.to_thread(read)
+        result = await asyncio.to_thread(read)
+        return (result, parts or {}) if return_parts else result
     except DashboardDurabilityError:
         raise
     except Exception as exc:
         raise DashboardDurabilityError('CWL season hosting state unavailable.') from exc
+
+
+async def read_lazy_hosting_snapshot(mongo):
+    """Read hosts bound to the revision and lease of the image actually decoded."""
+    return await _read_hosting_snapshot(mongo, lazy_hosting_clans, include_metadata=True)
+
+
+class LazyHostingSnapshotCache:
+    """Retain a verified host list through short dashboard read or lease failures."""
+
+    MAX_AGE_SECONDS = 6 * 60 * 60
+
+    def __init__(self, *, clock=time.monotonic):
+        self._clock = clock
+        self._snapshot = None
+        self._verified_at = None
+        self._lock = asyncio.Lock()
+        self._parts = {}
+
+    def _matches(self, snapshot, cycle, season_id):
+        return ((cycle is None or snapshot['cycle'] == cycle)
+                and (season_id is None or snapshot['season_id'] == season_id))
+
+    def _clear(self):
+        self._snapshot = None
+        self._verified_at = None
+        self._parts = {}
+
+    def _result(self, *, stale, reason=None):
+        age = self._clock() - self._verified_at
+        if age < 0 or (stale and age > self.MAX_AGE_SECONDS):
+            self._clear()
+            raise DashboardDurabilityError('Lazy CWL host list is too old.')
+        return {**deepcopy(self._snapshot), 'snapshot_stale': stale,
+                'snapshot_stale_reason': reason}
+
+    async def read(self, mongo, *, cycle=None, season_id=None):
+        """Use metadata reads normally and reload only a changed or absent image.
+
+        Known season and cycle constraints invalidate an older cached list even
+        when the dashboard cannot currently supply a replacement. A matching
+        revision read renews fallback age only while its writer lease is healthy.
+        Changed manifests reuse verified content-addressed parts still referenced.
+        """
+        async with self._lock:
+            if self._snapshot is not None and not self._matches(
+                    self._snapshot, cycle, season_id):
+                self._clear()
+            try:
+                metadata = await read_dashboard_snapshot_metadata(mongo)
+            except DashboardDurabilityError:
+                if self._snapshot is None:
+                    raise
+                return self._result(stale=True, reason='read_failed')
+            if metadata['lease_until'] <= utcnow():
+                if self._snapshot is None:
+                    raise DashboardDurabilityError('Lazy CWL host list is unavailable.')
+                return self._result(stale=True, reason='lease_expired')
+            if (self._snapshot is None
+                    or metadata['revision'] != self._snapshot['snapshot_revision']):
+                try:
+                    snapshot, parts = await _read_hosting_snapshot(
+                        mongo, lazy_hosting_clans, include_metadata=True,
+                        cached_parts=self._parts, return_parts=True,
+                    )
+                except DashboardDurabilityError:
+                    if self._snapshot is None:
+                        raise
+                    return self._result(stale=True, reason='read_failed')
+                if not self._matches(snapshot, cycle, season_id):
+                    self._clear()
+                    raise DashboardDurabilityError('Lazy CWL host list has another season.')
+                self._snapshot = snapshot
+                self._parts = parts
+            self._verified_at = self._clock()
+            return self._result(stale=False)
 
 
 async def read_lazy_hosting_clans(mongo):

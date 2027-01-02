@@ -26,8 +26,16 @@ class Store:
     async def own_reminders_enabled(self, tags):
         return self.own & set(tags)
 
+    async def get_status(self, tag):
+        return self.status.get(tag)
+
+    async def initialize_miss_tracking(self, tag, at):
+        row = self.status.setdefault(tag, {})
+        row.setdefault('miss_tracking_since', at)
+        return row['miss_tracking_since']
+
     async def record_status(self, tag, **values):
-        self.status[tag] = values
+        self.status[tag] = {**self.status.get(tag, {}), **values}
 
     async def claim_delivery(self, key, **values):
         if key in self.receipts:
@@ -51,7 +59,9 @@ def setup(monkeypatch):
     raw = NS(is_cwl=True,war_tag='#P2Q',state='inWar')
     hosts = dict(season_id=2,cycle='2026-12',clans=[dict(tag='#P2Y',name='Lazy')])
     monkeypatch.setattr(worker,'LazyCwlReminderStore',lambda db:store)
-    monkeypatch.setattr(worker,'read_lazy_hosting_clans',AsyncMock(side_effect=lambda db:hosts))
+    reader = AsyncMock(side_effect=lambda db, **kw: hosts)
+    monkeypatch.setattr(worker,'read_lazy_hosting_clans',reader)
+    monkeypatch.setattr(worker.dashboard,'LazyHostingSnapshotCache',lambda: NS(read=reader), raising=False)
     monkeypatch.setattr(reminders,'snapshot',lambda *_:war)
     monkeypatch.setattr(worker.coc_maintenance,'in_maintenance',lambda:False)
     bot = NS(rest=NS(fetch_channel=AsyncMock(return_value=NS(guild_id=reminders.GUILD_ID,type=0)),
@@ -130,7 +140,7 @@ def test_family_read_failure_records_failure_and_never_sends(setup, stage):
     assert asyncio.run(worker.scan_clan(*args)) is False
     bot.rest.create_message.assert_not_awaited()
     assert not store.receipts
-    assert store.status['#P2Y']['error'] == 'RuntimeError'
+    assert store.status['#P2Y']['error'] == ('Clash' if stage == 'scan' else 'Channel')
     assert store.status['#P2Y']['detail'].startswith('The bot could not check or send the reminders.')
     if stage == 'scan':
         args[1].get_current_war.assert_not_awaited()
