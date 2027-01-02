@@ -639,6 +639,45 @@ it("does not write when Save has no changes", async () => {
   );
 });
 
+it("disables the switch with the conflict notice until latest settings are loaded", async () => {
+  vi.useFakeTimers();
+  await render();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove 4h reminder"]',
+      )!
+      .click(),
+  );
+  value = {
+    ...value,
+    revision: "remote-two",
+    settings: { ...value.settings, minutes: [120] },
+  };
+  await act(async () => vi.advanceTimersByTimeAsync(30000));
+  const toggle = host.querySelector<HTMLInputElement>('[role="switch"]')!;
+  expect(toggle.disabled).toBe(true);
+  const noticeId = toggle.getAttribute("aria-describedby");
+  expect(noticeId).toBeTruthy();
+  const notice = document.getElementById(noticeId!);
+  expect(notice?.textContent).toContain("Settings changed by other staff");
+  expect(notice?.querySelector("button")?.textContent).toBe("Load latest");
+  await act(async () => toggle.click());
+  expect(vi.mocked(api).mock.calls.some(([, method]) => method === "PUT")).toBe(
+    false,
+  );
+  await click("Load latest");
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.getAttribute("aria-describedby")).toBeNull();
+  await act(async () => toggle.click());
+  expect(
+    vi.mocked(api).mock.calls.find(([, method]) => method === "PUT")?.[2],
+  ).toMatchObject({
+    revision: "remote-two",
+    settings: { enabled: true, minutes: [120] },
+  });
+});
+
 it("keeps an active miss visible after the clan enables its own reminders", async () => {
   const scheduledAt = "2027-01-01T23:55:00Z";
   value.clans[2] = {

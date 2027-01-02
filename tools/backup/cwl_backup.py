@@ -7,17 +7,20 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import zlib
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from dotenv import dotenv_values
 from botocore.exceptions import (
@@ -135,12 +138,15 @@ def command(args, env=None, capture=False):
             item.unlink(missing_ok=True)
 
 
-def dump_database(credentials, name, output):
+def dump_database(credentials, name, output, *, exclude_collection=None):
     """Retry a failed logical dump in fresh staging; never publish a partial dump."""
     for attempt in range(3):
         try:
-            command([MONGO_TOOLS / 'mongodump', '--config', credentials, '--db', name,
-                     '--gzip', '--out', output])
+            args = [MONGO_TOOLS / 'mongodump', '--config', credentials, '--db', name,
+                    '--gzip', '--out', output]
+            if exclude_collection is not None:
+                args += ['--excludeCollection', exclude_collection]
+            command(args)
             return
         except RuntimeError:
             if attempt == 2:
@@ -150,18 +156,139 @@ def dump_database(credentials, name, output):
             time.sleep((2, 5)[attempt])
 
 
-def dump_complete_databases(credentials, names, output, *, namespace=None):
-    """Retry an incomplete image once before publishing a logical backup."""
-    from tools.backup.dashboard_image import verify_export
-    from utils.mongo_routes import load_routes
-    namespace = namespace or load_routes()['cwl_dashboard_state']
+def dashboard_dump_query(credentials, namespace):
+    """Read the current manifest and retain every document outside part storage."""
+    from pymongo import MongoClient, ReadPreference
+    from pymongo.read_concern import ReadConcern
+    from utils.cwl_dashboard_state import DashboardDurabilityError, image_part_hashes
 
-    def export():
-        for name in names:
-            shutil.rmtree(output / name, ignore_errors=True)
+    # backup() creates this private JSON Mongo tools configuration itself.
+    settings = json.loads(credentials.read_text())
+    with MongoClient(settings['uri'], serverSelectionTimeoutMS=10000,
+                     connectTimeoutMS=10000, socketTimeoutMS=10000) as client:
+        collection = client[namespace.database][namespace.collection].with_options(
+            read_concern=ReadConcern('majority'), read_preference=ReadPreference.PRIMARY)
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+        # BSON dates store milliseconds. Validate extras against the exact date
+        # mongodump receives, including parts on that inclusive boundary.
+        cutoff = cutoff.replace(microsecond=cutoff.microsecond // 1000 * 1000)
+        head = collection.find_one({'_id': 'warriors-united-dashboard'})
+    if head is None:
+        raise DashboardDurabilityError('Dashboard recovery head is missing before export.')
+    hashes = image_part_hashes(head) if head.get('format') == 2 else []
+    return {'$or': [
+        {'$nor': [{'_id': {'$regex': '^[a-f0-9]{64}$'},
+                   'payload': {'$exists': True}, 'raw_bytes': {'$exists': True},
+                   'last_used_at': {'$exists': True}}]},
+        {'_id': {'$in': hashes}},
+        {'last_used_at': {'$gte': cutoff}},
+    ]}
+
+
+def dump_dashboard_collection(credentials, namespace, output):
+    """Keep a current image plus recent parts through concurrent logical exports."""
+    from bson import json_util
+    from pymongo.errors import PyMongoError
+    from tools.backup.dashboard_image import documents, verify_dashboard_dump
+    from utils.cwl_dashboard_state import DashboardDurabilityError, DashboardPartMissing, MAX_PART_RAW, image_part_hashes
+
+    for image_attempt in range(2):
+        for command_attempt in range(3):
+            with tempfile.TemporaryDirectory(dir=output.parent, prefix='dashboard-export-') as retry:
+                replacement = Path(retry)
+                try:
+                    query_filter = dashboard_dump_query(credentials, namespace)
+                except PyMongoError:
+                    if command_attempt == 2:
+                        raise
+                    print('Dashboard head read retry after temporary failure', flush=True)
+                    time.sleep((2, 5)[command_attempt])
+                    continue
+                requested = set(query_filter['$or'][1]['_id']['$in'])
+                cutoff = query_filter['$or'][2]['last_used_at']['$gte']
+                query = replacement / 'query.json'
+                query.write_text(json_util.dumps(query_filter))
+                os.chmod(query, 0o600)
+                try:
+                    command([MONGO_TOOLS / 'mongodump', '--config', credentials,
+                             '--db', namespace.database, '--collection', namespace.collection,
+                             '--queryFile', query, '--gzip', '--out', replacement])
+                except RuntimeError:
+                    if command_attempt == 2:
+                        raise
+                    print('Dashboard collection dump retry after temporary failure', flush=True)
+                    time.sleep((2, 5)[command_attempt])
+                    continue
+                try:
+                    count = verify_dashboard_dump(replacement, namespace=namespace)
+                except DashboardPartMissing:
+                    if image_attempt:
+                        raise
+                    break
+                exported = replacement / namespace.database / (namespace.collection + '.bson.gz')
+                rows = list(documents(exported))
+                head = next(row for row in rows if row.get('_id') == 'warriors-united-dashboard')
+                referenced = set(image_part_hashes(head)) if head.get('format') == 2 else set()
+                for row in rows:
+                    identity = row.get('_id')
+                    is_part = (isinstance(identity, str) and re.fullmatch('[a-f0-9]{64}', identity)
+                               and all(field in row for field in ('payload', 'raw_bytes', 'last_used_at')))
+                    if not is_part or identity in referenced:
+                        continue
+                    stamp = row['last_used_at']
+                    if isinstance(stamp, datetime) and stamp.tzinfo is None:
+                        stamp = stamp.replace(tzinfo=timezone.utc)
+                    raw_bytes = row['raw_bytes']
+                    if (not isinstance(stamp, datetime)
+                            or (identity not in requested and stamp < cutoff)
+                            or type(raw_bytes) is not int or not 0 < raw_bytes <= MAX_PART_RAW
+                            or not isinstance(row['payload'], bytes)):
+                        raise DashboardDurabilityError('Invalid extra dashboard recovery part in export.')
+                    decoder = zlib.decompressobj()
+                    try:
+                        raw = decoder.decompress(row['payload'], MAX_PART_RAW + 1)
+                    except zlib.error as error:
+                        raise DashboardDurabilityError('Invalid extra dashboard recovery part in export.') from error
+                    if (len(raw) != raw_bytes or not decoder.eof or decoder.unused_data
+                            or hashlib.sha256(raw).hexdigest() != identity):
+                        raise DashboardDurabilityError('Invalid extra dashboard recovery part in export.')
+                source = replacement / namespace.database
+                target = output / namespace.database
+                files = [
+                    source / (namespace.collection + suffix)
+                    for suffix in ('.bson.gz', '.metadata.json.gz')
+                ]
+                if not all(file.is_file() for file in files):
+                    raise RuntimeError('Incomplete dashboard collection export output')
+                try:
+                    with gzip.open(files[1], 'rt', encoding='utf-8') as stream:
+                        metadata = json.load(stream)
+                except (OSError, EOFError, ValueError) as error:
+                    raise RuntimeError('Invalid dashboard collection export metadata') from error
+                if (not isinstance(metadata, dict) or not isinstance(metadata.get('options', {}), dict)
+                        or not isinstance(metadata.get('indexes'), list)):
+                    raise RuntimeError('Invalid dashboard collection export metadata')
+                target.mkdir(parents=True, exist_ok=True)
+                for file in files:
+                    os.replace(file, target / file.name)
+                return count
+
+
+def dump_complete_databases(credentials, names, output, *, namespace=None):
+    """Dump each database while filtering old recovery parts at the source."""
+    from utils.mongo_routes import load_routes
+
+    namespace = namespace or load_routes()['cwl_dashboard_state']
+    databases = tuple(names)
+    for name in databases:
+        shutil.rmtree(output / name, ignore_errors=True)
+        if name == namespace.database:
+            dump_database(credentials, name, output, exclude_collection=namespace.collection)
+        else:
             dump_database(credentials, name, output)
-        return output
-    return verify_export(export, namespace=namespace, databases=names)
+    if namespace.database not in databases:
+        return 0
+    return dump_dashboard_collection(credentials, namespace, output)
 
 
 def restic_env(remote=False):

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -79,6 +80,7 @@ export default function LazyWarReminders({
   const [testBusy, setTestBusy] = useState(false);
   const [sampleClan, setSampleClan] = useState("");
   const [settingsChanged, setSettingsChanged] = useState(false);
+  const settingsChangedId = useId();
   const container = useRef<HTMLElement>(null);
   const clanFocus = useRef<{ element: HTMLElement; tag: string } | null>(null);
   const captureClanFocus = useCallback(() => {
@@ -396,7 +398,7 @@ export default function LazyWarReminders({
           >
             <h2>Schedule</h2>
             {settingsChanged && (
-              <p className="notice" role="status">
+              <p className="notice" role="status" id={settingsChangedId}>
                 Settings changed by other staff.{" "}
                 <button disabled={locked} onClick={() => void load(true)}>
                   Load latest
@@ -419,6 +421,10 @@ export default function LazyWarReminders({
               }
               hasChannel={!!data.settings.channel_id}
               switchBusy={switchBusy}
+              switchDisabled={settingsChanged}
+              switchDescribedBy={
+                settingsChanged ? settingsChangedId : undefined
+              }
               switchError={switchError}
               onToggle={(next) => void save(next)}
               onChange={(patch) =>

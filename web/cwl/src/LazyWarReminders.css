@@ -40,8 +40,6 @@
 }
 .lazy-channel-help > summary {
   min-height: 44px;
-  display: flex;
-  align-items: center;
   cursor: pointer;
 }
 .lazy-channel-help p {

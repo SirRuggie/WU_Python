@@ -42,7 +42,7 @@ def verify_dashboard_dump(dump, *, namespace=None, databases=None):
     if head.get('format') == 2:
         hashes = set(image_part_hashes(head))
         parts = {document['_id']: document for document in documents(path)
-                 if document.get('_id') in hashes}
+                 if isinstance(document.get('_id'), str) and document['_id'] in hashes}
     db = decode(head) if parts is None else decode(head, parts)
     db.close()
     return 1
