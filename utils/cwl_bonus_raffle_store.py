@@ -205,7 +205,21 @@ def main_approval_inputs(preview, *, saved=False):
 def main_approval_change(saved, current):
     before = main_approval_inputs(saved, saved=True)
     after = main_approval_inputs(current)
-    for field in dict.fromkeys([*before, *after]):
+    fields = list(dict.fromkeys([*before, *after]))
+
+    def message_priority(field):
+        if not field.startswith('account '):
+            return 5 if field in ('top_three', 'top_ties', 'draw_pool') else -1
+        label = field.split(' ', 2)[2]
+        if label in ('assignment', 'staff exclusion'):
+            return ('assignment', 'staff exclusion').index(label)
+        if label in ('attacks', 'stars', 'destruction'):
+            old, fresh = before.get(field) or (), after.get(field) or ()
+            if any(a is not None and b is not None and a != b for a, b in zip(old, fresh)):
+                return 2
+        return 3 if label == 'eligibility' else 4
+
+    for field in sorted(fields, key=message_priority):
         if before.get(field) != after.get(field):
             if field.startswith('account '):
                 _, tag, label = field.split(' ', 2)

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import CwlReturnStatus from "./CwlReturnStatus";
 import { formatDateTime } from "./format";
 import PriorWinner from "./PriorWinner";
@@ -15,6 +16,7 @@ type Props = {
   trigger: HTMLElement | null;
   busy: boolean;
   error: string;
+  actionError?: ReactNode;
   onCancel: () => void;
   onDirty: (dirty: boolean) => void;
   onSave: (flags: string[], overrideReason: string) => Promise<boolean>;
@@ -31,6 +33,7 @@ export default function BonusCandidateReview({
   trigger,
   busy,
   error,
+  actionError,
   onCancel,
   onDirty,
   onSave,
@@ -149,6 +152,7 @@ export default function BonusCandidateReview({
         onFlags={setFlags}
         onReason={setReason}
       />
+      {actionError}
       {error && (
         <p className="notice error" role="alert">
           {error}

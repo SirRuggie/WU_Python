@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import ActionPanel from "./ActionPanel";
 import type { RaffleAccount } from "./bonusRaffle";
@@ -8,6 +9,7 @@ export default function BonusMainExclusion({
   busy,
   readOnly,
   error,
+  actionError,
   onDirty,
   onCancel,
   onSave,
@@ -17,6 +19,7 @@ export default function BonusMainExclusion({
   busy: boolean;
   readOnly: boolean;
   error: string;
+  actionError?: ReactNode;
   onDirty: (dirty: boolean) => void;
   onCancel: () => void;
   onSave: (reason: string) => Promise<boolean>;
@@ -86,6 +89,7 @@ export default function BonusMainExclusion({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
+      {actionError}
       {error && <p role="alert">{error}</p>}
     </ActionPanel>
   );

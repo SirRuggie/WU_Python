@@ -977,20 +977,28 @@ export default function BonusWorkspace({
         headingRef={drawHeading}
       >
         {children}
-        {id === "rules" && actionError?.step === id && (
-          <div className="notice error" role="alert">
-            <p>{actionError.message}</p>
-            {actionError.conflict && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void loadActionLatest()}
-              >
-                Load latest
-              </button>
-            )}
-          </div>
-        )}
+        {id === "rules" &&
+          actionError?.step === id &&
+          ![
+            "account-review",
+            "main-exclusion",
+            "manual-candidates",
+            "send",
+            "refresh-results",
+          ].includes(actionError.action) && (
+            <div className="notice error" role="alert">
+              <p>{actionError.message}</p>
+              {actionError.conflict && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void loadActionLatest()}
+                >
+                  Load latest
+                </button>
+              )}
+            </div>
+          )}
       </BonusStepPanel>
     );
   };
@@ -1040,6 +1048,7 @@ export default function BonusWorkspace({
         />
       </CwlPageHeader>
       {actionError?.uncertain &&
+        actionError.action !== "refresh-results" &&
         (!data ||
           (actionError.action === "draw" && !!draw) ||
           (actionError.action === "approve" && (!draw || !!draw.approved_at)) ||
@@ -1112,6 +1121,8 @@ export default function BonusWorkspace({
           }}
         />
       )}
+      {actionError?.action === "refresh-results" &&
+        actionFailure("refresh-results")}
       {error && !(data && (candidateOpen || reviewAccount)) && (
         <div className="notice error" role="alert">
           {error}{" "}
@@ -1340,6 +1351,7 @@ export default function BonusWorkspace({
                           lookingUp={lookingUp}
                           canManage={canManage}
                           error={error}
+                          actionError={actionFailure("manual-candidates")}
                           tag={candidateTag}
                           reason={candidateReason}
                           lookup={candidateLookup}
@@ -1473,6 +1485,7 @@ export default function BonusWorkspace({
                     configuredChannel={
                       mainRules ? mainSetting?.channel_id || "" : undefined
                     }
+                    actionError={actionFailure("send")}
                     onSend={(channel, retry = false) =>
                       void mutate(
                         `/${draw!.id}/send`,
@@ -1490,6 +1503,7 @@ export default function BonusWorkspace({
                     busy={busy}
                     readOnly={!!draw || !canManage || !!archived}
                     error={error}
+                    actionError={actionFailure("main-exclusion")}
                     onDirty={setReviewDirty}
                     onCancel={async () => {
                       if (await canLeaveEditor()) closeReview();
@@ -1552,6 +1566,10 @@ export default function BonusWorkspace({
                         : undefined
                     }
                     error={error}
+                    actionError={
+                      actionFailure("account-review") ||
+                      actionFailure("manual-candidates")
+                    }
                     strikeWarning={
                       data.strike_warning_tag === reviewAccount.tag
                         ? data.strike_warning

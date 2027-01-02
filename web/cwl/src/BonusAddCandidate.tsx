@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { identifierInputProps } from "./inputProps";
 import type { RefObject } from "react";
 
@@ -17,6 +18,7 @@ type Props = {
   lookingUp: boolean;
   canManage: boolean;
   error: string;
+  actionError?: ReactNode;
   tag: string;
   reason: string;
   lookup: Lookup | null;
@@ -38,6 +40,7 @@ export default function BonusAddCandidate({
   lookingUp,
   canManage,
   error,
+  actionError,
   tag,
   reason,
   lookup,
@@ -116,6 +119,7 @@ export default function BonusAddCandidate({
               placeholder="Why this player enters this clan’s draw…"
             />
           </label>
+          {actionError}
           {error && (
             <p className="notice error" role="alert">
               {error}

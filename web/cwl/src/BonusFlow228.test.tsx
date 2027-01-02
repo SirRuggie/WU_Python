@@ -1859,8 +1859,18 @@ describe("418B approval and recovery", () => {
     await act(async () => button("Find player").click());
     await act(async () => button("Add candidate").click());
     expect(writes()).toHaveLength(1);
-    expect(button("Load latest")).toBeDefined();
-    await act(async () => button("Load latest").click());
+    const addition =
+      host
+        .querySelector('textarea[name="candidate-reason"]')!
+        .closest(".bonus-add-candidate") ||
+      host.querySelector('textarea[name="candidate-reason"]')!.parentElement!
+        .parentElement!;
+    expect(addition.querySelector('[role="alert"]')?.textContent).toContain(
+      "Candidate list changed",
+    );
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(button("Load latest", addition)).toBeDefined();
+    await act(async () => button("Load latest", addition).click());
     expect(
       host.querySelector<HTMLTextAreaElement>(
         'textarea[name="candidate-reason"]',
@@ -2129,4 +2139,250 @@ describe("418B approval and recovery", () => {
     await act(async () => Promise.resolve());
     expect(approvalCalls()).toHaveLength(1);
   });
+  const alerts = () =>
+    [...document.querySelectorAll('[role="alert"]')].map((n) => n.textContent);
+  const fail = (
+    data: object,
+    suffix: string,
+    error: ApiError,
+    recovered: object = data,
+  ) => {
+    let failed = false;
+    return api.mockImplementation((route: string, method?: string) => {
+      if (method && method !== "GET" && route.endsWith(suffix)) {
+        failed = true;
+        return Promise.reject(error);
+      }
+      if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+      if (route.endsWith("/preview")) return Promise.resolve(previewData);
+      if (route === "/announcement-channels")
+        return Promise.resolve({
+          channels: [{ id: "123456789012345678", name: "chat", type: 0 }],
+        });
+      if (route === "/announcement-roles")
+        return Promise.resolve({ roles: [] });
+      return Promise.resolve(failed ? recovered : data);
+    });
+  };
+  for (const [name, err] of [
+    ["409", new ApiError("Channel changed", 409)],
+    ["500", new ApiError("Server failed", 500)],
+    ["0", new ApiError("Network", 0)],
+  ] as const)
+    it("check clash failure is visible " + name, async () => {
+      await mount(savedPool("lazy"), "pool=lazy&clan=%238QQ&step=approve");
+      fail(savedPool("lazy"), "/refresh-results", err);
+      api.mockClear();
+      const b = [
+        ...document.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((x) => /Check Clash now/.test(x.textContent || ""));
+      if (!b) {
+        const menu = [
+          ...document.querySelectorAll<HTMLButtonElement>("button"),
+        ].filter((x) => x.getAttribute("aria-haspopup"));
+        for (const m of menu) {
+          await act(async () => m.click());
+          const c = [
+            ...document.querySelectorAll<HTMLElement>("button,[role=menuitem]"),
+          ].find((x) => /Check Clash now/.test(x.textContent || ""));
+          if (c) {
+            await act(async () => c.click());
+            break;
+          }
+        }
+      } else await act(async () => b.click());
+      expect(writes()).toHaveLength(1);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]).toContain(
+        name === "0" ? "Check the result before you try again" : err.message,
+      );
+      if (name === "0") {
+        expect(
+          api.mock.calls.filter(
+            (call) => call[0] === "/seasons/1/bonus-raffle",
+          ),
+        ).toHaveLength(1);
+        await act(async () => Promise.resolve());
+        expect(writes()).toHaveLength(1);
+      }
+      if (name === "409") {
+        await act(async () => button("Load latest").click());
+        expect(writes()).toHaveLength(1);
+      }
+    });
+  for (const [name, err] of [
+    ["409", new ApiError("Player changed", 409)],
+    ["500", new ApiError("Server failed", 500)],
+    ["0", new ApiError("Network", 0)],
+  ] as const) {
+    it(
+      "infractions failure is visible in the open editor " + name,
+      async () => {
+        await mount(base, "pool=lazy&clan=%232YQ&step=rules");
+        await act(async () =>
+          host
+            .querySelector<HTMLButtonElement>(
+              '.bonus-account-list [aria-label="Review Alpha"]',
+            )!
+            .click(),
+        );
+        const editor = () => document.querySelector(".bonus-review-editor")!;
+        const box = editor().querySelector<HTMLInputElement>(
+          'input[type="checkbox"]',
+        )!;
+        await act(async () => box.click());
+        fail(base, "/account-review", err);
+        const save = [
+          ...editor().querySelectorAll<HTMLButtonElement>("button"),
+        ].find((x) => /save/i.test(x.textContent || ""))!;
+        await act(async () => save.click());
+        expect(writes()).toHaveLength(1);
+        expect(editor().querySelectorAll('[role="alert"]')).toHaveLength(1);
+        expect(alerts()).toHaveLength(1);
+        if (name === "409") {
+          await act(async () => button("Load latest", editor()).click());
+          expect(
+            editor().querySelector<HTMLInputElement>('input[type="checkbox"]')!
+              .checked,
+          ).toBe(true);
+          expect(writes()).toHaveLength(1);
+        }
+      },
+    );
+  }
+
+  for (const st of ["results", "rules"])
+    it("exclusion failure is visible in the editor on " + st, async () => {
+      const acc = account("#P1", "Alpha", "#2YQ", {
+        pool: "main",
+        attacks: null,
+        stars: null,
+        source_complete: false,
+      });
+      const d = {
+        ...base,
+        main_rules_version: 5,
+        main_settings: [],
+        accounts: [acc],
+        allowances: { "#2YQ": allowance },
+      };
+      await mount(d, "pool=main&clan=%232YQ&step=" + st);
+      const open = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+        (x) =>
+          /^Review Alpha/.test(x.getAttribute("aria-label") || "") ||
+          /Review not checked|Review \d|Review players/.test(
+            x.textContent || "",
+          ),
+      );
+      expect(open).toBeDefined();
+      await act(async () => open!.click());
+      const ta = document.querySelector<HTMLTextAreaElement>(
+        "dialog[open] textarea, .bonus-review-editor textarea, [role=dialog] textarea",
+      )!;
+      await typeField(ta, "Typed staff reason");
+      const box = ta.closest("dialog, [role=dialog], section, form")!;
+      fail(d, "/main-exclusion", new ApiError("Results changed", 409));
+      const save = [...box.querySelectorAll<HTMLButtonElement>("button")].find(
+        (x) => /save|exclude/i.test(x.textContent || "") && !x.disabled,
+      )!;
+      await act(async () => save.click());
+      expect(writes()).toHaveLength(1);
+      expect(alerts()).toHaveLength(1);
+      expect(box.querySelector('[role="alert"]')?.textContent).toContain(
+        "Results changed",
+      );
+      await act(async () => button("Load latest", box).click());
+      expect(ta.value).toBe("Typed staff reason");
+      expect(writes()).toHaveLength(1);
+    });
+
+  for (const [name, err] of [
+    ["409", new ApiError("Channel changed", 409)],
+    ["500", new ApiError("Server failed", 500)],
+    ["0", new ApiError("Network", 0)],
+  ] as const)
+    it("MAINSEND " + name, async () => {
+      const d = {
+        ...savedPool("main"),
+        main_rules_version: 5,
+        main_settings: [
+          {
+            tag: "#8QQ",
+            name: "Lazy Two",
+            channel_id: "123456789012345678",
+            months: 2,
+          },
+        ],
+      };
+      (d.draws[0].snapshot as Record<string, unknown>).rules_version = 5;
+      d.draws[0].approved_at = "2026-11-12T00:00:00Z" as never;
+      await mount(base, "pool=main&clan=%238QQ&step=announce");
+      await act(async () => root.unmount());
+      host.remove();
+      fail(d, "/send", err, {
+        ...d,
+        draws: d.draws.map((draw) => ({
+          ...draw,
+          delivery: {
+            status: "sent",
+            channel_id: "123456789012345678",
+            pages: [{ page: 0, status: "sent" }],
+          },
+        })),
+      });
+      host = document.createElement("div");
+      document.body.append(host);
+      root = createRoot(host);
+      await act(async () =>
+        root.render(
+          <BonusWorkspace
+            seasonId="1"
+            seasons={[
+              { id: 1, label: "November", status: "draft", signup_open: true },
+            ]}
+            onSeasonChange={() => {}}
+            urlState="pool=main&clan=%238QQ&step=announce"
+            onUrlState={urlState}
+            onResults={results}
+          />,
+        ),
+      );
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const cb = host.querySelector<HTMLInputElement>(".bonus-check input")!;
+      api.mockClear();
+      await act(async () => cb.click());
+      const send = [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          ".bonus-announcement button",
+        ),
+      ].find((x) => /^Send/.test(x.textContent?.trim() || ""))!;
+      await act(async () => send.click());
+      const dlg = activeDialog();
+      if (dlg)
+        await act(async () =>
+          [...dlg.querySelectorAll("button")].at(-1)!.click(),
+        );
+      expect(writes()).toHaveLength(1);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]).toContain(
+        name === "0" ? "Check the result before you try again" : err.message,
+      );
+      if (name === "0") {
+        expect(host.textContent).toContain("Announcement sent");
+        expect(button("Send announcement")).toBeUndefined();
+        expect(
+          api.mock.calls.filter(
+            (call) => call[0] === "/seasons/1/bonus-raffle",
+          ),
+        ).toHaveLength(1);
+        await act(async () => Promise.resolve());
+        expect(writes()).toHaveLength(1);
+      }
+      if (name === "409") {
+        await act(async () => button("Load latest").click());
+        expect(writes()).toHaveLength(1);
+      }
+    });
 });

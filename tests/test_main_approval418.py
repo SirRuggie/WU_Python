@@ -409,10 +409,12 @@ def test_persisted_rule_changes_keep_draw_and_create_no_confirmation(change):
         draw = await fixture.saved_draw()
         saved = fixture.stored_draw(draw)
         with fixture.app['store'].tx() as db:
-            if change in ('attacks', 'stars'):
-                delta = 1 if change == 'attacks' else -1
-                db.execute('UPDATE participation_source_results SET ' + change + '=' + change + '+? WHERE season_id=?',
-                           (delta, fixture.sid))
+            if change == 'attacks':
+                db.execute('UPDATE participation_source_results SET attacks=attacks-1,'
+                           'stars=MIN(stars,(attacks-1)*3) WHERE season_id=?', (fixture.sid,))
+            elif change == 'stars':
+                db.execute('UPDATE participation_source_results SET stars=stars-1 WHERE season_id=?',
+                           (fixture.sid,))
             elif change == 'destruction':
                 row = db.execute('SELECT evidence_json FROM bonus_main_war_details WHERE season_id=? AND war_tag=?',
                                  (fixture.sid, fixture.tags[0])).fetchone()
@@ -428,7 +430,14 @@ def test_persisted_rule_changes_keep_draw_and_create_no_confirmation(change):
                            (fixture.sid,))
         response = await fixture.approval(draw)
         assert response.status == 409, await response.text()
+        expected = {'staff_exclusion': 'Staff exclusion', 'assignment': 'Assignment',
+                    'attacks': 'Attacks', 'stars': 'Stars', 'destruction': 'Destruction'}[change]
+        player = draw['snapshot']['eligible'][0]['player_name']
+        assert (await response.json())['error'] == (
+            f'{expected} changed for {player}. Load latest and review the saved draw'
+        )
         assert fixture.stored_draw(draw) == saved
+        assert json.loads(fixture.stored_draw(draw))['winners'] == json.loads(saved)['winners']
         assert fixture.decision_counts() == (0, 0, 0)
         assert fixture.transport.calls == []
     asyncio.run(fixture_case(check))
