@@ -1489,6 +1489,13 @@ async def force_sync(request):
     return web.json_response(result)
 
 
+def _worker_http_status(error):
+    status = getattr(error, "status_code", None)
+    if status is None:
+        status = getattr(error, "status", None)
+    return status if type(status) is int and 100 <= status <= 599 else None
+
+
 async def _worker(app):
     try:
         while True:
@@ -1504,13 +1511,22 @@ async def _worker(app):
                         "WHERE s.enabled=1 AND x.status='draft'"
                     ).fetchall()
                 ]
-            await app['store'].run_tx(__worker_transaction_1)
+            try:
+                await app['store'].run_tx(__worker_transaction_1)
+            except Exception as error:
+                logging.getLogger(__name__).error(
+                    "CWL result check season read failed error=%s http_status=%s",
+                    type(error).__name__, _worker_http_status(error),
+                )
+                continue
             for season_id in season_ids:
                 try:
                     await sync_season(app, season_id)
-                except Exception:
-                    # One season or provider outage must not stop later cycles.
-                    continue
+                except Exception as error:
+                    logging.getLogger(__name__).warning(
+                        "CWL result check failed season_id=%s error=%s http_status=%s",
+                        season_id, type(error).__name__, _worker_http_status(error),
+                    )
     except asyncio.CancelledError:
         raise
 
@@ -1525,6 +1541,11 @@ async def lifecycle(app):
             await task
         except asyncio.CancelledError:
             pass
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                "CWL result check cleanup found ended task error=%s http_status=%s",
+                type(error).__name__, _worker_http_status(error),
+            )
 
 
 def routes():
