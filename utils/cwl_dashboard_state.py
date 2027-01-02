@@ -227,26 +227,31 @@ def _current_snapshot(document):
                      else lease.astimezone(timezone.utc)) > utcnow())
 
 
-async def _snapshot_documents(collection, document):
+async def _snapshot_documents(collection, document, *, cached_parts=None):
     """Fetch complete immutable parts, rereading a missing manifest once."""
+    available = dict(cached_parts or {})
     for attempt in range(2):
         if not _current_snapshot(document):
             raise DashboardDurabilityError("CWL season hosting state unavailable.")
         if document.get("format") != 2:
             return document, None
         hashes = image_part_hashes(document)
-        cursor = collection.find({"_id": {"$in": hashes}})
-        try:
-            rows = await cursor.to_list(length=len(hashes) + 1)
-        finally:
-            await cursor.close()
-        parts = {}
-        expected = set(hashes)
+        parts = {digest: available[digest] for digest in hashes if digest in available}
+        missing = set(hashes) - set(parts)
+        rows = []
+        if missing:
+            cursor = collection.find({"_id": {"$in": [digest for digest in hashes if digest in missing]}})
+            try:
+                rows = await cursor.to_list(length=len(missing) + 1)
+            finally:
+                await cursor.close()
+        expected = missing
         for part in rows:
             if (not isinstance(part, dict) or not isinstance(part.get("_id"), str)
                     or part["_id"] not in expected or part["_id"] in parts):
                 raise DashboardDurabilityError("Unexpected or duplicate dashboard recovery part.")
             parts[part["_id"]] = part
+        available.update(parts)
         if len(parts) == len(hashes):
             return document, parts
         if attempt:
@@ -1134,7 +1139,8 @@ def _hosting_snapshot_metadata(document):
 
 
 async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False,
-                                 include_metadata=False):
+                                 include_metadata=False, cached_parts=None,
+                                 return_parts=False):
     """Read hosting rules from the published image without leasing or touching disk."""
     import asyncio
 
@@ -1147,7 +1153,7 @@ async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False,
         if not _current_snapshot(document):
             raise DashboardDurabilityError('CWL season hosting state unavailable.')
 
-        document, parts = await _snapshot_documents(collection, document)
+        document, parts = await _snapshot_documents(collection, document, cached_parts=cached_parts)
         def read():
             db = decode(document) if parts is None else decode(document, parts)
             try:
@@ -1160,7 +1166,8 @@ async def _read_hosting_snapshot(mongo, read_rows, *, missing_as_empty=False,
                 return result
             finally:
                 db.close()
-        return await asyncio.to_thread(read)
+        result = await asyncio.to_thread(read)
+        return (result, parts or {}) if return_parts else result
     except DashboardDurabilityError:
         raise
     except Exception as exc:
@@ -1180,8 +1187,9 @@ class LazyHostingSnapshotCache:
     def __init__(self, *, clock=time.monotonic):
         self._clock = clock
         self._snapshot = None
-        self._decoded_at = None
+        self._verified_at = None
         self._lock = asyncio.Lock()
+        self._parts = {}
 
     def _matches(self, snapshot, cycle, season_id):
         return ((cycle is None or snapshot['cycle'] == cycle)
@@ -1189,10 +1197,11 @@ class LazyHostingSnapshotCache:
 
     def _clear(self):
         self._snapshot = None
-        self._decoded_at = None
+        self._verified_at = None
+        self._parts = {}
 
     def _result(self, *, stale, reason=None):
-        age = self._clock() - self._decoded_at
+        age = self._clock() - self._verified_at
         if age < 0 or (stale and age > self.MAX_AGE_SECONDS):
             self._clear()
             raise DashboardDurabilityError('Lazy CWL host list is too old.')
@@ -1203,9 +1212,9 @@ class LazyHostingSnapshotCache:
         """Use metadata reads normally and reload only a changed or absent image.
 
         Known season and cycle constraints invalidate an older cached list even
-        when the dashboard cannot currently supply a replacement. Lease time
-        never extends fallback age measured since the last full decode. A
-        healthy unchanged revision can keep using its already verified image.
+        when the dashboard cannot currently supply a replacement. A matching
+        revision read renews fallback age only while its writer lease is healthy.
+        Changed manifests reuse verified content-addressed parts still referenced.
         """
         async with self._lock:
             if self._snapshot is not None and not self._matches(
@@ -1224,7 +1233,10 @@ class LazyHostingSnapshotCache:
             if (self._snapshot is None
                     or metadata['revision'] != self._snapshot['snapshot_revision']):
                 try:
-                    snapshot = await read_lazy_hosting_snapshot(mongo)
+                    snapshot, parts = await _read_hosting_snapshot(
+                        mongo, lazy_hosting_clans, include_metadata=True,
+                        cached_parts=self._parts, return_parts=True,
+                    )
                 except DashboardDurabilityError:
                     if self._snapshot is None:
                         raise
@@ -1233,7 +1245,8 @@ class LazyHostingSnapshotCache:
                     self._clear()
                     raise DashboardDurabilityError('Lazy CWL host list has another season.')
                 self._snapshot = snapshot
-                self._decoded_at = self._clock()
+                self._parts = parts
+            self._verified_at = self._clock()
             return self._result(stale=False)
 
 

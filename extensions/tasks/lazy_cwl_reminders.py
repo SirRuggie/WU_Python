@@ -105,6 +105,8 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
     eligible = True
     cancelled = False
     rejected = False
+    rollover_pending = False
+    proof_unavailable = False
     stage = 'Clash'
     now = datetime.now(timezone.utc)
     prior_identity = (prior.get('member_season_id'), prior.get('member_cycle'))
@@ -120,7 +122,7 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
         return await host_reader(db, cycle=config['_member_cycle'], season_id=config['_member_season_id'])
 
     async def still_current(*, for_send=True):
-        nonlocal eligible, reason, detail
+        nonlocal eligible, reason, detail, proof_unavailable
         if not await lazy_cwl_host_tag(db, tag):
             eligible = False
             detail = 'Awaiting in Family clans. No reminders are sent.'
@@ -128,6 +130,7 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
         try:
             hosts = await hosts_now()
         except dashboard.DashboardDurabilityError:
+            proof_unavailable = True
             reason = 'Dashboard data'
             return False
         if (hosts['season_id'] != config['_member_season_id']
@@ -167,7 +170,7 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
         if coc_maintenance.in_maintenance():
             reason, detail = 'Maintenance', MAINTENANCE_DETAIL
             return False
-        observed_cycle = getattr(current, 'season', None)
+        observed_cycle = getattr(getattr(current, 'league_group', None), 'season', None)
         if (isinstance(observed_cycle, str) and re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', observed_cycle)
                 and observed_cycle != config['_member_cycle']):
             eligible = False
@@ -177,6 +180,19 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
                   and bool(getattr(current, 'war_tag', None)))
         fresh_war = reminders.snapshot(current, tag) if is_cwl else None
         if fresh_war is not None:
+            if war is not None and war['start'] != fresh_war['start']:
+                # A restart can first see the next battle day. Reconcile the
+                # saved day before its identity and pending proof are replaced.
+                rollover_pending = True
+                await _record_misses(
+                    store, tag, clan['name'], config, prior, war,
+                    _window_checks(prior, war, config, now, None, pending),
+                    datetime.now(timezone.utc), host_eligible=eligible,
+                    eligibility_check=lambda: still_current(for_send=False),
+                )
+                if proof_unavailable:
+                    return False
+                rollover_pending = False
             war = fresh_war
             pending = bool(reminders.pending(war, 'remaining'))
             detail = 'Tracking battle day'
@@ -224,7 +240,7 @@ async def scan_clan(db, client, bot, links, config, clan, *, host_reader=None, s
         return False
     finally:
         # Cancellation must not certify a completed check or start new writes.
-        if not rejected and not cancelled and not asyncio.current_task().cancelling():
+        if not rollover_pending and not rejected and not cancelled and not asyncio.current_task().cancelling():
             finished = datetime.now(timezone.utc)
             checks = _window_checks(prior, war, config, now, reason, pending, finished=finished)
             await _record_misses(store, tag, clan['name'], config, prior, war, checks,

@@ -14,6 +14,8 @@ from utils import lazy_cwl_reminder_store as storage, war_reminders as reminders
 from utils.lazy_cwl_reminder_store import occurrence_key
 from test_lazy_reminder_missed420 import Receipts
 
+REAL_SNAPSHOT = reminders.snapshot
+
 TAG = '#P2Y'
 DUE = datetime(2027, 1, 5, 19, tzinfo=timezone.utc)
 START = DUE - timedelta(hours=23)
@@ -257,7 +259,7 @@ def test_cancelled_check_does_not_certify_completion_or_write_misses(case):
 def test_known_january_war_rejects_cached_december_hosts(case):
     case.config['_member_cycle'] = '2026-12'
     case.hosts['cycle'] = '2026-12'
-    case.raw.season = '2027-01'
+    case.raw.league_group = NS(season='2027-01')
     asyncio.run(case.scan(DUE))
     assert receipts(case) == []
     assert case.store.status.rows[TAG]['error'] == 'Dashboard data'
@@ -391,3 +393,97 @@ def test_accepted_lazy_send_with_rejected_completion_stops_without_followup_writ
     assert len(receipts(case)) == 1 and receipts(case)[0]['status'] == 'sending'
     assert len([r for r in caplog.records if 'BLOCKED' in r.getMessage()]) == 1
     assert 'private validator detail' not in caplog.text
+
+
+
+@pytest.mark.parametrize('cycle,expected', [('2027-02', 0), ('2027-01', 1), (None, 1)])
+def test_real_clan_war_reads_its_league_group_month(case, monkeypatch, cycle, expected):
+    import coc
+    def formatted(at):
+        return at.strftime('%Y%m%dT%H%M%S.000Z')
+    group = coc.ClanWarLeagueGroup(data={'state': 'inWar', 'season': cycle,
+                                        'clans': [], 'rounds': []}, client=None) if cycle else None
+    side = {'tag': TAG, 'name': 'Fixture Lazy', 'members': [
+        {'tag': '#P22', 'name': 'Fixture player', 'townhallLevel': 16,
+         'mapPosition': 1, 'attacks': []}]}
+    raw = coc.ClanWar(data={'state': 'inWar', 'tag': '#G2Y', 'teamSize': 1,
+        'startTime': formatted(START), 'endTime': formatted(END),
+        'preparationStartTime': formatted(START - timedelta(days=1)),
+        'clan': side, 'opponent': {**side, 'tag': '#Q2Y'}},
+        client=None, clan_tag=TAG, league_group=group)
+    assert not hasattr(raw, 'season') and isinstance(raw, coc.ClanWar)
+    monkeypatch.setattr(reminders, 'snapshot', REAL_SNAPSHOT)
+    case.client.get_current_war.return_value = raw
+    asyncio.run(case.scan(DUE + timedelta(minutes=1)))
+    assert case.bot.rest.create_message.await_count == expected
+    if not expected:
+        assert receipts(case) == []
+
+
+@pytest.mark.parametrize('guard', [None, 'no_pending', 'disabled', 'newer_schedule', 'wrong_host', 'claimed', 'own', 'no_tracking', 'new_host'])
+def test_restart_with_next_war_reconciles_saved_day_before_replacing_it(case, guard):
+    async def run():
+        await case.scan(DUE - timedelta(minutes=10))
+        old = deepcopy(case.store.status.rows[TAG])
+        if guard == 'no_pending': case.store.status.rows[TAG]['war_pending'] = False
+        if guard == 'no_tracking': case.store.status.rows[TAG].pop('miss_tracking_since')
+        if guard == 'new_host': case.store.status.rows[TAG]['host_eligible'] = False
+        if guard == 'own': case.store.own_reminders_enabled.return_value = {TAG}
+        if guard == 'disabled':
+            case.config['enabled'] = False
+            case.store.settings.rows['lazy-cwl']['enabled'] = False
+        if guard == 'newer_schedule':
+            case.config['updated_at'] = DUE + timedelta(minutes=1)
+            case.store.settings.rows['lazy-cwl']['updated_at'] = case.config['updated_at']
+        if guard == 'wrong_host': case.hosts['clans'] = []
+        if guard == 'claimed':
+            await case.store.claim_delivery(occurrence_key(TAG, START, '60'),
+                                            status='sending', clan_tag=TAG)
+        case.war.update(start=START + timedelta(days=1), end=END + timedelta(days=1))
+        case.clock.current = END + timedelta(minutes=30)
+        clan = {'tag': TAG, 'name': 'Synthetic Lazy'}
+        await worker.scan_clan(case.db, case.client, case.bot, case.links, dict(case.config), clan)
+        await worker.scan_clan(case.db, case.client, case.bot, case.links, dict(case.config), clan)
+        if guard != 'own':
+            assert case.store.status.rows[TAG]['war_start'] == START + timedelta(days=1)
+        missed = [row for row in receipts(case) if row['status'] == 'missed']
+        assert len(missed) == (1 if guard is None else 0)
+        if missed:
+            assert missed[0]['war_start'] == START and missed[0]['war_end'] == END
+            assert missed[0]['scheduled_at'] == DUE and missed[0]['reason'] == 'Not running'
+        if guard == 'claimed': assert receipts(case)[0]['status'] == 'sending'
+    asyncio.run(run())
+    case.bot.rest.create_message.assert_not_awaited()
+
+
+
+@pytest.mark.parametrize('failure', ['host_read', 'receipt_before_insert', 'receipt_after_insert'])
+def test_rollover_preserves_old_proof_during_transient_failure_then_recovers(case, failure):
+    async def run():
+        await case.scan(DUE - timedelta(minutes=10))
+        before = deepcopy(case.store.status.rows[TAG])
+        case.war.update(start=START + timedelta(days=1), end=END + timedelta(days=1))
+        at = END + timedelta(minutes=30)
+        reader = AsyncMock(return_value=case.hosts)
+        original_insert = case.store.deliveries.insert_one
+        if failure == 'host_read':
+            reader.side_effect = worker.dashboard.DashboardDurabilityError('synthetic unavailable')
+        else:
+            async def failed_insert(row):
+                if failure == 'receipt_after_insert':
+                    await original_insert(row)
+                raise TimeoutError('synthetic uncertain storage')
+            case.store.deliveries.insert_one = failed_insert
+        assert await case.scan(at, host_reader=reader) is False
+        assert case.store.status.rows[TAG] == before
+        reader.side_effect = None
+        case.store.deliveries.insert_one = original_insert
+        await case.scan(at + timedelta(minutes=1), host_reader=reader)
+        await case.scan(at + timedelta(minutes=2), host_reader=reader)
+        missed = [r for r in receipts(case) if r['status'] == 'missed']
+        assert len(missed) == 1
+        assert missed[0]['war_start'] == START and missed[0]['scheduled_at'] == DUE
+        assert missed[0]['reason'] == 'Not running'
+        assert case.store.status.rows[TAG]['war_start'] == START + timedelta(days=1)
+    asyncio.run(run())
+    case.bot.rest.create_message.assert_not_awaited()

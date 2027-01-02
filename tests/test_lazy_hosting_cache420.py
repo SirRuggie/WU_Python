@@ -245,7 +245,7 @@ def test_monotonic_clock_regression_invalidates_fallback():
 
 
 @pytest.mark.parametrize('failure', ['lease', 'metadata', 'new-image'])
-def test_healthy_unchanged_revision_past_six_hours_cannot_extend_stale_fallback(failure):
+def test_healthy_unchanged_revision_renews_fallback_only_on_good_checks(failure):
     async def run():
         clock = [0.0]
         collection = Collection(*image(1))
@@ -265,7 +265,96 @@ def test_healthy_unchanged_revision_past_six_hours_cannot_extend_stale_fallback(
         else:
             collection.document['revision'] = 18
             collection.fail_image = True
+        assert (await cache.read(mongo(collection)))['snapshot_stale']
+        clock[0] += 6 * 60 * 60
+        assert (await cache.read(mongo(collection)))['snapshot_stale']
+        clock[0] += .001
         with pytest.raises(state.DashboardDurabilityError):
             await cache.read(mongo(collection))
-        assert collection.image_reads == (2 if failure == 'new-image' else 1)
+        assert collection.image_reads == (4 if failure == 'new-image' else 1)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('image_format', [1, 2])
+def test_sixty_changed_revisions_read_only_new_content_parts(image_format, capsys):
+    from bson import BSON
+    from utils.cwl_dashboard_parts import encode_parts
+
+    async def run():
+        db = state.decode(image(1)[0])
+        db.execute('CREATE TABLE unrelated_updates(id INTEGER PRIMARY KEY, value)')
+        db.execute("INSERT INTO unrelated_updates VALUES(1,'initial')")
+        class Measured(Collection):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.bytes = 0
+                self.requested_parts = []
+            async def find_one(self, query, projection=None):
+                result = await super().find_one(query, projection)
+                self.bytes += len(BSON.encode(result))
+                return result
+            def find(self, query):
+                self.requested_parts.append(set(query['_id']['$in']))
+                self.bytes += sum(len(BSON.encode(self.parts[key])) for key in query['_id']['$in'] if key in self.parts)
+                return super().find(query)
+        collection = Measured(*image(1))
+        cache = state.LazyHostingSnapshotCache()
+        held = set()
+        expected_part_documents = 0
+        previous_part_documents = previous_bytes = first_parts = 0
+        try:
+            for check in range(60):
+                db.execute('UPDATE unrelated_updates SET value=?', (f'unrelated {check}',))
+                if image_format == 2:
+                    head, parts = encode_parts(db)
+                else:
+                    head, parts = state.encode(db), {}
+                head.update(_id=HEAD_ID, revision=check, owner='fixture',
+                            lease_until=state.utcnow() + timedelta(minutes=2))
+                previous_bytes += len(BSON.encode(head)) + sum(len(BSON.encode(part)) for part in parts.values())
+                previous_part_documents += len(parts)
+                if check == 0:
+                    first_parts = len(parts)
+                collection.document = head
+                collection.parts.update(parts)
+                referenced = set(head.get('parts', []))
+                expected_missing = referenced - held
+                before = len(collection.requested_parts)
+                result = await cache.read(mongo(collection), cycle='2027-01')
+                assert result['snapshot_revision'] == check
+                assert result['clans'][0]['tag'] == '#P2Y'
+                assert set(cache._parts) == referenced
+                if expected_missing:
+                    assert collection.requested_parts[before:] == [expected_missing]
+                else:
+                    assert len(collection.requested_parts) == before
+                expected_part_documents += len(expected_missing)
+                held = referenced
+            assert collection.small_reads == collection.image_reads == 60
+            print(json.dumps({'format': image_format, 'checks': 60,
+                              'head_reads': collection.image_reads, 'metadata_reads': collection.small_reads,
+                              'part_batches': collection.part_reads, 'part_documents': expected_part_documents,
+                              'initial_part_documents': first_parts,
+                              'previous_part_documents': previous_part_documents,
+                              'previous_returned_bson_bytes': previous_bytes,
+                              'returned_bson_bytes': collection.bytes}))
+        finally:
+            db.close()
+    asyncio.run(run())
+
+
+def test_reused_corrupt_part_fails_validation_and_unreferenced_parts_are_dropped():
+    async def run():
+        collection = Collection(*image(2))
+        cache = state.LazyHostingSnapshotCache()
+        await cache.read(mongo(collection))
+        digest = next(iter(cache._parts))
+        cache._parts[digest]['payload'] = b'corrupt fixture'
+        collection.document['revision'] = 18
+        result = await cache.read(mongo(collection))
+        assert result['snapshot_stale'] and result['snapshot_revision'] == 17
+        assert collection.part_reads == 1
+        collection.document, _ = image(1, 19)
+        result = await cache.read(mongo(collection))
+        assert not result['snapshot_stale'] and cache._parts == {}
     asyncio.run(run())
