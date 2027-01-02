@@ -460,7 +460,8 @@ was invented. The small wrapper is `tools/backup/cwl_backup.py`.
   tries at 0/10/30 s). If the copy still fails, the backup keeps the previous artwork copy, logs one
   warning and still saves the SQLite snapshot. The monitor alerts only when the artwork copy has failed
   for over 6 hours. Added after the 2026-11-22 R2 `InternalError` incident.
-- `cwl-mongo-backup.timer`: hourly at minute 02; all visible application databases,
+- `cwl-mongo-backup.timer`: every 6 hours at minute 02, at 00:02, 06:02, 12:02
+  and 18:02 host local time; all visible application databases,
   excluding Mongo internal `admin`, `local`, and `config` databases. Includes
   production `settings` and `database`; the bot stays online.
 - `cwl-backup-check.timer`: daily at 04:17 host local time; reads all repository
@@ -628,7 +629,7 @@ server and a clearly labeled setup message was delivered successfully.
 
 Failure signals: missing/failed service, disabled/stopped backup timer, disabled
 R2 copying, or missing/invalid/overdue local and remote success timestamps.
-Freshness allowances are 20 minutes for CWL, 90 minutes for Mongo, and 30 hours
+Freshness allowances are 20 minutes for CWL, 7.5 hours for Mongo, and 30 hours
 for daily restore verification. Inspection failure is itself an incident.
 An independent lock allows this monitor to detect backups stuck holding the
 backup lock. No production data is changed to simulate failures.
@@ -1346,6 +1347,8 @@ assets and unauthenticated lookup protection checked. No live signup was added.
 
 ### Hourly Mongo backups (2026-11-01)
 
+Replaced by **MongoDB backups each 6 hours (2027-01-01)** below.
+
 Ruggie approved moving only `cwl-mongo-backup.timer` to hourly at minute 02.
 The source timer keeps `Persistent=true`; dump format/compression, retention,
 Restic copying and verification are unchanged. The Mongo freshness allowance is
@@ -1355,6 +1358,30 @@ dashboard `cwl-backup.timer` remains every five minutes. This reduces full Mongo
 dumps from 96 to 24 per day; actual client-transfer estimates belong to the
 read-only Mongo audit rather than assuming stored/compressed size equals wire
 traffic. The intended Mongo recovery window becomes one hour plus job runtime.
+
+### MongoDB backups each 6 hours (2027-01-01)
+
+Ruggie approved the 6-hour schedule on 2027-01-01 in the "Build roster delay"
+thread. The source timer runs at 00:02, 06:02, 12:02 and 18:02 host local time
+with persistent scheduling. The monitor allows 7.5 hours between Mongo success
+timestamps: the 6-hour interval, the extra hour when daylight saving time ends,
+and a 30-minute allowance. A failed job still alerts immediately through the
+service result.
+
+Shaka's read-only audit on 2026-12-31 measured 48.7 MB uncompressed per full
+Mongo backup. At 24 runs per day, the estimated weekly transfer is about
+8.2 GB against the Atlas Free 10 GB outbound limit over 7 days. Four daily
+runs reduce that estimate to about 1.4 GB per week. The audit found 25 of 26
+unconfirmed dashboard saves from December 20 through 31 at minute :03 or :04,
+during a backup. On December 17, 27 and 28, backups took 22–25 seconds and no
+save failed; other observed runs took 125–177 seconds. The inference is that
+outbound-limit pressure slows Atlas on many days; these observations do not
+establish that it caused the save failures.
+
+The possible MongoDB data loss is now up to 6 hours plus backup run time.
+Install the monitor code before switching the timer so that the previous
+90-minute allowance cannot raise false overdue alerts. The install and its
+scheduled-run checks are performed separately after review.
 
 ### Tasks page cleanup (2026-11-11)
 
