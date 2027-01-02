@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import time
+from functools import partial
 from contextlib import suppress
 
 from utils.cwl_dashboard_state import DashboardDurabilityError, DashboardDurabilityAttention
@@ -46,7 +48,30 @@ async def lifecycle(app):
                     )
                 degraded = True
 
+    async def maintain_parts():
+        while True:
+            await asyncio.sleep(300)
+            # A separate ordered job runs between whole save/recovery operations.
+            # Cleanup owns its bounded deadline and never fences a failed pass.
+            try:
+                deadline = time.monotonic() + 10
+                first = True
+                while time.monotonic() < deadline:
+                    result = await app["store"].run_writer(
+                        partial(durability.cleanup_parts, refresh=first))
+                    first = False
+                    if not result or result.get("status") != "complete" or result.get("deleted", 0) < 20:
+                        break
+                    # Each batch is a new admission to the ordered writer. Saves
+                    # queued during the previous batch go ahead of the next one.
+                    await asyncio.sleep(0)
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Dashboard part maintenance unavailable (%s)", type(error).__name__
+                )
+
     worker = asyncio.create_task(renew())
+    maintenance = asyncio.create_task(maintain_parts())
     try:
         yield
     finally:
@@ -54,6 +79,9 @@ async def lifecycle(app):
         if role_backup is not None:
             with suppress(Exception):
                 await role_backup
+        maintenance.cancel()
+        with suppress(asyncio.CancelledError):
+            await maintenance
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker

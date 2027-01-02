@@ -205,22 +205,41 @@ def test_saved_weights_connection_close_on_query_failure(monkeypatch):
     assert opened[0].closed
 
 
+class PartCursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def close(self):
+        pass
+
+
 class Collection:
     def __init__(self):
         self.doc = None
+        self.parts = {}
         self.fail = None
 
-    def matches(self, query):
-        if self.doc is None:
+    def matches(self, query, document=None):
+        document = self.doc if document is None else document
+        if document is None:
             return False
         for key, value in query.items():
             if key == '$or':
-                if not any(self.matches(item) for item in value):
+                if not any(self.matches(item, document) for item in value):
                     return False
             elif isinstance(value, dict) and '$lte' in value:
-                if self.doc[key] > value['$lte']:
+                if document[key] > value['$lte']:
                     return False
-            elif self.doc.get(key) != value:
+            elif isinstance(value, dict) and '$gt' in value:
+                if document[key] <= value['$gt']:
+                    return False
+            elif isinstance(value, dict) and '$in' in value:
+                if document.get(key) not in value['$in']:
+                    return False
+            elif document.get(key) != value:
                 return False
         return True
 
@@ -237,9 +256,33 @@ class Collection:
             self.doc.update(deepcopy(update.get('$set', {})))
             for key, value in update.get('$inc', {}).items():
                 self.doc[key] += value
+            for key in update.get('$unset', {}):
+                self.doc.pop(key, None)
         if self.fail == 'after':
             raise RuntimeError('lost acknowledgement')
         return SimpleNamespace(matched_count=int(matches))
+
+    def find(self, query, projection=None):
+        rows = [deepcopy(row) for row in [self.doc, *self.parts.values()]
+                if row is not None and self.matches(query, row)]
+        if projection:
+            rows = [{key: value for key, value in row.items() if projection.get(key)} for row in rows]
+        return PartCursor(rows)
+
+    def find_one(self, query):
+        return next(iter(self.find(query)), None)
+
+    def bulk_write(self, operations, **kwargs):
+        for operation in operations:
+            key = operation._filter['_id']
+            self.parts.setdefault(key, deepcopy(operation._doc['$setOnInsert']))
+        return SimpleNamespace(acknowledged=True)
+
+    def update_many(self, query, update):
+        rows = [row for row in self.parts.values() if self.matches(query, row)]
+        for row in rows:
+            row.update(deepcopy(update.get('$set', {})))
+        return SimpleNamespace(matched_count=len(rows))
 
     def find_one_and_update(self, query, update, **kwargs):
         result = self.update_one(query, update)
@@ -479,7 +522,7 @@ def test_local_commit_failure_fences_process_but_mongo_has_saved_change(setup, m
             with store.tx() as db:
                 db.execute('UPDATE roster_entries SET manual_weight=155000')
     assert owner.poisoned
-    recovered = decode(collection.doc)
+    recovered = decode(collection.doc, collection.parts)
     try:
         assert recovered.execute('SELECT manual_weight FROM roster_entries').fetchone()[0] == 155000
     finally:
