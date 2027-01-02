@@ -9,6 +9,7 @@ type Props = {
   accounts: RaffleAccount[];
   minimum: number | null;
   mainRules?: boolean;
+  progressLabel?: string;
   onReview?: (account: RaffleAccount, opener: HTMLElement) => void;
   busy: boolean;
 };
@@ -20,11 +21,13 @@ export default function BonusResultsStep({
   accounts,
   minimum,
   mainRules = false,
+  progressLabel,
   onReview,
   busy,
 }: Props) {
   return (
     <>
+      {progressLabel && <p className="bonus-step-note">{progressLabel}</p>}
       <BonusBlockers lines={lines} fix={fix} />
       <BonusAccountList
         accounts={accounts}

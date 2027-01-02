@@ -23,6 +23,9 @@ export type ResultsUrlState = {
   view?: "steps";
 };
 const outcomes = [
+  "in_progress",
+  "main_failed",
+  "main_missing",
   "all",
   "meets",
   "below",

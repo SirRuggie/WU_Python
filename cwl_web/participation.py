@@ -257,6 +257,16 @@ async def get_participation(request):
         )
         from utils.cwl_bonus_raffle_store import RaffleStore
         RaffleStore(db, season_id).enrich_prior_winners(accounts, settings['cycle'])
+        from utils.cwl_main_bonuses import applies
+        if applies(settings['cycle']):
+            from .bonuses import _view
+            rules_view = RaffleStore(db, season_id).enrich_view(_view(db, season_id))
+            outcomes = {row['tag']: row for row in rules_view['accounts'] if row['pool'] == 'main'}
+            for account in accounts:
+                source = outcomes.get(account['tag'])
+                if (source and account['pool'] == 'main'
+                        and account.get('assigned_clan_tag') == source.get('assigned_clan_tag')):
+                    account['main_outcome'] = source.get('main_outcome')
         scope_counts = {'current_signups': len(current), 'saved_history': len(saved)}
     await _store(request).run_tx(_get_participation_transaction_1)
     return web.json_response({

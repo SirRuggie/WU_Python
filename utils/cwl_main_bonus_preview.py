@@ -44,8 +44,9 @@ def _distinct(values):
 
 
 def _account(account, minimum, clan_tag, war_tags, wars, observations,
-             war_numbers, unavailable_tags, missing_rounds):
+             war_numbers, unavailable_tags, missing_rounds, *, remaining_wars=None, allow_missing_attacks=False):
     failures, reasons = [], []
+    unknown_attack_wars = set(missing_rounds)
     # Real December awards do not exclude a hypothetical January-rule candidate.
     reason = eligibility({**account, 'already_confirmed_this_cycle': False}, minimum)
     no_show = bool(account.get('source_no_show'))
@@ -69,14 +70,23 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
             evidence_complete = False
             continue
         details = {'war_tag': war_tag, 'war_number': number}
+        old = observations.get(war_tag, {})
+        observed_members = old.get('members', {})
+        observed_member = observed_members.get(account['tag']) if isinstance(observed_members, dict) else None
+        observed_attacks = observed_member.get('attacks') if isinstance(observed_member, dict) else None
+        observed_stars = observed_member.get('stars') if isinstance(observed_member, dict) else None
+        observed_total_known = bool(old.get('ended') and type(observed_attacks) is int
+                                    and 0 <= observed_attacks <= 1 and type(observed_stars) is int
+                                    and 0 <= observed_stars <= observed_attacks * 3)
+        if observed_total_known:
+            unknown_attack_wars.discard(number)
         war = wars.get(war_tag)
         side = next((war[key] for key in ('clan', 'opponent')
                      if war and isinstance(war.get(key), dict) and war[key].get('tag') == clan_tag), None)
         if side is None:
-            old = observations.get(war_tag, {})
-            members = old.get('members', {})
-            member = members.get(account['tag']) if isinstance(members, dict) else None
-            if old.get('ended') and isinstance(member, dict) and member.get('attacks') == 0:
+            if not observed_total_known:
+                unknown_attack_wars.add(number)
+            if old.get('ended') and isinstance(observed_member, dict) and observed_member.get('attacks') == 0:
                 failures.append(_failure('missed_attack', 'Missed attack', **details))
             message = (f'War {number} data no longer available from Clash' if war_tag in unavailable_tags
                        else f'War {number} results were not captured')
@@ -89,16 +99,22 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
         if not member_rows:
             # Only a full lineup can prove a bench rather than a missing row.
             if not _complete_lineup(side, size):
+                if not observed_total_known:
+                    unknown_attack_wars.add(number)
                 reasons.append(_failure('lineup_incomplete', f'War {number} lineup data is incomplete', **details))
                 evidence_complete = False
             continue
         if len(member_rows) != 1:
+            if not observed_total_known:
+                unknown_attack_wars.add(number)
             reasons.append(_failure('lineup_incomplete', f'War {number} lineup data is incomplete', **details))
             evidence_complete = False
             continue
         member = member_rows[0]
         attacks = member.get('attacks')
         if not isinstance(attacks, list):
+            if not observed_total_known:
+                unknown_attack_wars.add(number)
             reasons.append(_failure('attack_data_incomplete', f'War {number} attack data is incomplete', **details))
             evidence_complete = False
             continue
@@ -133,9 +149,11 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
                     'out_of_range', f'Out of range: #{own_position} attacked #{defender_position}',
                     **details, attacker_position=own_position, defender_position=defender_position,
                 ))
-    if type(minimum) is int and type(account.get('attacks')) is int and account['attacks'] < minimum:
+    possible_extra = len(unknown_attack_wars) if allow_missing_attacks else 0
+    if (type(minimum) is int and type(account.get('attacks')) is int
+            and account['attacks'] + (remaining_wars or 0) + possible_extra < minimum):
         failures.append(_failure('below_minimum', f'Below minimum: {account["attacks"]} of {minimum} attacks'))
-    if evidence_complete and not missing_rounds:
+    if evidence_complete and not missing_rounds and remaining_wars is None:
         if attack_count != account.get('attacks') or stars != account.get('stars'):
             saved_attacks = account.get('attacks')
             saved_stars = account.get('stars')
@@ -158,6 +176,43 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
         'eligible': not failures and not reasons and minimum is not None,
         'failures': failures, 'reasons': reasons,
     }
+
+
+def saved_round_outcome_evidence(rounds, own_tags, ended_tags, fetched_ended):
+    """Select own saved sides; scan scope never proves a clan played a war."""
+    numbers, missing, completed = {}, [], 0
+    total = len(rounds) if len(rounds) in (5, 7) else 7
+    for number, tags in enumerate(rounds, 1):
+        real = {tag for tag in tags if tag != '#0'}
+        own = real.intersection(own_tags)
+        if own:
+            ended = own.intersection(ended_tags)
+            numbers.update({tag: number for tag in ended})
+            completed += bool(ended) and ended == own
+        elif real and all(fetched_ended.get(tag) is True for tag in real):
+            missing.append(number)
+            completed += 1
+    return numbers, missing, completed, total
+
+
+def main_outcome(account, *, completed_wars, total_wars=7, in_progress=False):
+    """Present shared rule evidence independently from draw reservations."""
+    failures = account['failures']
+    reasons = account['reasons']
+    state = ('does_not_meet_rule' if failures else 'missing' if reasons else
+             'in_progress' if in_progress else
+             'meets_rule' if account['eligible'] else 'missing')
+    progress = main_progress(completed_wars=completed_wars, total_wars=total_wars)
+    return {'state': state, 'failures': failures, 'reasons': reasons,
+            **progress, 'progress_label': progress['progress_label'] if in_progress else ''}
+
+
+def main_progress(*, completed_wars, total_wars=7):
+    """Describe the clan's schedule independently of individual rule results."""
+    label = ('Before the first war' if not completed_wars else
+             f'CWL in progress · War {min(completed_wars + 1, total_wars)} of {total_wars}')
+    return {'completed_wars': completed_wars, 'total_wars': total_wars,
+            'progress_label': label}
 
 
 def _public_account(account):

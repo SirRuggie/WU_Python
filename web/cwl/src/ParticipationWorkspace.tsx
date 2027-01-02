@@ -493,9 +493,9 @@ export default function ParticipationWorkspace({
     clan,
     sort,
   });
-  const counts = outcomeCounts(filtered, mainMinimum);
+  const counts = outcomeCounts(filtered, mainMinimum, data?.sync?.cycle);
   const visible = filtered.filter((account) =>
-    matchesOutcome(account, activeOutcome, mainMinimum),
+    matchesOutcome(account, activeOutcome, mainMinimum, data?.sync?.cycle),
   );
   // A new filter starts at50 on its first render, before the reset effect runs.
   const requestedCount = renderLimit.key === filterKey ? renderLimit.count : 50;
@@ -809,11 +809,22 @@ export default function ParticipationWorkspace({
                   options={(["all", ...outcomeOrder] as const)
                     .filter(
                       (value) =>
-                        !["did_not_join", "filler", "not_assigned"].includes(
-                          value,
-                        ) ||
+                        ![
+                          "did_not_join",
+                          "filler",
+                          "not_assigned",
+                          "in_progress",
+                          "main_failed",
+                          "main_missing",
+                        ].includes(value) ||
                         counts[value] > 0 ||
                         activeOutcome === value,
+                    )
+                    .filter(
+                      (value) =>
+                        pool !== "main" ||
+                        !["below", "partial", "not_checked"].includes(value) ||
+                        counts[value] > 0,
                     )
                     .map((value) => ({
                       value,
@@ -869,6 +880,22 @@ export default function ParticipationWorkspace({
                   : ""}
               </span>
             </div>
+            {[
+              ...new Map(
+                visible
+                  .filter(
+                    (account) =>
+                      account.pool === "main" &&
+                      account.main_outcome?.progress_label,
+                  )
+                  .map((account) => [account.assigned_clan_tag, account]),
+              ).values(),
+            ].map((account) => (
+              <p key={account.assigned_clan_tag} className="bonus-step-note">
+                {account.assigned_clan_name || account.assigned_clan_tag} ·{" "}
+                {account.main_outcome!.progress_label}
+              </p>
+            ))}
             {data.accounts.length ? (
               <>
                 <ul className="participation-list">
@@ -887,6 +914,7 @@ export default function ParticipationWorkspace({
                         <ParticipationRecord
                           account={account}
                           mainMinimum={mainMinimum}
+                          cycle={data?.sync?.cycle}
                           publicationVersion={data.publication_version}
                           readonly={!!archived}
                           locked={

@@ -1,3 +1,4 @@
+import type { MainOutcome } from "./participationOutcome";
 import type { Pool } from "./api";
 import type { BonusAccount, BonusClan, BonusData } from "./bonus";
 import type { BonusStep } from "./bonusStatus";
@@ -11,7 +12,10 @@ export type BonusReview = {
 };
 
 export type RaffleAccount = BonusAccount & {
+  /** UI-only season context propagated to shared result cards. */
+  outcome_cycle?: string | null;
   fwa_member?: boolean;
+  main_outcome?: MainOutcome;
   fwa_membership_known?: boolean;
   return_status?: {
     state: "home" | "away" | "unknown";
