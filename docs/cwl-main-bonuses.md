@@ -206,3 +206,56 @@ and Escape close it without submitting approval. Errors appear beside
 the action. Load latest retrieves the saved state and preserves the
 typed draft fields. If the outcome of a request is unclear, the page
 reads the saved result and asks staff to check it before retrying.
+
+## Range failure timing during CWL, January 2, 2027
+
+Ruggie's decision, clarified through Shaka on January 2, 2027, uses the same
+saved final war evidence for the participation list and the bonus steps.
+An out-of-range hit appears at the first result check after that individual
+war ends and its complete details are saved. A fault in ended war 2 is
+therefore visible while war 4 of 7 is in progress. A missed attack follows
+the same timing.
+
+During a live war, an out-of-range hit has no saved final evidence yet.
+The result remains In progress, with no missing-evidence reason for that
+future result. When the war ends and its details are saved, both views show
+the failure. A known ended war whose results were not saved still shows a
+missing-results warning. Both views use stored war evidence and make no
+war provider request during GET. This timing adds no fields to the
+observation JSON and requires no backfill.
+
+
+## Shared Main outcomes and draw counts, January 2, 2027
+
+Ruggie's decision (January 2, 2027) gives each Main account under the
+January 2027 rules one saved-evidence result shared by the participation
+list and the bonus steps. The list chip, outcome filter and counts use that
+result. Each request reads a Main clan's saved wars once and reuses them
+for its accounts.
+
+During an unfinished group with complete evidence for the wars already
+ended, both views show the shared amber In progress chip. The clan line
+shows CWL in progress · War 4 of 7, or Before the first war before any war
+has finished. The Results step presents that progress without a
+missing-capture warning. Future wars and the unfinished round list do
+not supply failure reasons. The minimum becomes a failure when the
+remaining wars can no longer bring the account to that minimum.
+
+An ended war with missing saved results still needs attention. A missed
+attack or out-of-range hit in a completed war appears as Does not meet
+Main rules as soon as its final evidence is saved, including while later
+wars are active. The saved ended-war timing described above applies to
+both views. Draw and approval require final results even when an account
+already has a conclusive failure.
+
+Meets rule describes the participation result. Eligible describes an
+account that also passes the draw's sit-out, staff-exclusion and
+already-confirmed-winner checks. The clan menu uses the eligible count.
+The list and steps share the status response's separate meet-rule,
+eligible and winner totals. After approval, a winner remains in the
+meet-rule total and appears in the winner total. A results line can read
+15 players · 12 meet rule · 12 eligible, then include 8 winners after
+approval.
+
+December 2026 and earlier Main seasons retain their existing outcome
+rules. Lazy uses its existing participation and draw eligibility rules.

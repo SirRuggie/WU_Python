@@ -45,6 +45,8 @@ type Props = {
   /** Minimum the chips use: the saved one, or the typed one as a preview. */
   chipMinimum: number | null;
   meetsRule: number | null;
+  eligibleCount?: number | null;
+  winnersCount?: number;
   onReview?: (account: RaffleAccount, opener: HTMLElement) => void;
   listBusy: boolean;
   /** Add player by tag (Lazy only). */
@@ -80,6 +82,8 @@ export default function BonusRulesStep({
   accounts,
   chipMinimum,
   meetsRule,
+  eligibleCount,
+  winnersCount,
   onReview,
   listBusy,
   addCandidate,
@@ -174,8 +178,20 @@ export default function BonusRulesStep({
         </div>
         <div role="status">
           <strong>{meetsRule ?? "—"}</strong>
-          <span>{mainRules ? "meet Main rules" : "meet rule"}</span>
+          <span>meet rule</span>
         </div>
+        {eligibleCount != null && (
+          <div>
+            <strong>{eligibleCount}</strong>
+            <span>eligible</span>
+          </div>
+        )}
+        {winnersCount != null && winnersCount > 0 && (
+          <div>
+            <strong>{winnersCount}</strong>
+            <span>winners</span>
+          </div>
+        )}
       </div>
       <BonusBlockers lines={here(["count"])} fix={fix} />
       {pool === "lazy" && (

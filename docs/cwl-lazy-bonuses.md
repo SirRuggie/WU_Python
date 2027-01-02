@@ -343,3 +343,23 @@ editor sends explicit intent for each cleared mark. The server checks
 current membership and the existing revision before an explicit FWA mark
 clear can revoke its strike. A retry reconciles the prior saved decision
 without inferring a clear from an unmarked editor.
+
+
+## Participation results and draw eligibility, January 2, 2027
+
+Ruggie's decision (January 2, 2027) gives the list, clan menu and bonus
+steps separate participation and draw totals. Meets rule describes the
+participation result. Eligible means the account also passes its current
+draw restrictions, including sit-out, staff exclusion and an existing
+winner confirmation.
+
+The clan menu says 7 eligible. A Lazy results line can say
+17 players · 15 meet rule · 7 eligible. The list and steps use the same
+status response for those totals. Approved winners remain in the
+meet-rule total and have a separate winner count, such as 8 winners.
+Approval does not reduce the number of players who met the rule.
+
+The existing Lazy participation rule, FWA Rep weighting, sit-out periods
+and saved infraction decisions continue to determine their respective
+outcomes. The new shared Main outcome and CWL-progress presentation
+apply to January 2027 and later Main seasons.

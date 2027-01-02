@@ -4,8 +4,21 @@ import { lazyQualifies } from "./lazyRule";
 import type { Pool } from "./api";
 import type { StatusTone } from "./rosterUi/primitives";
 
+export type MainRuleIssue = { code: string; message: string };
+export type MainOutcome = {
+  state: "in_progress" | "meets_rule" | "does_not_meet_rule" | "missing";
+  failures: MainRuleIssue[];
+  reasons: MainRuleIssue[];
+  completed_wars: number;
+  total_wars: number;
+  progress_label: string;
+};
+
 /** One CWL participation outcome, shared by Results and Bonus medals. */
 export type ParticipationOutcome =
+  | "in_progress"
+  | "main_failed"
+  | "main_missing"
   | "meets"
   | "below"
   | "partial"
@@ -17,6 +30,7 @@ export type OutcomeFilter = "all" | ParticipationOutcome;
 
 type OutcomeAccount = {
   pool: Pool;
+  main_outcome?: MainOutcome;
   attacks: number | null;
   stars: number | null;
   source_complete?: boolean;
@@ -26,6 +40,9 @@ type OutcomeAccount = {
 };
 
 export const outcomeLabels: Record<ParticipationOutcome, string> = {
+  in_progress: "In progress",
+  main_failed: "Does not meet Main rules",
+  main_missing: "Results missing",
   meets: "Meets rule",
   below: "Below rule",
   partial: "Partial results",
@@ -37,6 +54,9 @@ export const outcomeLabels: Record<ParticipationOutcome, string> = {
 
 /** Filter order; the last three show only when an account has them. */
 export const outcomeOrder = [
+  "in_progress",
+  "main_failed",
+  "main_missing",
   "meets",
   "below",
   "partial",
@@ -47,6 +67,9 @@ export const outcomeOrder = [
 ] as const;
 
 const tones: Record<ParticipationOutcome, StatusTone> = {
+  in_progress: "warning",
+  main_failed: "danger",
+  main_missing: "warning",
   meets: "success",
   below: "danger",
   partial: "warning",
@@ -68,6 +91,14 @@ export function participationOutcome(
   account: OutcomeAccount,
   mainMinimum: number | null | undefined,
 ): ParticipationOutcome | null {
+  if (account.pool === "main" && account.main_outcome) {
+    return {
+      in_progress: "in_progress",
+      meets_rule: "meets",
+      does_not_meet_rule: "main_failed",
+      missing: "main_missing",
+    }[account.main_outcome.state] as ParticipationOutcome;
+  }
   if (account.did_not_join === true) return "did_not_join";
   if (account.assigned_clan_tag === null)
     return account.roster_filler === true ? "filler" : "not_assigned";
@@ -91,6 +122,9 @@ export function outcomeCounts(
 ): Record<OutcomeFilter, number> {
   const counts = {
     all: accounts.length,
+    in_progress: 0,
+    main_failed: 0,
+    main_missing: 0,
     meets: 0,
     below: 0,
     partial: 0,

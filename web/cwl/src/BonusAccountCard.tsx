@@ -40,7 +40,8 @@ export default function BonusAccountCard({
   busy = false,
 }: Props) {
   const opener = useRef<HTMLButtonElement>(null);
-  const missingMainChecks = mainRulesActive && !account.main_rules;
+  const missingMainChecks =
+    mainRulesActive && !account.main_rules && !account.main_outcome;
   const outcome = missingMainChecks
     ? null
     : participationOutcome(account, minimum);
@@ -48,15 +49,21 @@ export default function BonusAccountCard({
   const mainRules = account.main_rules;
   const reasons = missingMainChecks
     ? []
-    : mainRules
+    : account.main_outcome
       ? [
           ...(account.main_exclusion ? ["Excluded by staff"] : []),
-          ...mainRules.failures.map((reason) => reason.message),
-          ...mainRules.reasons.map((reason) => reason.message),
+          ...account.main_outcome.failures.map((issue) => issue.message),
+          ...account.main_outcome.reasons.map((issue) => issue.message),
         ]
-      : account.exclusion
-        ? playerReasons(account)
-        : [bonusCandidateStatus(account, mode)].filter(Boolean);
+      : mainRules
+        ? [
+            ...(account.main_exclusion ? ["Excluded by staff"] : []),
+            ...mainRules.failures.map((reason) => reason.message),
+            ...mainRules.reasons.map((reason) => reason.message),
+          ]
+        : account.exclusion
+          ? playerReasons(account)
+          : [bonusCandidateStatus(account, mode)].filter(Boolean);
   const items: ActionMenuItem[] = [
     discordMessageItem(account.user_id),
     ...(onReview
@@ -112,38 +119,50 @@ export default function BonusAccountCard({
                 <StatusPill tone="warning">Main checks unavailable</StatusPill>
               ),
             }
-          : mainRules && mode !== "winners"
+          : account.main_outcome && outcome
             ? {
                 tone: "neutral",
                 content: (
                   <StatusPill
-                    tone={
-                      mainRules.eligible && !account.main_exclusion
-                        ? "success"
-                        : "warning"
-                    }
+                    tone={outcomeTone(outcome)}
+                    className="bonus-outcome"
                   >
-                    {account.main_exclusion
-                      ? "Excluded by staff"
-                      : mainRules.eligible
-                        ? "Meets Main rules"
-                        : "Does not meet Main rules"}
+                    {outcomeLabels[outcome]}
                   </StatusPill>
                 ),
               }
-            : outcome
+            : mainRules && mode !== "winners"
               ? {
                   tone: "neutral",
                   content: (
                     <StatusPill
-                      tone={outcomeTone(outcome)}
-                      className="bonus-outcome"
+                      tone={
+                        mainRules.eligible && !account.main_exclusion
+                          ? "success"
+                          : "warning"
+                      }
                     >
-                      {outcomeLabels[outcome]}
+                      {account.main_exclusion
+                        ? "Excluded by staff"
+                        : mainRules.eligible
+                          ? "Meets Main rules"
+                          : "Does not meet Main rules"}
                     </StatusPill>
                   ),
                 }
-              : undefined
+              : outcome
+                ? {
+                    tone: "neutral",
+                    content: (
+                      <StatusPill
+                        tone={outcomeTone(outcome)}
+                        className="bonus-outcome"
+                      >
+                        {outcomeLabels[outcome]}
+                      </StatusPill>
+                    ),
+                  }
+                : undefined
       }
       flags={[
         <PriorWinner account={account} />,

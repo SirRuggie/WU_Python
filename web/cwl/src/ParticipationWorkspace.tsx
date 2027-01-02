@@ -809,9 +809,14 @@ export default function ParticipationWorkspace({
                   options={(["all", ...outcomeOrder] as const)
                     .filter(
                       (value) =>
-                        !["did_not_join", "filler", "not_assigned"].includes(
-                          value,
-                        ) ||
+                        ![
+                          "did_not_join",
+                          "filler",
+                          "not_assigned",
+                          "in_progress",
+                          "main_failed",
+                          "main_missing",
+                        ].includes(value) ||
                         counts[value] > 0 ||
                         activeOutcome === value,
                     )
@@ -869,6 +874,22 @@ export default function ParticipationWorkspace({
                   : ""}
               </span>
             </div>
+            {[
+              ...new Map(
+                visible
+                  .filter(
+                    (account) =>
+                      account.pool === "main" &&
+                      account.main_outcome?.progress_label,
+                  )
+                  .map((account) => [account.assigned_clan_tag, account]),
+              ).values(),
+            ].map((account) => (
+              <p key={account.assigned_clan_tag} className="bonus-step-note">
+                {account.assigned_clan_name || account.assigned_clan_tag} ·{" "}
+                {account.main_outcome!.progress_label}
+              </p>
+            ))}
             {data.accounts.length ? (
               <>
                 <ul className="participation-list">

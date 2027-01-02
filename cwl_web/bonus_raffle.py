@@ -15,6 +15,7 @@ from utils.cwl_bonus_raffle_store import LazyPostConflict, CLAN_REP_ROLE_ID, LAZ
 from utils.cwl_bonus_allowance import AllowanceStore
 from utils.cwl_bonus_raffle import eligibility, lazy_eligibility
 from utils.cwl_lazy_rule import RULE_SHORT
+from utils.cwl_main_bonuses import applies as main_rules_apply
 from .bonuses import _view, _require_draft, _bump, _validate_revision, _cas
 
 
@@ -149,6 +150,8 @@ def _bonus_status(db, sid):
             for tag in record.get('clans') or []:
                 all_announced[tag] = max(all_announced.get(tag, ''), str(record['at']))
     minimum = view['policies']['main']
+    split_counts = main_rules_apply(view['cycle'])
+    winners = RaffleStore(db, sid).winner_counts(view['cycle']) if split_counts else {}
     pools = {'main': [], 'lazy': []}
     for pool in pools:
         by_clan = {}
@@ -158,9 +161,9 @@ def _bonus_status(db, sid):
         names = {c['tag']: c['name'] for c in view['clans']}
         for tag, accounts in by_clan.items():
             if pool == 'lazy':
-                meets = sum(1 for a in accounts if lazy_eligibility(a) is None)
+                meets = sum(1 for a in accounts if lazy_eligibility({**a, 'already_confirmed_this_cycle': False, 'three_cycle_cooldown': False} if split_counts else a) is None)
             elif view.get('main_rules_version') in (2, 5):
-                meets = None if minimum is None else sum(1 for a in accounts if a.get('main_rules', {}).get('eligible'))
+                meets = None if minimum is None else sum(1 for a in accounts if (a.get('main_outcome', {}).get('state') == 'meets_rule' if split_counts else a.get('main_rules', {}).get('eligible')))
             else:
                 meets = None if minimum is None else sum(1 for a in accounts if eligibility(a, minimum) is None)
             # Did not join is a final result, so it never leaves results open.
@@ -175,6 +178,12 @@ def _bonus_status(db, sid):
                 'tag': tag, 'name': names.get(tag) or accounts[0].get('assigned_clan_name') or tag,
                 'active': active,
                 'candidates': len(accounts), 'meets_rule': meets,
+                **({'eligible': (sum(1 for account in accounts if account.get('main_rules', {}).get('eligible'))
+                             if pool == 'main' and view.get('main_rules_version') in (2, 5) else
+                             sum(1 for account in accounts if lazy_eligibility(account) is None) if pool == 'lazy' else meets),
+                'progress': next((account['main_outcome'] for account in accounts
+                                  if account.get('main_outcome', {}).get('progress_label')), None),
+                'winners': winners.get((pool, tag), 0)} if split_counts else {}),
                 'results_state': 'captured' if complete == len(accounts) else 'partial' if complete else 'not_checked',
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
                 'draw_state': _lazy_state(view['draws'], view['cycle'], tag, announced)

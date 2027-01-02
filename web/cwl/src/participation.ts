@@ -1,3 +1,4 @@
+import type { MainOutcome } from "./participationOutcome";
 import { countLabel } from "./countLabel";
 import type { Pool } from "./api";
 import { formatCycleMonth } from "./format";
@@ -19,6 +20,7 @@ type StatusAccount = {
 
 export type ParticipationAccount = {
   roster_token?: string;
+  main_outcome?: MainOutcome;
   prior_winner_cycle?: string | null;
   eligible_again?: string | null;
   sit_out_excluded?: boolean;

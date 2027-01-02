@@ -569,6 +569,12 @@ class RaffleStore:
         # Compatibility for callers testing the former default rule.
         return self.sit_out(tag, cycle, 3)['three_cycle_cooldown']
 
+    def winner_counts(self, cycle):
+        """Count saved active awards by their recorded pool/clan, never today's roster."""
+        return {(row['pool'], row['clan_tag']): row['winners'] for row in self.db.execute(
+            "SELECT pool,clan_tag,COUNT(DISTINCT tag) AS winners FROM bonus_confirmations "
+            "WHERE cycle=? AND voided_at IS NULL GROUP BY pool,clan_tag", (cycle,))}
+
     def lazy_winners(self, cycle):
         """Non-voided Lazy confirmations plus imported winners for one CWL month, one row per tag."""
         rows = {}
@@ -915,6 +921,19 @@ class RaffleStore:
                 war_tags=list(sources), wars=wars, observations=observations,
                 expected_wars=len(rounds) if group_final else 0,
                 unavailable_wars=[], war_numbers=numbers, missing_rounds=missing)
+            from utils.cwl_main_bonus_preview import _account, _public_account, main_outcome
+            ended_tags = {tag for tag, row in observations.items() if row['ended']}
+            ended_tags.update(wars)
+            for fetched in self.db.execute(
+                    'SELECT war_tag,scanned_clans_json FROM participation_war_fetches '
+                    'WHERE season_id=? AND cycle=? AND ended=1', (self.sid, cycle)):
+                if clan_tag in json.loads(fetched['scanned_clans_json']):
+                    ended_tags.add(fetched['war_tag'])
+            active = bool(group and group['season'] == cycle and not group_final
+                          and str(group['state']).upper() in ('WAR', 'PREPARATION', 'PREPARATIONDAY', 'INWAR'))
+            ended_numbers = {tag: number for number, tags in enumerate(rounds, 1)
+                             for tag in tags if tag in ended_tags}
+            completed = len(set(ended_numbers.values()))
             rows = detail['top_three'] + detail['draw_pool'] + detail['failed_accounts'] + detail['incomplete_accounts']
             rows += [account for tie in detail['top_ties'] for account in tie['accounts']]
             by_tag = {row['tag']: row for row in rows}
@@ -932,6 +951,13 @@ class RaffleStore:
                 if detail['blocking_reasons'] and any('round list' in line for line in detail['blocking_reasons']):
                     evidence['reasons'] = evidence['reasons'] + [{'code': 'rounds', 'message': 'Final CWL round list is not complete'}]
                     evidence['eligible'] = False
+                outcome_evidence = evidence
+                if active:
+                    outcome_evidence = _public_account(_account(
+                        account, minimum, clan_tag, list(ended_numbers), wars, observations,
+                        ended_numbers, set(), [], remaining_wars=max(0, 7 - completed)))
+                account['main_outcome'] = main_outcome(
+                    outcome_evidence, completed_wars=completed, in_progress=active)
                 exclusion = exclusions.get(account['tag'])
                 if exclusion:
                     evidence['eligible'] = False

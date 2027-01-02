@@ -44,7 +44,7 @@ def _distinct(values):
 
 
 def _account(account, minimum, clan_tag, war_tags, wars, observations,
-             war_numbers, unavailable_tags, missing_rounds):
+             war_numbers, unavailable_tags, missing_rounds, *, remaining_wars=None):
     failures, reasons = [], []
     # Real December awards do not exclude a hypothetical January-rule candidate.
     reason = eligibility({**account, 'already_confirmed_this_cycle': False}, minimum)
@@ -133,9 +133,10 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
                     'out_of_range', f'Out of range: #{own_position} attacked #{defender_position}',
                     **details, attacker_position=own_position, defender_position=defender_position,
                 ))
-    if type(minimum) is int and type(account.get('attacks')) is int and account['attacks'] < minimum:
+    if (type(minimum) is int and type(account.get('attacks')) is int
+            and account['attacks'] + (remaining_wars or 0) < minimum):
         failures.append(_failure('below_minimum', f'Below minimum: {account["attacks"]} of {minimum} attacks'))
-    if evidence_complete and not missing_rounds:
+    if evidence_complete and not missing_rounds and remaining_wars is None:
         if attack_count != account.get('attacks') or stars != account.get('stars'):
             saved_attacks = account.get('attacks')
             saved_stars = account.get('stars')
@@ -158,6 +159,20 @@ def _account(account, minimum, clan_tag, war_tags, wars, observations,
         'eligible': not failures and not reasons and minimum is not None,
         'failures': failures, 'reasons': reasons,
     }
+
+
+def main_outcome(account, *, completed_wars, total_wars=7, in_progress=False):
+    """Present shared rule evidence independently from draw reservations."""
+    failures = account['failures']
+    reasons = account['reasons']
+    state = ('does_not_meet_rule' if failures else 'missing' if reasons else
+             'in_progress' if in_progress else
+             'meets_rule' if account['eligible'] else 'missing')
+    label = ('Before the first war' if not completed_wars else
+             f'CWL in progress · War {min(completed_wars + 1, total_wars)} of {total_wars}')
+    return {'state': state, 'failures': failures, 'reasons': reasons,
+            'completed_wars': completed_wars, 'total_wars': total_wars,
+            'progress_label': label if in_progress else ''}
 
 
 def _public_account(account):

@@ -277,6 +277,26 @@ export default function BonusWorkspace({
   const resultAccounts = clanAccounts.filter(
     (account) => !account.did_not_join,
   );
+  const hasCaptureGap =
+    pool === "main" &&
+    resultAccounts.some(
+      (account) =>
+        !account.main_exclusion &&
+        !!account.main_outcome &&
+        (account.main_outcome.state === "missing" ||
+          account.main_outcome.reasons.length > 0),
+    );
+  const inProgress =
+    pool === "main" &&
+    !!hostStatus?.progress?.progress_label &&
+    hostStatus.progress.reasons.length === 0 &&
+    resultAccounts.every(
+      (account) =>
+        !!account.main_outcome &&
+        (account.main_exclusion ||
+          (account.main_outcome.state !== "missing" &&
+            account.main_outcome.reasons.length === 0)),
+    );
   // A saved staff reason covers a player with nothing captured.
   const unchecked = resultAccounts.filter((account) =>
     liveMainRules
@@ -311,8 +331,10 @@ export default function BonusWorkspace({
     countReady: !!countReady,
     needsMinimum: pool === "main" && data?.policies.main === null,
     resultsMissing:
-      unchecked.length > 0 &&
-      (allMissing || clanWide.includes("Results not captured")),
+      hasCaptureGap ||
+      (!inProgress &&
+        unchecked.length > 0 &&
+        (allMissing || clanWide.includes("Results not captured"))),
     uncheckedCount: unchecked.length,
     canReviewUnchecked,
     cycleMissing: !!data && !data.cycle,
@@ -348,8 +370,9 @@ export default function BonusWorkspace({
     reasons: Object.fromEntries(
       bonusSteps.map((item) => [
         item.id,
-        blockers[item.id].find((line) => line.bar && line.id !== "archived")
-          ?.text || "",
+        (item.id === "results" && inProgress ? [] : blockers[item.id]).find(
+          (line) => line.bar && line.id !== "archived",
+        )?.text || "",
       ]),
     ) as Partial<Record<BonusStep, string>>,
   };
@@ -907,8 +930,14 @@ export default function BonusWorkspace({
     if (unchecked[0]) await openReview(unchecked[0], null);
   };
   const locked = !canManage || busy || !!archived || !!draw;
-  const mainMeetsRule =
-    clanAccounts.every((account) => account.main_rules) && savedMinimum !== null
+  const sharedMainOutcomes =
+    pool === "main" && clanAccounts.some((account) => account.main_outcome);
+  const mainMeetsRule = sharedMainOutcomes
+    ? clanAccounts.filter(
+        (account) => participationOutcome(account, savedMinimum) === "meets",
+      ).length
+    : clanAccounts.every((account) => account.main_rules) &&
+        savedMinimum !== null
       ? clanAccounts.filter(
           (account) => account.main_rules?.eligible && !account.main_exclusion,
         ).length
@@ -928,20 +957,23 @@ export default function BonusWorkspace({
         ? allowance.total
         : null;
   const summaries: Record<BonusStep, string> = {
-    results: `${countLabel(clanAccounts.length, "player")}${
-      liveMainRules
-        ? mainMeetsRule === null
-          ? " · Main checks unavailable"
-          : `, ${mainMeetsRule} meet Main rules`
-        : pool === "main" && savedMinimum === null
-          ? ""
-          : `, ${
-              clanAccounts.filter(
-                (account) =>
-                  participationOutcome(account, savedMinimum) === "meets",
-              ).length
-            } meet rule`
-    }`,
+    results:
+      hostStatus?.eligible != null
+        ? `${countLabel(clanAccounts.length, "player")} · ${meetsRule ?? "—"} meet rule · ${hostStatus.eligible} eligible${hostStatus.winners ? ` · ${hostStatus.winners} winners` : ""}`
+        : `${countLabel(clanAccounts.length, "player")}${
+            liveMainRules
+              ? mainMeetsRule === null
+                ? " · Main checks unavailable"
+                : `, ${mainMeetsRule} meet Main rules`
+              : pool === "main" && savedMinimum === null
+                ? ""
+                : `, ${
+                    clanAccounts.filter(
+                      (account) =>
+                        participationOutcome(account, savedMinimum) === "meets",
+                    ).length
+                  } meet rule`
+          }`,
     rules: `${
       pool === "main" && savedMinimum !== null
         ? `Minimum ${savedMinimum} attacks · `
@@ -1267,7 +1299,8 @@ export default function BonusWorkspace({
                 {panel(
                   "results",
                   <BonusResultsStep
-                    lines={blockers.results}
+                    lines={inProgress ? [] : blockers.results}
+                    progressLabel={hostStatus?.progress?.progress_label}
                     fix={blockerFix}
                     accounts={clanAccounts}
                     minimum={savedMinimum}
@@ -1340,6 +1373,8 @@ export default function BonusWorkspace({
                     accounts={clanAccounts}
                     chipMinimum={chipMinimum}
                     meetsRule={meetsRule}
+                    eligibleCount={hostStatus?.eligible}
+                    winnersCount={hostStatus?.winners}
                     onReview={
                       pool === "lazy" || mainRules
                         ? (account, opener) => void openReview(account, opener)

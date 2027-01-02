@@ -1,6 +1,6 @@
 import type { LazyAnnouncementPost } from "./lazyAnnouncement";
 import { api, type Pool } from "./api";
-import { countText } from "./participationOutcome";
+import { countText, type MainOutcome } from "./participationOutcome";
 
 export type BonusDrawState =
   "none" | "saved" | "approved" | "sent" | "cancelled";
@@ -10,6 +10,9 @@ export type BonusStatusClan = {
   active: boolean;
   candidates: number;
   meets_rule: number | null;
+  eligible?: number | null;
+  winners?: number;
+  progress?: MainOutcome | null;
   results_state: "captured" | "partial" | "not_checked";
   allowance_ready: boolean;
   draw_state: BonusDrawState;
@@ -134,6 +137,7 @@ export function bonusClanState(clan: BonusStatusClan) {
 
 /** Card line: the meet count shows before a draw; a draw replaces it. */
 export function bonusClanCardText(clan: BonusStatusClan) {
+  if (clan.eligible != null) return `${clan.eligible} eligible`;
   if (["saved", "approved", "sent"].includes(clan.draw_state))
     return bonusClanState(clan);
   const count =
