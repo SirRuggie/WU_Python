@@ -307,6 +307,7 @@ class Store:
         self._bonus_delivery_active = set()
         self._bonus_delivery_recovery = set()
         self._bonus_delivery_results = {}
+        self._bonus_draw_pages = {}
         self.role_backup_error = None
         self.role_next_backup = 0
         self.role_recovery_error = None
@@ -431,6 +432,7 @@ class Store:
             # that predate this runtime; ordinary reads never discover or close
             # an active request from this process.
             self._bonus_delivery_recovery.update(RaffleStore.pending_lazy_posts(db))
+            self._bonus_delivery_recovery.update(RaffleStore.pending_lazy_draw_deliveries(db))
             from utils.cwl_bonus_allowance import SCHEMA as ALLOWANCE_SCHEMA
 
             db.executescript(ALLOWANCE_SCHEMA)
@@ -658,11 +660,13 @@ class Store:
     def bonus_delivery_started(self, claim):
         self._bonus_delivery_active.add(claim)
 
-    def bonus_delivery_finished(self, claim, *, message_ids=None):
+    def bonus_delivery_finished(self, claim, *, message_ids=None, page_results=None):
         if message_ids is not None:
             # Copy returned transport evidence before the request disappears.
             # Recovery validates it against the durable claim's destination.
             self._bonus_delivery_results[claim] = tuple(message_ids)
+        if page_results is not None:
+            self._bonus_draw_pages[claim] = tuple(page_results)
         self._bonus_delivery_active.discard(claim)
         self._bonus_delivery_recovery.add(claim)
 
@@ -677,7 +681,8 @@ class Store:
             if kind == 'lazy':
                 store.interrupt_lazy_post(identity, message_ids=self._bonus_delivery_results.get(claim, ()))
             else:
-                store.interrupt_main_delivery(identity, expected_attempt=attempt[0])
+                store.interrupt_main_delivery(identity, expected_attempt=attempt[0],
+                                              page_results=self._bonus_draw_pages.get(claim, ()))
 
     def recover_bonus_deliveries(self):
         pending = self._bonus_delivery_recovery - self._bonus_delivery_active
@@ -688,6 +693,7 @@ class Store:
         self._bonus_delivery_recovery.difference_update(pending)
         for claim in pending:
             self._bonus_delivery_results.pop(claim, None)
+            self._bonus_draw_pages.pop(claim, None)
 
     async def run_tx(self, operation, *, after_commit=None):
         """Execute body, durable publish and commit together off the event loop."""
@@ -699,6 +705,7 @@ class Store:
             self._bonus_delivery_recovery.difference_update(pending)
             for claim in pending:
                 self._bonus_delivery_results.pop(claim, None)
+                self._bonus_draw_pages.pop(claim, None)
             if after_commit is not None:
                 after_commit()
             return result

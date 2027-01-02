@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from cwl_web import bonus_announcement, create_app
-from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUncertain
+from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUnavailable, AnnouncementUncertain
 import test_cwl_lazy_bonus_announcement as fixtures
 from test_cwl_web_announcements import MAIN_CHANNEL
 
@@ -84,6 +84,59 @@ class LazyPostOnceTests(unittest.IsolatedAsyncioTestCase):
             for value in response:
                 records.extend(self.prior_records_in(value))
         return records
+
+    async def test_pre_reservation_channel_failure_has_machine_code_and_no_claim(self):
+        await self.approved_lazy()
+        preview = await self.preview()
+        original = self.transport.get_channel
+        before = self.audit()
+        for index, failure in enumerate((
+                AnnouncementRejected('fixture rejected'),
+                AnnouncementUnavailable('fixture unavailable'),
+                ValueError('fixture invalid'))):
+            with self.subTest(error=type(failure).__name__):
+                self.transport.get_channel = AsyncMock(side_effect=failure)
+                response = await self.post(preview, str(index) * 24)
+                self.assertEqual(response.status, 503, await response.text())
+                payload = await response.json()
+                self.assertEqual({key: payload[key] for key in ('error', 'code')}, {
+                    'error': 'Channel unavailable or outside this server. Select a usable server channel.',
+                    'code': 'channel_unavailable',
+                })
+                self.assertEqual(self.audit(), before)
+                self.assertEqual(self.transport.calls, [])
+        self.transport.get_channel = AsyncMock(return_value={'id': '999999999999999999'})
+        response = await self.post(preview, 'e' * 24)
+        self.assertEqual(response.status, 503, await response.text())
+        payload = await response.json()
+        self.assertEqual({key: payload[key] for key in ('error', 'code')}, {
+            'error': 'Discord channel lookup did not match',
+            'code': 'channel_unavailable',
+        })
+        self.assertEqual(self.audit(), before)
+        self.assertEqual(self.transport.calls, [])
+        self.transport.get_channel = original
+        response = await self.post(preview, '0' * 24)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertTrue(self.transport.calls)
+
+    async def test_status_reuses_the_request_draw_snapshot_for_coverage(self):
+        from cwl_web import bonus_raffle
+        from utils.cwl_bonus_raffle_store import RaffleStore
+        await self.approved_lazy()
+        self.seed_record('sent')
+        with self.app['store'].read() as db:
+            view = bonus_raffle._state(db, self.sid)
+            owner = RaffleStore(db, self.sid)
+            tags = sorted({account['assigned_clan_tag'] for account in view['accounts']
+                           if account['pool'] == 'lazy'})
+            for tag in tags:
+                self.assertEqual(owner.lazy_post_coverage(view['cycle'], [tag]),
+                                 owner.lazy_post_coverage(view['cycle'], [tag], draws=view['draws']))
+            with patch.object(bonus_raffle, '_state', return_value=view), \
+                 patch.object(RaffleStore, 'draws', side_effect=AssertionError('Unexpected repeated draw read')):
+                result = bonus_raffle._bonus_status(db, self.sid)
+        self.assertTrue(result['pools']['lazy'])
 
     async def test_distinct_users_and_request_ids_reserve_overlap_once(self):
         await self.approved_lazy()
@@ -383,6 +436,95 @@ class LazyPostOnceTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
                                    json={'channel_id': MAIN_CHANNEL})
         self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual(len(self.transport.calls), 1)
+
+    async def test_lazy_clan_restart_recovers_uncertain_and_allows_confirmed_shared_post(self):
+        from utils.cwl_bonus_raffle_store import RaffleStore
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        with self.app['store'].tx() as db:
+            RaffleStore(db, self.sid).reserve_delivery(draw['id'], MAIN_CHANNEL, 'fixture')
+        await self.client.close()
+        self.app = create_app(db_path=str(Path(self.tmp.name) / 'cwl.sqlite'),
+                              providers=self.providers, secure_cookies=False)
+        self.app['announcement_transport'] = self.transport
+        self.client = TestClient(TestServer(self.app))
+        await self.client.start_server()
+        self.owner = self.auth('505227988229554179')
+        preview = await self.preview()
+        self.assertEqual(preview['previous_posts'][0]['status'], 'uncertain')
+        self.assertEqual(self.transport.calls, [])
+        result = await self.post(preview, 'b' * 24, repost=True)
+        self.assertEqual(result.status, 200, await result.text())
+        self.assertEqual(len(self.transport.calls), 1)
+
+    async def test_lazy_clan_failed_page_result_recovers_known_id_without_restart(self):
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        original = self.app['store'].run_tx
+        async def failed_write(operation, **kwargs):
+            if operation.__name__ in ('_send_transaction_5', '_send_transaction_6'):
+                raise RuntimeError('Synthetic result save unavailable')
+            return await original(operation, **kwargs)
+        with patch.object(self.app['store'], 'run_tx', side_effect=failed_write):
+            response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                       json={'channel_id': MAIN_CHANNEL})
+        self.assertEqual(response.status, 500, await response.text())
+        self.assertEqual(len(self.transport.calls), 1)
+        preview = await self.preview()
+        prior = preview['previous_posts'][0]
+        self.assertEqual(prior['status'], 'uncertain')
+        self.assertTrue(prior['message_ids'])
+        self.assertTrue(prior['urls'][0].endswith('/' + prior['message_ids'][0]))
+        blocked = await self.post(preview, 'b' * 24)
+        self.assertEqual(blocked.status, 409, await blocked.text())
+        result = await self.post(preview, 'c' * 24, repost=True)
+        self.assertEqual(result.status, 200, await result.text())
+        self.assertEqual(len(self.transport.calls), 2)
+
+    async def test_lazy_clan_failed_final_status_recovers_uncertain_with_saved_pages(self):
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        original = self.app['store'].run_tx
+        async def failed_status(operation, **kwargs):
+            if operation.__name__ == '_send_transaction_4':
+                raise RuntimeError('Synthetic final status unavailable')
+            return await original(operation, **kwargs)
+        with patch.object(self.app['store'], 'run_tx', side_effect=failed_status):
+            response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                       json={'channel_id': MAIN_CHANNEL})
+        self.assertEqual(response.status, 500, await response.text())
+        preview = await self.preview()
+        self.assertEqual(preview['previous_posts'][0]['status'], 'uncertain')
+        self.assertTrue(preview['previous_posts'][0]['urls'])
+        self.assertEqual(len(self.transport.calls), 1)
+        result = await self.post(preview, 'c' * 24, repost=True)
+        self.assertEqual(result.status, 200, await result.text())
+        self.assertEqual(len(self.transport.calls), 2)
+
+    async def test_lazy_clan_cancel_recovers_without_interrupting_live_send(self):
+        from cwl_web import bonus_raffle
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        entered = asyncio.Event()
+        original = self.transport.send
+        async def accepted_wait(*args, **kwargs):
+            await original(*args, **kwargs)
+            entered.set()
+            await asyncio.Event().wait()
+        self.transport.send = accepted_wait
+        request = self.direct_request(await self.preview(), 'a' * 24)
+        request.match_info['draw_id'] = str(draw['id'])
+        request.json = AsyncMock(return_value={'channel_id': MAIN_CHANNEL})
+        task = asyncio.create_task(bonus_raffle.send(request))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            self.assertEqual((await self.preview())['previous_posts'][0]['status'], 'sending')
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual((await self.preview())['previous_posts'][0]['status'], 'uncertain')
         self.assertEqual(len(self.transport.calls), 1)
 
     async def test_normal_clan_reservation_blocks_shared_post_until_it_finishes(self):

@@ -227,9 +227,15 @@ async def send(request):
     try:
         channel = await transport.get_channel(channel_id)
     except (AnnouncementRejected, AnnouncementUnavailable, ValueError):
-        _fail(503, 'Channel unavailable or outside this server. Select a usable server channel.')
+        return web.json_response({
+            'error': 'Channel unavailable or outside this server. Select a usable server channel.',
+            'code': 'channel_unavailable',
+        }, status=503)
     if channel['id'] != channel_id:
-        _fail(503, 'Discord channel lookup did not match')
+        return web.json_response({
+            'error': 'Discord channel lookup did not match',
+            'code': 'channel_unavailable',
+        }, status=503)
     try:
         pages = render.messages(data, ping=ping)
     except ValueError as exc:

@@ -11,13 +11,11 @@ import { safeDiscordUrl } from "./serverManagement";
 import useConfirmDialog from "./useConfirmDialog";
 import {
   loadLazyAnnouncement,
-  pendingLazyAnnouncement,
-  rememberLazyAnnouncement,
-  settleLazyAnnouncement,
   newRequestId,
   sendLazyAnnouncement,
   type LazyAnnouncementPreview,
   type LazyAnnouncementPost,
+  uncertainLazyAnnouncements,
   type LazyAnnouncementResult,
   type LazyAnnouncementScope,
 } from "./lazyAnnouncement";
@@ -66,9 +64,14 @@ export default function LazyAnnouncementSheet({
   const [sendError, setSendError] = useState("");
   const [result, setResult] = useState<LazyAnnouncementResult | null>(null);
   const [stale, setStale] = useState(false);
-  const [unknownRequest, setUnknownRequest] = useState<string | null>(
-    () => pendingLazyAnnouncement(seasonId)?.requestId || null,
-  );
+  const [unknownAttempts, setUnknownAttempts] = useState(() => [
+    ...uncertainLazyAnnouncements.values(),
+  ]);
+  const retireAttempt = (id: string) => {
+    uncertainLazyAnnouncements.delete(id);
+    if (mounted.current)
+      setUnknownAttempts([...uncertainLazyAnnouncements.values()]);
+  };
   // One ID per Send. A retry after a lost response reuses it, so the server
   // returns the first result instead of posting again.
   const requestId = useRef(newRequestId());
@@ -104,7 +107,6 @@ export default function LazyAnnouncementSheet({
   useEffect(() => {
     setSendError("");
     setStale(false);
-    setUnknownRequest(pendingLazyAnnouncement(seasonId)?.requestId || null);
   }, [context, seasonId]);
 
   useEffect(() => {
@@ -115,36 +117,14 @@ export default function LazyAnnouncementSheet({
     setReviewed(false);
     setResult(null);
     setSending(false);
-    if (!unknownRequest) requestId.current = newRequestId();
+    requestId.current = newRequestId();
     loadLazyAnnouncement(seasonId, scope, clan, ping, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
         setPreview(data);
-        const pending = pendingLazyAnnouncement(seasonId);
-        const reconcile = (posts: LazyAnnouncementPost[] = []) => {
-          if (
-            pending &&
-            posts.some(
-              (post) =>
-                post.request_id === pending.requestId &&
-                ["sent", "failed", "uncertain"].includes(post.status),
-            )
-          ) {
-            settleLazyAnnouncement(seasonId, pending.requestId);
-            if (!controller.signal.aborted) setUnknownRequest(null);
-          }
-        };
-        reconcile(data.previous_posts);
-        if (pending && pendingLazyAnnouncement(seasonId)) {
-          void loadLazyAnnouncement(
-            seasonId,
-            pending.scope,
-            pending.clanTag || "",
-            pending.ping,
-            controller.signal,
-          )
-            .then((original) => reconcile(original.previous_posts))
-            .catch(() => {});
+        for (const post of data.previous_posts || []) {
+          const attempt = uncertainLazyAnnouncements.get(post.request_id);
+          if (attempt?.seasonId === seasonId) retireAttempt(post.request_id);
         }
       })
       .catch((cause) => {
@@ -173,33 +153,43 @@ export default function LazyAnnouncementSheet({
     preview.blockers.length > 0 ||
     !preview.pages.length ||
     activePost;
-  const pending = pendingLazyAnnouncement(seasonId);
-  const samePendingPayload =
-    !pending ||
-    (!!preview &&
-      pending.scope === preview.scope &&
-      pending.clanTag === preview.clan_tag &&
-      pending.ping === preview.ping &&
-      pending.channelId === channel &&
-      pending.fingerprint === preview.fingerprint);
+
+  const includedTags = preview
+    ? preview.clans
+        .filter(
+          (item) =>
+            preview.scope === "all" ||
+            item.tag.trim().toUpperCase() ===
+              preview.clan_tag?.trim().toUpperCase(),
+        )
+        .map((item) => item.tag.trim().toUpperCase())
+    : [];
+  const relevantAttempts = unknownAttempts.filter(
+    (attempt) => attempt.seasonId === seasonId,
+  );
+  const unknownRequest = relevantAttempts.some((attempt) =>
+    attempt.clans.some((tag) => includedTags.includes(tag)),
+  );
+  const pending = relevantAttempts.find(
+    (attempt) =>
+      !!preview &&
+      attempt.scope === preview.scope &&
+      attempt.clanTag === preview.clan_tag &&
+      attempt.ping === preview.ping &&
+      attempt.channelId === channel &&
+      attempt.fingerprint === preview.fingerprint,
+  );
+  const samePendingPayload = !!pending;
   const canSend =
-    !archived &&
-    !loading &&
-    !sending &&
-    !blocked &&
-    !!channelName &&
-    reviewed &&
-    samePendingPayload;
+    !archived && !loading && !sending && !blocked && !!channelName && reviewed;
   const locked = sending || !!result;
 
   async function send(forceRepost = false) {
     // Lock before opening the decision as well as before the request.
     if (!preview || !canSend || inFlight.current || decisionPending.current)
       return;
-    const currentPending = pendingLazyAnnouncement(seasonId);
-    if (currentPending && !samePendingPayload) return;
     const captured = context;
-    const isRepost = forceRepost || repost;
+    const isRepost = forceRepost || repost || !!unknownRequest;
     if (isRepost) {
       const selectedTag = preview.clan_tag?.trim().toUpperCase();
       const includedClans =
@@ -229,7 +219,7 @@ export default function LazyAnnouncementSheet({
       decisionPending.current = false;
       if (!accepted || !mounted.current || activeContext.current !== captured)
         return;
-      if (!unknownRequest) requestId.current = newRequestId();
+      requestId.current = newRequestId();
     }
     if (
       inFlight.current ||
@@ -241,48 +231,47 @@ export default function LazyAnnouncementSheet({
     setSending(true);
     setSendError("");
     if (result?.status === "failed") requestId.current = newRequestId();
-    if (currentPending) requestId.current = currentPending.requestId;
+    if (samePendingPayload && pending) requestId.current = pending.requestId;
     const sentRequestId = requestId.current;
-    rememberLazyAnnouncement(seasonId, {
+    const actualRepost =
+      samePendingPayload && pending ? pending.repost : isRepost;
+    const sentAttempt = {
       requestId: sentRequestId,
+      seasonId,
       scope: preview.scope,
       clanTag: preview.clan_tag,
       ping: preview.ping,
       channelId: channel,
       fingerprint: preview.fingerprint,
-    });
+      clans: includedTags,
+      repost: actualRepost,
+    };
     try {
       const sent = await sendLazyAnnouncement(
         seasonId,
         preview,
         channel,
         requestId.current,
-        isRepost,
+        actualRepost,
       );
-      settleLazyAnnouncement(seasonId, sentRequestId);
+      retireAttempt(sentRequestId);
       if (!mounted.current || activeContext.current !== captured) return;
-      setUnknownRequest(null);
       setResult(sent);
       onSent();
     } catch (cause) {
       const response =
         cause instanceof ApiError
-          ? (cause.responseData as
-              { status?: string; uncertain?: boolean } | undefined)
+          ? (cause.responseData as { code?: string } | undefined)
           : undefined;
-      const sendingConflict =
-        cause instanceof ApiError &&
-        cause.status === 409 &&
-        /(?:post|announcement).*being sent|sending/i.test(cause.message);
       const unclear =
-        !!currentPending ||
         !(cause instanceof ApiError) ||
         cause.status === 0 ||
-        cause.status >= 500 ||
-        sendingConflict ||
-        response?.status === "uncertain" ||
-        response?.uncertain === true;
-      if (!unclear) settleLazyAnnouncement(seasonId, sentRequestId);
+        (cause.status >= 500 && response?.code !== "channel_unavailable");
+      if (unclear) {
+        uncertainLazyAnnouncements.set(sentRequestId, sentAttempt);
+        if (mounted.current)
+          setUnknownAttempts([...uncertainLazyAnnouncements.values()]);
+      } else retireAttempt(sentRequestId);
       if (!mounted.current || activeContext.current !== captured) return;
       setResult(null);
       setSendError(errorText(cause, "Send status is unknown. Check Discord."));
@@ -291,7 +280,6 @@ export default function LazyAnnouncementSheet({
         setPreview(null);
         setReviewed(false);
       }
-      if (unclear) setUnknownRequest(requestId.current);
       if (unclear || (cause instanceof ApiError && cause.status === 409)) {
         // Refresh only the read. A different request may have posted meanwhile.
         setReviewed(false);
@@ -329,6 +317,9 @@ export default function LazyAnnouncementSheet({
                 ? "Another post is being sent. Check Discord."
                 : "Earlier post failed"}
           {date && ` ${date}`}
+          {scope === "all" &&
+            post.scope === "one" &&
+            ` · ${post.clans.map((tag) => preview?.clans.find((item) => item.tag === tag)?.name || tag).join(", ")}`}
         </p>
         {post.scope === "all" && scope === "one" && post.status === "sent" && (
           <p>Posted with all clans</p>
@@ -410,8 +401,6 @@ export default function LazyAnnouncementSheet({
       {unknownRequest && (
         <p className="notice error" role="alert">
           Check Discord first. The post can be there.
-          {!samePendingPayload &&
-            " The original post is unresolved. Refresh its preview before sending another post."}
         </p>
       )}
       {archived && <p className="notice">Archived season · Read only</p>}

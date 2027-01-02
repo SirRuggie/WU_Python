@@ -22,6 +22,7 @@ vi.mock("./ChannelCombobox", () => ({
     >
       <option value="">Select</option>
       <option value="123456789012345678">lazy-news</option>
+      <option value="223456789012345678">other</option>
     </select>
   ),
 }));
@@ -30,11 +31,7 @@ vi.mock("./DiscordPreview", () => ({
 }));
 import LazyAnnouncementSheet from "./LazyAnnouncementSheet";
 import { ApiError } from "./api";
-import {
-  pendingLazyAnnouncement,
-  settleLazyAnnouncement,
-  rememberLazyAnnouncement,
-} from "./lazyAnnouncement";
+import { uncertainLazyAnnouncements } from "./lazyAnnouncement";
 
 const preview = (patch = {}) => ({
   cycle: "2026-10",
@@ -81,7 +78,10 @@ async function render(previewValue = preview()) {
   api.mockImplementation(async (path: string, method = "GET") => {
     if (path === "/announcement-channels")
       return {
-        channels: [{ id: "123456789012345678", name: "lazy-news", type: 0 }],
+        channels: [
+          { id: "123456789012345678", name: "lazy-news", type: 0 },
+          { id: "223456789012345678", name: "other", type: 0 },
+        ],
       };
     if (method === "GET") return previewValue;
     return {
@@ -98,7 +98,10 @@ async function render(previewValue = preview()) {
     root.render(
       <LazyAnnouncementSheet
         seasonId="7"
-        clans={[{ tag: "#2YQ", name: "Lazy One" }]}
+        clans={[
+          { tag: "#2YQ", name: "Lazy One" },
+          { tag: "#8ABC", name: "Lazy Two" },
+        ]}
         initialClan="#2YQ"
         archived={false}
         trigger={null}
@@ -113,11 +116,9 @@ async function render(previewValue = preview()) {
 describe("LazyAnnouncementSheet", () => {
   beforeEach(() => {
     api.mockReset();
+    uncertainLazyAnnouncements.clear();
     vi.restoreAllMocks();
-    for (const season of ["7", "8"]) {
-      const pending = pendingLazyAnnouncement(season);
-      if (pending) settleLazyAnnouncement(season, pending.requestId);
-    }
+
     sessionStorage.clear();
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
@@ -232,11 +233,9 @@ const previous = (patch = {}) => ({
 describe("earlier Lazy announcements", () => {
   beforeEach(() => {
     api.mockReset();
+    uncertainLazyAnnouncements.clear();
     vi.restoreAllMocks();
-    for (const season of ["7", "8"]) {
-      const pending = pendingLazyAnnouncement(season);
-      if (pending) settleLazyAnnouncement(season, pending.requestId);
-    }
+
     sessionStorage.clear();
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
@@ -446,6 +445,14 @@ describe("earlier Lazy announcements", () => {
     );
     act(() => button(/Send to/).click());
     await flush();
+    const dialog =
+      document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((item) => item.textContent === "Post again")!
+        .click(),
+    );
+    await flush();
     expect(posts()).toHaveLength(2);
     expect(posts()[1][2].request_id).toBe(posts()[0][2].request_id);
     expect(posts()[1][2]).not.toHaveProperty("repost");
@@ -494,7 +501,10 @@ describe("earlier Lazy announcements", () => {
       root.render(
         <LazyAnnouncementSheet
           seasonId="8"
-          clans={[{ tag: "#2YQ", name: "Lazy One" }]}
+          clans={[
+            { tag: "#2YQ", name: "Lazy One" },
+            { tag: "#8ABC", name: "Lazy Two" },
+          ]}
           initialClan="#2YQ"
           archived={false}
           trigger={null}
@@ -698,109 +708,29 @@ describe("earlier Lazy announcements", () => {
     expect(posts()).toHaveLength(2);
     expect(posts()[1][2].request_id).not.toBe(lostId);
   });
-  for (const transition of [
-    "context",
-    "reopen",
-    "storage-context",
-    "storage-reopen",
-  ] as const) {
-    it(`retains an in-flight attempt through ${transition} before a lost response`, async () => {
-      await render(preview({ previous_posts: [previous()] }));
-      if (transition.startsWith("storage"))
-        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-          throw new Error("quota");
-        });
-      const base = api.getMockImplementation()!;
-      let reject!: (cause: unknown) => void;
-      api.mockImplementation(
-        (path: string, method = "GET", ...rest: unknown[]) => {
-          if (method === "POST")
-            return new Promise((_, fail) => {
-              reject = fail;
-            });
-          return base(path, method, ...rest);
-        },
-      );
-      ready();
-      act(() => button(/^Post again$/).click());
-      await flush();
-      let dialog =
-        document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
-      act(() =>
-        [...dialog.querySelectorAll("button")]
-          .find((b) => b.textContent === "Post again")!
-          .click(),
-      );
-      await flush();
-      expect(posts()).toHaveLength(1);
-      if (transition.endsWith("context")) {
-        change(
-          document.querySelector('input[value="all"]') as HTMLInputElement,
-        );
-        await flush();
-        change(
-          document.querySelector('input[value="one"]') as HTMLInputElement,
-        );
-        await flush();
-      } else {
-        act(() => root.render(null));
-        await flush();
-        act(() =>
-          root.render(
-            <LazyAnnouncementSheet
-              seasonId="7"
-              clans={[{ tag: "#2YQ", name: "Lazy One" }]}
-              initialClan="#2YQ"
-              archived={false}
-              trigger={null}
-              onClose={() => {}}
-              onSent={() => {}}
-            />,
-          ),
-        );
-        await flush();
-      }
-      await act(async () => reject(new ApiError("Connection lost", 0)));
-      await flush();
-      expect(document.body.textContent).toContain(
-        "Check Discord first. The post can be there.",
-      );
-      expect(posts()).toHaveLength(1);
-      if (transition.endsWith("reopen")) ready();
-      else
-        change(
-          [
-            ...document.querySelectorAll<HTMLInputElement>(
-              'input[type="checkbox"]',
-            ),
-          ][1],
-        );
-      act(() => button(/^Post again$/).click());
-      await flush();
-      dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
-      expect(dialog.textContent).toContain(
-        "Check Discord first. The post can be there.",
-      );
-      act(() =>
-        [...dialog.querySelectorAll("button")]
-          .find((b) => b.textContent === "Cancel")!
-          .click(),
-      );
-      await flush();
-      expect(posts()).toHaveLength(1);
-    });
-  }
-  for (const status of [500, 400] as const) {
-    it(`preserves only ambiguous first-request HTTP ${status}`, async () => {
+  for (const mode of ["channel503", "fingerprint", "unrelated"] as const) {
+    it(`permits re-reviewed ${mode} recovery with appropriate warning`, async () => {
       await render();
+      let current = preview();
       const base = api.getMockImplementation()!;
+      let failed = false;
       api.mockImplementation(
         async (path: string, method = "GET", ...rest: unknown[]) => {
-          if (method === "POST")
+          if (path.includes("lazy-announcement") && method === "GET")
+            return current;
+          if (method === "POST" && !failed) {
+            failed = true;
+            if (mode === "fingerprint")
+              current = preview({ fingerprint: "e".repeat(64) });
             throw new ApiError(
-              status === 500 ? "Receipt save failed" : "Invalid channel",
-              status,
+              "Request failed",
+              mode === "channel503" ? 503 : 0,
+              undefined,
+              mode === "channel503"
+                ? { code: "channel_unavailable" }
+                : undefined,
             );
+          }
           return base(path, method, ...rest);
         },
       );
@@ -808,68 +738,182 @@ describe("earlier Lazy announcements", () => {
       act(() => button(/Send to/).click());
       await flush();
       await flush();
-      expect(posts()).toHaveLength(1);
-      expect(!!pendingLazyAnnouncement("7")).toBe(status === 500);
-      if (status === 500) {
-        expect(document.body.textContent).toContain(
-          "Check Discord first. The post can be there.",
+      if (mode === "channel503")
+        change(
+          document.querySelector(
+            'select[aria-label="Channel"]',
+          ) as HTMLSelectElement,
+          "223456789012345678",
         );
-        expect(button(/Send to/).disabled).toBe(true);
-      } else expect(document.body.textContent).toContain("Invalid channel");
-    });
-  }
-  it("keeps the original ID when an unresolved retry reports sending", async () => {
-    await render();
-    const base = api.getMockImplementation()!;
-    let attempt = 0;
-    api.mockImplementation(
-      async (path: string, method = "GET", ...rest: unknown[]) => {
-        if (method === "POST")
-          throw new ApiError(
-            attempt++ === 0
-              ? "Receipt save failed"
-              : "Another post is being sent. Check Discord.",
-            attempt === 1 ? 500 : 409,
-          );
-        return base(path, method, ...rest);
-      },
-    );
-    ready();
-    act(() => button(/Send to/).click());
-    await flush();
-    await flush();
-    const id = pendingLazyAnnouncement("7")!.requestId;
-    change(
-      [
+      if (mode === "unrelated") {
+        current = preview({
+          clan_tag: "#8ABC",
+          clans: [
+            {
+              tag: "#2YQ",
+              name: "Lazy One",
+              draw_state: "approved",
+              ready: true,
+            },
+            {
+              tag: "#8ABC",
+              name: "Lazy Two",
+              draw_state: "approved",
+              ready: true,
+            },
+          ],
+        });
+        change(
+          document.querySelector(
+            'select[name="lazy-announce-clan"]',
+          ) as HTMLSelectElement,
+          "#8ABC",
+        );
+        await flush();
+      }
+      const review = [
         ...document.querySelectorAll<HTMLInputElement>(
           'input[type="checkbox"]',
         ),
-      ][1],
-    );
-    act(() => button(/Send to/).click());
-    await flush();
-    await flush();
-    expect(posts()).toHaveLength(2);
-    expect(posts()[1][2].request_id).toBe(id);
-    expect(pendingLazyAnnouncement("7")?.requestId).toBe(id);
-    expect(document.body.textContent).toContain(
-      "Check Discord first. The post can be there.",
-    );
-  });
-  it("does not revive a terminal attempt when storage removal fails", () => {
-    const attempt = {
-      requestId: "b".repeat(24),
-      scope: "one" as const,
-      clanTag: "#2YQ",
-      ping: true,
-      channelId: "2",
-      fingerprint: "f".repeat(64),
-    };
-    rememberLazyAnnouncement("7", attempt);
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
-      throw new Error("blocked");
+      ][1];
+      if (!review.checked) change(review);
+      const action = button(/Send to/);
+      expect(action.disabled).toBe(false);
+      act(() => action.click());
+      await flush();
+      const dialog =
+        document.querySelector<HTMLDialogElement>(".confirm-dialog");
+      if (mode === "fingerprint") {
+        expect(dialog?.textContent).toContain(
+          "Check Discord first. The post can be there.",
+        );
+        expect(posts()).toHaveLength(1);
+        act(() =>
+          [...dialog!.querySelectorAll("button")]
+            .find((item) => item.textContent === "Post again")!
+            .click(),
+        );
+        await flush();
+      } else expect(dialog).toBeNull();
+      expect(posts()).toHaveLength(2);
+      expect(posts()[1][2].request_id).not.toBe(posts()[0][2].request_id);
     });
-    settleLazyAnnouncement("7", attempt.requestId);
-    expect(pendingLazyAnnouncement("7")).toBeNull();
+  }
+  it("names a previous one-clan post while all clans are selected", async () => {
+    await render(
+      preview({
+        scope: "all",
+        clan_tag: null,
+        previous_posts: [previous({ scope: "one" })],
+      }),
+    );
+    change(document.querySelector('input[value="all"]') as HTMLInputElement);
+    await flush();
+    expect(document.body.textContent).toMatch(/Already posted.*Lazy One/);
   });
+  for (const resultB of ["sent", "unclear"] as const) {
+    it(`keeps A's warning after an unrelated B ${resultB} and sheet reopen`, async () => {
+      await render();
+      const base = api.getMockImplementation()!;
+      let current = preview();
+      const requestIds: string[] = [];
+      api.mockImplementation(
+        async (path: string, method = "GET", ...rest: unknown[]) => {
+          if (path.includes("lazy-announcement") && method === "GET")
+            return current;
+          if (method === "POST") {
+            const body = rest[0] as { clan_tag: string; request_id: string };
+            requestIds.push(body.request_id);
+            if (body.clan_tag === "#2YQ" || resultB === "unclear")
+              throw new ApiError("Network", 0);
+          }
+          return base(path, method, ...rest);
+        },
+      );
+      ready();
+      act(() => button(/Send to/).click());
+      await flush();
+      await flush();
+      expect(requestIds).toHaveLength(1);
+      current = preview({
+        clan_tag: "#8ABC",
+        clans: [
+          {
+            tag: "#2YQ",
+            name: "Lazy One",
+            draw_state: "approved",
+            ready: true,
+          },
+          {
+            tag: "#8ABC",
+            name: "Lazy Two",
+            draw_state: "approved",
+            ready: true,
+          },
+        ],
+      });
+      change(
+        document.querySelector(
+          'select[name="lazy-announce-clan"]',
+        ) as HTMLSelectElement,
+        "#8ABC",
+      );
+      await flush();
+      change(
+        [
+          ...document.querySelectorAll<HTMLInputElement>(
+            'input[type="checkbox"]',
+          ),
+        ][1],
+      );
+      expect(document.body.textContent).not.toContain(
+        "Check Discord first. The post can be there.",
+      );
+      act(() => button(/Send to/).click());
+      await flush();
+      await flush();
+      expect(requestIds).toHaveLength(2);
+      expect(document.querySelector(".confirm-dialog")).toBeNull();
+      current = preview();
+      act(() => root.render(null));
+      await flush();
+      act(() =>
+        root.render(
+          <LazyAnnouncementSheet
+            seasonId="7"
+            clans={[
+              { tag: "#2YQ", name: "Lazy One" },
+              { tag: "#8ABC", name: "Lazy Two" },
+            ]}
+            initialClan="#2YQ"
+            archived={false}
+            trigger={null}
+            onClose={() => {}}
+            onSent={() => {}}
+          />,
+        ),
+      );
+      await flush();
+      expect(document.body.textContent).toContain(
+        "Check Discord first. The post can be there.",
+      );
+      ready();
+      expect(button(/Send to/).disabled).toBe(false);
+      act(() => button(/Send to/).click());
+      await flush();
+      const dialog =
+        document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+      expect(dialog.textContent).toContain(
+        "Check Discord first. The post can be there.",
+      );
+      act(() =>
+        [...dialog.querySelectorAll("button")]
+          .find((item) => item.textContent === "Post again")!
+          .click(),
+      );
+      await flush();
+      await flush();
+      expect(requestIds[2]).toBe(requestIds[0]);
+    });
+  }
 });

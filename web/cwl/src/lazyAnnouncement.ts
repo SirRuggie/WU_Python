@@ -107,55 +107,13 @@ export type LazyAnnouncementAttempt = {
   channelId: string;
   fingerprint: string;
 };
-const attempts = new Map<string, LazyAnnouncementAttempt>();
-const settledAttempts = new Set<string>();
-const attemptKey = (season: string) => `wu-lazy-announcement-pending:${season}`;
-export function pendingLazyAnnouncement(
-  season: string,
-): LazyAnnouncementAttempt | null {
-  const live = attempts.get(season);
-  if (live) return live;
-  try {
-    const raw = sessionStorage.getItem(attemptKey(season));
-    if (!raw) return null;
-    const value = JSON.parse(raw) as LazyAnnouncementAttempt;
-    if (
-      !value ||
-      typeof value.requestId !== "string" ||
-      !/^[a-f0-9]{24}$/.test(value.requestId) ||
-      !["one", "all"].includes(value.scope) ||
-      typeof value.ping !== "boolean" ||
-      typeof value.channelId !== "string" ||
-      typeof value.fingerprint !== "string" ||
-      !(value.clanTag === null || typeof value.clanTag === "string")
-    )
-      return attempts.get(season) || null;
-    if (settledAttempts.has(value.requestId)) return null;
-    attempts.set(season, value);
-    return value;
-  } catch {
-    return attempts.get(season) || null;
+
+// Volatile warning evidence survives closing a sheet. It never disables sends.
+export const uncertainLazyAnnouncements = new Map<
+  string,
+  LazyAnnouncementAttempt & {
+    seasonId: string;
+    clans: string[];
+    repost: boolean;
   }
-}
-export function rememberLazyAnnouncement(
-  season: string,
-  attempt: LazyAnnouncementAttempt,
-) {
-  settledAttempts.delete(attempt.requestId);
-  attempts.set(season, attempt);
-  try {
-    sessionStorage.setItem(attemptKey(season), JSON.stringify(attempt));
-  } catch {
-    /* The in-memory guard still survives sheet remounts. */
-  }
-}
-export function settleLazyAnnouncement(season: string, requestId: string) {
-  if (pendingLazyAnnouncement(season)?.requestId !== requestId) return;
-  attempts.delete(season);
-  settledAttempts.add(requestId);
-  try {
-    sessionStorage.removeItem(attemptKey(season));
-  } catch {
-    /* The memory guard was cleared. */
-  }
-}
+>();

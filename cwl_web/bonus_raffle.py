@@ -179,7 +179,7 @@ def _bonus_status(db, sid):
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
                 'draw_state': _lazy_state(view['draws'], view['cycle'], tag, announced)
                 if pool == 'lazy' else _draw_state(view['draws'], view['cycle'], pool, tag),
-                'shared_post': next((record for record in RaffleStore(db, sid).lazy_post_coverage(view['cycle'], [tag]) if record['status'] in ('sending', 'sent', 'uncertain')), None) if pool == 'lazy' else None,
+                'shared_post': next((record for record in RaffleStore(db, sid).lazy_post_coverage(view['cycle'], [tag], draws=view['draws']) if record['status'] in ('sending', 'sent', 'uncertain')), None) if pool == 'lazy' else None,
                 'posted_with_all': (pool == 'lazy' and tag in all_announced
                                     and _lazy_state(view['draws'], view['cycle'], tag, all_announced) == 'sent'),
             })
@@ -548,13 +548,14 @@ async def send(request):
     channel_id = body['channel_id']
     sid, draw_id = _sid(request), _draw_id(request)
     transport = request.app.get('announcement_transport') or DiscordTransport()
-    claimed_main = None
+    claimed_delivery = None
+    known_pages = {}
     async def interrupt_claim():
-        if claimed_main:
-            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_main))
+        if claimed_delivery:
+            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_delivery), page_results=known_pages.items())
             try:
                 await persist_delivery_result(_store(request).run_tx(
-                    lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_main)))
+                    lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_delivery)))
             except (Exception, asyncio.CancelledError):
                 logging.getLogger(__name__).warning('Cancelled Main bonus receipt cleanup unavailable')
     try:
@@ -574,13 +575,13 @@ async def send(request):
             _fail(503, 'Discord channel lookup did not match')
         messages: object
         def _send_transaction_3(db):
-            nonlocal messages, claimed_main
+            nonlocal messages, claimed_delivery
             _require_draft(db, sid, _fail)
             messages = RaffleStore(db, sid).reserve_delivery(draw_id, channel_id, actor, retry=body.get('retry', False))
             saved = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if saved['pool'] == 'main' and saved.get('rules_version') in (2, 5):
-                claimed_main = RaffleStore(db, sid).main_delivery_attempt(draw_id)
-                _store(request).bonus_delivery_started(('main', sid, draw_id, claimed_main))
+            if saved['pool'] == 'lazy' or (saved['pool'] == 'main' and saved.get('rules_version') in (2, 5)):
+                claimed_delivery = RaffleStore(db, sid).main_delivery_attempt(draw_id)
+                _store(request).bonus_delivery_started(('main', sid, draw_id, claimed_delivery))
         await _store(request).run_tx(_send_transaction_3)
     except asyncio.CancelledError:
         await interrupt_claim()
@@ -607,6 +608,7 @@ async def send(request):
                     message_id = await transport.send_components(channel_id, payload, nonce)
                 else:
                     message_id = await transport.send(channel_id, message, nonce)
+                known_pages[index] = message_id
                 def _send_transaction_5(db):
                     RaffleStore(db, sid).page_sent(draw_id, index, message_id)
                 await persist_delivery_result(_store(request).run_tx(_send_transaction_5))
@@ -630,8 +632,8 @@ async def send(request):
         await _store(request).run_tx(_send_transaction_1)
         return await _account_response(request, result)
     finally:
-        if claimed_main:
-            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_main))
+        if claimed_delivery:
+            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_delivery), page_results=known_pages.items())
 
 
 def _review_body(body, keys):
