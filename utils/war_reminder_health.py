@@ -45,7 +45,10 @@ def health(config, status, delivery, now):
     if age > STALE_SECONDS or age < -60:
         return 'attention', 'Check overdue', 'The latest check is out of date. Check bot availability.'
     if status.get('error') == 'Maintenance':
-        return 'maintenance', 'Clash maintenance', 'Reminders continue when it ends.'
+        detail = 'Reminders continue when it ends.'
+        if status.get('detail') == 'Clash maintenance. Times in this period are not sent later.':
+            detail = status['detail']
+        return 'maintenance', 'Clash maintenance', detail
     if status.get('error'):
         return 'attention', 'Check failed', status.get('detail') or 'Could not check or deliver reminders.'
     return 'tracking', 'Monitoring', status.get('detail') or 'Monitoring this clan.'

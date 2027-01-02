@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 import coc
 import hikari
 import lightbulb
+from pymongo.errors import OperationFailure
 
 from utils import account_links, coc_maintenance, war_reminders as reminders
 from utils.mongo import MongoClient
 from utils.war_reminder_store import WarReminderStore, occurrence_key
-from utils.war_reminder_health import checked_settings
+from utils.war_reminder_health import checked_settings, timestamp
 from utils.background import run_periodic, log_failure, cancel_and_wait
 
 loader = lightbulb.Loader()
@@ -30,7 +31,7 @@ def _link_row(spec):
 
 
 async def send_occurrence(store, bot, config, war, event, owners, *, maintenance_since=None, prior_war_start=None,
-                          key_function=occurrence_key, settings_check=None, clan_name=None):
+                          key_function=occurrence_key, settings_check=None, clan_name=None, receipt_context=None):
     # Fetches happen in scan_clan; only claim and complete delivery are serialized.
     lock = _channel_locks.setdefault(int(config['channel_id']), asyncio.Lock())
     async with lock:
@@ -61,8 +62,10 @@ async def send_occurrence(store, bot, config, war, event, owners, *, maintenance
         elif event not in reminders.due(war, config, now):
             return
         payloads = reminders.messages(war, config, event, owners, **({'delayed_at': now} if delayed else {}))
+        context = {name: value for name, value in (receipt_context or {}).items()
+                   if name in {'scheduled_at', 'war_start', 'war_end'} and timestamp(value) is not None}
         claimed = await store.claim_delivery(
-            key, clan_tag=clan_tag, at=now, event=event,
+            key, **context, clan_tag=clan_tag, at=now, event=event,
             channel_id=config['channel_id'], test=False,
             status='sending' if payloads else 'skipped',
             detail='' if payloads else 'No players need a reminder.',
@@ -85,7 +88,9 @@ async def send_occurrence(store, bot, config, war, event, owners, *, maintenance
                 await store.finish_delivery(key, urls=urls)
             if payloads:
                 await store.finish_delivery(key, status='sent', url=urls[0], urls=urls)
-        except Exception:
+        except Exception as error:
+            if receipt_context is not None and isinstance(error, OperationFailure) and error.code == 121:
+                raise
             # Discord might already have accepted the request; do not retry a ping.
             await store.finish_delivery(
                 key, status='uncertain', urls=urls,

@@ -82,3 +82,42 @@ pause icon while retaining hidden-tab refresh suspension.
 This dashboard change reads persisted misses. The WU Wizard changes that
 produce missed receipts and keep a last good host list for six hours are a
 separate release under the same decision.
+
+## WU Wizard host reads and missed receipts, January 2, 2027
+
+Ruggie's decision, approved through Shaka on January 2, 2027, keeps the
+last successfully decoded Lazy host list in the WU Wizard process. The
+minute check and the check before a send read the dashboard revision, owner
+and lease without fetching the recovery image. A new readable revision
+loads the image once. The cache uses the revision of the image it actually
+decoded, including when a newer save occurs between reads. It supports the
+inline recovery image and the manifest with separate image parts.
+
+The worker may fall back to the last good list for up to six hours from
+the last full read, measured with a monotonic clock, when a dashboard read
+fails or the lease is old. It sends nothing once the fallback expires,
+when a restart leaves it without a list, or when the list belongs to a
+different known season or month. A healthy unchanged revision continues
+using the verified image without another full image read.
+
+A reminder can be recorded as missed after its five-minute window has
+closed. It must have been due under the settings at that time, with no
+existing claim or delivery receipt. Each clan and war uses the same
+occurrence key for a missed receipt and a send claim, so a late result for
+an accepted send cannot become a miss. The worker never sends an overdue
+reminder. Each missed receipt records the due time, the known war start
+and end, and one reason from Maintenance, Account links, Channel, Clash,
+Dashboard data, and Not running.
+
+The first completed check after release sets a persistent tracking start
+once for each clan. Later restarts preserve it. Times before that start,
+times added to the schedule afterward, clans using independent reminders
+or outside the hosting list, and wars with no pending attacks are
+excluded. A known scan failure during a window supplies the reason.
+Without a recorded check in a proven war window, the reason is Not
+running. If Clash no longer returns the war, the worker needs its saved
+start and end before it can record a miss.
+
+If a reminder collection rejects a write under its existing validator,
+the Lazy job stops with a BLOCKED log entry. A claim already accepted for
+delivery remains recorded. The validator is not modified.

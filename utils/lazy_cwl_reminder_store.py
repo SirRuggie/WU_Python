@@ -1,5 +1,5 @@
 """Single storage owner for global Lazy CWL reminder settings and receipts."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 
 import pymongo
@@ -10,6 +10,7 @@ from utils.war_reminder_store import WarReminderStore, SettingsConflict, collect
 from utils.war_reminder_health import timestamp
 
 DEFAULTS = dict(enabled=False, channel_id='', minutes=[240, 60], war_started=False)
+MISSED_REASONS = frozenset({'Maintenance', 'Account links', 'Channel', 'Clash', 'Dashboard data', 'Not running'})
 
 
 def settings(row=None):
@@ -107,6 +108,40 @@ class LazyCwlReminderStore(WarReminderStore):
         ]
         rows = await self.deliveries.find(query, {'_id': 0}).sort('at', -1).limit(1).to_list(length=1)
         return rows[0] if rows else None
+
+    async def initialize_miss_tracking(self, tag, at):
+        """Set the first completed new-worker check once, including old rows."""
+        try:
+            await self.status.update_one(
+                {'_id': tag, 'miss_tracking_since': {'$exists': False}},
+                {'$set': {'miss_tracking_since': at}}, upsert=True,
+            )
+        except DuplicateKeyError:
+            pass  # Another completed check already supplied the permanent date.
+        return timestamp((await self.get_status(tag) or {}).get('miss_tracking_since'))
+
+    async def claim_missed(self, tag, config, war, event, scheduled_at, reason, now, *, clan_name):
+        """Reserve the same permanent occurrence ID as a scheduled send."""
+        start, end = timestamp(war.get('start')), timestamp(war.get('end'))
+        scheduled_at, now = timestamp(scheduled_at), timestamp(now)
+        if (reason not in MISSED_REASONS or start is None or end is None
+                or scheduled_at is None or now is None or not start <= scheduled_at < end):
+            raise ValueError('Check the missed reminder identity and reason.')
+        fresh = await self.get_settings()
+        from utils.war_reminder_health import settings_identity
+        updated = timestamp(config.get('updated_at'))
+        if (not fresh or not fresh.get('enabled') or updated is None or updated > scheduled_at
+                or settings_identity(fresh.get('updated_at'), fresh.get('version'))
+                != settings_identity(config.get('updated_at'), config.get('version'))
+                or now < scheduled_at + timedelta(minutes=5)
+                or tag in await self.own_reminders_enabled([tag])):
+            return False
+        return await self.claim_delivery(
+            occurrence_key(tag, war['start'], event), clan_tag=tag, clan_name=clan_name,
+            at=now, scheduled_at=scheduled_at, war_start=start, war_end=end,
+            event=event, channel_id=config['channel_id'], test=False, status='missed',
+            reason=reason, detail=reason,
+        )
 
     async def own_reminders_enabled(self, tags):
         if not tags:
