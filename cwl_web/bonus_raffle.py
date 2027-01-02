@@ -7,10 +7,11 @@ import json
 import logging
 import re
 import sqlite3
+from copy import deepcopy
 from aiohttp import web
 from .participation_display import participation_json_response
 from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUnavailable, DiscordTransport
-from utils.cwl_bonus_raffle_store import CLAN_REP_ROLE_ID, LAZY_SEASON_POOL, REP_NOTE_MAX, SEASON_POOL_JOIN, RaffleConflict, RaffleStore
+from utils.cwl_bonus_raffle_store import LazyPostConflict, CLAN_REP_ROLE_ID, LAZY_SEASON_POOL, REP_NOTE_MAX, SEASON_POOL_JOIN, RaffleConflict, RaffleStore
 from utils.cwl_bonus_allowance import AllowanceStore
 from utils.cwl_bonus_raffle import eligibility, lazy_eligibility
 from utils.cwl_lazy_rule import RULE_SHORT
@@ -39,6 +40,34 @@ def _state(db, sid):
             'allowances': {c['tag']: AllowanceStore(db, sid, result['cycle']).view(c['tag']) for c in result['clans']}}
 
 
+async def _account_response(request, result):
+    """Decorate outgoing copies after policy and fingerprint calculations."""
+    from .cwl_strike_records import fwa_accounts
+
+    cycle = result.get('cycle')
+    try:
+        fwa = await fwa_accounts(request, cycle, locations=False) if cycle else {}
+        fwa_known = True
+    except Exception:
+        fwa, fwa_known = {}, False
+
+    def decorate(value, inherited_cycle):
+        if isinstance(value, dict):
+            own_cycle = value.get('cycle') or inherited_cycle
+            copy = {key: decorate(child, own_cycle) for key, child in value.items()}
+            if own_cycle == cycle and isinstance(value.get('tag'), str) and 'player_name' in value:
+                copy['fwa_member'] = value['tag'] in fwa
+                copy['fwa_membership_known'] = fwa_known
+                copy['return_status'] = fwa.get(value['tag'], {'state': 'unknown', 'away_days': None})
+            return copy
+        if isinstance(value, list):
+            return [decorate(child, inherited_cycle) for child in value]
+        return deepcopy(value)
+
+    return participation_json_response(request, decorate(result, cycle))
+
+
+
 async def _response(request, sid, *, strike_warning=None, strike_warning_tag=None):
     from .app import _store
     result: object
@@ -46,20 +75,10 @@ async def _response(request, sid, *, strike_warning=None, strike_warning_tag=Non
         nonlocal result
         result = _state(db, sid)
     await _store(request).run_tx(__response_transaction_1)
-    from .cwl_strike_records import fwa_accounts
-    try:
-        fwa = await fwa_accounts(request, result['cycle'], locations=False) if result.get('cycle') else {}
-        fwa_known = True
-    except Exception:
-        fwa, fwa_known = {}, False
-    for account in result['accounts']:
-        account['fwa_member'] = account['tag'] in fwa
-        account['fwa_membership_known'] = fwa_known
-        account['return_status'] = fwa.get(account['tag'], {'state': 'unknown', 'away_days': None})
     if strike_warning:
         result['strike_warning'] = strike_warning
         result['strike_warning_tag'] = strike_warning_tag
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 def _selection(body):
@@ -103,14 +122,19 @@ def _lazy_state(draws, cycle, clan_tag, announced):
 def _lazy_announced(db, sid, cycle):
     """Clan tag -> latest time a shared Lazy bonus post for this cycle was sent."""
     sent = {}
-    for raw, at in db.execute("SELECT after_json,created_at FROM bonus_audit WHERE season_id=? AND action='lazy_bonus_announcement' "
-                             "AND json_extract(after_json,'$.status')='sent'", (sid,)).fetchall():
-        record = json.loads(raw)
-        if record.get('cycle') != cycle:
+    for record in RaffleStore(db, sid).lazy_post_records(cycle):
+        if record['status'] != 'sent':
             continue
         for tag in record.get('clans') or []:
-            sent[tag] = max(sent.get(tag, ''), str(at or ''))
+            sent[tag] = max(sent.get(tag, ''), str(record['at']))
     return sent
+
+
+def lazy_post_conflict_response(error):
+    payload = {'error': str(error), 'previous_posts': error.records}
+    if not error.sending:
+        payload['code'] = 'already_posted'
+    return web.json_response(payload, status=409)
 
 
 def _bonus_status(db, sid):
@@ -119,6 +143,11 @@ def _bonus_status(db, sid):
     # The shared Lazy post writes no per-draw delivery; it still finishes each clan it named.
     announced = (_lazy_announced(db, sid, view['cycle'])
                  if any(d['pool'] == 'lazy' and d.get('approved_at') for d in view['draws']) else {})
+    all_announced = {}
+    for record in RaffleStore(db, sid).lazy_post_records(view['cycle']):
+        if record['status'] == 'sent' and record.get('scope') == 'all':
+            for tag in record.get('clans') or []:
+                all_announced[tag] = max(all_announced.get(tag, ''), str(record['at']))
     minimum = view['policies']['main']
     pools = {'main': [], 'lazy': []}
     for pool in pools:
@@ -150,6 +179,9 @@ def _bonus_status(db, sid):
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
                 'draw_state': _lazy_state(view['draws'], view['cycle'], tag, announced)
                 if pool == 'lazy' else _draw_state(view['draws'], view['cycle'], pool, tag),
+                'shared_post': next((record for record in RaffleStore(db, sid).lazy_post_coverage(view['cycle'], [tag], draws=view['draws']) if record['status'] in ('sending', 'sent', 'uncertain')), None) if pool == 'lazy' else None,
+                'posted_with_all': (pool == 'lazy' and tag in all_announced
+                                    and _lazy_state(view['draws'], view['cycle'], tag, all_announced) == 'sent'),
             })
         pools[pool].sort(key=lambda c: (c['name'].lower(), c['tag']))
     return {'season_id': sid, 'cycle': view['cycle'], 'archived': view['season_status'] == 'archived',
@@ -208,7 +240,7 @@ async def main_settings(request):
         result = await _store(request).run_tx(update)
     except RaffleConflict as exc:
         _fail(409, str(exc))
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 async def main_exclusion(request):
@@ -229,7 +261,7 @@ async def main_exclusion(request):
         result = await _store(request).run_tx(update)
     except RaffleConflict as exc:
         _fail(409, str(exc))
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 async def policy(request):
@@ -252,7 +284,7 @@ async def policy(request):
             await _store(request).run_tx(_policy_transaction_2)
         except RaffleConflict as exc:
             _fail(409, str(exc))
-        return participation_json_response(request, result)
+        return await _account_response(request, result)
     if set(body) != {'pool', 'minimum', 'revision'} or body['pool'] not in ('main', 'lazy') or type(body['minimum']) is not int or not 0 <= body['minimum'] <= 7:
         _fail(400, "Select a CWL pool and a minimum of 0–7 attacks")
     if body['pool'] == 'lazy':
@@ -267,7 +299,7 @@ async def policy(request):
         _bump(db, sid, actor)
         result = _state(db, sid)
     await _store(request).run_tx(_policy_transaction_1)
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 def _main_rules_context(db, sid, clan_tag):
@@ -411,7 +443,7 @@ async def main_rules_preview(request):
         expected_wars=context['expected_wars'], unavailable_wars=unavailable,
         war_numbers=context['war_numbers'], missing_rounds=context['missing_rounds'],
     )
-    return web.json_response(result)
+    return await _account_response(request, result)
 
 
 def _json_context_hash(context):
@@ -432,7 +464,7 @@ async def preview(request):
         _require_draft(db, sid, _fail)
         result = RaffleStore(db, sid).preview(_state(db, sid), *selection)
     await _store(request).run_tx(_preview_transaction_1)
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 async def draw(request):
@@ -453,7 +485,7 @@ async def draw(request):
         await _store(request).run_tx(_draw_transaction_1)
     except RaffleConflict as exc:
         _fail(409, str(exc))
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 def _draw_id(request):
@@ -484,7 +516,7 @@ async def approve(request):
         await _store(request).run_tx(_approve_transaction_1)
     except (RaffleConflict, sqlite3.IntegrityError) as exc:
         _fail(409, str(exc) if isinstance(exc, RaffleConflict) else 'Bonus selections changed. Refresh and review')
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 async def cancel(request):
@@ -504,7 +536,7 @@ async def cancel(request):
         await _store(request).run_tx(_cancel_transaction_1)
     except RaffleConflict as exc:
         _fail(409, str(exc))
-    return participation_json_response(request, result)
+    return await _account_response(request, result)
 
 
 async def send(request):
@@ -516,12 +548,14 @@ async def send(request):
     channel_id = body['channel_id']
     sid, draw_id = _sid(request), _draw_id(request)
     transport = request.app.get('announcement_transport') or DiscordTransport()
-    claimed_main = None
+    claimed_delivery = None
+    known_pages = {}
     async def interrupt_claim():
-        if claimed_main:
+        if claimed_delivery:
+            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_delivery), page_results=known_pages.items())
             try:
                 await persist_delivery_result(_store(request).run_tx(
-                    lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_main)))
+                    lambda db: RaffleStore(db, sid).interrupt_main_delivery(draw_id, expected_attempt=claimed_delivery)))
             except (Exception, asyncio.CancelledError):
                 logging.getLogger(__name__).warning('Cancelled Main bonus receipt cleanup unavailable')
     try:
@@ -529,64 +563,77 @@ async def send(request):
         def _send_transaction_2(db):
             _require_draft(db, sid, _fail)
             prior = RaffleStore(db, sid).get(draw_id)
+            if prior['pool'] == 'lazy':
+                RaffleStore(db, sid).require_lazy_post_available(prior['cycle'], [prior['clan_tag']])
             if prior['delivery'] and not (prior['delivery']['status'] == 'failed' and body.get('retry') is True):
-                return (True, participation_json_response(request, _state(db, sid), db=db))
+                return _state(db, sid)
         _outcome = await _store(request).run_tx(_send_transaction_2)
         if _outcome is not None:
-            return _outcome[1]
+            return await _account_response(request, _outcome)
         channel = await transport.get_channel(channel_id)
         if channel['id'] != channel_id:
             _fail(503, 'Discord channel lookup did not match')
         messages: object
         def _send_transaction_3(db):
-            nonlocal messages, claimed_main
+            nonlocal messages, claimed_delivery
             _require_draft(db, sid, _fail)
             messages = RaffleStore(db, sid).reserve_delivery(draw_id, channel_id, actor, retry=body.get('retry', False))
             saved = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if saved['pool'] == 'main' and saved.get('rules_version') in (2, 5):
-                claimed_main = RaffleStore(db, sid).main_delivery_attempt(draw_id)
+            if saved['pool'] == 'lazy' or (saved['pool'] == 'main' and saved.get('rules_version') in (2, 5)):
+                claimed_delivery = RaffleStore(db, sid).main_delivery_attempt(draw_id)
+                _store(request).bonus_delivery_started(('main', sid, draw_id, claimed_delivery))
         await _store(request).run_tx(_send_transaction_3)
     except asyncio.CancelledError:
         await interrupt_claim()
         raise
+    except LazyPostConflict as exc:
+        return lazy_post_conflict_response(exc)
     except RaffleConflict as exc:
         _fail(409, str(exc))
     except (AnnouncementRejected, AnnouncementUnavailable):
         _fail(503, "Channel unavailable or outside this server. Select a usable server channel")
-    try:
-        for index, message in messages:
-            nonce = hashlib.blake2s(f'bonus:{sid}:{draw_id}:{index}'.encode(), digest_size=12).hexdigest()
-            with _store(request).read() as db:
-                snapshot = RaffleStore(db, sid).get(draw_id)['snapshot']
-            if snapshot['pool'] == 'main' and snapshot.get('rules_version') in (2, 5):
-                users = sorted({str(row['user_id']) for row in snapshot['winners']
-                                if re.fullmatch(r'[1-9][0-9]{14,21}', str(row.get('user_id') or '')) and f"<@{row['user_id']}>" in message})
-                payload = {'content': message, 'allowed_mentions': {'parse': [], 'roles': [], 'users': users}, 'tts': False}
-                message_id = await transport.send_components(channel_id, payload, nonce)
-            else:
-                message_id = await transport.send(channel_id, message, nonce)
-            def _send_transaction_5(db):
-                RaffleStore(db, sid).page_sent(draw_id, index, message_id)
-            await persist_delivery_result(_store(request).run_tx(_send_transaction_5))
-    except asyncio.CancelledError:
+    except Exception:
         await interrupt_claim()
         raise
-    except Exception as exc:
-        rejected = isinstance(exc, AnnouncementRejected)
-        def _send_transaction_6(db):
-            RaffleStore(db, sid).finish_delivery(draw_id, 'failed' if rejected else 'uncertain',
-                'Delivery stopped. Check Discord and the receipts below; this announcement will not resend automatically.')
-        await persist_delivery_result(_store(request).run_tx(_send_transaction_6))
-    else:
-        def _send_transaction_4(db):
-            RaffleStore(db, sid).finish_delivery(draw_id, 'sent')
-        await persist_delivery_result(_store(request).run_tx(_send_transaction_4))
-    result: object
-    def _send_transaction_1(db):
-        nonlocal result
-        result = _state(db, sid)
-    await _store(request).run_tx(_send_transaction_1)
-    return participation_json_response(request, result)
+    try:
+        try:
+            for index, message in messages:
+                nonce = hashlib.blake2s(f'bonus:{sid}:{draw_id}:{index}'.encode(), digest_size=12).hexdigest()
+                with _store(request).read() as db:
+                    snapshot = RaffleStore(db, sid).get(draw_id)['snapshot']
+                if snapshot['pool'] == 'main' and snapshot.get('rules_version') in (2, 5):
+                    users = sorted({str(row['user_id']) for row in snapshot['winners']
+                                    if re.fullmatch(r'[1-9][0-9]{14,21}', str(row.get('user_id') or '')) and f"<@{row['user_id']}>" in message})
+                    payload = {'content': message, 'allowed_mentions': {'parse': [], 'roles': [], 'users': users}, 'tts': False}
+                    message_id = await transport.send_components(channel_id, payload, nonce)
+                else:
+                    message_id = await transport.send(channel_id, message, nonce)
+                known_pages[index] = message_id
+                def _send_transaction_5(db):
+                    RaffleStore(db, sid).page_sent(draw_id, index, message_id)
+                await persist_delivery_result(_store(request).run_tx(_send_transaction_5))
+        except asyncio.CancelledError:
+            await interrupt_claim()
+            raise
+        except Exception as exc:
+            rejected = isinstance(exc, AnnouncementRejected)
+            def _send_transaction_6(db):
+                RaffleStore(db, sid).finish_delivery(draw_id, 'failed' if rejected else 'uncertain',
+                    'Delivery stopped. Check Discord and the receipts below; this announcement will not resend automatically.')
+            await persist_delivery_result(_store(request).run_tx(_send_transaction_6))
+        else:
+            def _send_transaction_4(db):
+                RaffleStore(db, sid).finish_delivery(draw_id, 'sent')
+            await persist_delivery_result(_store(request).run_tx(_send_transaction_4))
+        result: object
+        def _send_transaction_1(db):
+            nonlocal result
+            result = _state(db, sid)
+        await _store(request).run_tx(_send_transaction_1)
+        return await _account_response(request, result)
+    finally:
+        if claimed_delivery:
+            _store(request).bonus_delivery_finished(('main', sid, draw_id, claimed_delivery), page_results=known_pages.items())
 
 
 def _review_body(body, keys):
@@ -656,10 +703,24 @@ async def account_review(request):
     from datetime import datetime
     actor = _require(request, 'editor')['user_id']
     body = await _json(request)
-    tag, revision = _review_body(body, {'tag', 'flags', 'override_reason', 'revision'})
-    if (not isinstance(body['flags'], list) or any(not isinstance(flag, str) for flag in body['flags'])
-            or len(body['flags']) > 3 or len(set(body['flags'])) != len(body['flags'])
-            or not set(body['flags']) <= {'missed_sync', 'lingering', 'left_family'}
+    required = {'tag', 'override_reason', 'revision'}
+    optional = {'flags', 'clear_flags', 'retry_strike', 'fwa_membership_known'}
+    if not required <= set(body) or set(body) - required - optional:
+        _fail(400, 'Invalid bonus review fields')
+    tag, revision = _review_body(body, set(body))
+    requested = body.get('flags')
+    clear_flags = body.get('clear_flags', [])
+    allowed = {'missed_sync', 'lingering', 'left_family'}
+    if (('flags' in body and (not isinstance(requested, list)
+                             or any(not isinstance(flag, str) for flag in requested)
+                             or len(requested) > 3 or len(set(requested)) != len(requested)
+                             or not set(requested) <= allowed))
+            or not isinstance(clear_flags, list) or any(not isinstance(flag, str) for flag in clear_flags)
+            or len(clear_flags) > 3 or len(set(clear_flags)) != len(clear_flags)
+            or not set(clear_flags) <= allowed
+            or (clear_flags and (requested is None or set(clear_flags) & set(requested)))
+            or ('fwa_membership_known' in body and type(body['fwa_membership_known']) is not bool)
+            or ('retry_strike' in body and type(body['retry_strike']) is not bool)
             or not isinstance(body['override_reason'], str) or len(body['override_reason']) > 500):
         _fail(400, "Select valid flags and an override reason of at most 500 characters")
     sid = _sid(request)
@@ -675,19 +736,24 @@ async def account_review(request):
             cycle = current['cycle']
             prior_flags = RaffleStore(db, sid).account_reviews().get(tag, {}).get('flags', [])
         await _store(request).run_tx(read)
-        save_flags = list(body['flags'])
+        save_flags = list(prior_flags if requested is None else requested)
+        # A list from an older page is not proof that a hidden flag was cleared.
+        explicit_clears = set(clear_flags)
+        if body.get('fwa_membership_known') is False:
+            explicit_clears.clear()
+        save_flags = sorted(set(save_flags) | (set(prior_flags) - explicit_clears))
         current_fwa_member = False
         cwl_flags = {'missed_sync', 'lingering'}
-        if cwl_flags & (set(save_flags) | set(prior_flags)):
+        if cwl_flags & (set(save_flags) | set(prior_flags) | explicit_clears):
             try:
                 fwa = await fwa_accounts(request, cycle)
             except Exception:
-                if cwl_flags & set(save_flags):
+                if cwl_flags & (set(requested or []) | explicit_clears):
                     _fail(503, 'FWA return membership could not be checked. Try again.')
                 fwa = {}
             current_fwa_member = tag in fwa
             if not current_fwa_member:
-                if cwl_flags & set(save_flags):
+                if cwl_flags & set(requested or []):
                     _fail(400, 'Missed sync and Lingering apply to FWA return-list accounts only')
                 # Hidden historical flags remain unchanged on visible-only edits.
                 save_flags = sorted(set(save_flags) | (set(prior_flags) & cwl_flags))
@@ -707,8 +773,10 @@ async def account_review(request):
                     _fail(409, 'The clan’s draw is saved. Infractions are read only.')
                 owner = RaffleStore(db, sid)
                 owner.save_account_review(tag, save_flags, body['override_reason'], actor)
+                reviewed_flags = set(requested or []) | explicit_clears
                 intents = {flag: intent for flag, intent in cwl_flag_intents(db, sid, cycle, account, allow_same_month=True).items()
-                           if not intent['enabled'] or current_fwa_member}
+                           if (flag in reviewed_flags or (body.get('retry_strike') is True and body.get('fwa_membership_known') is not False))
+                           and (not intent['enabled'] or current_fwa_member)}
                 if intents and not cwl_cycle_after_activation(cycle):
                     final_tags = cwl_flag_final_round_tags(db, sid, cycle, account['assigned_clan_tag'])
                 _bump(db, sid, actor)

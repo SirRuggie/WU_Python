@@ -46,10 +46,13 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, status, await response.text())
         return await response.json() if status == 200 else None
 
-    async def send_now(self, preview, request_id='a' * 24, channel=MAIN_CHANNEL, status=200):
-        response = await self.call('POST', self.url, self.owner, json={
+    async def send_now(self, preview, request_id='a' * 24, channel=MAIN_CHANNEL, status=200, repost=False):
+        body = {
             'scope': preview['scope'], 'clan_tag': preview['clan_tag'], 'ping': preview['ping'],
-            'channel_id': channel, 'request_id': request_id, 'fingerprint': preview['fingerprint']})
+            'channel_id': channel, 'request_id': request_id, 'fingerprint': preview['fingerprint']}
+        if repost:
+            body['repost'] = True
+        response = await self.call('POST', self.url, self.owner, json=body)
         self.assertEqual(response.status, status, await response.text())
         return await response.json()
 
@@ -118,7 +121,7 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.send_now(preview, request_id='b' * 24))['status'], 'uncertain')
         self.assertEqual(await self.lazy_draw_state(), 'approved')
         self.transport.failure = None
-        self.assertEqual((await self.send_now(preview, request_id='c' * 24))['status'], 'sent')
+        self.assertEqual((await self.send_now(preview, request_id='c' * 24, repost=True))['status'], 'sent')
         self.assertEqual(await self.lazy_draw_state(), 'sent')
         # A post from another month never finishes this month's draw.
         with self.app['store'].tx() as db:
@@ -191,7 +194,7 @@ class LazyAnnouncementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'uncertain')
         self.assertIn('Check Discord', result['failure'])
         self.transport.failure = AnnouncementRejected('denied')
-        result = await self.send_now(preview, request_id='e' * 24)
+        result = await self.send_now(preview, request_id='e' * 24, repost=True)
         self.assertEqual(result['status'], 'failed')
         self.assertEqual(len(self.transport.calls), 2)
         replay = await self.send_now(preview, request_id='e' * 24)

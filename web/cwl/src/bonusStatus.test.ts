@@ -66,3 +66,12 @@ describe("step states from the page", () => {
     ).toEqual(["done", "current", "todo", "todo", "todo"]);
   });
 });
+
+it("identifies only current sent draws covered by an all-clan post", () => {
+  expect(
+    bonusClanCardText(clan({ draw_state: "sent", posted_with_all: true })),
+  ).toBe("Posted with all clans");
+  expect(
+    bonusClanCardText(clan({ draw_state: "approved", posted_with_all: true })),
+  ).toBe("Approved");
+});

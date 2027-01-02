@@ -7,6 +7,18 @@ export type LazyAnnouncementClan = {
   name: string;
   draw_state: string;
   ready: boolean;
+  posted_with_all?: boolean;
+};
+export type LazyAnnouncementPost = {
+  request_id: string;
+  status: "sending" | "sent" | "uncertain" | "failed";
+  at: string | null;
+  scope: LazyAnnouncementScope;
+  clans: string[];
+  channel_id: string | null;
+  urls: string[];
+  message_ids: string[];
+  failure: string | null;
 };
 export type LazyAnnouncementPreview = {
   cycle: string | null;
@@ -24,6 +36,7 @@ export type LazyAnnouncementPreview = {
   /** Discord members who get a ping: this month's linked winners. */
   ping_count: number;
   fingerprint: string;
+  previous_posts?: LazyAnnouncementPost[];
 };
 export type LazyAnnouncementResult = {
   status: "sent" | "failed" | "uncertain";
@@ -60,6 +73,7 @@ export function sendLazyAnnouncement(
   preview: LazyAnnouncementPreview,
   channelId: string,
   requestId: string,
+  repost = false,
 ) {
   return api<LazyAnnouncementResult>(url(seasonId), "POST", {
     scope: preview.scope,
@@ -68,6 +82,7 @@ export function sendLazyAnnouncement(
     channel_id: channelId,
     request_id: requestId,
     fingerprint: preview.fingerprint,
+    ...(repost ? { repost: true } : {}),
   });
 }
 
@@ -83,3 +98,22 @@ export function readyCount(clans: { draw_state: string }[]) {
     (c) => c.draw_state === "approved" || c.draw_state === "sent",
   ).length;
 }
+
+export type LazyAnnouncementAttempt = {
+  requestId: string;
+  scope: LazyAnnouncementScope;
+  clanTag: string | null;
+  ping: boolean;
+  channelId: string;
+  fingerprint: string;
+};
+
+// Volatile warning evidence survives closing a sheet. It never disables sends.
+export const uncertainLazyAnnouncements = new Map<
+  string,
+  LazyAnnouncementAttempt & {
+    seasonId: string;
+    clans: string[];
+    repost: boolean;
+  }
+>();

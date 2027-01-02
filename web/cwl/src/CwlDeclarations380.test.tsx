@@ -207,6 +207,7 @@ it("reads Return status only for an open account and ignores a late closed-panel
   const account = {
     tag: "#FWA",
     fwa_member: true,
+    fwa_membership_known: true,
     return_status: { state: "unknown", away_days: null },
   } as RaffleAccount;
   await act(async () =>
@@ -310,6 +311,7 @@ it("recovers the saved-strike warning on open and rejects a stale revision", asy
   const account = {
     tag: "#FWA",
     fwa_member: true,
+    fwa_membership_known: true,
     return_status: { state: "unknown", away_days: null },
   } as RaffleAccount;
   const warn = vi.fn();
@@ -392,6 +394,7 @@ it("enables an explicit retry after recovering a saved review whose strike is ab
     tag: "#FWA",
     player_name: "FifteenCharName",
     fwa_member: true,
+    fwa_membership_known: true,
     bonus_review: { flags: ["lingering"], override_reason: "" },
   } as RaffleAccount;
   await act(async () =>
@@ -416,5 +419,32 @@ it("enables an explicit retry after recovering a saved review whose strike is ab
   expect(retry).toBeTruthy();
   expect(retry.disabled).toBe(false);
   await act(async () => retry.click());
-  expect(save).toHaveBeenCalledWith(["lingering"], "");
+  expect(save).toHaveBeenCalledWith(["lingering"], "", [], true);
 });
+
+it.each([true, false])(
+  "preserves visible drafts through membership transition from known=%s",
+  async (known) => {
+    let current: ReturnType<typeof useInfractionDraft>;
+    const review = {
+      flags: ["missed_sync", "lingering", "left_family"],
+      override_reason: "Saved",
+    };
+    function Probe({ member, ready }: { member: boolean; ready: boolean }) {
+      current = useInfractionDraft(review, member, ready);
+      return null;
+    }
+    await act(async () => root.render(<Probe member={true} ready={known} />));
+    await act(async () => current!.setReason("Typed reason"));
+    if (known)
+      await act(async () => current!.setFlags(["lingering", "left_family"]));
+    await act(async () => root.render(<Probe member={false} ready={true} />));
+    expect(current!.flags).toEqual(["left_family"]);
+    expect(current!.clearFlags).toEqual([]);
+    expect(current!.reason).toBe("Typed reason");
+    await act(async () => current!.setFlags([]));
+    expect(current!.flags).toEqual([]);
+    expect(current!.clearFlags).toEqual(["left_family"]);
+    expect(review.flags).toEqual(["missed_sync", "lingering", "left_family"]);
+  },
+);

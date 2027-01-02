@@ -23,6 +23,7 @@ const account = (tag: string, name: string, clan: string, patch = {}) => ({
   player_name: name,
   pool: "lazy",
   fwa_member: true,
+  fwa_membership_known: true,
   assigned_clan_tag: clan,
   assigned_clan_name: clan === "#2YQ" ? "Lazy One" : "Lazy Two",
   town_hall: 16,
@@ -353,12 +354,202 @@ describe("Bonus candidate cards", () => {
       [
         "/seasons/1/bonus-raffle/account-review",
         "PATCH",
-        { tag: "#P1", flags: ["lingering"], override_reason: "", revision: 1 },
+        {
+          tag: "#P1",
+          flags: ["lingering"],
+          clear_flags: [],
+          override_reason: "",
+          revision: 1,
+        },
       ],
     ]);
     expect(host.textContent).toContain(
       "Infractions saved · Lazy One eligibility updated.",
     );
+  });
+  it.each([false, undefined])(
+    "keeps saved marks visible and disables saving when membership knowledge is %s",
+    async (known) => {
+      await mount({
+        ...base,
+        accounts: [
+          account("#P1", "Alpha", "#2YQ", {
+            fwa_member: false,
+            fwa_membership_known: known,
+            bonus_review: {
+              flags: ["missed_sync", "lingering"],
+              override_reason: "Saved reason",
+            },
+          }),
+        ],
+      });
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '.bonus-account-list [aria-label="Review Alpha"]',
+          )!
+          .click(),
+      );
+      const panel = document.querySelector(".bonus-review-editor")!;
+      const marks = [
+        ...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+      ];
+      expect(marks).toHaveLength(3);
+      expect(marks.slice(0, 2).every((mark) => mark.checked)).toBe(true);
+      expect(
+        panel.querySelector<HTMLFieldSetElement>("fieldset")!.disabled,
+      ).toBe(true);
+      expect(button("Save infractions", panel).disabled).toBe(true);
+      expect(panel.textContent).toContain(
+        "FWA return membership could not be checked.",
+      );
+      expect(button("Try again", panel)).toBeTruthy();
+      const readsBefore = api.mock.calls.filter(
+        (call) => call[0] === "/seasons/1/bonus-raffle",
+      ).length;
+      await act(async () => button("Try again", panel).click());
+      expect(
+        api.mock.calls.filter((call) => call[0] === "/seasons/1/bonus-raffle"),
+      ).toHaveLength(readsBefore + 1);
+      expect(writes()).toEqual([]);
+    },
+  );
+  it("retries unknown membership and saves a nonmember's visible edit without hidden marks", async () => {
+    const saved = {
+      flags: ["missed_sync", "lingering"],
+      override_reason: "Saved reason",
+    };
+    await mount({
+      ...base,
+      accounts: [
+        account("#P1", "Alpha", "#2YQ", {
+          fwa_member: false,
+          fwa_membership_known: false,
+          bonus_review: saved,
+        }),
+      ],
+    });
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.bonus-account-list [aria-label="Review Alpha"]',
+        )!
+        .click(),
+    );
+    let panel = document.querySelector(".bonus-review-editor")!;
+    const previous = api.getMockImplementation()!;
+    api.mockImplementation((route: string, ...args: unknown[]) =>
+      route === "/seasons/1/bonus-raffle"
+        ? Promise.resolve({
+            ...base,
+            accounts: [
+              account("#P1", "Alpha", "#2YQ", {
+                fwa_member: false,
+                fwa_membership_known: true,
+                bonus_review: saved,
+              }),
+            ],
+          })
+        : previous(route, ...args),
+    );
+    await act(async () => button("Try again", panel).click());
+    panel = document.querySelector(".bonus-review-editor")!;
+    const marks = [
+      ...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ];
+    expect(marks).toHaveLength(1);
+    expect(button("Save infractions", panel).disabled).toBe(true);
+    await act(async () => marks[0].click());
+    await act(async () => button("Save infractions", panel).click());
+    expect(writes()[0][2]).toEqual({
+      tag: "#P1",
+      flags: ["left_family"],
+      clear_flags: [],
+      override_reason: "Saved reason",
+      revision: 1,
+    });
+  });
+  it("sends clear intent only for the saved flag staff explicitly switched off", async () => {
+    await mount({
+      ...base,
+      accounts: [
+        account("#P1", "Alpha", "#2YQ", {
+          bonus_review: {
+            flags: ["missed_sync", "lingering"],
+            override_reason: "",
+          },
+        }),
+      ],
+    });
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.bonus-account-list [aria-label="Review Alpha"]',
+        )!
+        .click(),
+    );
+    const panel = document.querySelector(".bonus-review-editor")!;
+    await act(async () =>
+      panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    await act(async () => button("Save infractions", panel).click());
+    expect(writes()[0][2]).toEqual({
+      tag: "#P1",
+      flags: ["lingering"],
+      clear_flags: ["missed_sync"],
+      override_reason: "",
+      revision: 1,
+    });
+  });
+  it("retains an explicit mark-clear draft after membership verification returns 503", async () => {
+    await mount({
+      ...base,
+      accounts: [
+        account("#P1", "Alpha", "#2YQ", {
+          bonus_review: {
+            flags: ["missed_sync", "lingering"],
+            override_reason: "Saved reason",
+          },
+        }),
+      ],
+    });
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '.bonus-account-list [aria-label="Review Alpha"]',
+        )!
+        .click(),
+    );
+    const panel = document.querySelector(".bonus-review-editor")!;
+    await act(async () =>
+      panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    api.mockRejectedValueOnce(
+      new ApiError(
+        "FWA return membership could not be checked. Try again.",
+        503,
+      ),
+    );
+    await act(async () => button("Save infractions", panel).click());
+    expect(document.querySelector(".bonus-review-editor")).toBe(panel);
+    expect(panel.textContent).toContain(
+      "FWA return membership could not be checked. Try again.",
+    );
+    expect(
+      panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+    ).toBe(false);
+    expect(panel.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(
+      "Saved reason",
+    );
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0][2]).toEqual({
+      tag: "#P1",
+      flags: ["lingering"],
+      clear_flags: ["missed_sync"],
+      override_reason: "Saved reason",
+      revision: 1,
+    });
+    expect(button("Save infractions", panel).disabled).toBe(false);
   });
   it("after the draw is saved the panel opens read only", async () => {
     await mount(

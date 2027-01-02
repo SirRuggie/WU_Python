@@ -248,14 +248,19 @@ Preview mentions show cached Discord nicknames, never raw IDs.
 winners image for the preview; the preview links it with `?v=` plus the first 16
 characters of the fingerprint, and `previewUrl` allows only that exact path.
 
-`POST` with `scope, clan_tag, ping, channel_id, request_id, fingerprint`
-re-renders, rejects a changed announcement (fingerprint) and archived seasons,
-checks the channel is a text or announcement channel in this server, and writes
-a `bonus_audit` row (`lazy_bonus_announcement`, status `sending`) before Discord
-sees anything. A second row records `sent`, `failed` or `uncertain` with the
-message links. The same `request_id` returns the first result and never posts
-twice; an unresolved request answers 409. Nothing is retried automatically. No
-schema change: the receipts use the existing `bonus_audit` table.
+`POST` with `scope, clan_tag, ping, channel_id, request_id, fingerprint` and
+optional `repost` re-renders the announcement, rejects stale previews and
+archived seasons, and checks that the channel belongs to this server.
+Ruggie's decision (January 2, 2027) reserves the overlapping clans for a
+season and month in the same transaction that records `sending` in
+`bonus_audit`. A matching unresolved send blocks another request. A sent or
+uncertain post requires an explicit **Post again** confirmation. A failed
+post may be tried again. An existing request ID still returns its prior
+result. The preview shows preceding post status, time, clans, and saved
+links. A clan covered by an all-clan post shows that state while its
+approved draw is still the same. Known links remain available if a later
+page has an uncertain outcome. Recovery marks abandoned sends uncertain
+and never sends a message automatically. Receipts use the existing table.
 
 Format (`utils/cwl_bonus_announcement.py`): Components V2, WU_GOLD `#F2B62A` on
 every container. Container 1: "<:CWL:1399013745598009375> Lazy CWL Bonus Medals",
@@ -327,3 +332,14 @@ through `safe_text`. The last message ends with `assets/Red_Footer.png` (attache
 as a file), the red version of the gold footer. Messages split at 38 components or
 3,800 text characters; a clan that does not fit continues in the next message
 under "### Clan · `#TAG` (continued)". One message holds about 50 to 75 players (fewer with long names and several infractions).
+
+## Infraction marks in Results & bonuses
+
+Ruggie's decision (January 2, 2027) keeps FWA membership, whether it is
+known, and return status consistent in account responses. When membership
+cannot be checked, staff see a retry action and cannot save an infraction
+draft for that account. Omitting marks preserves their saved state. The
+editor sends explicit intent for each cleared mark. The server checks
+current membership and the existing revision before an explicit FWA mark
+clear can revoke its strike. A retry reconciles the prior saved decision
+without inferring a clear from an unmarked editor.

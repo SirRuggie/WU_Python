@@ -1484,6 +1484,12 @@ export default function BonusWorkspace({
                 {panel(
                   "announce",
                   <BonusAnnounceStep
+                    sharedPost={
+                      pool === "lazy" ? hostStatus?.shared_post : null
+                    }
+                    postedWithAll={
+                      pool === "lazy" && !!hostStatus?.posted_with_all
+                    }
                     gate={gateFor("announce")}
                     draw={draw}
                     disabled={busy || !!archived}
@@ -1580,12 +1586,20 @@ export default function BonusWorkspace({
                         ? data.strike_warning
                         : undefined
                     }
-                    onSave={async (flags, overrideReason) => {
+                    onRetry={() => void load()}
+                    onSave={async (
+                      flags,
+                      overrideReason,
+                      clearFlags,
+                      retryStrike,
+                    ) => {
                       const saved = await mutate(
                         "/account-review",
                         {
                           tag: reviewAccount.tag,
                           flags,
+                          clear_flags: clearFlags,
+                          ...(retryStrike ? { retry_strike: true } : {}),
                           override_reason: overrideReason,
                           revision: data.revision,
                         },

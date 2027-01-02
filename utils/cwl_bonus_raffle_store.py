@@ -137,6 +137,14 @@ class RaffleConflict(ValueError):
     pass
 
 
+class LazyPostConflict(RaffleConflict):
+    def __init__(self, records):
+        self.records = records
+        self.sending = any(row['status'] == 'sending' for row in records)
+        super().__init__('Another post is being sent. Check Discord.' if self.sending else
+                         'This announcement was already posted. Check Discord before posting again.')
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -1234,30 +1242,134 @@ class RaffleStore:
 
     def main_delivery_attempt(self, draw_id):
         for row in self.db.execute(
-                "SELECT after_json FROM bonus_audit WHERE season_id=? AND action='main_delivery_claim' ORDER BY id DESC",
+                "SELECT after_json FROM bonus_audit WHERE season_id=? AND action IN ('main_delivery_claim','lazy_delivery_claim') ORDER BY id DESC",
                 (self.sid,)):
             saved = json.loads(row['after_json'])
             if saved['draw_id'] == draw_id:
                 return saved['attempt_id']
         return None
 
+    def lazy_post_attempt(self, request_id):
+        rows = self.db.execute(
+            "SELECT after_json FROM bonus_audit WHERE season_id=? "
+            "AND action='lazy_bonus_announcement' AND json_extract(after_json,'$.request_id')=? ORDER BY id",
+            (self.sid, request_id))
+        return [json.loads(row['after_json']) for row in rows]
+
+    def lazy_post_records(self, cycle=None, clans=None):
+        """Latest durable state for each shared Lazy announcement request."""
+        records = {}
+        for row in self.db.execute(
+                "SELECT after_json,created_at FROM bonus_audit WHERE season_id=? "
+                "AND action='lazy_bonus_announcement' ORDER BY id", (self.sid,)):
+            record = json.loads(row['after_json'])
+            if cycle is not None and record.get('cycle') != cycle:
+                continue
+            request_id = record.get('request_id')
+            if not request_id or record.get('status') not in ('sending', 'sent', 'uncertain', 'failed'):
+                continue
+            records[request_id] = {**record, 'at': record.get('at') or row['created_at']}
+        selected = records.values()
+        if clans is not None:
+            selected = [record for record in selected if set(record.get('clans') or []) & set(clans)]
+        return sorted(selected, key=lambda record: (str(record['at']), record['request_id']), reverse=True)
+
+    def lazy_post_coverage(self, cycle, clans, *, include_draws=False, draws=None):
+        """One approval-bound overlap rule for shared and clan post paths."""
+        clans = set(clans)
+        draws = [draw for draw in (self.draws() if draws is None else draws) if draw['pool'] == 'lazy'
+                 and draw['cycle'] == cycle and draw['approved_at'] and not draw['cancelled_at']]
+        approved = {draw['clan_tag']: str(draw['approved_at']) for draw in draws}
+        records = self.lazy_post_records(cycle, clans)
+        if include_draws:
+            for draw in draws:
+                delivery = draw.get('delivery')
+                if draw['clan_tag'] not in clans or not delivery:
+                    continue
+                ids = [page['message_id'] for page in delivery['pages'] if page.get('message_id')]
+                records.append({'request_id': f"draw:{draw['id']}", 'scope': 'one',
+                                'clans': [draw['clan_tag']], 'cycle': cycle,
+                                'status': delivery['status'], 'at': delivery['requested_at'],
+                                'channel_id': delivery['channel_id'], 'message_ids': ids,
+                                'urls': [f"https://discord.com/channels/644963518025826315/{delivery['channel_id']}/{message}" for message in ids],
+                                'failure': delivery.get('failure')})
+        return sorted((record for record in records
+                       if record['status'] == 'sending' or any(
+                           tag in clans and tag in approved and str(record['at']) >= approved[tag]
+                           for tag in record.get('clans') or [])),
+                      key=lambda record: str(record['at']), reverse=True)
+
+    def require_lazy_post_available(self, cycle, clans, *, repost=False, include_draws=False):
+        records = self.lazy_post_coverage(cycle, clans, include_draws=include_draws)
+        blocked = [row for row in records if row['status'] == 'sending'
+                   or (row['status'] in ('sent', 'uncertain') and not repost)]
+        if blocked:
+            raise LazyPostConflict(blocked)
+
+    def record_lazy_post(self, actor, record):
+        self.db.execute(
+            'INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) '
+            'VALUES (?,?,?,NULL,?,?)',
+            (self.sid, actor, 'lazy_bonus_announcement', json.dumps(record), now()))
+
+    def interrupt_lazy_post(self, request_id, *, message_ids=()):
+        prior = next((record for record in self.lazy_post_records()
+                      if record['request_id'] == request_id), None)
+        if prior is None or prior['status'] != 'sending':
+            return False
+        channel = str(prior.get('channel_id') or '')
+        confirmed = list(dict.fromkeys(
+            str(message) for message in [*(prior.get('message_ids') or []), *message_ids]
+            if re.fullmatch(r'[1-9][0-9]{14,21}', str(message))))
+        links = {}
+        if re.fullmatch(r'[1-9][0-9]{14,21}', channel):
+            links = {'message_ids': confirmed, 'urls': [
+                f'https://discord.com/channels/644963518025826315/{channel}/{message}'
+                for message in confirmed]}
+        self.record_lazy_post('delivery-recovery', {
+            **prior, **links, 'status': 'uncertain', 'recovered_at': now(),
+            'failure': 'Delivery interrupted. Check Discord first. The post can be there.',
+        })
+        return True
+
+    @staticmethod
+    def pending_lazy_posts(db):
+        """Read startup candidates before this runtime can accept a send."""
+        seasons = db.execute(
+            "SELECT DISTINCT season_id FROM bonus_audit WHERE action='lazy_bonus_announcement'")
+        return [('lazy', row['season_id'], record['request_id']) for row in seasons
+                for record in RaffleStore(db, row['season_id']).lazy_post_records()
+                if record['status'] == 'sending']
+
+    @staticmethod
+    def recover_lazy_posts(db):
+        """Close previous-runtime claims under the exclusive startup owner."""
+        return sum(RaffleStore(db, sid).interrupt_lazy_post(request_id)
+                   for _, sid, request_id in RaffleStore.pending_lazy_posts(db))
+
     def record_main_delivery_attempt(self, draw, channel_id, actor):
-        if draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5):
+        if draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)):
             return
         self.db.execute('INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) VALUES (?,?,?,NULL,?,?)',
-                        (self.sid, actor, 'main_delivery_claim', json.dumps({
+                        (self.sid, actor, 'lazy_delivery_claim' if draw['pool'] == 'lazy' else 'main_delivery_claim', json.dumps({
                             'draw_id': draw['id'], 'attempt_id': secrets.token_hex(16), 'channel_id': channel_id}), now()))
 
-    def interrupt_main_delivery(self, draw_id, *, expected_attempt=None):
-        """Close this interrupted Main receipt, preserving known page results."""
+    def interrupt_main_delivery(self, draw_id, *, expected_attempt=None, page_results=()):
+        """Close an interrupted supported draw receipt, preserving known page results."""
         draw = self.get(draw_id)
         if expected_attempt is not None and self.main_delivery_attempt(draw_id) != expected_attempt:
             return False
-        if (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)
+        if ((draw['pool'] != 'lazy' and (draw['pool'] != 'main' or draw['snapshot'].get('rules_version') not in (2, 5)))
                 or not draw['delivery'] or draw['delivery']['status'] != 'sending'):
             return False
-        pages = draw['delivery']['pages']
-        sent = bool(pages) and all(page['status'] == 'sent' and page['message_id'] for page in pages)
+        for page, message in (page_results if draw['pool'] == 'lazy' else ()):
+            if (isinstance(page, int) and not isinstance(page, bool)
+                    and re.fullmatch(r'[1-9][0-9]{14,21}', str(message))):
+                self.db.execute("UPDATE bonus_raffle_pages SET status='sent',message_id=? "
+                                "WHERE draw_id=? AND page=? AND status='pending'",
+                                (str(message), draw_id, page))
+        pages = self.get(draw_id)['delivery']['pages']
+        sent = draw['pool'] == 'main' and bool(pages) and all(page['status'] == 'sent' and page['message_id'] for page in pages)
         self.db.execute(
             "UPDATE bonus_raffle_deliveries SET status=?,failure=? WHERE draw_id=? AND status='sending'",
             ('sent' if sent else 'uncertain', None if sent else
@@ -1278,6 +1390,19 @@ class RaffleStore:
         return sum(RaffleStore(db, row['season_id']).interrupt_main_delivery(row['id'])
                    for row in pending)
 
+    @staticmethod
+    def pending_lazy_draw_deliveries(db):
+        return [('draw', row['season_id'], row['id'], None) for row in db.execute(
+            'SELECT d.id,d.season_id FROM bonus_raffle_draws d '
+            'JOIN bonus_raffle_deliveries r ON r.draw_id=d.id '
+            "WHERE d.pool='lazy' AND r.status='sending'")]
+
+    @staticmethod
+    def recover_lazy_draw_deliveries(db):
+        """The startup database owner excludes the previous HTTP worker."""
+        return sum(RaffleStore(db, sid).interrupt_main_delivery(draw_id)
+                   for _, sid, draw_id, _ in RaffleStore.pending_lazy_draw_deliveries(db))
+
     def require_confirmation_not_sending(self, confirmation_id):
         active = self.db.execute(
             'SELECT 1 FROM bonus_main_draw_awards a '
@@ -1290,6 +1415,8 @@ class RaffleStore:
         draw = self.get(draw_id)
         if not draw['approved_at']:
             raise RaffleConflict('Approve the winners before sending')
+        if draw['pool'] == 'lazy':
+            self.require_lazy_post_available(draw['cycle'], [draw['clan_tag']])
         if draw['delivery'] and not (retry and draw['delivery']['status'] == 'failed' and draw['delivery']['channel_id'] == channel_id):
             raise RaffleConflict('This announcement already has a delivery record. Refresh its status; do not send it again')
         if draw['pool'] == 'main' and draw['snapshot'].get('rules_version') in (2, 5):

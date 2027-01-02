@@ -33,7 +33,14 @@ const raffle = (review: object | null = null) =>
     cycle: "2026-11",
     season_status: "draft",
     draws: [],
-    accounts: [{ ...account, fwa_member: true, bonus_review: review }],
+    accounts: [
+      {
+        ...account,
+        fwa_member: true,
+        fwa_membership_known: true,
+        bonus_review: review,
+      },
+    ],
   }) as unknown as NonNullable<Infractions["data"]>;
 let root: ReturnType<typeof createRoot>, host: HTMLDivElement;
 const load = vi.fn();
@@ -142,7 +149,13 @@ it("saves the selected flags and the reason, then says what changed", async () =
   );
   expect(onDirty).toHaveBeenLastCalledWith("#PYY", true);
   await act(async () => named("Save").click());
-  expect(saveInfractions).toHaveBeenCalledWith("#PYY", ["left_family"], "");
+  expect(saveInfractions).toHaveBeenCalledWith(
+    "#PYY",
+    ["left_family"],
+    "",
+    [],
+    false,
+  );
   expect(section()?.textContent).toContain(
     "Infractions saved · Family eligibility updated.",
   );
@@ -243,7 +256,13 @@ it("Save writes infractions only when only infractions changed", async () => {
   await tick(1);
   await act(async () => named("Save").click());
   expect(saveNotes).not.toHaveBeenCalled();
-  expect(saveInfractions).toHaveBeenCalledWith("#PYY", ["lingering"], "");
+  expect(saveInfractions).toHaveBeenCalledWith(
+    "#PYY",
+    ["lingering"],
+    "",
+    [],
+    false,
+  );
 });
 
 it("Save writes notes then infractions when both changed", async () => {

@@ -188,7 +188,11 @@ bonus count. A changed input blocks approval and identifies what changed.
 The saved draw and its winners remain available for review. Names, Town
 Hall levels, channel selection, display state, check times and roster
 publication version do not block approval by themselves. Announcing uses
-the clan channel saved when the announcement is made.
+the clan channel saved when the announcement is made. Ruggie's January 2,
+2027 decision also lets the dashboard record a failed receipt save as
+uncertain after storage recovers. The recorded attempt and any saved
+message receipts stay available. Recovery never resends a Main
+announcement automatically.
 
 A saved staff exclusion releases an incomplete account from the Main
 draw's unchecked-results count. An archived group can use saved final

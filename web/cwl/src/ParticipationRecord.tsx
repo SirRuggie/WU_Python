@@ -143,6 +143,7 @@ export default function ParticipationRecord({
       setInfractionsDraft((current) =>
         current.dirty === next.dirty &&
         current.flags === next.flags &&
+        current.clearFlags === next.clearFlags &&
         current.reason === next.reason
           ? current
           : next,
@@ -155,6 +156,8 @@ export default function ParticipationRecord({
   const canSaveInfractions =
     showInfractions &&
     !infractionsLocked &&
+    infractions?.data?.accounts.find((row) => row.tag === account.tag)
+      ?.fwa_membership_known === true &&
     (infractionsDraft.dirty ||
       !!recoveredStrikeWarning ||
       (!!infractions?.data?.strike_warning &&
@@ -277,6 +280,10 @@ export default function ParticipationRecord({
           account.tag,
           infractionsDraft.flags,
           infractionsDraft.reason.trim(),
+          infractionsDraft.clearFlags || [],
+          !!recoveredStrikeWarning ||
+            (!!infractions.data?.strike_warning &&
+              infractions.data.strike_warning_tag === account.tag),
         );
         infractionsSaved = true;
         setInfractionsNotice(

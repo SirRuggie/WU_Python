@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { BonusReview } from "./bonusRaffle";
 import { Chip } from "./rosterUi/primitives";
 import "./BonusWorkspace.css";
@@ -38,21 +38,52 @@ export const infractionChips = (
 export function useInfractionDraft(
   review: BonusReview | null | undefined,
   fwaMember = true,
+  membershipKnown = true,
 ) {
   const savedFlags = (review?.flags || []).filter(
-    (flag) => fwaMember || flag === "left_family",
+    (flag) => !membershipKnown || fwaMember || flag === "left_family",
   );
   const savedReason = review?.override_reason || "";
-  const [flags, setFlags] = useState<string[]>(savedFlags);
+  const [draftFlags, updateFlags] = useState<string[]>(review?.flags || []);
+  const [draftClears, setClearFlags] = useState<string[]>([]);
+  const flags = useMemo(
+    () =>
+      draftFlags.filter(
+        (flag) => !membershipKnown || fwaMember || flag === "left_family",
+      ),
+    [draftFlags, membershipKnown, fwaMember],
+  );
+  const clearFlags = useMemo(
+    () =>
+      draftClears.filter(
+        (flag) => membershipKnown && (fwaMember || flag === "left_family"),
+      ),
+    [draftClears, membershipKnown, fwaMember],
+  );
+  const setFlags = (next: string[]) => {
+    const editable = (flag: string) =>
+      membershipKnown && (fwaMember || flag === "left_family");
+    const selected = next.filter(editable);
+    setClearFlags((previous) =>
+      [
+        ...new Set([
+          ...previous,
+          ...flags.filter((flag) => editable(flag) && !selected.includes(flag)),
+        ]),
+      ].filter((flag) => !selected.includes(flag)),
+    );
+    updateFlags([...draftFlags.filter((flag) => !editable(flag)), ...selected]);
+  };
   const [reason, setReason] = useState(savedReason);
   const dirty =
     flags.slice().sort().join("|") !== savedFlags.slice().sort().join("|") ||
     reason !== savedReason;
-  return { flags, setFlags, reason, setReason, dirty };
+  return { flags, setFlags, clearFlags, reason, setReason, dirty };
 }
 
 type Props = {
   fwaMember?: boolean;
+  membershipKnown?: boolean;
   flags: string[];
   reason: string;
   disabled: boolean;
@@ -63,6 +94,7 @@ type Props = {
 /** Flag checkboxes and the staff exception, shared by every Infractions editor. */
 export default function InfractionFields({
   fwaMember = false,
+  membershipKnown = true,
   flags,
   reason,
   disabled,
@@ -74,7 +106,7 @@ export default function InfractionFields({
       <fieldset disabled={disabled}>
         <legend>Season flags</legend>
         {LAZY_FLAGS.filter(
-          (flag) => fwaMember || flag.id === "left_family",
+          (flag) => !membershipKnown || fwaMember || flag.id === "left_family",
         ).map((flag) => (
           <label key={flag.id} className="bonus-flag">
             <input
