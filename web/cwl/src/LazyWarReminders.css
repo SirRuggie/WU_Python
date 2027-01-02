@@ -26,7 +26,34 @@
   gap: var(--wu-space-2);
   margin-top: var(--wu-space-4);
 }
+.lazy-war-reminders .lazy-attention-link {
+  min-height: 44px;
+  color: var(--wu-danger);
+  border-color: var(--wu-danger-border);
+}
+.lazy-war-reminders .war-history .is-missed {
+  color: var(--wu-danger);
+}
+.lazy-war-reminders .clan-actions > button[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.lazy-channel-help > summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+.lazy-channel-help p {
+  margin-top: var(--wu-space-2);
+}
 @media (max-width: 650px) {
+  .lazy-war-reminders
+    .refresh-control
+    > button[aria-label="Pause automatic refresh"],
+  .lazy-war-reminders
+    .refresh-control
+    > button[aria-label="Resume automatic refresh"] {
+    display: none;
+  }
   .lazy-war-reminders > .cwl-page-header {
     flex-wrap: wrap;
   }

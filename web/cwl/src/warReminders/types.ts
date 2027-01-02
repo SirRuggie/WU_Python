@@ -11,6 +11,7 @@ export type ReminderSettings = {
 export type DeliveryReceipt = {
   clan_name?: string;
   at: string;
+  scheduled_at?: string | null;
   event: string;
   status: string;
   test: boolean;

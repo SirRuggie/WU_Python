@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -78,6 +79,8 @@ export default function LazyWarReminders({
   const [testOpen, setTestOpen] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [sampleClan, setSampleClan] = useState("");
+  const [settingsChanged, setSettingsChanged] = useState(false);
+  const settingsChangedId = useId();
   const container = useRef<HTMLElement>(null);
   const clanFocus = useRef<{ element: HTMLElement; tag: string } | null>(null);
   const captureClanFocus = useCallback(() => {
@@ -116,6 +119,8 @@ export default function LazyWarReminders({
         key !== "enabled" &&
         JSON.stringify(draft[key]) !== JSON.stringify(data.settings[key]),
     );
+  const currentForm = useRef({ dirty, revision: data?.revision });
+  currentForm.current = { dirty, revision: data?.revision };
 
   const accept = useCallback(
     (result: LazyReminderData, replaceDraft: boolean) => {
@@ -128,7 +133,10 @@ export default function LazyWarReminders({
             : preserveClanOrder(old?.clans || [], result.clans),
         season: result.season_error && old ? old.season : result.season,
       }));
-      if (replaceDraft) setDraft(editorSettings(result.settings));
+      if (replaceDraft) {
+        setDraft(editorSettings(result.settings));
+        setSettingsChanged(false);
+      }
       setListError(result.season_error || "");
       setUpdatedAt(Date.now());
       setSampleClan((current) =>
@@ -151,6 +159,7 @@ export default function LazyWarReminders({
       setSampleClan("");
       setChannels([]);
       setAccessLost(true);
+      setSettingsChanged(false);
       return true;
     }
     return false;
@@ -167,23 +176,23 @@ export default function LazyWarReminders({
         const result = await readLazyReminderSettings();
         if (!mounted.current || turn !== generation.current || writing.current)
           return;
-        if (replaceDraft) {
+        if (replaceDraft || !currentForm.current.dirty) {
           accept(result, true);
           setError("");
         } else {
           captureClanFocus();
-          setData((old) =>
-            old
-              ? {
-                  ...old,
-                  clans: result.season_error
-                    ? old.clans
-                    : preserveClanOrder(old.clans, result.clans),
-                  season: result.season_error ? old.season : result.season,
-                  history: result.history,
-                }
-              : old,
-          );
+          setSettingsChanged(result.revision !== currentForm.current.revision);
+          setData((old) => {
+            if (!old) return old;
+            return {
+              ...old,
+              clans: result.season_error
+                ? old.clans
+                : preserveClanOrder(old.clans, result.clans),
+              season: result.season_error ? old.season : result.season,
+              history: result.history,
+            };
+          });
           setListError(result.season_error || "");
           setUpdatedAt(Date.now());
           setSampleClan((current) =>
@@ -250,7 +259,16 @@ export default function LazyWarReminders({
   }, [paused, accessLost, load]);
 
   async function save(nextEnabled?: boolean) {
-    if (!data || !draft || writing.current || disabled || accessLost) return;
+    if (
+      !data ||
+      !draft ||
+      writing.current ||
+      disabled ||
+      accessLost ||
+      settingsChanged ||
+      (nextEnabled === undefined && !dirty)
+    )
+      return;
     writing.current = true;
     pendingRead.current = null;
     ++generation.current;
@@ -298,6 +316,15 @@ export default function LazyWarReminders({
     if (dirty) setConfirmRefresh(true);
     else void load(true);
   }
+  const attentionCount =
+    data?.clans.filter((clan) => clan.health === "attention").length || 0;
+  function showFirstProblem() {
+    const row = container.current?.querySelector<HTMLElement>(
+      ".lazy-reminder-row.is-problem",
+    );
+    row?.scrollIntoView({ block: "center" });
+    row?.focus({ preventScroll: true });
+  }
   const locked =
     disabled || accessLost || busy || switchBusy || testBusy || loading;
   const historyData: ReminderData | null = data
@@ -333,8 +360,19 @@ export default function LazyWarReminders({
           onPauseChange={setPaused}
         />
       </CwlPageHeader>
+      {attentionCount > 0 && (
+        <button
+          type="button"
+          className="lazy-attention-link"
+          onClick={showFirstProblem}
+        >
+          {attentionCount === 1
+            ? "1 clan needs attention"
+            : `${attentionCount} clans need attention`}
+        </button>
+      )}
       {error && (
-        <p className="notice error" role="alert">
+        <p className="notice error" role="status">
           {error}{" "}
           <button disabled={locked} onClick={refresh}>
             Refresh
@@ -359,13 +397,34 @@ export default function LazyWarReminders({
             aria-label="Lazy reminder schedule"
           >
             <h2>Schedule</h2>
+            {settingsChanged && (
+              <p className="notice" role="status" id={settingsChangedId}>
+                Settings changed by other staff.{" "}
+                <button disabled={locked} onClick={() => void load(true)}>
+                  Load latest
+                </button>
+              </p>
+            )}
             <ScheduleEditor
               settings={draft}
               channels={channels}
               disabled={locked}
               hideAudience
+              channelHelp={
+                <details className="lazy-channel-help">
+                  <summary>Check channel permissions</summary>
+                  <p>
+                    In Discord, check WU Wizard's permissions to view and send
+                    messages in the selected channel.
+                  </p>
+                </details>
+              }
               hasChannel={!!data.settings.channel_id}
               switchBusy={switchBusy}
+              switchDisabled={settingsChanged}
+              switchDescribedBy={
+                settingsChanged ? settingsChangedId : undefined
+              }
               switchError={switchError}
               onToggle={(next) => void save(next)}
               onChange={(patch) =>
@@ -373,12 +432,19 @@ export default function LazyWarReminders({
               }
             />
             <div className="clan-actions">
-              <small>
-                {dirty ? "Unsaved reminder changes" : "Reminder settings saved"}
+              <small role="status">
+                {busy
+                  ? "Saving reminders…"
+                  : dirty
+                    ? "Unsaved reminder changes"
+                    : "Reminder settings saved"}
               </small>
               <button
                 className={dirty ? "primary" : undefined}
-                disabled={locked || !dirty}
+                disabled={
+                  disabled || accessLost || loading || switchBusy || testBusy
+                }
+                aria-disabled={busy || !dirty || settingsChanged}
                 onClick={() => void save()}
               >
                 Save reminders

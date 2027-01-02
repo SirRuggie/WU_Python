@@ -9,16 +9,17 @@ const statuses: Record<string, string> = {
   skipped: "– Skipped",
   uncertain: "? Uncertain",
   sending: "? Delivery unconfirmed",
+  missed: "! Missed",
 };
 
 const needReview = (data: ReminderData) =>
   data.history.filter((receipt) =>
-    ["sending", "uncertain", "failed"].includes(receipt.status),
+    ["sending", "uncertain", "failed", "missed"].includes(receipt.status),
   ).length;
 
 /** The outer disclosure summary; unresolved deliveries stay flagged while it is closed. */
 export const historySummary = (data: ReminderData) =>
-  `Test & history${needReview(data) ? ` · ${needReview(data)} need review` : ""}`;
+  `Test & history${needReview(data) ? ` · ${needReview(data)} ${needReview(data) === 1 ? "needs" : "need"} review` : ""}`;
 
 export function DeliveryStatus({
   data,
@@ -79,9 +80,21 @@ export default function DeliveryHistory({ data }: { data: ReminderData }) {
                     ? "War started"
                     : `${timeLabel(Number(receipt.event))} reminder`}
                 </strong>
-                <small>{formatDateTime(new Date(receipt.at))}</small>
+                <small>
+                  {formatDateTime(
+                    new Date(
+                      receipt.status === "missed"
+                        ? receipt.scheduled_at || receipt.at
+                        : receipt.at,
+                    ),
+                  )}
+                </small>
               </div>
-              <span>
+              <span
+                className={
+                  receipt.status === "missed" ? "is-missed" : undefined
+                }
+              >
                 {statuses[receipt.status] || "? Unknown delivery status"}
                 {receipt.status === "skipped" && receipt.detail
                   ? ` · ${receipt.detail}`

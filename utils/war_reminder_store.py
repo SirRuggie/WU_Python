@@ -7,6 +7,7 @@ from utils.clan_directory import clan_rows, active_clan_query, active_clan_tag
 
 from utils.mongo_routes import collection_from
 from datetime import datetime, timezone
+import re
 
 import pymongo
 from pymongo.errors import DuplicateKeyError
@@ -197,6 +198,19 @@ class WarReminderStore:
 
     async def latest_scheduled_delivery(self, tag):
         rows = await self.deliveries.find({'clan_tag': tag, 'test': False}, {'_id': 0}).sort('at', -1).limit(1).to_list(length=1)
+        return rows[0] if rows else None
+
+    async def latest_scheduled_success(self, tag, war_start, *, key_function=None):
+        """Read one successful scheduled receipt bound to this clan and war."""
+        start = timestamp(war_start)
+        if start is None:
+            return None
+        make_key = key_function or occurrence_key
+        prefix = re.escape(make_key(tag, start, ''))
+        rows = await self.deliveries.find({
+            'clan_tag': tag, 'test': False, 'status': 'sent',
+            '_id': {'$regex': '^' + prefix},
+        }, {'_id': 0}).sort('at', -1).limit(1).to_list(length=1)
         return rows[0] if rows else None
 
     async def get_status(self, tag):

@@ -1,5 +1,5 @@
 import { numericInputProps } from "../inputProps";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import ChannelCombobox from "../ChannelCombobox";
 import Switch from "../rosterUi/Switch";
 import type { AnnouncementChannel } from "../announcements";
@@ -12,6 +12,7 @@ type Props = {
   /** The saved settings have a channel; only then can the switch turn reminders on. */
   hasChannel?: boolean;
   hideAudience?: boolean;
+  channelHelp?: ReactNode;
   switchBusy?: boolean;
   switchDisabled?: boolean;
   switchDescribedBy?: string;
@@ -26,6 +27,7 @@ export default function ScheduleEditor({
   disabled,
   hasChannel = !!settings.channel_id,
   hideAudience = false,
+  channelHelp,
   switchBusy = false,
   switchDisabled = false,
   switchDescribedBy,
@@ -77,6 +79,7 @@ export default function ScheduleEditor({
           disabled={disabled}
           onChange={(value) => onChange({ channel_id: value })}
         />
+        {channelHelp}
         {!hideAudience && (
           <label>
             Who to remind

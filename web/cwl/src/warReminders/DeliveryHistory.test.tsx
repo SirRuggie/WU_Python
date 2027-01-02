@@ -5,6 +5,7 @@ import DeliveryHistory, {
   historySummary,
 } from "./DeliveryHistory";
 import type { ReminderData } from "./types";
+import { formatDateTime } from "../format";
 const data: ReminderData = {
   settings: {
     enabled: true,
@@ -52,7 +53,7 @@ describe("Reminder status and history", () => {
     expect(html).toContain("Waiting for the first check.");
   });
   it("flags unresolved deliveries in the closed summary only when they exist", () => {
-    expect(historySummary(data)).toBe("Test & history · 1 need review");
+    expect(historySummary(data)).toBe("Test & history · 1 needs review");
     expect(
       historySummary({
         ...data,
@@ -163,4 +164,25 @@ it("prefixes the optional Lazy clan name without changing per-clan history", () 
   );
   expect(named).toContain("WU Lazy 84 · 1h reminder");
   expect(plain).not.toContain("WU Lazy 84");
+});
+
+it("uses the missed reminder's scheduled time and counts it for review", () => {
+  const scheduledAt = "2027-01-02T00:00:00Z";
+  const missed = {
+    ...data.history[0],
+    at: "2027-01-02T00:06:00Z",
+    scheduled_at: scheduledAt,
+    status: "missed",
+    detail: "Account links",
+  };
+  const result = { ...data, history: [missed] };
+  const html = renderToStaticMarkup(<DeliveryHistory data={result} />);
+  expect(html).toContain("! Missed");
+  expect(html).toContain("Account links");
+  expect(html).toContain(formatDateTime(new Date(scheduledAt)));
+  expect(html).not.toContain(formatDateTime(new Date(missed.at)));
+  expect(historySummary(result)).toBe("Test & history · 1 needs review");
+  expect(historySummary({ ...data, history: [missed, missed] })).toBe(
+    "Test & history · 2 need review",
+  );
 });

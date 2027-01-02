@@ -46,3 +46,39 @@ against isolated fixtures.
 Hosting clans also exposes reminder status and setup in the roster workflow. See
 [Hosting clan war reminders](cwl-roster-redesign.md#hosting-clan-war-reminders-387-approved-december-28-2026)
 for the approved placement and shared Lazy schedule behavior.
+
+## Dashboard read and missed-reminder review, January 2, 2027
+
+Ruggie's decision, approved through Shaka on January 2, 2027, updates the Lazy
+war reminder page. Its initial load, automatic refresh and response after a
+settings save read the member season's hosts from the dashboard's query-only
+local store. Preview and test clan selection use the same local read path.
+The same `lazy_hosting_clans` query interprets both the local store
+and a decoded recovery image. These page reads require no Mongo recovery-image
+read. Reminder settings and durable delivery receipts still come from their
+existing collections.
+
+A recorded missed reminder shows its scheduled time and a safe reason in the
+clan row and delivery history. An active war's miss stays in the page's needs
+attention list until a later successful scheduled reminder for that clan and
+war, including a successful scheduled send from that clan's own War reminders,
+or that war's end. This clearing remains effective if the clan later switches
+back to the Lazy schedule. Test sends and receipts for another clan or war do not
+clear it. Enabling a clan's own reminders also preserves an existing active
+miss warning. Failed or uncertain later attempts leave the miss visible.
+A missed receipt carries `war_start` and `war_end`, so its warning survives a
+later scan clearing the current war fields, including a scan after the clan
+switches to its own reminders. Older receipts without those dates can use the
+current status identity. When neither source has a known war end, the page does
+not infer one. The latest known war supplies one active warning per clan.
+Existing receipt history remains available after that active attention ends.
+
+The page adopts remote settings during automatic refresh when the form has no
+local changes. With local changes, it preserves the draft and offers Load
+latest after another staff member changes the saved settings. Saving retains
+button focus and announces its outcome. The narrow page hides its refresh
+pause icon while retaining hidden-tab refresh suspension.
+
+This dashboard change reads persisted misses. The WU Wizard changes that
+produce missed receipts and keep a last good host list for six hours are a
+separate release under the same decision.

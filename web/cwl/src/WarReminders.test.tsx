@@ -193,7 +193,7 @@ it("puts the status first and Test & history before Copy, with the history flagg
   expect(text.indexOf("Test & history")).toBeLessThan(
     text.indexOf("Copy reminder settings"),
   );
-  expect(text).toContain("Test & history · 1 need review");
+  expect(text).toContain("Test & history · 1 needs review");
   expect(host.querySelectorAll("details > summary")[1]?.textContent).toContain(
     "Test & history",
   );

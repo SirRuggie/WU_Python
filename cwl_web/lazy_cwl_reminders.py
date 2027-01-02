@@ -8,7 +8,7 @@ from uuid import UUID
 import aiohttp
 from aiohttp import web
 
-from utils.cwl_dashboard_state import DashboardDurabilityError, read_lazy_hosting_clans
+from utils.cwl_dashboard_state import DashboardDurabilityError, lazy_hosting_clans
 from utils.lazy_cwl_reminder_store import LazyCwlReminderStore, SettingsConflict, settings, validate
 from utils.war_reminder_health import health
 from .manage_operations import revision
@@ -19,6 +19,7 @@ from .war_reminders import channel, event_key, json_value
 FIELDS = {'enabled', 'channel_id', 'minutes', 'war_started'}
 CONFLICT = 'Lazy CWL reminders changed. Refresh to see the latest.'
 UNCERTAIN = 'Discord did not confirm the full delivery. Check the channel before sending another test.'
+MISSED_REASONS = {'Maintenance', 'Account links', 'Channel', 'Clash', 'Dashboard data', 'Not running'}
 
 
 def candidate(body):
@@ -44,7 +45,15 @@ async def body_object(request):
 def public_delivery(row):
     if not row:
         return None
-    return {key: row.get(key) for key in ('status', 'at', 'event', 'url')}
+    result = {key: row.get(key) for key in ('status', 'at', 'event', 'url')}
+    if row.get('status') == 'missed':
+        reason = row.get('reason') or row.get('detail')
+        result['detail'] = (reason if isinstance(reason, str) and reason in MISSED_REASONS
+                            else 'Could not send this reminder.')
+        due = row.get('scheduled_at')
+        if isinstance(due, datetime):
+            result['scheduled_at'] = due
+    return result
 
 
 async def response(request, db):
@@ -52,7 +61,7 @@ async def response(request, db):
     config = await store.get_settings()
     history = await store.history(limit=20)
     try:
-        current = await read_lazy_hosting_clans(db)
+        current = await request.app['store'].run_read(lazy_hosting_clans)
     except DashboardDurabilityError:
         current = None
     names = {row['tag']: row['name'] for row in current['clans']} if current else {}
@@ -62,10 +71,14 @@ async def response(request, db):
     for tag, name in names.items():
         state = await store.get_status(tag)
         latest = await store.latest_scheduled_delivery(tag)
+        missed = await store.active_missed_delivery(tag, state, now)
         category, _, detail = health(config, state, latest, now)
+        if missed is not None:
+            latest = missed
+            category, detail = 'attention', public_delivery(missed)['detail']
         category = {'tracking': 'ok', 'pending': 'waiting', 'not_configured': 'off',
                     'maintenance': 'waiting'}.get(category, category)
-        if tag in own:
+        if tag in own and missed is None:
             category, detail = 'off', 'Uses its own war reminders.'
         clans.append(dict(tag=tag, name=name, own_reminders=tag in own, health=category,
                           detail=detail, checked_at=(state or {}).get('checked_at'),
@@ -85,7 +98,8 @@ async def response(request, db):
                   season_error='The current Lazy CWL season could not be loaded. Try again shortly.' if current is None else None,
                   clans=clans, history=[dict(clan_tag=row.get('clan_tag'),
                       clan_name=row.get('clan_name') or names.get(row.get('clan_tag')) or 'Lazy CWL clan',
-                      **public_delivery(row), test=row.get('test') is True, detail=row.get('detail') or '') for row in history])
+                      **public_delivery(row), test=row.get('test') is True,
+                      **({} if row.get('status') == 'missed' else {'detail': row.get('detail') or ''})) for row in history])
     return web.json_response(result, dumps=partial(json.dumps, default=json_value))
 
 
@@ -113,9 +127,9 @@ async def save(request):
         return await response(request, db)
 
 
-async def selected_clan(db, body):
+async def selected_clan(request, body):
     try:
-        current = await read_lazy_hosting_clans(db)
+        current = await request.app['store'].run_read(lazy_hosting_clans)
     except DashboardDurabilityError:
         raise web.HTTPBadRequest(text='Select a Lazy clan.') from None
     value = body.get('clan_tag')
@@ -143,9 +157,8 @@ async def preview(request):
     event = event_key(body)
     # Preview never mentions a real member; the actual test has its own explicit choice.
     body = {**body, 'mention_me': False}
-    async with mongo(request) as db:
-        clan = await selected_clan(db, body)
-        payloads = await samples(request, clan, config, event, body, actor)
+    clan = await selected_clan(request, body)
+    payloads = await samples(request, clan, config, event, body, actor)
     return web.json_response({'messages': payloads})
 
 
@@ -160,7 +173,7 @@ async def test_send(request):
         raise web.HTTPBadRequest(text='Reload the test form and try again.') from None
     async with mongo(request) as db:
         store = LazyCwlReminderStore(db)
-        clan = await selected_clan(db, body)
+        clan = await selected_clan(request, body)
         await channel(request, config['channel_id'])
         payloads = await samples(request, clan, config, event, body, actor)
         key = 'lazy:test:' + submission
