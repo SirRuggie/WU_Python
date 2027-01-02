@@ -197,6 +197,8 @@ def test_final_evidence_restart_partial_retry_and_month_isolation(tmp_path):
     war = detailed_war()
     with store.tx() as db:
         db.execute("INSERT INTO seasons(id,label,status) VALUES(1,'December fixture','draft')")
+        db.execute("INSERT INTO clans(tag,name,pool) VALUES('#C2Y','Fixture','main')")
+        db.execute("INSERT INTO lineup VALUES(1,'#C2Y')")
         owner = AllowanceStore(db, 1, '2026-12')
         owner.capture_war('#Y2Y', war)
         before = dict(db.execute('SELECT * FROM bonus_allowance_wars').fetchone())
@@ -218,6 +220,8 @@ def test_capture_never_saves_partial_in_progress_or_mismatched_tag(tmp_path):
     store = Store(tmp_path / 'fixture.sqlite')
     with store.tx() as db:
         db.execute("INSERT INTO seasons(id,label,status) VALUES(1,'December fixture','draft')")
+        db.execute("INSERT INTO clans(tag,name,pool) VALUES('#C2Y','Fixture','main')")
+        db.execute("INSERT INTO lineup VALUES(1,'#C2Y')")
         owner = AllowanceStore(db, 1, '2026-12')
         for mutate in (
                 lambda war: war.update(state='WAR'),
@@ -244,7 +248,7 @@ class CaptureSyncTests(unittest.IsolatedAsyncioTestCase):
     sync = sync_fixtures.SyncTests.sync
     base = sync_fixtures.SyncTests.base
 
-    async def test_existing_refresh_captures_details_once_and_legacy_cached_war_adds_no_fetch(self):
+    async def test_existing_refresh_retries_main_final_war_without_complete_details(self):
         await self.setup_published()
         self.set_group([['#Y2Y']])
         self.league.wars['#Y2Y'] = {**detailed_war(), 'season': '2026-10'}
@@ -254,11 +258,12 @@ class CaptureSyncTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             owner = AllowanceStore(db, self.sid, '2026-10')
             self.assertIn('#Y2Y', owner.saved_war_details())
-            # Legacy final scores have no new detail row. Keep the existing
-            # normal refresh call budget instead of silently backfilling them.
+            # Legacy final scores without details need one more normal read.
             db.execute('DELETE FROM bonus_main_war_details')
         response = await self.sync()
         self.assertEqual(response.status, 200, await response.text())
-        self.assertEqual(self.league.war_calls, ['#Y2Y'])
+        self.assertEqual(self.league.war_calls, ['#Y2Y', '#Y2Y'])
         with self.app['store'].tx() as db:
-            self.assertEqual(AllowanceStore(db, self.sid, '2026-10').saved_war_details(), {})
+            self.assertIn('#Y2Y', AllowanceStore(db, self.sid, '2026-10').saved_war_details())
+        self.assertEqual((await self.sync()).status, 200)
+        self.assertEqual(self.league.war_calls, ['#Y2Y', '#Y2Y'])

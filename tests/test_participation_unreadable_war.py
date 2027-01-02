@@ -95,8 +95,16 @@ def test_benign_cached_ended_war_with_waiting_clan_is_neutral_partial():
             c.set_war("#Y2Y", state="ENDED")
             await c.result()
             calls = list(c.league.war_calls)
+            with c.app['store'].read() as db:
+                saved = {table: [tuple(item) for item in db.execute('SELECT * FROM ' + table)]
+                         for table in ('bonus_allowance_wars', 'participation_war_observations')}
             row, data = await c.result()
-            assert c.league.war_calls == calls
+            # Main details are incomplete, so the next check reads only those
+            # details while retaining the original final scores and statistics.
+            assert c.league.war_calls == calls + ['#Y2Y']
+            with c.app['store'].read() as db:
+                assert {table: [tuple(item) for item in db.execute('SELECT * FROM ' + table)]
+                        for table in saved} == saved
             assert row["source_status"] == "stale" and not row["source_complete"]
             assert (
                 data["sync"]["status"] == "partial" and data["sync"]["warning"] is None
