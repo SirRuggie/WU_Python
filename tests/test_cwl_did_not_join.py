@@ -89,6 +89,7 @@ def test_bonus_status_counts_did_not_join_as_captured():
     from unittest.mock import patch
     from cwl_web import bonus_raffle
     from cwl_web.store import SCHEMA
+    from utils.cwl_bonus_raffle_store import SCHEMA as RAFFLE_SCHEMA
     base = dict(pool='lazy', assigned_clan_tag='#A', assigned_clan_name='Clan A',
                 host_valid=True, in_current_roster=True)
     state = dict(policies={'main': None}, clans=[dict(tag='#A', name='Clan A')],
@@ -99,6 +100,7 @@ def test_bonus_status_counts_did_not_join_as_captured():
     with closing(sqlite3.connect(':memory:')) as db:
         db.row_factory = sqlite3.Row
         db.executescript(SCHEMA)
+        db.executescript(RAFFLE_SCHEMA)
         with patch.object(bonus_raffle, '_state', return_value=state):
             status = bonus_raffle._bonus_status(db, 1)
         assert status['pools']['lazy'][0]['results_state'] == 'captured'

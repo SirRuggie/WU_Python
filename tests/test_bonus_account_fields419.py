@@ -223,7 +223,7 @@ async def save_review(body, *, lookup_unknown=False, stale=False, denied=False):
                 result = await bonus_raffle.account_review(request)
                 status = 200
             except web.HTTPException as error:
-                result, status = None, error.status
+                result, status = error.text, error.status
         flags = owner.account_reviews()['#P2Y']['flags']
         audit = store.db.execute('SELECT COUNT(*) FROM bonus_raffle_review_audit').fetchone()[0]
         return status, result, flags, ledger.set_cwl_flag.await_args_list, audit - before_audit
@@ -320,12 +320,14 @@ def test_invalid_clear_intent_never_changes_marks_or_strikes(changes):
     assert calls == [] and audits == 0
 
 
-def test_failed_lookup_does_not_apply_explicit_protected_clear():
-    body = review_body(clear_flags=['missed_sync', 'lingering'])
-    status, _, flags, calls, audits = asyncio.run(save_review(body, lookup_unknown=True))
-    assert status == 200
+@pytest.mark.parametrize('clear_flags', [['missed_sync'], ['lingering'], ['missed_sync', 'lingering']])
+def test_failed_lookup_rejects_explicit_protected_clear_without_saving(clear_flags):
+    body = review_body(clear_flags=clear_flags)
+    status, error, flags, calls, audits = asyncio.run(save_review(body, lookup_unknown=True))
+    assert status == 503
+    assert error == 'FWA return membership could not be checked. Try again.'
     assert flags == ['lingering', 'missed_sync']
-    assert calls == [] and audits == 1
+    assert calls == [] and audits == 0
 
 
 def test_reply_decoration_copies_policy_values_and_binds_one_membership_read():

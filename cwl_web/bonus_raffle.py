@@ -11,7 +11,7 @@ from copy import deepcopy
 from aiohttp import web
 from .participation_display import participation_json_response
 from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUnavailable, DiscordTransport
-from utils.cwl_bonus_raffle_store import CLAN_REP_ROLE_ID, LAZY_SEASON_POOL, REP_NOTE_MAX, SEASON_POOL_JOIN, RaffleConflict, RaffleStore
+from utils.cwl_bonus_raffle_store import LazyPostConflict, CLAN_REP_ROLE_ID, LAZY_SEASON_POOL, REP_NOTE_MAX, SEASON_POOL_JOIN, RaffleConflict, RaffleStore
 from utils.cwl_bonus_allowance import AllowanceStore
 from utils.cwl_bonus_raffle import eligibility, lazy_eligibility
 from utils.cwl_lazy_rule import RULE_SHORT
@@ -130,6 +130,13 @@ def _lazy_announced(db, sid, cycle):
     return sent
 
 
+def lazy_post_conflict_response(error):
+    payload = {'error': str(error), 'previous_posts': error.records}
+    if not error.sending:
+        payload['code'] = 'already_posted'
+    return web.json_response(payload, status=409)
+
+
 def _bonus_status(db, sid):
     # Read-only summary from stored results; Lazy counts omit FWA Rep weighting.
     view = _state(db, sid)
@@ -172,6 +179,7 @@ def _bonus_status(db, sid):
                 'allowance_ready': view['allowances'].get(tag, {}).get('status') == 'ready',
                 'draw_state': _lazy_state(view['draws'], view['cycle'], tag, announced)
                 if pool == 'lazy' else _draw_state(view['draws'], view['cycle'], pool, tag),
+                'shared_post': next((record for record in RaffleStore(db, sid).lazy_post_coverage(view['cycle'], [tag]) if record['status'] in ('sending', 'sent', 'uncertain')), None) if pool == 'lazy' else None,
                 'posted_with_all': (pool == 'lazy' and tag in all_announced
                                     and _lazy_state(view['draws'], view['cycle'], tag, all_announced) == 'sent'),
             })
@@ -554,6 +562,8 @@ async def send(request):
         def _send_transaction_2(db):
             _require_draft(db, sid, _fail)
             prior = RaffleStore(db, sid).get(draw_id)
+            if prior['pool'] == 'lazy':
+                RaffleStore(db, sid).require_lazy_post_available(prior['cycle'], [prior['clan_tag']])
             if prior['delivery'] and not (prior['delivery']['status'] == 'failed' and body.get('retry') is True):
                 return _state(db, sid)
         _outcome = await _store(request).run_tx(_send_transaction_2)
@@ -575,6 +585,8 @@ async def send(request):
     except asyncio.CancelledError:
         await interrupt_claim()
         raise
+    except LazyPostConflict as exc:
+        return lazy_post_conflict_response(exc)
     except RaffleConflict as exc:
         _fail(409, str(exc))
     except (AnnouncementRejected, AnnouncementUnavailable):
@@ -730,11 +742,11 @@ async def account_review(request):
         save_flags = sorted(set(save_flags) | (set(prior_flags) - explicit_clears))
         current_fwa_member = False
         cwl_flags = {'missed_sync', 'lingering'}
-        if cwl_flags & (set(save_flags) | set(prior_flags)):
+        if cwl_flags & (set(save_flags) | set(prior_flags) | explicit_clears):
             try:
                 fwa = await fwa_accounts(request, cycle)
             except Exception:
-                if cwl_flags & set(requested or []):
+                if cwl_flags & (set(requested or []) | explicit_clears):
                     _fail(503, 'FWA return membership could not be checked. Try again.')
                 fwa = {}
             current_fwa_member = tag in fwa

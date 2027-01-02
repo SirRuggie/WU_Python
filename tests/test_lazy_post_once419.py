@@ -347,6 +347,71 @@ class LazyPostOnceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await blocked.json())['code'], 'already_posted')
         self.assertEqual(len(self.transport.calls), 1)
 
+    async def test_normal_clan_send_rejects_all_six_shared_coverage_states(self):
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        for scope in ('one', 'all'):
+            for status in ('sending', 'sent', 'uncertain'):
+                with self.subTest(scope=scope, status=status):
+                    with self.app['store'].tx() as db:
+                        db.execute("DELETE FROM bonus_audit WHERE action='lazy_bonus_announcement'")
+                    record = self.seed_record(status)
+                    record.update(scope=scope, clan_tag='#C2Y' if scope == 'one' else None)
+                    with self.app['store'].tx() as db:
+                        db.execute("UPDATE bonus_audit SET after_json=? WHERE action='lazy_bonus_announcement'", (json.dumps(record),))
+                    response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                               json={'channel_id': MAIN_CHANNEL})
+                    self.assertEqual(response.status, 409, await response.text())
+                    error = await response.json()
+                    if status == 'sending':
+                        self.assertEqual(error['error'], 'Another post is being sent. Check Discord.')
+                    else:
+                        self.assertEqual(error['code'], 'already_posted')
+                    status_response = await self.call('GET', f'/seasons/{self.sid}/bonus-status', self.owner)
+                    shared = (await status_response.json())['pools']['lazy'][0]['shared_post']
+                    self.assertEqual((shared['status'], shared['scope']), (status, scope))
+                    self.assertTrue(shared['at'])
+                    self.assertEqual(shared['urls'], record['urls'])
+                    self.assertEqual(self.transport.calls, [])
+
+    async def test_newer_approval_allows_normal_clan_send_after_old_shared_post(self):
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        self.seed_record('sent')
+        with self.app['store'].tx() as db:
+            db.execute("UPDATE bonus_raffle_draws SET approved_at='2099-01-01T00:00:00+00:00' WHERE id=?", (draw['id'],))
+        response = await self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                   json={'channel_id': MAIN_CHANNEL})
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual(len(self.transport.calls), 1)
+
+    async def test_normal_clan_reservation_blocks_shared_post_until_it_finishes(self):
+        await self.approved_lazy()
+        draw = (await self.get_state())['draws'][0]
+        preview = await self.preview()
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = self.transport.send
+        async def held(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await original(*args, **kwargs)
+        self.transport.send = held
+        task = asyncio.create_task(self.call('POST', self.base + f"/{draw['id']}/send", self.owner,
+                                             json={'channel_id': MAIN_CHANNEL}))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            response = await self.post(preview, 'a' * 24, repost=True)
+            self.assertEqual(response.status, 409, await response.text())
+            self.assertEqual((await response.json())['error'], 'Another post is being sent. Check Discord.')
+        finally:
+            release.set()
+            result = await task
+        self.assertEqual(result.status, 200, await result.text())
+        self.assertEqual(len(self.transport.calls), 1)
+        response = await self.post(await self.preview(), 'b' * 24)
+        self.assertEqual(response.status, 409, await response.text())
+        self.assertEqual((await response.json())['code'], 'already_posted')
+
     async def test_sent_post_blocks_another_request_id_without_repost(self):
         await self.approved_lazy()
         preview = await self.preview()

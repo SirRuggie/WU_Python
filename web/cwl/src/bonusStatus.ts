@@ -1,3 +1,4 @@
+import type { LazyAnnouncementPost } from "./lazyAnnouncement";
 import { api, type Pool } from "./api";
 import { countText } from "./participationOutcome";
 
@@ -13,6 +14,7 @@ export type BonusStatusClan = {
   allowance_ready: boolean;
   draw_state: BonusDrawState;
   posted_with_all?: boolean;
+  shared_post?: LazyAnnouncementPost | null;
 };
 export type BonusStatus = {
   season_id: number;
@@ -115,6 +117,12 @@ export function bonusStepStates(
 
 /** Card state on Results & bonuses: Draft, Draw saved, Approved, Sent or Inactive. */
 export function bonusClanState(clan: BonusStatusClan) {
+  if (clan.shared_post?.status === "sending") return "Posting";
+  if (clan.shared_post?.status === "uncertain") return "Check Discord";
+  if (clan.shared_post?.status === "sent")
+    return clan.shared_post.scope === "all"
+      ? "Posted with all clans"
+      : "Already posted";
   if (clan.posted_with_all && clan.draw_state === "sent")
     return "Posted with all clans";
   if (clan.draw_state === "sent") return "Sent";

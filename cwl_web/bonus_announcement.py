@@ -17,8 +17,8 @@ from aiohttp import web
 from extensions.cwl_discord_transport import AnnouncementRejected, AnnouncementUnavailable, DiscordTransport
 from utils import cwl_bonus_announcement as render
 from utils import cwl_bonus_history_image as history_image
-from utils.cwl_bonus_raffle_store import RaffleStore, now
-from .bonus_raffle import _bonus_status
+from utils.cwl_bonus_raffle_store import LazyPostConflict, RaffleStore, now
+from .bonus_raffle import _bonus_status, lazy_post_conflict_response
 from .bonuses import _require_draft
 from .roster_owner_names import cached_owner_nicknames
 
@@ -100,14 +100,7 @@ def _ping(value):
 
 def previous_posts(db, sid, data):
     """Receipts overlapping the approved draws in this preview."""
-    clans = {clan['tag'] for clan in data['clans']}
-    approved = {draw['clan_tag']: str(draw['approved_at']) for draw in RaffleStore(db, sid).draws()
-                if draw['pool'] == 'lazy' and draw['cycle'] == data['cycle']
-                and draw['approved_at'] and not draw['cancelled_at']}
-    return [record for record in RaffleStore(db, sid).lazy_post_records(data['cycle'], clans)
-            if record['status'] == 'sending' or any(
-                tag in clans and tag in approved and str(record['at']) >= approved[tag]
-                for tag in record.get('clans') or [])]
+    return RaffleStore(db, sid).lazy_post_coverage(data['cycle'], [clan['tag'] for clan in data['clans']], include_draws=True)
 
 
 async def preview(request):
@@ -213,18 +206,12 @@ async def send(request):
         _, blockers, data = collect(db, sid, scope, clan_tag)
         if blockers:
             _fail(409, blockers[0])
-        overlapping = previous_posts(db, sid, data)
-        if any(row['status'] == 'sending' for row in overlapping):
-            return None, web.json_response({
-                'error': 'Another post is being sent. Check Discord.',
-                'previous_posts': overlapping,
-            }, status=409)
-        posted = [row for row in overlapping if row['status'] in ('sent', 'uncertain')]
-        if posted and not body.get('repost'):
-            return None, web.json_response({
-                'error': 'This announcement was already posted. Check Discord before posting again.',
-                'code': 'already_posted', 'previous_posts': posted,
-            }, status=409)
+        try:
+            RaffleStore(db, sid).require_lazy_post_available(
+                data['cycle'], [clan['tag'] for clan in data['clans']],
+                repost=body.get('repost', False), include_draws=True)
+        except LazyPostConflict as exc:
+            return None, lazy_post_conflict_response(exc)
         if render.fingerprint(data, ping) != body['fingerprint']:
             _fail(409, 'The announcement changed. Review the preview again.')
         return data, None

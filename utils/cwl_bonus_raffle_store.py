@@ -137,6 +137,14 @@ class RaffleConflict(ValueError):
     pass
 
 
+class LazyPostConflict(RaffleConflict):
+    def __init__(self, records):
+        self.records = records
+        self.sending = any(row['status'] == 'sending' for row in records)
+        super().__init__('Another post is being sent. Check Discord.' if self.sending else
+                         'This announcement was already posted. Check Discord before posting again.')
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -1266,6 +1274,38 @@ class RaffleStore:
             selected = [record for record in selected if set(record.get('clans') or []) & set(clans)]
         return sorted(selected, key=lambda record: (str(record['at']), record['request_id']), reverse=True)
 
+    def lazy_post_coverage(self, cycle, clans, *, include_draws=False):
+        """One approval-bound overlap rule for shared and clan post paths."""
+        clans = set(clans)
+        draws = [draw for draw in self.draws() if draw['pool'] == 'lazy'
+                 and draw['cycle'] == cycle and draw['approved_at'] and not draw['cancelled_at']]
+        approved = {draw['clan_tag']: str(draw['approved_at']) for draw in draws}
+        records = self.lazy_post_records(cycle, clans)
+        if include_draws:
+            for draw in draws:
+                delivery = draw.get('delivery')
+                if draw['clan_tag'] not in clans or not delivery:
+                    continue
+                ids = [page['message_id'] for page in delivery['pages'] if page.get('message_id')]
+                records.append({'request_id': f"draw:{draw['id']}", 'scope': 'one',
+                                'clans': [draw['clan_tag']], 'cycle': cycle,
+                                'status': delivery['status'], 'at': delivery['requested_at'],
+                                'channel_id': delivery['channel_id'], 'message_ids': ids,
+                                'urls': [f"https://discord.com/channels/644963518025826315/{delivery['channel_id']}/{message}" for message in ids],
+                                'failure': delivery.get('failure')})
+        return sorted((record for record in records
+                       if record['status'] == 'sending' or any(
+                           tag in clans and tag in approved and str(record['at']) >= approved[tag]
+                           for tag in record.get('clans') or [])),
+                      key=lambda record: str(record['at']), reverse=True)
+
+    def require_lazy_post_available(self, cycle, clans, *, repost=False, include_draws=False):
+        records = self.lazy_post_coverage(cycle, clans, include_draws=include_draws)
+        blocked = [row for row in records if row['status'] == 'sending'
+                   or (row['status'] in ('sent', 'uncertain') and not repost)]
+        if blocked:
+            raise LazyPostConflict(blocked)
+
     def record_lazy_post(self, actor, record):
         self.db.execute(
             'INSERT INTO bonus_audit(season_id,actor_id,action,before_json,after_json,created_at) '
@@ -1356,6 +1396,8 @@ class RaffleStore:
         draw = self.get(draw_id)
         if not draw['approved_at']:
             raise RaffleConflict('Approve the winners before sending')
+        if draw['pool'] == 'lazy':
+            self.require_lazy_post_available(draw['cycle'], [draw['clan_tag']])
         if draw['delivery'] and not (retry and draw['delivery']['status'] == 'failed' and draw['delivery']['channel_id'] == channel_id):
             raise RaffleConflict('This announcement already has a delivery record. Refresh its status; do not send it again')
         if draw['pool'] == 'main' and draw['snapshot'].get('rules_version') in (2, 5):

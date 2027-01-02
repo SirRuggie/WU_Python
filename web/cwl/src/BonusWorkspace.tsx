@@ -1484,6 +1484,9 @@ export default function BonusWorkspace({
                 {panel(
                   "announce",
                   <BonusAnnounceStep
+                    sharedPost={
+                      pool === "lazy" ? hostStatus?.shared_post : null
+                    }
                     postedWithAll={
                       pool === "lazy" && !!hostStatus?.posted_with_all
                     }

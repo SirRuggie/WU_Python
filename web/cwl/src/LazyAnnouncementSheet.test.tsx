@@ -30,6 +30,11 @@ vi.mock("./DiscordPreview", () => ({
 }));
 import LazyAnnouncementSheet from "./LazyAnnouncementSheet";
 import { ApiError } from "./api";
+import {
+  pendingLazyAnnouncement,
+  settleLazyAnnouncement,
+  rememberLazyAnnouncement,
+} from "./lazyAnnouncement";
 
 const preview = (patch = {}) => ({
   cycle: "2026-10",
@@ -108,6 +113,12 @@ async function render(previewValue = preview()) {
 describe("LazyAnnouncementSheet", () => {
   beforeEach(() => {
     api.mockReset();
+    vi.restoreAllMocks();
+    for (const season of ["7", "8"]) {
+      const pending = pendingLazyAnnouncement(season);
+      if (pending) settleLazyAnnouncement(season, pending.requestId);
+    }
+    sessionStorage.clear();
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
     };
@@ -221,6 +232,12 @@ const previous = (patch = {}) => ({
 describe("earlier Lazy announcements", () => {
   beforeEach(() => {
     api.mockReset();
+    vi.restoreAllMocks();
+    for (const season of ["7", "8"]) {
+      const pending = pendingLazyAnnouncement(season);
+      if (pending) settleLazyAnnouncement(season, pending.requestId);
+    }
+    sessionStorage.clear();
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
     };
@@ -419,6 +436,14 @@ describe("earlier Lazy announcements", () => {
     expect(document.body.textContent).toContain(
       "Send status is unknown. Check Discord.",
     );
+    expect(button(/Send to/).disabled).toBe(true);
+    change(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]',
+        ),
+      ][1],
+    );
     act(() => button(/Send to/).click());
     await flush();
     expect(posts()).toHaveLength(2);
@@ -565,5 +590,286 @@ describe("earlier Lazy announcements", () => {
       "The selected clan is not in this preview. Refresh preview.",
     );
     expect(posts()).toHaveLength(0);
+  });
+  it("refreshes unclear reposts, requires review again and warns while retaining the request ID", async () => {
+    await render(preview({ ping_count: 1, previous_posts: [previous()] }));
+    const base = api.getMockImplementation()!;
+    let attempts = 0;
+    api.mockImplementation(
+      async (path: string, method = "GET", ...rest: unknown[]) => {
+        if (method === "POST" && attempts++ === 0)
+          throw new ApiError("Connection lost", 0);
+        return base(path, method, ...rest);
+      },
+    );
+    ready();
+    act(() => button(/^Post again$/).click());
+    await flush();
+    let dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+    expect(dialog.textContent).toContain("1 person gets a ping");
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Post again")!
+        .click(),
+    );
+    await flush();
+    await flush();
+    expect(posts()).toHaveLength(1);
+    expect(button(/^Post again$/).disabled).toBe(true);
+    expect(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]',
+        ),
+      ][1].checked,
+    ).toBe(false);
+    change(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]',
+        ),
+      ][1],
+    );
+    act(() => button(/^Post again$/).click());
+    await flush();
+    dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+    expect(dialog.textContent).toContain(
+      "Check Discord first. The post can be there.",
+    );
+    expect(posts()).toHaveLength(1);
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Post again")!
+        .click(),
+    );
+    await flush();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][2].request_id).toBe(posts()[0][2].request_id);
+  });
+  it("allows a separately confirmed repost once a read proves an uncertain receipt", async () => {
+    await render(preview({ previous_posts: [previous()] }));
+    const base = api.getMockImplementation()!;
+    let lostId = "";
+    api.mockImplementation(
+      async (path: string, method = "GET", ...rest: unknown[]) => {
+        if (method === "POST" && !lostId) {
+          lostId = (rest[0] as { request_id: string }).request_id;
+          throw new ApiError("Connection lost", 0);
+        }
+        if (method === "GET" && lostId && path.includes("lazy-announcement"))
+          return preview({
+            previous_posts: [
+              previous({ request_id: lostId, status: "uncertain" }),
+            ],
+          });
+        return base(path, method, ...rest);
+      },
+    );
+    ready();
+    act(() => button(/^Post again$/).click());
+    await flush();
+    let dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Post again")!
+        .click(),
+    );
+    await flush();
+    await flush();
+    change(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]',
+        ),
+      ][1],
+    );
+    act(() => button(/^Post again$/).click());
+    await flush();
+    dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+    expect(dialog.textContent).toContain(
+      "Check Discord first. The post can be there.",
+    );
+    act(() =>
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Post again")!
+        .click(),
+    );
+    await flush();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][2].request_id).not.toBe(lostId);
+  });
+  for (const transition of [
+    "context",
+    "reopen",
+    "storage-context",
+    "storage-reopen",
+  ] as const) {
+    it(`retains an in-flight attempt through ${transition} before a lost response`, async () => {
+      await render(preview({ previous_posts: [previous()] }));
+      if (transition.startsWith("storage"))
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("quota");
+        });
+      const base = api.getMockImplementation()!;
+      let reject!: (cause: unknown) => void;
+      api.mockImplementation(
+        (path: string, method = "GET", ...rest: unknown[]) => {
+          if (method === "POST")
+            return new Promise((_, fail) => {
+              reject = fail;
+            });
+          return base(path, method, ...rest);
+        },
+      );
+      ready();
+      act(() => button(/^Post again$/).click());
+      await flush();
+      let dialog =
+        document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+      act(() =>
+        [...dialog.querySelectorAll("button")]
+          .find((b) => b.textContent === "Post again")!
+          .click(),
+      );
+      await flush();
+      expect(posts()).toHaveLength(1);
+      if (transition.endsWith("context")) {
+        change(
+          document.querySelector('input[value="all"]') as HTMLInputElement,
+        );
+        await flush();
+        change(
+          document.querySelector('input[value="one"]') as HTMLInputElement,
+        );
+        await flush();
+      } else {
+        act(() => root.render(null));
+        await flush();
+        act(() =>
+          root.render(
+            <LazyAnnouncementSheet
+              seasonId="7"
+              clans={[{ tag: "#2YQ", name: "Lazy One" }]}
+              initialClan="#2YQ"
+              archived={false}
+              trigger={null}
+              onClose={() => {}}
+              onSent={() => {}}
+            />,
+          ),
+        );
+        await flush();
+      }
+      await act(async () => reject(new ApiError("Connection lost", 0)));
+      await flush();
+      expect(document.body.textContent).toContain(
+        "Check Discord first. The post can be there.",
+      );
+      expect(posts()).toHaveLength(1);
+      if (transition.endsWith("reopen")) ready();
+      else
+        change(
+          [
+            ...document.querySelectorAll<HTMLInputElement>(
+              'input[type="checkbox"]',
+            ),
+          ][1],
+        );
+      act(() => button(/^Post again$/).click());
+      await flush();
+      dialog = document.querySelector<HTMLDialogElement>(".confirm-dialog")!;
+      expect(dialog.textContent).toContain(
+        "Check Discord first. The post can be there.",
+      );
+      act(() =>
+        [...dialog.querySelectorAll("button")]
+          .find((b) => b.textContent === "Cancel")!
+          .click(),
+      );
+      await flush();
+      expect(posts()).toHaveLength(1);
+    });
+  }
+  for (const status of [500, 400] as const) {
+    it(`preserves only ambiguous first-request HTTP ${status}`, async () => {
+      await render();
+      const base = api.getMockImplementation()!;
+      api.mockImplementation(
+        async (path: string, method = "GET", ...rest: unknown[]) => {
+          if (method === "POST")
+            throw new ApiError(
+              status === 500 ? "Receipt save failed" : "Invalid channel",
+              status,
+            );
+          return base(path, method, ...rest);
+        },
+      );
+      ready();
+      act(() => button(/Send to/).click());
+      await flush();
+      await flush();
+      expect(posts()).toHaveLength(1);
+      expect(!!pendingLazyAnnouncement("7")).toBe(status === 500);
+      if (status === 500) {
+        expect(document.body.textContent).toContain(
+          "Check Discord first. The post can be there.",
+        );
+        expect(button(/Send to/).disabled).toBe(true);
+      } else expect(document.body.textContent).toContain("Invalid channel");
+    });
+  }
+  it("keeps the original ID when an unresolved retry reports sending", async () => {
+    await render();
+    const base = api.getMockImplementation()!;
+    let attempt = 0;
+    api.mockImplementation(
+      async (path: string, method = "GET", ...rest: unknown[]) => {
+        if (method === "POST")
+          throw new ApiError(
+            attempt++ === 0
+              ? "Receipt save failed"
+              : "Another post is being sent. Check Discord.",
+            attempt === 1 ? 500 : 409,
+          );
+        return base(path, method, ...rest);
+      },
+    );
+    ready();
+    act(() => button(/Send to/).click());
+    await flush();
+    await flush();
+    const id = pendingLazyAnnouncement("7")!.requestId;
+    change(
+      [
+        ...document.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]',
+        ),
+      ][1],
+    );
+    act(() => button(/Send to/).click());
+    await flush();
+    await flush();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][2].request_id).toBe(id);
+    expect(pendingLazyAnnouncement("7")?.requestId).toBe(id);
+    expect(document.body.textContent).toContain(
+      "Check Discord first. The post can be there.",
+    );
+  });
+  it("does not revive a terminal attempt when storage removal fails", () => {
+    const attempt = {
+      requestId: "b".repeat(24),
+      scope: "one" as const,
+      clanTag: "#2YQ",
+      ping: true,
+      channelId: "2",
+      fingerprint: "f".repeat(64),
+    };
+    rememberLazyAnnouncement("7", attempt);
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    settleLazyAnnouncement("7", attempt.requestId);
+    expect(pendingLazyAnnouncement("7")).toBeNull();
   });
 });
