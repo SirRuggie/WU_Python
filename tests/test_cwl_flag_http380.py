@@ -118,10 +118,28 @@ def test_legacy_non_fwa_flags_cannot_be_explicitly_resubmitted():
     assert results[0]['flags']==['left_family','missed_sync']
 
 
-def test_unproven_or_historical_group_saves_flag_without_ledger_import():
-    for options in ({'group_state':'WAR'},{'cutoff':'2027-01-02T00:00:00+00:00'}):
-        results,calls,audits=asyncio.run(perform([['missed_sync']],**options))
-        assert results[0]['flags']==['missed_sync'] and calls==[]
+@pytest.mark.parametrize('frozen_now', [
+    '2026-12-30T00:00:00+00:00',
+    '2027-01-02T00:00:00+00:00',
+    '2028-01-02T00:00:00+00:00',
+])
+def test_unproven_or_historical_group_saves_flag_without_ledger_import(frozen_now):
+    class HistoricalFixtureStore(FixtureStore):
+        def __init__(self):
+            super().__init__()
+            # Historical groups use the production final-round proof column.
+            self.db.execute(
+                "ALTER TABLE participation_group_observations "
+                "ADD COLUMN war_tags_json TEXT NOT NULL DEFAULT '[]'"
+            )
+
+    with patch(f'{__name__}.FixtureStore', HistoricalFixtureStore), \
+         patch('utils.cwl_bonus_raffle_store.now', return_value=frozen_now) as clock:
+        for options in ({'group_state':'WAR'}, {'cutoff':'2027-01-02T00:00:00+00:00'}):
+            results,calls,audits=asyncio.run(perform([['missed_sync']],**options))
+            assert results[0]['flags']==['missed_sync'] and calls==[]
+            assert audits == 1
+        clock.assert_called()
 
 
 def test_former_fwa_account_can_submit_explicit_pending_clear_retry():
