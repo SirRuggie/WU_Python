@@ -1,11 +1,13 @@
 """Single storage owner for global Lazy CWL reminder settings and receipts."""
 from datetime import datetime, timezone
+import re
 
 import pymongo
 from pymongo.errors import DuplicateKeyError
 
 from utils import war_reminders as reminders
 from utils.war_reminder_store import WarReminderStore, SettingsConflict, collection
+from utils.war_reminder_health import timestamp
 
 DEFAULTS = dict(enabled=False, channel_id='', minutes=[240, 60], war_started=False)
 
@@ -59,6 +61,52 @@ class LazyCwlReminderStore(WarReminderStore):
 
     async def history(self, limit=20):
         return await self.deliveries.find({}, {'_id': 0}).sort('at', -1).limit(limit).to_list(length=limit)
+
+    async def active_missed_delivery(self, tag, state, now):
+        """Keep this war's miss visible until its next successful scheduled send."""
+        state = state or {}
+        start, end = timestamp(state.get('war_start')), timestamp(state.get('war_end'))
+        if start is None or end is None:
+            query = {
+                'clan_tag': tag, 'test': False, 'status': 'missed',
+                'war_start': {'$lte': now}, 'war_end': {'$gt': now},
+            }
+            if start is not None:
+                query['war_start'] = start
+            rows = await self.deliveries.find(query, {'_id': 0}).sort(
+                'war_start', -1,
+            ).limit(1).to_list(length=1)
+            if not rows:
+                return None
+            start, end = timestamp(rows[0].get('war_start')), timestamp(rows[0].get('war_end'))
+        if start is None or end is None or not start <= now < end:
+            return None
+        identity = {
+            'clan_tag': tag, 'test': False,
+            '_id': {'$regex': '^' + re.escape(occurrence_key(tag, start, ''))},
+        }
+        sent = await self.latest_scheduled_success(tag, start, key_function=occurrence_key)
+        after = timestamp(sent.get('at')) if sent else None
+        query = {**identity, 'status': 'missed'}
+        if after is not None:
+            # A delayed receipt for an earlier missed time cannot undo a send.
+            query['$or'] = [
+                {'scheduled_at': {'$gt': after}},
+                {'scheduled_at': None, 'at': {'$gt': after}},
+            ]
+        rows = await self.deliveries.find(query, {'_id': 0}).sort('at', -1).limit(1).to_list(length=1)
+        if not rows:
+            return None
+        own_sent = await WarReminderStore(self.db).latest_scheduled_success(tag, start)
+        own_after = timestamp(own_sent.get('at')) if own_sent else None
+        if own_after is None or after is not None and own_after <= after:
+            return rows[0]
+        query['$or'] = [
+            {'scheduled_at': {'$gt': own_after}},
+            {'scheduled_at': None, 'at': {'$gt': own_after}},
+        ]
+        rows = await self.deliveries.find(query, {'_id': 0}).sort('at', -1).limit(1).to_list(length=1)
+        return rows[0] if rows else None
 
     async def own_reminders_enabled(self, tags):
         if not tags:

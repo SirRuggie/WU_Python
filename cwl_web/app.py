@@ -272,6 +272,7 @@ CWL_PAGE_PATHS = {
     "declaration": "/cwl/readiness",
     "reminders": "/cwl/reminders/signup",
     "cwl-returns": "/cwl/reminders/return",
+    "lazy-war-reminders": "/cwl/reminders/lazy-war",
     "publication": "/cwl/publish",
     "participation": "/cwl/results",
     "bonuses": "/cwl/bonuses",

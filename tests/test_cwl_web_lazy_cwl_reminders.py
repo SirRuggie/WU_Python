@@ -1,7 +1,7 @@
 """Isolated HTTP behavior for the Lazy CWL reminder settings and test flow."""
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -17,7 +17,8 @@ from cwl_web import lazy_cwl_reminders as api
 def setup(monkeypatch):
     store = NS(get_settings=AsyncMock(return_value=None), history=AsyncMock(return_value=[]),
                own_reminders_enabled=AsyncMock(return_value=set()), get_status=AsyncMock(return_value=None),
-               latest_scheduled_delivery=AsyncMock(return_value=None), save_settings=AsyncMock(),
+               latest_scheduled_delivery=AsyncMock(return_value=None), active_missed_delivery=AsyncMock(return_value=None),
+               save_settings=AsyncMock(),
                claim_delivery=AsyncMock(return_value=True), finish_delivery=AsyncMock())
     db = object()
     @asynccontextmanager
@@ -26,13 +27,14 @@ def setup(monkeypatch):
     monkeypatch.setattr(api, 'mongo', mongo)
     monkeypatch.setattr(api, 'LazyCwlReminderStore', lambda db: store)
     monkeypatch.setattr(api, 'read_lazy_hosting_clans', AsyncMock(return_value=dict(
-        season_id=5, label='December 2026', cycle='2026-12', clans=[{'tag': '#ABC', 'name': 'Lazy'}])))
+        season_id=5, label='December 2026', cycle='2026-12', clans=[{'tag': '#ABC', 'name': 'Lazy'}])), raising=False)
     monkeypatch.setattr(api, 'require_manage', AsyncMock(return_value={'user_id': '123456789012345678'}))
     channel = AsyncMock()
     monkeypatch.setattr(api, 'channel', channel)
     discord = AsyncMock(return_value={'id': '987654321098765432'})
     monkeypatch.setattr(api, 'discord', discord)
-    req = NS(app={'providers': NS(home_roster_member_names=AsyncMock(return_value={}))}, json=AsyncMock(return_value=dict(
+    req = NS(app={'providers': NS(home_roster_member_names=AsyncMock(return_value={})),
+                  'store': NS(run_read=AsyncMock(return_value=api.read_lazy_hosting_clans.return_value))}, json=AsyncMock(return_value=dict(
         settings={**api.settings(), 'channel_id': '123456789012345679'}, revision=api.revision(None),
         clan_tag='#ABC', event='60', submission_id=str(uuid4()), mine=False, mention_me=True)))
     return req, store, channel, discord
@@ -63,7 +65,7 @@ def test_default_response_uses_contract_and_drops_private_fields(setup):
 
 def test_unavailable_snapshot_returns_explicit_error_and_empty_clans(setup):
     req, _, _, _ = setup
-    api.read_lazy_hosting_clans.side_effect = api.DashboardDurabilityError('private failure')
+    req.app['store'].run_read.side_effect = api.DashboardDurabilityError('private failure')
     result = json.loads(run(api.read(req)).text)
     assert result['season'] is None and result['clans'] == []
     assert result['season_error'] and 'private failure' not in result['season_error']
@@ -86,6 +88,8 @@ def test_access_denied_before_data_or_destination_work(setup, handler, write):
     store.get_settings.assert_not_awaited()
     channel.assert_not_awaited()
     discord.assert_not_awaited()
+    req.app['store'].run_read.assert_not_awaited()
+    api.read_lazy_hosting_clans.assert_not_awaited()
     expected = {'write': True} if write else {}
     api.require_manage.assert_awaited_once_with(req, 'cwl', **expected)
 
@@ -124,6 +128,8 @@ def test_save_normalizes_values_and_passes_version_actor(setup):
     assert version == 0 and actor == '123456789012345678'
     channel.assert_awaited_once_with(req, '123456789012345679')
     api.require_manage.assert_awaited_once_with(req, 'cwl', write=True)
+    api.read_lazy_hosting_clans.assert_not_awaited()
+    req.app['store'].run_read.assert_awaited_once()
 
 
 def test_stale_save_is_conflict(setup):
@@ -272,14 +278,16 @@ def test_invalid_selected_clan_is_400_before_send_or_claim(setup, handler, selec
 
 
 @pytest.mark.parametrize('handler', [api.preview, api.test_send])
-def test_snapshot_failure_rejects_selected_clan(setup, handler):
-    req, store, _, discord = setup
-    api.read_lazy_hosting_clans.side_effect = api.DashboardDurabilityError('private')
+def test_local_read_failure_rejects_selected_clan(setup, handler):
+    req, store, channel, discord = setup
+    req.app['store'].run_read.side_effect = api.DashboardDurabilityError('private')
     with pytest.raises(web.HTTPBadRequest) as exc:
         run(handler(req))
     assert exc.value.text == 'Select a Lazy clan.'
     store.claim_delivery.assert_not_awaited()
+    channel.assert_not_awaited()
     discord.assert_not_awaited()
+    api.read_lazy_hosting_clans.assert_not_awaited()
 
 
 def test_uncertain_receipt_names_selected_clan(setup):
@@ -299,8 +307,126 @@ def test_scheduled_history_keeps_recorded_clan_name(setup, snapshot):
     elif snapshot == 'removed':
         api.read_lazy_hosting_clans.return_value['clans'] = []
     else:
-        api.read_lazy_hosting_clans.side_effect = api.DashboardDurabilityError('fixture snapshot unavailable')
+        req.app['store'].run_read.side_effect = api.DashboardDurabilityError('fixture snapshot unavailable')
     result = json.loads(run(api.read(req)).text)
     assert result['history'][0]['clan_name'] == 'Lazy name when sent'
     assert result['history'][0]['clan_tag'] == '#ABC'
     assert result['history'][0]['test'] is False
+
+
+@pytest.mark.parametrize('reason', ['Maintenance', 'Account links', 'Channel', 'Clash', 'Dashboard data', 'Not running'])
+def test_missed_receipt_keeps_safe_reason_and_scheduled_time(setup, reason):
+    req, store, _, _ = setup
+    now = datetime.now(timezone.utc)
+    missed = {'status': 'missed', 'at': now, 'scheduled_at': now,
+              'event': '60', 'detail': reason, '_id': 'private occurrence',
+              'channel_id': 'private channel', 'actor': 'private actor'}
+    store.history.return_value = [missed]
+    store.active_missed_delivery.return_value = missed
+    result = json.loads(run(api.read(req)).text)
+    clan = result['clans'][0]
+    assert clan['health'] == 'attention' and clan['detail'] == reason
+    assert clan['latest']['status'] == 'missed'
+    assert clan['latest']['scheduled_at'] == now.isoformat()
+    assert result['history'][0]['detail'] == reason
+    assert result['history'][0]['scheduled_at'] == now.isoformat()
+    for field in ('_id', 'channel_id', 'actor'):
+        assert field not in clan['latest'] and field not in result['history'][0]
+
+
+@pytest.mark.parametrize('reason', ['private response body', {'secret': 'private'}, ['private'], 42])
+def test_missed_receipt_does_not_expose_unrecognized_reason(setup, reason):
+    req, store, _, _ = setup
+    missed = {'status': 'missed', 'detail': reason, 'event': '60'}
+    store.history.return_value = [missed]
+    store.active_missed_delivery.return_value = missed
+    result = json.loads(run(api.read(req)).text)
+    assert result['clans'][0]['detail'] == 'Could not send this reminder.'
+    assert result['history'][0]['detail'] == 'Could not send this reminder.'
+    assert 'private' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('cleared_by', ['sent', 'war_end'])
+def test_enabling_own_reminders_keeps_miss_until_success_or_war_end(setup, cleared_by):
+    from test_lazy_reminder_missed420 import store as receipt_store
+    from utils.lazy_cwl_reminder_store import occurrence_key
+
+    req, store, _, _ = setup
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(hours=12)
+    state = {'war_start': start, 'war_end': now + timedelta(hours=12)}
+    rows = [{'_id': occurrence_key('#ABC', start, '60'), 'clan_tag': '#ABC',
+             'test': False, 'status': 'missed', 'event': '60',
+             'at': now - timedelta(minutes=20), 'detail': 'Not running',
+             'war_start': start, 'war_end': state['war_end']}]
+    real = receipt_store(rows)
+    store.get_status.return_value = state
+    store.own_reminders_enabled.return_value = {'#ABC'}
+    store.active_missed_delivery.side_effect = real.active_missed_delivery
+    active = json.loads(run(api.read(req)).text)['clans'][0]
+    assert active['own_reminders'] is True
+    assert active['health'] == 'attention' and active['detail'] == 'Not running'
+    assert active['latest']['status'] == 'missed'
+    # The existing worker clears these fields when own reminders are enabled.
+    state.update(war_start=None, war_end=None)
+    cleared_state = json.loads(run(api.read(req)).text)['clans'][0]
+    assert cleared_state['health'] == 'attention' and cleared_state['own_reminders'] is True
+
+    if cleared_by == 'sent':
+        rows.append({'_id': occurrence_key('#ABC', start, '30'), 'clan_tag': '#ABC',
+                     'test': False, 'status': 'sent', 'event': '30',
+                     'at': now - timedelta(minutes=10)})
+    else:
+        rows[0]['war_end'] = now - timedelta(seconds=1)
+    cleared = json.loads(run(api.read(req)).text)['clans'][0]
+    assert cleared['own_reminders'] is True
+    assert cleared['health'] == 'off' and cleared['detail'] == 'Uses its own war reminders.'
+
+
+@pytest.mark.parametrize('handler', [api.preview, api.test_send])
+def test_preview_and_test_select_local_host_without_image_read(setup, handler):
+    req, store, channel, discord = setup
+    api.read_lazy_hosting_clans.side_effect = AssertionError('Image reads are forbidden for this page')
+    result = json.loads(run(handler(req)).text)
+    assert result
+    req.app['store'].run_read.assert_awaited_once_with(api.lazy_hosting_clans)
+    api.read_lazy_hosting_clans.assert_not_awaited()
+    if handler is api.preview:
+        channel.assert_not_awaited()
+        discord.assert_not_awaited()
+        store.claim_delivery.assert_not_awaited()
+    else:
+        channel.assert_awaited_once()
+        discord.assert_awaited_once()
+        store.claim_delivery.assert_awaited_once()
+
+
+def test_ordinary_success_clears_miss_after_own_mode_and_status_changes(setup):
+    from test_lazy_reminder_missed420 import store as receipt_store
+    from utils.lazy_cwl_reminder_store import occurrence_key
+    from utils.war_reminder_store import occurrence_key as own_occurrence_key
+
+    req, store, _, _ = setup
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(hours=12)
+    state = {'war_start': start, 'war_end': now + timedelta(hours=12)}
+    missed = {'_id': occurrence_key('#ABC', start, '60'), 'clan_tag': '#ABC',
+              'test': False, 'status': 'missed', 'event': '60',
+              'at': now - timedelta(minutes=20), 'detail': 'Not running',
+              'war_start': start, 'war_end': state['war_end']}
+    real = receipt_store([missed])
+    store.get_status.return_value = state
+    store.active_missed_delivery.side_effect = real.active_missed_delivery
+    store.own_reminders_enabled.return_value = {'#ABC'}
+    state.update(war_start=None, war_end=None)
+    active = json.loads(run(api.read(req)).text)['clans'][0]
+    assert active['own_reminders'] is True and active['health'] == 'attention'
+    real.ordinary_receipts.rows.append({
+        '_id': own_occurrence_key('#ABC', start, '30'), 'clan_tag': '#ABC',
+        'test': False, 'status': 'sent', 'event': '30', 'at': now - timedelta(minutes=10)})
+    cleared = json.loads(run(api.read(req)).text)['clans'][0]
+    assert cleared['own_reminders'] is True and cleared['health'] == 'off'
+    assert cleared['latest'] is None
+    # Clearing remains effective if staff later switches this clan back to Lazy reminders.
+    store.own_reminders_enabled.return_value = set()
+    assert json.loads(run(api.read(req)).text)['clans'][0]['latest'] is None

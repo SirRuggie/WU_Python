@@ -1,4 +1,5 @@
 import tempfile
+import re
 import unittest
 from pathlib import Path
 from aiohttp.test_utils import TestClient, TestServer
@@ -60,3 +61,26 @@ class WeightLinksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(login_destination({'view':'publication','season':'bad','step':'announce'}), '/cwl/publish?step=announce')
         for value in ['//evil.test/cwl/roster','/cwl/roster/../../access','/cwl/roster%0d%0aLocation:evil','/cwl/roster?'+('x'*151)]:
             self.assertEqual(saved_login_destination(SimpleNamespace(cookies={'wu_login_page':value})), '')
+
+
+    async def test_every_frontend_staff_address_serves_the_dashboard(self):
+        source = (Path(__file__).resolve().parents[1] / 'web/cwl/src/staffLinks.ts').read_text()
+        mapping = source.split('export const cwlPaths:', 1)[1].split('};', 1)[0]
+        destinations = re.findall(r':\s*"(/cwl/[^"\s]+)"', mapping)
+        self.assertEqual(len(destinations), len(set(destinations)))
+        self.assertIn('/cwl/reminders/lazy-war', destinations)
+        self.assertGreaterEqual(len(destinations), 11)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'index.html').write_text('<html>Staff route fixture</html>')
+            app = create_app(db_path=str(root / 'test.sqlite'), static_dir=root,
+                             dev_fixture=True, secure_cookies=False)
+            async with TestClient(TestServer(app)) as client:
+                for path in destinations:
+                    for suffix in ['', '/']:
+                        with self.subTest(path=path, suffix=suffix):
+                            response = await client.get(path + suffix + '?season=12')
+                            self.assertEqual(response.status, 200)
+                            self.assertIn('Staff route fixture', await response.text())
+                self.assertEqual((await client.get('/api/cwl/manage/lazy-cwl-reminders')).status, 401)
+                self.assertEqual((await client.get('/cwl/not-a-page')).status, 404)
