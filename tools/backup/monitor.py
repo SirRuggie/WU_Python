@@ -21,7 +21,7 @@ from tools.backup.tmp_quota import inspect_tmp_quota, quota_issues
 
 STATE = Path.home() / '.local/state/wu-backup'
 CONFIG = Path.home() / '.config/wu-backup'
-JOBS = {'cwl': ('cwl-backup', 20 * 60), 'mongo': ('cwl-mongo-backup', 90 * 60),
+JOBS = {'cwl': ('cwl-backup', 20 * 60), 'mongo': ('cwl-mongo-backup', 450 * 60),
         'verification': ('cwl-backup-check', 30 * 3600)}
 
 

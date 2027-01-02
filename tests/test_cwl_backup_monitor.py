@@ -125,17 +125,32 @@ def test_retry_start_is_not_recovery():
     assert len(sent)==1 and 'recovered' in sent[0]
 
 
-def test_hourly_mongo_backup_does_not_false_alarm_between_scheduled_runs():
+def test_six_hour_mongo_backup_does_not_false_alarm_between_scheduled_runs():
     now, records, units = healthy()
-    stamp = datetime.fromtimestamp(now - 75 * 60, timezone.utc).isoformat()
+    stamp = datetime.fromtimestamp(now - (7 * 60 + 15) * 60, timezone.utc).isoformat()
     records['mongo'] = {'local_success': stamp, 'remote_success': stamp}
     assert m.issues(now, records, units, True) == []
 
 
-def test_hourly_mongo_backup_overdue_after_ninety_minute_grace():
+def test_six_hour_mongo_backup_overdue_after_seven_and_a_half_hours():
     now, records, units = healthy()
-    records['mongo']['remote_success'] = datetime.fromtimestamp(now - 90 * 60 - 1, timezone.utc).isoformat()
+    records['mongo']['remote_success'] = datetime.fromtimestamp(now - 450 * 60 - 1, timezone.utc).isoformat()
     assert m.issues(now, records, units, True) == ['mongo: remote backup/check is missing or overdue.']
+
+
+def test_failed_mongo_job_is_reported_with_recent_successes():
+    now, records, units = healthy()
+    units['cwl-mongo-backup.service']['Result'] = 'exit-code'
+    assert m.issues(now, records, units, True) == ['mongo: latest backup/check job failed.']
+
+
+def test_mongo_timer_runs_every_six_hours_and_retains_persistent_settings():
+    timer = (Path(__file__).parents[1] / 'deploy/cwl-mongo-backup.timer').read_text()
+    settings = dict(line.split('=', 1) for line in timer.splitlines() if '=' in line)
+    assert settings['OnCalendar'] == '*-*-* 00/6:02:00'
+    assert settings['Persistent'] == 'true'
+    assert settings['AccuracySec'] == '15s'
+    assert settings['Unit'] == 'cwl-mongo-backup.service'
 
 
 @pytest.mark.parametrize('hours,expected', [(5, False), (6, False), (7, True)])

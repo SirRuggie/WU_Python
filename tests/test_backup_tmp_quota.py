@@ -216,7 +216,7 @@ def test_imports_from_absolute_file_and_package_without_pythonpath(tmp_path):
             "-c",
             "import runpy; m=runpy.run_path("
             + repr(str(script))
-            + ",run_name='import_only'); assert m['JOBS']['mongo'][1] == 5400; assert callable(m['inspect_tmp_quota'])",
+            + ",run_name='import_only'); assert m['JOBS']['mongo'][1] == 450 * 60; assert callable(m['inspect_tmp_quota'])",
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -230,7 +230,7 @@ def test_imports_from_absolute_file_and_package_without_pythonpath(tmp_path):
             "-c",
             "import sys; sys.path.insert(0,"
             + repr(str(root))
-            + "); import tools.backup.monitor as m; assert m.JOBS['mongo'][1] == 5400; assert callable(m.inspect_tmp_quota)",
+            + "); import tools.backup.monitor as m; assert m.JOBS['mongo'][1] == 450 * 60; assert callable(m.inspect_tmp_quota)",
         ],
         cwd=tmp_path,
         capture_output=True,
