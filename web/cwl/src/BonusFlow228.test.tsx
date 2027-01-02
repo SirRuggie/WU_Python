@@ -9,6 +9,7 @@ vi.mock("./DashboardPermissions", () => ({
   useDashboardPermission: () => permission.value,
 }));
 import BonusWorkspace from "./BonusWorkspace";
+import { ApiError } from "./api";
 import {
   bonusStepBlockers,
   reviewBlocked,
@@ -1605,3 +1606,527 @@ it.each([2, 3, 0])(
     expect(host.textContent).not.toContain("previous 6 CWL months");
   },
 );
+
+describe("418B approval and recovery", () => {
+  const savedPool = (pool: "main" | "lazy") => {
+    const winner = account("#P3", "Charlie", "#8QQ", { pool });
+    const draw = savedDraw({
+      pool,
+      snapshot: {
+        ...savedDraw().snapshot,
+        pool,
+        eligible: [winner],
+        winners: [winner],
+      },
+    });
+    return { ...base, accounts: [winner], draws: [draw] };
+  };
+  const approvalCalls = () =>
+    writes().filter((call) => String(call[0]).endsWith("/approve"));
+  const activeDialog = () =>
+    document.querySelector<HTMLDialogElement>(".confirm-dialog[open]");
+  const typeField = async (
+    field: HTMLInputElement | HTMLTextAreaElement,
+    value: string,
+  ) => {
+    expect(field).not.toBeNull();
+    await act(async () => {
+      const prototype =
+        field instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(
+        field,
+        value,
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const approveIfConfirmed = async () => {
+    await act(async () => button("Approve winners").click());
+    const dialog = activeDialog();
+    if (dialog)
+      await act(async () => button("Approve winners", dialog).click());
+  };
+
+  for (const pool of ["main", "lazy"] as const) {
+    for (const dismissal of ["Cancel", "Escape", "Back"] as const) {
+      it(`${pool} approval requires confirmation and ${dismissal} sends nothing`, async () => {
+        await mount(savedPool(pool), `pool=${pool}&clan=%238QQ&step=approve`);
+        api.mockClear();
+        await act(async () => button("Approve winners").click());
+        expect(approvalCalls()).toHaveLength(0);
+        const dialog = activeDialog();
+        expect(dialog).not.toBeNull();
+        expect(dialog!.textContent).toContain(
+          "Approve 1 winner for Lazy Two? You cannot cancel this draw after approval.",
+        );
+        if (dismissal === "Cancel") {
+          await act(async () => button("Cancel", dialog!).click());
+        } else if (dismissal === "Escape") {
+          // Native Escape dispatches the dialog's cancel event.
+          await act(async () =>
+            dialog!.dispatchEvent(new Event("cancel", { cancelable: true })),
+          );
+        } else {
+          // Back to the pool address removes the selected clan without remounting.
+          await act(async () =>
+            root.render(
+              <BonusWorkspace
+                seasonId="1"
+                seasons={[
+                  {
+                    id: 1,
+                    label: "November",
+                    status: "draft",
+                    signup_open: true,
+                  },
+                ]}
+                onSeasonChange={() => {}}
+                urlState={`pool=${pool}`}
+                onUrlState={urlState}
+                onResults={results}
+              />,
+            ),
+          );
+        }
+        expect(activeDialog()).toBeNull();
+        expect(writes()).toHaveLength(0);
+      });
+    }
+    it(`${pool} duplicate confirmation sends one approval request`, async () => {
+      await mount(savedPool(pool), `pool=${pool}&clan=%238QQ&step=approve`);
+      api.mockImplementation(() => new Promise(() => {}));
+      api.mockClear();
+      await act(async () => button("Approve winners").click());
+      expect(approvalCalls()).toHaveLength(0);
+      const dialog = activeDialog();
+      expect(dialog).not.toBeNull();
+      const confirm = button("Approve winners", dialog!);
+      await act(async () => {
+        confirm.click();
+        confirm.click();
+      });
+      expect(approvalCalls()).toEqual([
+        ["/seasons/1/bonus-raffle/7/approve", "POST", {}],
+      ]);
+    });
+  }
+
+  it("a saved Main exclusion releases the last incomplete account from Results", async () => {
+    const excluded = account("#P1", "Alpha", "#2YQ", {
+      pool: "main",
+      attacks: null,
+      stars: null,
+      source_complete: false,
+      main_exclusion: {
+        reason: "Unavailable for the full season",
+        updated_by: "staff",
+        updated_at: "2027-01-02T00:00:00Z",
+      },
+    });
+    await mount(
+      {
+        ...base,
+        main_rules_version: 5,
+        main_settings: [],
+        accounts: [excluded],
+        allowances: { "#2YQ": allowance },
+      },
+      "pool=main&clan=%232YQ",
+    );
+    expect(blockerText().join(" ")).not.toMatch(
+      /not checked|Results not captured/,
+    );
+    expect(stepLink("results").textContent).toContain("Done");
+    expect(openPanel()).toBe("draw");
+    expect(writes()).toHaveLength(0);
+  });
+
+  for (const action of ["draw", "approve", "cancel"] as const) {
+    it(`a ${action} conflict is beside its action with Load latest and no retry`, async () => {
+      const data =
+        action === "draw"
+          ? { ...base, allowances: { "#2YQ": allowance } }
+          : savedPool("lazy");
+      const clan = action === "draw" ? "%232YQ" : "%238QQ";
+      await mount(
+        data,
+        `pool=lazy&clan=${clan}&step=${action === "draw" ? "draw" : "approve"}`,
+      );
+      let reads = 0;
+      api.mockImplementation((route: string, method?: string) => {
+        if (method === "POST" && route.endsWith(`/${action}`))
+          return Promise.reject(new ApiError("Saved results changed", 409));
+        if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+        if (route.endsWith("/preview")) return Promise.resolve(previewData);
+        if (route === "/seasons/1/bonus-raffle") reads += 1;
+        return Promise.resolve({ ...data, revision: 2 });
+      });
+      api.mockClear();
+      if (action === "cancel") {
+        await typeField(
+          host.querySelector<HTMLTextAreaElement>(
+            'textarea[name="cancel-reason"]',
+          )!,
+          "Keep this typed cancellation reason",
+        );
+        await act(async () => button("Confirm cancellation").click());
+      } else if (action === "approve") {
+        await approveIfConfirmed();
+      } else {
+        await act(async () => button("Save all winners").click());
+      }
+      const panel = panels()[0];
+      expect(panel.querySelector('[role="alert"]')?.textContent).toContain(
+        "Saved results changed",
+      );
+      const actionWrites = writes().filter((call) =>
+        String(call[0]).endsWith(`/${action}`),
+      );
+      expect(actionWrites).toHaveLength(1);
+      const latest = button("Load latest", panel);
+      expect(latest).toBeDefined();
+      await act(async () => latest.click());
+      expect(reads).toBe(1);
+      expect(
+        writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+      ).toHaveLength(1);
+      if (action === "cancel")
+        expect(
+          host.querySelector<HTMLTextAreaElement>(
+            'textarea[name="cancel-reason"]',
+          )!.value,
+        ).toBe("Keep this typed cancellation reason");
+    });
+  }
+
+  it("Load latest preserves a typed Main minimum after a policy conflict", async () => {
+    const data = {
+      ...base,
+      accounts: [account("#P9", "Main player", "#2YQ", { pool: "main" })],
+      allowances: { "#2YQ": allowance },
+    };
+    await mount(data, "pool=main&clan=%232YQ&step=rules");
+    api.mockImplementation((route: string, method?: string) => {
+      if (method === "PATCH" && route.endsWith("/policy"))
+        return Promise.reject(new ApiError("Main minimum changed", 409));
+      if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+      return Promise.resolve({
+        ...data,
+        revision: 2,
+        policies: { main: 5, lazy: null },
+      });
+    });
+    await typeField(
+      host.querySelector<HTMLInputElement>('input[name="minimum-attacks"]')!,
+      "4",
+    );
+    await act(async () => button("Save minimum").click());
+    expect(writes()).toHaveLength(1);
+    expect(button("Load latest")).toBeDefined();
+    await act(async () => button("Load latest").click());
+    expect(
+      host.querySelector<HTMLInputElement>('input[name="minimum-attacks"]')!
+        .value,
+    ).toBe("4");
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("Load latest preserves candidate reason and player tag after an addition conflict", async () => {
+    await mount(base, "pool=lazy&clan=%232YQ&step=rules");
+    api.mockImplementation((route: string, method?: string) => {
+      if (route.includes("/staff-signups/player?"))
+        return Promise.resolve({
+          account: { tag: "#P9", name: "Delta", town_hall: 16 },
+        });
+      if (method === "POST" && route.endsWith("/manual-candidates"))
+        return Promise.reject(new ApiError("Candidate list changed", 409));
+      if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+      return Promise.resolve({ ...base, revision: 2 });
+    });
+    await act(async () => button("Add player by tag").click());
+    await typeField(
+      host.querySelector<HTMLInputElement>('input[name="player-tag"]')!,
+      "#P9",
+    );
+    await typeField(
+      host.querySelector<HTMLTextAreaElement>(
+        'textarea[name="candidate-reason"]',
+      )!,
+      "Keep this candidate explanation",
+    );
+    await act(async () => button("Find player").click());
+    await act(async () => button("Add candidate").click());
+    expect(writes()).toHaveLength(1);
+    expect(button("Load latest")).toBeDefined();
+    await act(async () => button("Load latest").click());
+    expect(
+      host.querySelector<HTMLTextAreaElement>(
+        'textarea[name="candidate-reason"]',
+      )!.value,
+    ).toBe("Keep this candidate explanation");
+    expect(
+      host.querySelector<HTMLInputElement>('input[name="player-tag"]')!.value,
+    ).toBe("#P9");
+    expect(writes()).toHaveLength(1);
+  });
+
+  for (const action of ["draw", "approve", "cancel"] as const) {
+    for (const completed of [false, true]) {
+      it(`status-0 ${action} reads state once without resend when completion is ${completed}`, async () => {
+        const data =
+          action === "draw"
+            ? { ...base, allowances: { "#2YQ": allowance } }
+            : savedPool("lazy");
+        const clan = action === "draw" ? "%232YQ" : "%238QQ";
+        await mount(
+          data,
+          `pool=lazy&clan=${clan}&step=${action === "draw" ? "draw" : "approve"}`,
+        );
+        const saved = savedDraw({
+          clan_tag: "#2YQ",
+          snapshot: { ...savedDraw().snapshot, clan_tag: "#2YQ" },
+        });
+        const readback = !completed
+          ? data
+          : {
+              ...data,
+              draws:
+                action === "draw"
+                  ? [saved]
+                  : data.draws.map((draw) => ({
+                      ...draw,
+                      ...(action === "approve"
+                        ? { approved_at: "2027-01-02T00:00:00Z" }
+                        : { cancelled_at: "2027-01-02T00:00:00Z" }),
+                    })),
+            };
+        let reads = 0;
+        api.mockImplementation((route: string, method?: string) => {
+          if (method === "POST" && route.endsWith(`/${action}`))
+            return Promise.reject(new ApiError("Connection lost", 0));
+          if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+          if (route.endsWith("/preview")) return Promise.resolve(previewData);
+          if (route === "/seasons/1/bonus-raffle") reads += 1;
+          return Promise.resolve(readback);
+        });
+        api.mockClear();
+        if (action === "cancel") {
+          await typeField(
+            host.querySelector<HTMLTextAreaElement>(
+              'textarea[name="cancel-reason"]',
+            )!,
+            "Keep this reason",
+          );
+          await act(async () => button("Confirm cancellation").click());
+        } else if (action === "approve") {
+          await approveIfConfirmed();
+        } else {
+          await act(async () => button("Save all winners").click());
+        }
+        expect(reads).toBe(1);
+        expect(
+          [...host.querySelectorAll('[role="alert"]')].some((node) =>
+            node.textContent?.includes("Check the result before you try again"),
+          ),
+        ).toBe(true);
+        expect(
+          writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+        ).toHaveLength(1);
+        await act(async () => Promise.resolve());
+        expect(
+          writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+        ).toHaveLength(1);
+      });
+    }
+  }
+
+  for (const action of ["draw", "approve", "cancel"] as const) {
+    for (const deniedStatus of [401, 403]) {
+      it(`uncertain ${action} with a ${deniedStatus} readback clears protected data and keeps both errors visible`, async () => {
+        const data =
+          action === "draw"
+            ? { ...base, allowances: { "#2YQ": allowance } }
+            : savedPool("lazy");
+        const clan = action === "draw" ? "%232YQ" : "%238QQ";
+        await mount(
+          data,
+          `pool=lazy&clan=${clan}&step=${action === "draw" ? "draw" : "approve"}`,
+        );
+        api.mockImplementation((route: string, method?: string) => {
+          if (method === "POST" && route.endsWith(`/${action}`))
+            return Promise.reject(new ApiError("Connection lost", 0));
+          if (route === "/seasons/1/bonus-raffle")
+            return Promise.reject(
+              new ApiError("Bonus access is no longer available", deniedStatus),
+            );
+          if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+          if (route.endsWith("/preview")) return Promise.resolve(previewData);
+          return Promise.resolve(data);
+        });
+        api.mockClear();
+        if (action === "cancel") {
+          await typeField(
+            host.querySelector<HTMLTextAreaElement>(
+              'textarea[name="cancel-reason"]',
+            )!,
+            "Keep this reason",
+          );
+          await act(async () => button("Confirm cancellation").click());
+        } else if (action === "approve") {
+          await approveIfConfirmed();
+        } else {
+          await act(async () => button("Save all winners").click());
+        }
+        const alerts = [...host.querySelectorAll('[role="alert"]')].map(
+          (node) => node.textContent,
+        );
+        expect(alerts).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("Check the result before you try again"),
+            expect.stringContaining("Bonus access is no longer available"),
+          ]),
+        );
+        expect(host.querySelector(".bonus-pool-toolbar")).toBeNull();
+        expect(host.querySelector(".bonus-step-panels")).toBeNull();
+        expect(
+          api.mock.calls.filter(
+            (call) => call[0] === "/seasons/1/bonus-raffle",
+          ),
+        ).toHaveLength(1);
+        expect(
+          writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+        ).toHaveLength(1);
+        await act(async () => Promise.resolve());
+        expect(
+          writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+        ).toHaveLength(1);
+      });
+    }
+  }
+
+  for (const action of ["draw", "approve", "cancel"] as const) {
+    for (const deniedStatus of [401, 403]) {
+      it(`stale ${deniedStatus} readback after ${action} keeps the newly loaded season`, async () => {
+        const data =
+          action === "draw"
+            ? { ...base, allowances: { "#2YQ": allowance } }
+            : savedPool("lazy");
+        const clan = action === "draw" ? "%232YQ" : "%238QQ";
+        await mount(
+          data,
+          `pool=lazy&clan=${clan}&step=${action === "draw" ? "draw" : "approve"}`,
+        );
+        let rejectReadback!: (error: ApiError) => void;
+        const readback = new Promise<object>((_resolve, reject) => {
+          rejectReadback = reject;
+        });
+        const nextSeason = {
+          ...base,
+          cycle: "2026-12",
+          clans: [{ tag: "#8QQ", name: "December Two", slots: null }],
+          lazy_hosts: [{ tag: "#8QQ", name: "December Two", slots: null }],
+          accounts: [
+            account("#P3", "December player", "#8QQ", {
+              assigned_clan_name: "December Two",
+            }),
+          ],
+        };
+        api.mockImplementation((route: string, method?: string) => {
+          if (method === "POST" && route.endsWith(`/${action}`))
+            return Promise.reject(new ApiError("Connection lost", 0));
+          if (route === "/seasons/1/bonus-raffle") return readback;
+          if (route.endsWith("/bonus-status"))
+            return Promise.resolve({
+              ...status,
+              season_id: 2,
+              cycle: "2026-12",
+            });
+          if (route.endsWith("/preview")) return Promise.resolve(previewData);
+          return Promise.resolve(nextSeason);
+        });
+        api.mockClear();
+        if (action === "cancel") {
+          await typeField(
+            host.querySelector<HTMLTextAreaElement>(
+              'textarea[name="cancel-reason"]',
+            )!,
+            "Keep this reason",
+          );
+          await act(async () => button("Confirm cancellation").click());
+        } else if (action === "approve") {
+          await approveIfConfirmed();
+        } else {
+          await act(async () => button("Save all winners").click());
+        }
+        expect(
+          api.mock.calls.filter(
+            (call) => call[0] === "/seasons/1/bonus-raffle",
+          ),
+        ).toHaveLength(1);
+        await act(async () =>
+          root.render(
+            <BonusWorkspace
+              seasonId="2"
+              seasons={[
+                {
+                  id: 1,
+                  label: "November",
+                  status: "draft",
+                  signup_open: true,
+                },
+                {
+                  id: 2,
+                  label: "December",
+                  status: "draft",
+                  signup_open: true,
+                },
+              ]}
+              onSeasonChange={() => {}}
+              urlState="pool=lazy"
+              onUrlState={urlState}
+              onResults={results}
+            />,
+          ),
+        );
+        expect(host.textContent).toContain("December Two");
+        await act(async () => {
+          rejectReadback(new ApiError("Previous season denied", deniedStatus));
+        });
+        expect(host.textContent).toContain("December Two");
+        expect(host.textContent).not.toContain("Previous season denied");
+        expect(
+          writes().filter((call) => String(call[0]).endsWith(`/${action}`)),
+        ).toHaveLength(1);
+      });
+    }
+  }
+
+  it("an unclear approval failure reads saved state and never resends", async () => {
+    const data = savedPool("lazy");
+    await mount(data, "pool=lazy&clan=%238QQ&step=approve");
+    let rereads = 0;
+    api.mockImplementation((route: string, method?: string) => {
+      if (method === "POST" && route.endsWith("/approve"))
+        return Promise.reject(new TypeError("Network request failed"));
+      if (route.endsWith("/bonus-status")) return Promise.resolve(status);
+      if (route === "/seasons/1/bonus-raffle") rereads += 1;
+      return Promise.resolve({
+        ...data,
+        draws: data.draws.map((draw) => ({
+          ...draw,
+          approved_at: "2027-01-02T00:00:00Z",
+        })),
+      });
+    });
+    api.mockClear();
+    await approveIfConfirmed();
+    expect(host.textContent).toContain("Check the result before you try again");
+    expect(rereads).toBe(1);
+    expect(approvalCalls()).toHaveLength(1);
+    expect(button("Approve winners")).toBeUndefined();
+    await act(async () => Promise.resolve());
+    expect(approvalCalls()).toHaveLength(1);
+  });
+});

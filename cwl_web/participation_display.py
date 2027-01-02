@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import json
 
 from utils.cwl_participation_status import (
-    ParticipationEvidence, effective_participation_status, saved_final_group_wars,
+    ParticipationEvidence, effective_participation_status, saved_final_group_wars, saved_removed_group_wars,
 )
 
 
@@ -105,12 +105,14 @@ def participation_evidence(db, season_id, cycle, *, now=None, accounts=()):
                 active_current = active_current and fresh_fetch
                 if group_checked and not fresh_fetch:
                     failure = 'war_unavailable'
+        saved_final_marker = any(
+            account.get('assigned_clan_tag') == clan
+            and account.get('source_warning') == 'Final results saved'
+            and account.get('source_complete') for account in accounts)
         final_saved = bool(
-            any(account.get('assigned_clan_tag') == clan
-                    and account.get('source_warning') == 'Final results saved'
-                    and account.get('source_complete') for account in accounts)
-            and group['season'] == cycle
-            and saved_final_group_wars(group, wars, clan)
+            saved_final_marker and group['season'] == cycle
+            and (saved_final_group_wars(group, wars, clan)
+                 or saved_removed_group_wars(db, season_id, cycle, clan))
         )
         if final_saved:
             failure = None

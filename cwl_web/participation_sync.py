@@ -617,6 +617,8 @@ def _aggregate_for_account(
     fresh_wars: set[str],
     prior,
     cycle: str,
+    *,
+    final_results_saved: bool = False,
 ):
     clan = identity["assigned_clan_tag"]
     if not clan:
@@ -650,7 +652,7 @@ def _aggregate_for_account(
     member_seen = False
     known_rounds = 0
     all_ended = True
-    stale = clan not in fresh_groups
+    stale = clan not in fresh_groups and not final_results_saved
     missing = False
     preparing = False
     member_missing = False
@@ -671,7 +673,7 @@ def _aggregate_for_account(
             continue
         seen_wars.add(war["war_tag"])
         checked = max(checked, war["observed_at"]) if checked else war["observed_at"]
-        if (war["war_tag"], clan) not in fresh_wars:
+        if (war["war_tag"], clan) not in fresh_wars and not final_results_saved:
             stale = True
         if not war["ended"]:
             all_ended = False
@@ -715,7 +717,7 @@ def _aggregate_for_account(
         and not member_missing
         and bool(rounds)
         and registered
-        and str(group["state"]).upper().replace("_", "") == "ENDED"
+        and (final_results_saved or str(group["state"]).upper().replace("_", "") == "ENDED")
     )
     if stale:
         status, warning = (
@@ -916,13 +918,18 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
         cached_fetches: object
         cached_groups: object
         captured_scores: object
+        captured_score_evidence: object
         captured_details: object
         main_hosts: object
         cached_wars: object
         def _sync_season_transaction_3(db):
-            nonlocal cached_fetches, cached_groups, captured_scores, captured_details, main_hosts, cached_wars
+            nonlocal cached_fetches, cached_groups, captured_scores, captured_score_evidence, captured_details, main_hosts, cached_wars
             allowances = AllowanceStore(db, season_id, cycle)
             captured_scores = allowances.captured_wars()
+            captured_score_evidence = {row['war_tag']: row['evidence_json'] for row in db.execute(
+                'SELECT war_tag,evidence_json FROM bonus_allowance_wars WHERE season_id=? AND cycle=?',
+                (season_id, cycle),
+            )}
             captured_details = allowances.complete_war_detail_tags()
             main_hosts = allowances.main_host_tags()
             cached_groups = _group_rows(db, season_id, cycle)
@@ -946,7 +953,8 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
             and cycle <= datetime.now(timezone.utc).strftime('%Y-%m')
             and cached_groups.get(clan) is not None
             and cached_groups[clan]['season'] == cycle
-            and saved_final_group_wars(cached_groups[clan], cached_wars, clan)
+            and saved_final_group_wars(cached_groups[clan], cached_wars, clan, group_removed=True,
+                                       score_evidence=captured_score_evidence)
         }
         all_tags = set()
         for clan_tag in clans:
@@ -1243,13 +1251,14 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                     "WHERE season_id=? AND cycle=? AND tag=?",
                     (season_id, cycle, player_tag),
                 ).fetchone()
-                if prior is not None and prior["roster_token"] != account_token(
-                    identity
-                ):
+                identity_changed = (prior is not None
+                                    and prior["roster_token"] != account_token(identity))
+                if identity_changed:
                     prior = None  # Never retain another assignment's cached totals.
-                if identity['assigned_clan_tag'] in final_clans:
-                    # Refresh metadata only. Captured scores, identities, roster
-                    # token and observation times remain their saved evidence.
+                final_saved = identity['assigned_clan_tag'] in final_clans
+                if final_saved:
+                    # Preserve matching complete evidence. A changed identity
+                    # must be recalculated from this assignment's saved wars.
                     if prior is not None and prior['complete']:
                         db.execute(
                             "UPDATE participation_source_results SET warning='Final results saved' "
@@ -1257,9 +1266,10 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                             (season_id, cycle, player_tag),
                         )
                         statuses.add('final_saved')
-                    else:
+                        continue
+                    if prior is None and not identity_changed:
                         statuses.add('partial')
-                    continue
+                        continue
                 values = _aggregate_for_account(
                     identity,
                     group_rows.get(identity["assigned_clan_tag"]),
@@ -1268,7 +1278,10 @@ async def sync_season(app, season_id: int, *, force: bool = False) -> dict:
                     fresh_wars,
                     prior,
                     cycle,
+                    final_results_saved=final_saved,
                 )
+                if final_saved and values[3]:
+                    values = (*values[:5], 'Final results saved')
                 if identity["assigned_clan_tag"] in waiting_clans:
                     values = (
                         None,

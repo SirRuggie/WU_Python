@@ -272,7 +272,7 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['snapshot'],draw['snapshot'])
         self.assertIsNone(saved['approved_at'])
 
-    async def test_approval_keeps_saved_minimum_when_effective_policy_changes(self):
+    async def test_approval_blocks_a_changed_effective_minimum_and_keeps_the_draw(self):
         await self.january()
         preview=await self.preview()
         response=await self.call('POST',self.base+'/draw',self.owner,
@@ -281,8 +281,13 @@ class JanuaryRouteTests(unittest.IsolatedAsyncioTestCase):
         with self.app['store'].tx() as db:
             RaffleStore(db,self.sid).save_policy('main',7)
         response=await self.call('POST',self.base+f"/{draw['id']}/approve",self.owner,json={})
-        self.assertEqual(response.status,200,await response.text())
-        self.assertEqual((await response.json())['draws'][0]['snapshot'],draw['snapshot'])
+        self.assertEqual(response.status,409,await response.text())
+        self.assertIn('Minimum changed',await response.text())
+        saved=(await self.state())['draws'][0]
+        self.assertEqual(saved['snapshot'],draw['snapshot'])
+        self.assertIsNone(saved['approved_at'])
+        with self.app['store'].read() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM bonus_batches').fetchone()[0],0)
 
     async def test_cooldown_only_nonvoided_main_draws_year_boundary_and_zero(self):
         await self.january()
