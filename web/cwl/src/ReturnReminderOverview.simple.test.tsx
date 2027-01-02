@@ -142,6 +142,7 @@ it("changes frequency with exactly one resume write, never start/send", async ()
       ? { status: "done", message: "Saved" }
       : ({
           revision: "r1",
+          return_expiry_window_available: true,
           fields: [
             { key: "clans", options: [{ value: "FWA:#A", label: "A" }] },
           ],
@@ -225,6 +226,7 @@ it.each([
 ] as const)("names confirmation action %s", async (action, _label) => {
   vi.mocked(api).mockResolvedValue({
     revision: "r1",
+    return_expiry_window_available: true,
     fields: [{ key: "clans", options: [{ value: "FWA:#A" }] }],
   } as never);
   await act(async () =>
@@ -239,9 +241,7 @@ it.each([
   );
   if (action === "send") expect(host.textContent).toContain("Last sent");
   if (action === "start")
-    expect(host.textContent).toContain(
-      "Starts now. Repeats every hour. Stops within 7 days.",
-    );
+    expect(host.textContent).toContain("Starts now. Repeats every hour.");
   await click("Review action");
   expect(button(`${actionLabels[action]} for 1 clan`)).toBeTruthy();
 });
@@ -251,6 +251,7 @@ it("keeps capture guidance short after the saved receipt", async () => {
       ? { status: "done", message: "Saved" }
       : ({
           revision: "r1",
+          return_expiry_window_available: true,
           fields: [{ key: "clans", options: [{ value: "FWA:#A" }] }],
         } as never),
   );
@@ -271,6 +272,7 @@ it("keeps capture guidance short after the saved receipt", async () => {
 it("says away checks send nothing", async () => {
   vi.mocked(api).mockResolvedValue({
     revision: "r1",
+    return_expiry_window_available: true,
     fields: [{ key: "clans", options: [{ value: "FWA:#A" }] }],
   } as never);
   await act(async () =>
@@ -285,35 +287,23 @@ it("says away checks send nothing", async () => {
   );
   expect(host.textContent).toContain("Checks only. Sends nothing.");
 });
-it("uses member list for clear while retaining its existing review route", async () => {
-  const open = vi.fn();
+it("keeps list maintenance in the selection menu and history tab", async () => {
   vi.mocked(api).mockImplementation(
     async (path) =>
       ({
+        documents: path === "/manage/return-reminders" ? [row("A")] : [],
         fields: [],
-        channels: [],
-        documents:
-          path === "/manage/return-reminders"
-            ? [
-                row("A"),
-                {
-                  id: "return-bulk-clear",
-                  label: "Existing clear review",
-                  endpoint: "/manage/return-bulk/clear",
-                },
-              ]
-            : [],
+        revision: "fixture",
       }) as never,
   );
-  await act(async () => root.render(<ReturnReminderOverview onOpen={open} />));
-  await click("Clear member list");
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({ endpoint: "/manage/return-bulk/clear" }),
+  await act(async () =>
+    root.render(<ReturnReminderOverview onOpen={vi.fn()} />),
   );
+  await press(host.querySelector('[aria-label="Select A"]')!);
+  await click("Clear lists");
+  expect(host.textContent).toContain("Clear lists · 1 clan");
+  expect(host.textContent).not.toContain("list maintenance");
   expect(host.textContent).toContain("Times are in your time zone.");
-  expect(host.textContent).not.toContain(
-    "Changing search or status clears selection",
-  );
 });
 
 it("formats supported frequencies as words", () => {
@@ -360,6 +350,7 @@ it("reviews five mixed clans, explicitly skips hidden/paused/unavailable and wri
         }
       : ({
           revision: "r1",
+          return_expiry_window_available: true,
           fields: [
             {
               key: "clans",
@@ -458,7 +449,7 @@ it("uses Resume as the primary action only when every selected clan is paused", 
     [...document.querySelectorAll('[role="menuitem"]')].map((item) =>
       item.textContent?.trim(),
     ),
-  ).toContain("Resume");
+  ).toContain("Resume 1 clan");
 });
 
 it.each(["More actions", "Actions"])(
@@ -489,7 +480,8 @@ it.each(["More actions", "Actions"])(
       "Send now",
       "Check away players",
       "Start return reminders",
-      "Resume",
+      "Schedule for later",
+      "Resume 1 clan",
       "Capture current members",
       "|",
       "Replace saved lists",
@@ -520,6 +512,7 @@ it("passes selected clans hidden by filtering into the batch exclusion list", as
       ? ({ documents: [row("A"), row("B")] } as never)
       : ({
           revision: "r1",
+          return_expiry_window_available: true,
           fields: [
             {
               key: "clans",
@@ -592,6 +585,7 @@ it.each([
         ? { status: "done", message: "Saved" }
         : ({
             revision: "scope-r1",
+            return_expiry_window_available: true,
             fields: [
               {
                 key: "clans",

@@ -3,15 +3,17 @@ export default function ReturnReminderMessage({
   names,
   loading,
   error,
+  onChannels,
 }: {
   destinations: Record<"FWA" | "MAIN", string | null>;
   names: Record<string, string>;
   loading: boolean;
   error: string;
+  onChannels: () => void;
 }) {
   return (
     <section className="return-message-panel">
-      <p>Message text is not editable on this page.</p>
+      <button onClick={onChannels}>Return channels</button>
       <dl>
         {(["FWA", "MAIN"] as const).map((section) => {
           const id = destinations[section];

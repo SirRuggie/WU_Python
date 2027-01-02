@@ -92,6 +92,7 @@ export function returnClanDocument(mode = "running"): ManagementDocument {
     endpoint,
     revision: "fixture-321",
     action_only: true,
+    return_expiry_window_available: true,
     readonly: mode === "readonly",
     fields,
     return_status: {

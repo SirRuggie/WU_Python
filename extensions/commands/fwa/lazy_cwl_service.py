@@ -58,7 +58,6 @@ JOB_DEFAULTS = {
     "misfire_grace_time": 300,
 }
 EXPIRY_JOB_ID = "lazycwl_expiry"
-SEVEN_DAYS = timedelta(days=7)
 
 # Module globals, set once by start().
 scheduler: Optional[AsyncIOScheduler] = None
@@ -117,10 +116,7 @@ def _remove_job(job_id: str) -> None:
 
 
 def _reminder_expired(reminders: dict, now: datetime) -> bool:
-    """True once seven days have passed since reminders were turned on.
-
-    The one 7-day check shared by reminder_job and restore_reminder_jobs.
-    """
+    """Check the saved stop selected by staff; list expiry is checked separately."""
     end = window_end(reminders)
     return bool(end and now >= end)
 
@@ -236,6 +232,9 @@ async def save_list(clan_tag: str, saved_by: int, *, section: str = store.DEFAUL
         clan = await coc_client.get_clan(clan_tag)
     except coc.NotFound:
         return {**_SAVE_LIST_DEFAULTS, "error": f"Clan {clan_tag} not found."}
+    except Exception as exc:
+        reason = "Maintenance" if isinstance(exc, coc.Maintenance) else "Clash"
+        raise ReminderPreflightError("Could not read clan members. Nothing was saved.", reason) from exc
 
     tags = [member.tag for member in clan.members]
     # Main links are resolved when staff manually review or send reminders,
@@ -318,29 +317,56 @@ async def away_players(doc: dict) -> list[dict]:
     ]
 
 
+class ReminderPreflightError(ValueError, RuntimeError):
+    """A failed check before Discord, compatible with existing native errors."""
+
+    def __init__(self, message: str, reason: str):
+        super().__init__(message)
+        self.reason = reason
+
+
+class ReminderDeliveryError(RuntimeError):
+    """Delivery stopped after at least one Discord request may have succeeded."""
+
+    reason = "Channel"
+
+
 async def reminder_recipients(doc: dict) -> list[dict]:
     """Refresh away status and current Discord links before review or send."""
-    away = await away_players(doc)
+    try:
+        away = await away_players(doc)
+    except Exception as exc:
+        reason = "Maintenance" if isinstance(exc, coc.Maintenance) else "Clash"
+        raise ReminderPreflightError("Could not check away players. Nothing was sent.", reason) from exc
     if not away:
         return away
     links = await get_discord_ids([player["tag"] for player in away])
     if links is None:
-        raise RuntimeError("Could not reach the link service. Nothing was sent.")
-    return [
-        {**player, "discord_id": int(links[player["tag"]]) if links.get(player["tag"]) else None}
-        for player in away
-    ]
+        raise ReminderPreflightError("Could not reach the link service. Nothing was sent.", "Account links")
+    try:
+        return [
+            {**player, "discord_id": int(links[player["tag"]]) if links.get(player["tag"]) else None}
+            for player in away
+        ]
+    except (TypeError, ValueError) as exc:
+        raise ReminderPreflightError("Account links are unavailable. Nothing was sent.", "Account links") from exc
 
 
-async def _send_reminder_message(doc: dict, away: list[dict], *, expected_channel=None) -> None:
-    channel = await effective_reminder_channel(doc.get("section", store.DEFAULT_SECTION))
+async def _send_reminder_message(doc: dict, away: list[dict], *, expected_channel=None, scheduled=False) -> None:
+    try:
+        channel = await effective_reminder_channel(doc.get("section", store.DEFAULT_SECTION))
+    except Exception as exc:
+        raise ReminderPreflightError("Could not check the return channel. Nothing was sent.", "Channel") from exc
     if channel is None:
-        raise ValueError("No reminder destination is configured for this section")
+        raise ReminderPreflightError("No reminder destination is configured for this section", "Channel")
     if expected_channel is not None and channel != expected_channel:
-        raise ValueError("Return channel changed. Review again before sending.")
-    clan_data = await mongo_client.clans.find_one({"tag": doc["clan_tag"]})
+        raise ReminderPreflightError("Return channel changed. Review again before sending.", "Channel")
+    try:
+        clan_data = await mongo_client.clans.find_one({"tag": doc["clan_tag"]})
+    except Exception as exc:
+        raise ReminderPreflightError("Could not check the destination clan. Nothing was sent.", "Channel") from exc
     if not is_active_clan(clan_data):
-        raise ValueError("This clan is paused. Change its type before sending a reminder.")
+        raise ReminderPreflightError("This clan is paused. Change its type before sending a reminder.", "Channel")
     role_id = clan_data.get("role_id") if clan_data else None
 
     # Components V2 has a 40-component and an aggregate text budget.  One
@@ -416,6 +442,12 @@ async def _send_reminder_message(doc: dict, away: list[dict], *, expected_channe
                 )]),
             ]
         lines.append(ActionRow().add_link_button(ASSIGNMENTS_URL, label="My clan assignments").add_link_button(TASKS_URL, label="My tasks").add_link_button(WARS_URL, label="Wars"))
+        current_time = datetime.now(timezone.utc)
+        if (store._utc(doc["expires_at"]) <= current_time or
+                scheduled and _reminder_expired(doc.get("reminders", {}), current_time)):
+            if index == 0:
+                raise ReminderPreflightError("This reminder window has ended. Nothing was sent.", "Channel")
+            raise ReminderDeliveryError("This reminder window ended after part of the reminder was sent.")
         await bot_instance.rest.create_message(
             channel=channel,
             components=[Container(accent_color=WU_GOLD, components=lines)],
@@ -434,12 +466,52 @@ def _stale_result() -> dict:
     return {"ok": False, "stale": True, "error": "This saved list changed. Refresh and try again."}
 
 
-async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = store.DEFAULT_SECTION, scheduled: bool = False, expected_channel=None) -> dict:
+def _reminder_failure_reason(exc):
+    if isinstance(exc, (ReminderPreflightError, ReminderDeliveryError)):
+        return exc.reason
+    if isinstance(exc, coc.Maintenance):
+        return "Maintenance"
+    if isinstance(exc, (hikari.HTTPError, ValueError)):
+        return "Channel"
+    return "Clash"
+
+
+async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = store.DEFAULT_SECTION,
+                     scheduled: bool = False, expected_channel=None, expected_recipient_revision=None) -> dict:
+    """Run a send attempt and save its result for the displayed list."""
+    section = store.normalize_section(section)
+    doc = await store.get_active(mongo_client, clan_tag, section=section)
+    if doc is None or (expected_list_id is not None and doc.get("_id") != expected_list_id):
+        return await _remind_now(clan_tag, expected_list_id=expected_list_id, section=section,
+                                 scheduled=scheduled, expected_channel=expected_channel, expected_recipient_revision=expected_recipient_revision)
+    attempted_at = datetime.now(timezone.utc)
+    try:
+        result = await _remind_now(clan_tag, expected_list_id=expected_list_id, section=section,
+                                   scheduled=scheduled, expected_channel=expected_channel, expected_recipient_revision=expected_recipient_revision)
+    except Exception as exc:
+        reason = _reminder_failure_reason(exc)
+        await store.record_reminder_result(mongo_client, doc["_id"], result="failed", reason=reason,
+                                           now=attempted_at)
+        raise
+    if not result.get("stale"):
+        await store.record_reminder_result(
+            mongo_client, doc["_id"],
+            result="sent" if result.get("sent") else "nobody_away" if result.get("ok") else "failed",
+            reason="Channel" if not result.get("ok") else None, now=attempted_at,
+        )
+    return result
+
+
+async def _remind_now(clan_tag: str, *, expected_list_id=None, section: str = store.DEFAULT_SECTION, scheduled: bool = False, expected_channel=None, expected_recipient_revision=None) -> dict:
     """Send an away-players reminder for clan_tag's active saved list."""
     section = store.normalize_section(section)
     if not await active_clan_tag(mongo_client, clan_tag):
         return {**_REMIND_NOW_DEFAULTS, "error": "This clan is not active. No reminder was sent."}
-    if await effective_reminder_channel(section) is None:
+    try:
+        destination = await effective_reminder_channel(section)
+    except Exception as exc:
+        raise ReminderPreflightError("Could not check the return channel. Nothing was sent.", "Channel") from exc
+    if destination is None:
         return {**_REMIND_NOW_DEFAULTS, "error": "No reminder destination is configured."}
     doc = await store.get_active(mongo_client, clan_tag, section=section)
     if doc is not None and store._utc(doc["expires_at"]) <= datetime.now(timezone.utc):
@@ -451,6 +523,12 @@ async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = sto
 
     away = await reminder_recipients(doc)
     total_count = len(doc.get("players", []))
+    if expected_recipient_revision is not None:
+        from utils.return_bulk import recipient_revision
+        if recipient_revision(away) != expected_recipient_revision:
+            return {**_REMIND_NOW_DEFAULTS, **_stale_result()}
+    if store._utc(doc["expires_at"]) <= datetime.now(timezone.utc):
+        return {**_REMIND_NOW_DEFAULTS, **_stale_result()}
     if not away:
         return {
             "ok": True,
@@ -467,7 +545,7 @@ async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = sto
     current = await store.get_by_id(mongo_client, doc["_id"])
     if current is None or current.get("status") != "active" or store._utc(current["expires_at"]) <= datetime.now(timezone.utc) or (
         expected_list_id is not None and current.get("_id") != expected_list_id
-    ):
+    ) or current.get("players") != doc.get("players"):
         return {**_REMIND_NOW_DEFAULTS, **_stale_result()}
 
     if scheduled and (before_start(current.get("reminders", {}), datetime.now(timezone.utc)) or not current.get("reminders", {}).get("enabled") or _reminder_expired(current.get("reminders", {}), datetime.now(timezone.utc))):
@@ -475,10 +553,10 @@ async def remind_now(clan_tag: str, *, expected_list_id=None, section: str = sto
 
     # Recipient lookup above can take time; the active-list check immediately
     # before this send prevents a finish or replacement during that lookup.
-    if expected_channel is None:
-        await _send_reminder_message(current, away)
-    else:
-        await _send_reminder_message(current, away, expected_channel=expected_channel)
+    send_options = {"scheduled": True} if scheduled else {}
+    if expected_channel is not None:
+        send_options["expected_channel"] = expected_channel
+    await _send_reminder_message(current, away, **send_options)
     await store.record_reminder_sent(mongo_client, current["_id"])
 
     return {
@@ -509,6 +587,9 @@ async def add_player_by_tag(clan_tag: str, tag: str, *, expected_list_id=None, s
             "ok": False, "name": None, "town_hall": None, "discord_id": None,
             "away_now": None, "error": "Player not found.", "reason": "not_found",
         }
+    except Exception as exc:
+        reason = "Maintenance" if isinstance(exc, coc.Maintenance) else "Clash"
+        raise ReminderPreflightError("Could not read this player. Nothing was saved.", reason) from exc
 
     links = await get_discord_ids([player.tag]) if section == "FWA" else {}
     reason = None
@@ -590,15 +671,15 @@ async def set_reminders(clan_tag: str, enabled: bool, every_minutes: Optional[in
     section = store.normalize_section(section)
     if section == "MAIN":
         return {"ok": False, "error": "Main CWL reminders are manual only."}
-    if enabled and every_minutes is None:
-        return {"ok": False, "error": "Select how often."}
-
-    doc = await store.set_reminders(
-        mongo_client, clan_tag, enabled=enabled, every_minutes=every_minutes,
-        expected_list_id=expected_list_id, section=section, **({"schedule": schedule} if schedule is not None else {}),
-        **({"expected_reminders": expected_reminders} if expected_reminders is not None else {}),
-        **({"start_now": True} if start_now else {}),
-    )
+    try:
+        doc = await store.set_reminders(
+            mongo_client, clan_tag, enabled=enabled, every_minutes=every_minutes,
+            expected_list_id=expected_list_id, section=section, **({"schedule": schedule} if schedule is not None else {}),
+            **({"expected_reminders": expected_reminders} if expected_reminders is not None else {}),
+            **({"start_now": True} if start_now else {}),
+        )
+    except ValueError as exc:
+        raise ReminderPreflightError(str(exc), "Channel") from exc
     if doc is None:
         if expected_list_id is not None:
             return _stale_result()
@@ -612,7 +693,7 @@ async def set_reminders(clan_tag: str, enabled: bool, every_minutes: Optional[in
     try:
         scheduler.add_job(
             reminder_job,
-            trigger=IntervalTrigger(minutes=every_minutes),
+            trigger=IntervalTrigger(minutes=doc["reminders"]["every_minutes"]),
             args=[doc["_id"]],
             id=job_id,
             replace_existing=True,
@@ -640,6 +721,8 @@ async def reminder_job(list_id) -> None:
     Never propagates: an uncaught exception here would surface inside
     APScheduler rather than the bot's normal error handling.
     """
+    doc = None
+    attempted = False
     try:
         doc = await store.get_by_id(mongo_client, list_id)
         job_id = _reminder_job_id(list_id)
@@ -652,33 +735,54 @@ async def reminder_job(list_id) -> None:
             return
         now = datetime.now(timezone.utc)
         if store._utc(doc["expires_at"]) <= now or _reminder_expired(doc["reminders"], now):
-            await store.set_reminders(
+            disabled = await store.set_reminders(
                 mongo_client, doc["clan_tag"], enabled=False,
                 every_minutes=doc["reminders"].get("every_minutes"), expected_list_id=list_id,
+                expected_reminders=doc["reminders"],
             )
-            _remove_job(job_id)
+            if disabled is not None:
+                latest = await store.get_by_id(mongo_client, list_id)
+                if latest is not None and latest.get("reminders") == disabled.get("reminders"):
+                    _remove_job(job_id)
             return
 
         if before_start(doc["reminders"], now):
             return
+        attempted = True
         await remind_now(doc["clan_tag"], expected_list_id=list_id, scheduled=True)
-    except Exception:
+    except Exception as exc:
+        if doc is not None and not attempted:
+            try:
+                await store.record_reminder_result(mongo_client, list_id, result="failed",
+                                                   reason=_reminder_failure_reason(exc))
+            except Exception:
+                _log.exception("lazycwl_service.reminder_job: result save failed list_id=%s", list_id)
         _log.exception("lazycwl_service.reminder_job: unhandled error list_id=%s", list_id)
 
 
 async def restore_reminder_jobs() -> None:
     """Recreate scheduler jobs for every saved list with reminders enabled,
-    skipping jobs that already exist and disabling anything past 7 days."""
+    skipping existing jobs and disabling windows at their saved stop."""
     docs = await store.list_reminder_enabled(mongo_client)
     now = datetime.now(timezone.utc)
 
     for doc in docs:
         if store._utc(doc["expires_at"]) <= now or _reminder_expired(doc["reminders"], now):
-            await store.set_reminders(
+            disabled = await store.set_reminders(
                 mongo_client, doc["clan_tag"], enabled=False,
                 every_minutes=doc["reminders"].get("every_minutes"), expected_list_id=doc["_id"],
+                expected_reminders=doc["reminders"],
             )
-            continue
+            if disabled is not None:
+                continue
+            # Staff may have extended the saved end after the scan. Restore
+            # that current version rather than dropping its future job.
+            doc = await store.get_by_id(mongo_client, doc["_id"])
+            if (doc is None or doc.get("status") != "active" or
+                    not doc.get("reminders", {}).get("enabled") or
+                    store._utc(doc["expires_at"]) <= now or
+                    _reminder_expired(doc["reminders"], now)):
+                continue
 
         job_id = _reminder_job_id(doc["_id"])
         if scheduler.get_job(job_id) is not None:

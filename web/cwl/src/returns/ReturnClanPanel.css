@@ -185,3 +185,17 @@
     margin-bottom: 12px;
   }
 }
+
+.return-clan-controls .roster-action-trigger {
+  width: auto;
+  min-width: 88px;
+  height: 44px;
+  padding-inline: var(--wu-space-3);
+  gap: var(--wu-space-2);
+  border: 1px solid var(--wu-border);
+  border-radius: var(--wu-radius-md);
+  background: var(--wu-surface-raised);
+}
+.return-clan-status .return-last-failed {
+  color: var(--wu-danger);
+}

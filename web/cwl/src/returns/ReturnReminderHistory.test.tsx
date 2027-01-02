@@ -72,7 +72,7 @@ it("loads nothing while closed, then only five visible details and locally revea
     vi.mocked(api).mock.calls.filter(([p]) => p === "/manage/return-batches"),
   ).toHaveLength(1);
   expect(button("Show more")).toBeUndefined();
-  expect(host.textContent).toContain("Latest 20 staff actions.");
+  expect(host.textContent).toContain("Your latest 20 group actions.");
   expect(host.querySelector("h2")).toBeNull();
   expect(
     vi

@@ -74,19 +74,6 @@
   overflow-wrap: anywhere;
   font-family: inherit;
 }
-.return-maintenance {
-  border-top: 1px solid var(--wu-border-subtle);
-  padding-top: var(--wu-space-4);
-}
-.return-maintenance summary {
-  cursor: pointer;
-  min-height: 44px;
-}
-.return-maintenance > div {
-  display: flex;
-  gap: var(--wu-space-3);
-  flex-wrap: wrap;
-}
 @media (max-width: 1100px) {
   .return-clan-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -101,7 +88,4 @@
   .return-clan-row {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-.return-overview fieldset > .return-maintenance {
-  margin-bottom: var(--wu-space-4);
 }

@@ -7,6 +7,7 @@ export type ManagementOption = {
   label: string;
   type?: number;
   color?: number;
+  paused_before_group_pause?: boolean;
 };
 export type ManagementField = {
   key: string;
@@ -42,6 +43,14 @@ export type ManagementField = {
   upload_max_bytes?: number;
 };
 export type ReturnStatus = {
+  automatic_enabled?: boolean;
+  attention?: boolean;
+  future_start?: boolean;
+  list_expired?: boolean;
+  start_expires_at?: string | null;
+  last_run_at?: string | null;
+  last_result?: "sent" | "nobody_away" | "failed" | null;
+  last_error?: string | null;
   starts_at?: string | null;
   list_expires_at?: string | null;
   state: string;
@@ -70,6 +79,9 @@ export type ManagementSection = {
   destination?: string;
 };
 export type ManagementDocument = ManagementSection & {
+  return_recipient_review_available?: boolean;
+  return_expiry_window_available?: boolean;
+  return_retry_operation?: string;
   role_revision?: number;
   partial_result?: {
     registry_saved: boolean;
@@ -196,7 +208,7 @@ export class ManagementRequestIds {
   key(
     endpoint: string,
     revision: string | number,
-    values: Record<string, ManagementValue>,
+    values: Record<string, unknown>,
   ) {
     return JSON.stringify([
       endpoint,

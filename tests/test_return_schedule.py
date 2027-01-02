@@ -9,12 +9,12 @@ def test_timezone_and_window_validation():
     start,end = validate_window('2026-11-06T08:00:00-05:00','2026-11-07T08:00:00-05:00',now=NOW)
     assert start.hour == 13
     assert end-start == timedelta(days=1)
-    for first,last in [('2026-11-06T08:00','2026-11-07T08:00Z'),('bad','bad'),('2026-11-06T00:00Z','2026-11-14T00:00Z'),('2026-11-06T00:00Z','2026-11-05T00:00Z')]:
+    for first,last in [('2026-11-06T08:00','2026-11-07T08:00Z'),('bad','bad'),('2026-11-06T00:00Z','2026-11-05T00:00Z')]:
         with pytest.raises(ValueError):validate_window(first,last,now=NOW)
 
-def test_existing_window_and_seasonal_cutoff_cannot_be_extended():
+def test_existing_window_can_extend_to_seasonal_cutoff():
     current={'expires_at':NOW+timedelta(days=4),'reminders':{'started_at':NOW-timedelta(days=5)}}
-    with pytest.raises(ValueError,match='original seven-day'):validate_window(NOW.isoformat(),(NOW+timedelta(days=3)).isoformat(),current,now=NOW)
+    assert validate_window(NOW.isoformat(), (NOW+timedelta(days=3)).isoformat(), current, now=NOW)[1] == NOW+timedelta(days=3)
     current['reminders']={}
     with pytest.raises(ValueError,match='seasonal cutoff'):validate_window(NOW.isoformat(),(NOW+timedelta(days=5)).isoformat(),current,now=NOW)
 

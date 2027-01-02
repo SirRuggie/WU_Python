@@ -666,8 +666,8 @@ def test_set_reminders_enable_adds_job(monkeypatch):
     assert refreshed["reminders"]["enabled"] is True
 
 
-def test_set_reminders_enabled_without_every_minutes_rejected(monkeypatch):
-    """builder-05 NOTED 7: return ok False before touching the store."""
+def test_set_reminders_without_frequency_uses_default_for_new_list(monkeypatch):
+    """A new list defaults to hourly; saved lists retain their own cadence."""
     doc = _list_doc("list-1", clan_tag="ABC")
     mongo = _fake_mongo([doc])
     scheduler = FakeScheduler()
@@ -675,10 +675,13 @@ def test_set_reminders_enabled_without_every_minutes_rejected(monkeypatch):
 
     result = asyncio.run(service.set_reminders("#ABC", True, every_minutes=None))
 
-    assert result == {"ok": False, "error": "Select how often."}
-    assert scheduler.add_job_calls == []
+    assert result == {"ok": True, "error": None}
+    saved = asyncio.run(store.get_by_id(mongo, "list-1"))
+    assert saved["reminders"]["every_minutes"] == 60
+    assert scheduler.add_job_calls[0][1]["trigger"].interval == timedelta(minutes=60)
+    assert len(scheduler.add_job_calls) == 1
     refreshed = asyncio.run(store.get_by_id(mongo, "list-1"))
-    assert refreshed["reminders"]["enabled"] is False
+    assert refreshed["reminders"]["enabled"] is True
 
 
 def test_set_reminders_add_job_failure_rolls_back(monkeypatch):
@@ -776,11 +779,12 @@ def test_reminder_job_inactive_removes_job(monkeypatch):
     assert "lazycwl_reminder_list-1" in scheduler.removed
 
 
-def test_reminder_job_seven_day_limit_disables(monkeypatch):
+def test_reminder_job_saved_window_disables(monkeypatch):
     doc = _list_doc("list-1", clan_tag="ABC", clan_name="Alpha")
     doc["reminders"]["enabled"] = True
     doc["reminders"]["every_minutes"] = 30
     doc["reminders"]["started_at"] = datetime.now(timezone.utc) - timedelta(days=8)
+    doc["reminders"]["schedule_end_at"] = datetime.now(timezone.utc) - timedelta(minutes=1)
     mongo = _fake_mongo([doc])
     scheduler = FakeScheduler()
     scheduler.jobs["lazycwl_reminder_list-1"] = (None, {})
@@ -841,11 +845,12 @@ def test_restore_skips_existing_job(monkeypatch):
     assert scheduler.jobs["lazycwl_reminder_list-1"] is seeded
 
 
-def test_restore_disables_after_seven_days(monkeypatch):
+def test_restore_disables_at_saved_stop(monkeypatch):
     doc = _list_doc("list-1", clan_tag="ABC")
     doc["reminders"]["enabled"] = True
     doc["reminders"]["every_minutes"] = 30
     doc["reminders"]["started_at"] = datetime.now(timezone.utc) - timedelta(days=8)
+    doc["reminders"]["schedule_end_at"] = datetime.now(timezone.utc) - timedelta(minutes=1)
     mongo = _fake_mongo([doc])
     scheduler = FakeScheduler()
     _wire(monkeypatch, mongo=mongo, scheduler=scheduler, links={})
@@ -1288,6 +1293,7 @@ def test_start_now_keeps_original_active_deadline(monkeypatch):
     now = datetime.now(timezone.utc)
     doc = _list_doc('active-window', expires_at=now+timedelta(days=12))
     doc['reminders']['started_at'] = now-timedelta(days=6)
+    doc['reminders']['schedule_end_at'] = now+timedelta(days=1)
     mongo = _fake_mongo([doc])
     _wire(monkeypatch,mongo=mongo,scheduler=FakeScheduler(),links={})
     result = asyncio.run(service.set_reminders('#ABC',True,60,start_now=True))

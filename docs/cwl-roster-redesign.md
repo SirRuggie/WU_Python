@@ -3269,3 +3269,20 @@ the member check come from the same snapshot, with the existing revision check
 after member data returns. The member check repeats only after a 409, waits for
 local mark saves, and omits the forced-refresh flag on the second read. Filler
 saves keep their existing queue and are never repeated by this read.
+
+
+## 2027-01-01 — Return reminder windows and send outcomes (421A)
+
+Ruggie’s decision: FWA schedules can run until the saved list expires at
+00:00 UTC on the 16th. The saved end of an existing schedule stays in effect
+until staff edit it. Staff can set an earlier end or extend a running window
+up to expiry. Start on an ended window uses the list expiry. Group Resume keeps
+each clan’s saved frequency by default. Send now remains available until expiry.
+A list saved for a later season uses that season’s expiry.
+
+The dashboard shows the most recent send outcome and the reason and time of a
+failure. The review of an immediate send names the reviewed count, clan and
+destination when the return worker supports recipient review. The worker
+checks the current list, channel and recipients again before delivery. Retry
+of a failed send opens a fresh recipient review and queues the current saved
+list revision after confirmation.

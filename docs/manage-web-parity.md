@@ -37,7 +37,7 @@ Audited 2026-10-15 against current source, not only the older management guide. 
 - Role changes must exclude @everyone, integration roles, roles above the bot/actor, and protected members. Use individual add/remove calls; do not replace a member's entire role list.
 - Restore ticket entry/console, publish content, send return pings, test DMs, and test-ticket opening are real Discord effects. Do not exercise them against production during verification.
 - Clear test tickets may delete test threads; restrict it to the isolated test namespace and preserve native explicit confirmation. Replacing a return snapshot stops the prior list's pings; bind confirmation to its list ID.
-- Return pings expire at 00:00 UTC at the start of the 16th; automatic FWA pings also stop after seven days. Resume must not reset the start time. Main remains manual only.
+- Return pings expire at 00:00 UTC at the start of the 16th. Automatic FWA pings honor the saved stop time and list expiry. Resume preserves the saved start. Main remains manual only.
 - Ticket channel editing is constrained by the live entry binding. Native validation intentionally rejects arbitrary intake moves. Do not bypass it in the web UI.
 - Media URL validation/upload checks must stay in place. Never let a preview fetch arbitrary private URLs.
 

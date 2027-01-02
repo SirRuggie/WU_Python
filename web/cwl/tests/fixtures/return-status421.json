@@ -1,0 +1,157 @@
+{
+  "now": "2027-01-07T12:00:00+00:00",
+  "source_sha256": {
+    "utils/return_reminder_status.py": "0f5a7483f00d8513fd6c0c0af69d9186f7a6ef47f143ea5141714b97180f63c8",
+    "utils/return_schedule.py": "a54bc1d54d53760d17b3bc186e58d2aad637f58be625f36af02a0d8bbedc8efc"
+  },
+  "generator_sha256": "24e7e9398a4d72f6d8bb1a1470447a763993461f8dbbebb761a095779ce422ee",
+  "cases": [
+    {
+      "id": "paused_failure",
+      "status": {
+        "state": "paused",
+        "label": "Paused",
+        "automatic_enabled": false,
+        "players": 0,
+        "attention": true,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-02T00:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": "2027-01-07T10:00:00+00:00",
+        "last_result": "failed",
+        "last_error": "Channel",
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "running_healthy",
+      "status": {
+        "state": "scheduled",
+        "label": "Running",
+        "automatic_enabled": true,
+        "players": 0,
+        "attention": false,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-02T00:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": "2027-01-07T11:30:00+00:00",
+        "last_run_at": "2027-01-07T11:30:00+00:00",
+        "last_result": "sent",
+        "last_error": null,
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "idle_failure",
+      "status": {
+        "state": "idle",
+        "label": "Not started",
+        "automatic_enabled": false,
+        "players": 0,
+        "attention": true,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": null,
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": "2027-01-07T10:00:00+00:00",
+        "last_result": "failed",
+        "last_error": "Channel",
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "future_start",
+      "status": {
+        "state": "scheduled",
+        "label": "Scheduled to start",
+        "automatic_enabled": true,
+        "players": 0,
+        "attention": false,
+        "future_start": true,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-08T12:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": null,
+        "last_result": null,
+        "last_error": null,
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "ended",
+      "status": {
+        "state": "expired",
+        "label": "Window ended",
+        "automatic_enabled": false,
+        "players": 0,
+        "attention": false,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-02T00:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-05T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": null,
+        "last_result": null,
+        "last_error": null,
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "running_failure",
+      "status": {
+        "state": "scheduled",
+        "label": "Running",
+        "automatic_enabled": true,
+        "players": 0,
+        "attention": true,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-02T00:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": "2027-01-07T10:00:00+00:00",
+        "last_result": "failed",
+        "last_error": "Channel",
+        "every_minutes": 30
+      }
+    },
+    {
+      "id": "running_failure_other",
+      "status": {
+        "state": "scheduled",
+        "label": "Running",
+        "automatic_enabled": true,
+        "players": 0,
+        "attention": true,
+        "future_start": false,
+        "list_expired": false,
+        "start_expires_at": "2027-01-16T00:00:00+00:00",
+        "starts_at": "2027-01-02T00:00:00+00:00",
+        "list_expires_at": "2027-01-16T00:00:00+00:00",
+        "expires_at": "2027-01-16T00:00:00+00:00",
+        "last_sent_at": null,
+        "last_run_at": "2027-01-07T10:00:00+00:00",
+        "last_result": "failed",
+        "last_error": "Channel",
+        "every_minutes": 30
+      }
+    }
+  ]
+}

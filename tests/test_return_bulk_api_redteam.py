@@ -45,6 +45,8 @@ class Collection:
 
 def setup_api(monkeypatch):
     db = SimpleNamespace(bot_config=Collection())
+    checked_at=time.time()
+    db.bot_config.rows[api.WORKER_ID]=dict(_id=api.WORKER_ID,checked_at=checked_at,return_recipient_review_at=checked_at)
     @asynccontextmanager
     async def mongo(request): yield db
     monkeypatch.setattr(api.shared,'mongo',mongo)
@@ -97,16 +99,20 @@ def test_invalid_bulk_selection_never_queues(monkeypatch,values):
 def test_retry_contains_only_confirmed_failures(monkeypatch):
     async def scenario():
         db=setup_api(monkeypatch)
-        current={'_id':'saved'}
+        current={'_id':'saved','players':[{'tag':'#Q2Y'}]}
         parent={'_id':'batch','kind':return_bulk.BATCH_KIND,'user_id':'123','operation':'send','minutes':60,'items':[1,2,3]}
         db.bot_config.rows['batch']=parent
         for i,status in enumerate(('done','failed','uncertain')):
             db.bot_config.rows[str(i)]=dict(_id=str(i),parent_id='batch',status=status,clan_name='A',values={'clan_tag':f'#P{i}','section':'FWA','destination':123},revision=fingerprint(current))
         rows=await return_bulk.children(db,parent)
+        item=dict(section='FWA',tag='#P1',revision=fingerprint(current))
+        review=dict(away_count=1,recipient_revision='a'*64)
+        review['review_token']=return_bulk.send_review_token(item,123,'a'*64,1)
+        review_values=dict(send_preview={'FWA:#P1':review})
         monkeypatch.setattr(api.store,'get_active',AsyncMock(return_value=current))
         monkeypatch.setattr(api.destinations,'destination',AsyncMock(return_value=123))
         queued=AsyncMock(return_value='retry');monkeypatch.setattr(return_bulk,'queue',queued)
-        await api.retry(request({'request_id':'5529ece3-9d38-4c0f-9c80-92b5c1e63456','revision':fingerprint(rows)},batch_id='batch'))
+        await api.retry(request({'request_id':'5529ece3-9d38-4c0f-9c80-92b5c1e63456','revision':fingerprint(rows),'values':review_values},batch_id='batch'))
         assert [item['tag'] for item in queued.call_args.kwargs['items']] == ['#P1']
     asyncio.run(scenario())
 
@@ -215,20 +221,24 @@ def test_interrupted_manifest_recovers_without_extending_review_or_replaying(mon
 def test_retry_network_replay_returns_original_receipt_after_live_changes(monkeypatch):
     async def scenario():
         db=setup_api(monkeypatch)
-        current={'_id':'saved'}
+        current={'_id':'saved','players':[{'tag':'#Q2Y'}]}
         parent={'_id':'batch','kind':return_bulk.BATCH_KIND,'user_id':'123','operation':'send','minutes':60,'items':[1]}
         db.bot_config.rows['batch']=parent
         db.bot_config.rows['child']=dict(_id='child',parent_id='batch',status='failed',clan_name='A',values={'clan_tag':'#P0','section':'FWA','destination':123},revision=fingerprint(current))
         rows=await return_bulk.children(db,parent)
+        item=dict(section='FWA',tag='#P0',revision=fingerprint(current))
+        review=dict(away_count=1,recipient_revision='a'*64)
+        review['review_token']=return_bulk.send_review_token(item,123,'a'*64,1)
+        review_values=dict(send_preview={'FWA:#P0':review})
         getter=AsyncMock(return_value=current);monkeypatch.setattr(api.store,'get_active',getter)
         monkeypatch.setattr(api.destinations,'destination',AsyncMock(return_value=123))
-        req=request({'request_id':'5529ece3-9d38-4c0f-9c80-92b5c1e63456','revision':fingerprint(rows)},batch_id='batch')
+        req=request({'request_id':'5529ece3-9d38-4c0f-9c80-92b5c1e63456','revision':fingerprint(rows),'values':review_values},batch_id='batch')
         first=await api.retry(req)
         getter.return_value={'_id':'changed-after-success'}
         second=await api.retry(req)
         assert json.loads(first.text)['status_url']==json.loads(second.text)['status_url']
         assert getter.await_count==1
-        other_tab=request({'request_id':'171170c3-349b-4b96-a2e4-0cc594819dd3','revision':fingerprint(rows)},batch_id='batch')
+        other_tab=request({'request_id':'171170c3-349b-4b96-a2e4-0cc594819dd3','revision':fingerprint(rows),'values':review_values},batch_id='batch')
         third=await api.retry(other_tab)
         assert json.loads(third.text)['status_url']==json.loads(first.text)['status_url']
         assert getter.await_count==1
@@ -337,6 +347,6 @@ def test_start_multiple_clans_without_dates_and_replay_keeps_one_batch(monkeypat
         children = [row for row in db.bot_config.rows.values() if row.get('parent_id')]
         assert len(children) == 2
         assert {row['values']['clan_tag'] for row in children} == {'#P0', '#P2'}
-        assert all(row['action'] == 'start' and row['status'] == 'pending' for row in children)
+        assert all(row['action'] == 'start_expiry' and row['status'] == 'pending' for row in children)
         assert all('schedule_start' not in row['values'] and 'schedule_end' not in row['values'] for row in children)
     asyncio.run(scenario())

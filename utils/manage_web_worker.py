@@ -51,6 +51,9 @@ ACTIONS = {
             "add",
             "remove",
             "send",
+            "send_reviewed",
+            "start_expiry",
+            "schedule_expiry",
             "schedule",
             "start",
             "pause",
@@ -169,6 +172,13 @@ async def dispatch(bot, mongo, row, ctx):
     section, action, values = row["section"], row["action"], row["values"]
     if (section, action) not in ACTIONS or not isinstance(values, dict):
         raise ValueError("Unknown management action.")
+    if section == "cwl_rosters" and action in {"start_expiry", "schedule_expiry"}:
+        action = {"start_expiry": "start", "schedule_expiry": "schedule"}[action]
+    if section == "cwl_rosters" and action == "send_reviewed":
+        recipient_hash = values.get("expected_recipient_revision")
+        if not isinstance(recipient_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", recipient_hash):
+            raise ValueError("Review the away players before sending.")
+        action = "send"
     if section == "town_halls":
         from utils.manage_operations_runtime import apply_town_halls_refresh
 
@@ -433,8 +443,12 @@ async def dispatch(bot, mongo, row, ctx):
                     )
                 }
             elif action == "send":
+                review_kwargs = {}
+                if values.get("expected_recipient_revision"):
+                    review_kwargs["expected_recipient_revision"] = values["expected_recipient_revision"]
                 result = await service.remind_now(
-                    tag, expected_channel=values.get("destination"), **kwargs
+                    tag, expected_channel=values.get("destination"),
+                    **review_kwargs, **kwargs,
                 )
             elif action == "schedule":
                 result = await service.set_reminders(
@@ -477,9 +491,12 @@ async def dispatch(bot, mongo, row, ctx):
                     tag,
                     action != "pause",
                     int(values.get("every_minutes", 60)),
+                    expected_reminders=(current.get("reminders") or {} if current else {}),
                     **kwargs,
                 )
         except Exception as exc:
+            if action == "away" or isinstance(exc, service.ReminderPreflightError):
+                raise ValueError(str(exc) or "The return action failed. Try again.") from exc
             raise RuntimeError("Native action outcome needs checking") from exc
         if isinstance(result, dict) and result.get("error"):
             raise ValueError(str(result["error"]))
@@ -492,8 +509,20 @@ async def dispatch(bot, mongo, row, ctx):
                 for p in result["accounts"]
             ]
             return {
-                "message": f"{len(accounts)} saved accounts are away from this clan.",
+                "message": (f"{current.get('clan_name') or tag}: {len(accounts)} away"
+                            if accounts else "Nobody away"),
                 "accounts": accounts,
+                "away_count": len(accounts),
+                "clan_name": current.get("clan_name") if current else tag,
+            }
+        if action == "send" and isinstance(result, dict):
+            count = result.get("away_count", 0)
+            clan_name = result.get("clan_name") or (current or {}).get("clan_name") or tag
+            return {
+                "message": (f"{clan_name}: return reminder sent to {count} players."
+                            if result.get("sent") else "Nobody away. Nothing sent."),
+                "clan_name": clan_name, "away_count": count,
+                "sent": bool(result.get("sent")),
             }
         summary = []
         if isinstance(result, dict):
@@ -525,8 +554,12 @@ async def _write_heartbeat(mongo):
         # Bound command time as well as cadence, leaving margin inside the
         # existing 60-second readiness rule. Failed writes never advance it.
         with timeout(5):
+            checked_at = time.time()
             await mongo.bot_config.update_one(
-                {"_id": WORKER_ID}, {"$set": {"checked_at": time.time()}}, upsert=True
+                {"_id": WORKER_ID},
+                {"$set": {"checked_at": checked_at,
+                          "return_recipient_review_at": checked_at}},
+                upsert=True,
             )
         state.heartbeat_at = time.monotonic()
         return True

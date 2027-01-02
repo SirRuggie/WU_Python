@@ -1,3 +1,4 @@
+import { countLabel } from "../countLabel";
 import { formatNumber } from "../format";
 import { StatusPill } from "../rosterUi/primitives";
 import {
@@ -27,8 +28,11 @@ export default function ReturnReminderStatus({
   const paused = automatic.filter(
     (clan) => clan.return_status?.state === "paused",
   );
-  const running = scheduled.filter(
-    (clan) => clan.return_status?.label === "Running",
+  const running = scheduled;
+  const failed = scheduled.filter(
+    (clan) =>
+      clan.return_status?.attention ||
+      clan.return_status?.last_result === "failed",
   );
   const action = scheduled.length ? "pause" : "resume";
   const targets = (action === "pause" ? scheduled : paused).filter((clan) =>
@@ -44,25 +48,29 @@ export default function ReturnReminderStatus({
         tone={
           unavailable
             ? "neutral"
-            : scheduled.length
-              ? "success"
-              : paused.length
-                ? "warning"
-                : "neutral"
+            : failed.length
+              ? "danger"
+              : scheduled.length
+                ? "success"
+                : paused.length
+                  ? "warning"
+                  : "neutral"
         }
       >
         {loading
           ? "Loading…"
           : error
             ? "Status unavailable"
-            : scheduled.length
-              ? "On"
-              : paused.length
-                ? "Paused"
-                : "Off"}
+            : failed.length
+              ? `${formatNumber(failed.length)} ${failed.length === 1 ? "needs" : "need"} attention`
+              : scheduled.length
+                ? "On"
+                : paused.length
+                  ? "Paused"
+                  : "Off"}
       </StatusPill>
       {!unavailable && scheduled.length > 0 && (
-        <span> · {formatNumber(running.length)} running</span>
+        <span>· {formatNumber(running.length)} on</span>
       )}
       <button
         type="button"
@@ -70,7 +78,9 @@ export default function ReturnReminderStatus({
         aria-label={`${action === "pause" ? "Pause" : "Resume"} return reminders for all eligible FWA clans`}
         onClick={() => onAction(action, targets)}
       >
-        {action === "pause" ? "Pause" : "Resume"}
+        {action === "pause"
+          ? "Pause"
+          : `Resume ${countLabel(targets.length, "clan")}`}
       </button>
       {targets.length > 50 && (
         <span className="small">

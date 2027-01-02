@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { sectionEndpoint } from "../managementRequests";
 import { Trash2 } from "lucide-react";
 import { countLabel } from "../countLabel";
 import ActionMenu, { type ActionMenuItem } from "../rosterUi/ActionMenu";
@@ -7,7 +9,15 @@ import useManagementActionRunner, {
   type ManagementActionRunnerProps,
 } from "../useManagementActionRunner";
 import type { ManagementResult } from "../serverManagement";
-import { displayDate, returnFrequency } from "./model";
+import {
+  displayDate,
+  lastReturnRun,
+  returnFrequency,
+  sendReviewText,
+  sendReviewMatches,
+  sendReviewValues,
+  type ReturnSendReview,
+} from "./model";
 import "./ReturnClanPanel.css";
 
 export default function ReturnClanPanel(
@@ -27,6 +37,21 @@ export default function ReturnClanPanel(
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const pendingFocus = useRef(false);
   const acting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const sendContext = JSON.stringify([
+    document.endpoint,
+    document.revision,
+    document.return_recipient_review_available,
+    document.return_expiry_window_available,
+  ]);
+  const currentSendContext = useRef(sendContext);
+  currentSendContext.current = sendContext;
   const isolate = (value: string) => `\u2068${value}\u2069`;
   const focusAfterReload = useRef<string | "heading" | "add" | null>(null);
   const players = (
@@ -52,7 +77,11 @@ export default function ReturnClanPanel(
   ).length;
   const allSelected =
     matching.length > 0 && selectedMatching === matching.length;
-  const expired = status.state === "expired";
+  const expired =
+    status.list_expired ??
+    (status.state === "expired" &&
+      (!status.list_expires_at ||
+        new Date(status.list_expires_at).getTime() <= Date.now()));
   const absent = status.state === "not_saved";
   const fwa = draft.section === "FWA";
   const busy = props.busy || !!props.statusUrl;
@@ -67,15 +96,18 @@ export default function ReturnClanPanel(
   const channelName =
     channel && !/^\d+$/.test(channel)
       ? `#${channel.replace(/^#/, "")}`
-      : "Channel unavailable";
+      : "the return channel";
   const interval = Number(draft.every_minutes || 60);
-  const running = status.state === "scheduled" && status.label === "Running";
+  const running =
+    status.state === "scheduled" &&
+    !status.future_start &&
+    status.label !== "Scheduled to start";
   const scheduled =
     status.state === "scheduled" && status.label === "Scheduled to start";
   const stateLabel = absent
     ? "No saved list"
-    : expired
-      ? `Ended ${displayDate(status.expires_at)}`
+    : status.state === "expired"
+      ? "Window ended"
       : scheduled
         ? `Starts ${displayDate(status.starts_at)}`
         : running
@@ -117,17 +149,94 @@ export default function ReturnClanPanel(
     options: Parameters<typeof runAction>[1] = {},
   ) => {
     const item = action(id);
+    if (id === "start" && document.return_expiry_window_available !== true) {
+      props.setError(
+        "Start is temporarily unavailable while WU Wizard is being updated.",
+      );
+      return false;
+    }
     if (!item || disabled || acting.current || props.writing.current)
       return false;
     acting.current = true;
     try {
-      return await runAction(item, options);
+      return await runAction(item, {
+        ...options,
+        ...(id === "start"
+          ? {
+              isReviewCurrent: () =>
+                currentSendContext.current === sendContext && mounted.current,
+            }
+          : {}),
+      });
     } finally {
       acting.current = false;
     }
   };
+  const send = async () => {
+    if (disabled || acting.current || props.writing.current) return;
+    if (!document.return_recipient_review_available) {
+      await execute("send", {
+        confirm: `Send to ${channelName} now? Away players and account links are checked again when sent.`,
+        label: fwa ? "Send now" : "Send reminder now",
+      });
+      return;
+    }
+    acting.current = true;
+    props.setBusy(true);
+    props.setError("");
+    const turn = props.sequence.current;
+    const reviewedContext = sendContext;
+    try {
+      const review = await api<ReturnSendReview>(
+        `${sectionEndpoint(props.selected)}/actions/send/preview`,
+        "POST",
+        {
+          revision: document.revision,
+        },
+      );
+      if (!mounted.current || turn !== props.sequence.current) return;
+      if (currentSendContext.current !== reviewedContext)
+        throw new Error("The clan changed. Review Send now again.");
+      const key = `${String(draft.section)}:${String(draft.clan_tag)}`;
+      if (!sendReviewMatches(review, document.revision, [key]))
+        throw new Error("The clan changed. Refresh and review Send now again.");
+      if (review.clans[0].away_count === 0) {
+        props.setActionResult({
+          message: `${review.clans[0].clan_name}: nobody away. Nothing sent.`,
+        });
+        return;
+      }
+      const names = Object.fromEntries(
+        (channelField?.options || []).map((option) => [
+          option.value,
+          option.label,
+        ]),
+      );
+      acting.current = false;
+      props.setBusy(false);
+      await execute("send", {
+        reviewedValues: { send_preview: sendReviewValues(review.clans) },
+        isReviewCurrent: () =>
+          mounted.current && currentSendContext.current === reviewedContext,
+        confirm: sendReviewText(review.clans, names),
+        label: fwa ? "Send now" : "Send reminder now",
+      });
+    } catch (cause) {
+      if (mounted.current && turn === props.sequence.current)
+        props.setError(
+          cause instanceof Error ? cause.message : "Could not review Send now.",
+        );
+    } finally {
+      acting.current = false;
+      if (mounted.current && turn === props.sequence.current)
+        props.setBusy(false);
+    }
+  };
   const actionDisabled = (id: string) =>
-    disabled || !action(id) || !!action(id)?.disabled_reason;
+    disabled ||
+    !action(id) ||
+    !!action(id)?.disabled_reason ||
+    (id === "start" && document.return_expiry_window_available !== true);
   const remove = async (tags: string[]) => {
     if (
       disabled ||
@@ -225,22 +334,43 @@ export default function ReturnClanPanel(
           <strong>{stateLabel}</strong>
           {!absent && <> · {countLabel(status.players, "player")}</>}
         </p>
+        {status.last_result !== "sent" && lastReturnRun(status) && (
+          <p
+            style={{ fontSize: "var(--wu-text-sm)" }}
+            className={
+              status.last_result === "failed" ? "return-last-failed" : "muted"
+            }
+          >
+            {lastReturnRun(status)}
+          </p>
+        )}
         {!absent && (
           <p className="muted">
-            Last send{" "}
+            Last sent{" "}
             {status.last_sent_at
               ? displayDate(status.last_sent_at)
               : "not recorded"}{" "}
-            · {fwa ? "Ends" : "List ends"} {displayDate(status.expires_at)} ·{" "}
-            {channelName} · {String(draft.clan_tag || "")}
+            · {status.state === "expired" ? "Stopped" : "Stops"}{" "}
+            {displayDate(status.expires_at)} · {channelName} ·{" "}
+            {String(draft.clan_tag || "")}
           </p>
         )}
         <p className="muted">
           {fwa
-            ? "Stops after 7 days or at the season cutoff."
+            ? document.return_expiry_window_available === true
+              ? status.state === "expired" && status.starts_at
+                ? `A new start runs until ${displayDate(status.start_expires_at || status.expires_at || status.list_expires_at)}`
+                : ""
+              : "The saved reminder window is shown above."
             : "Main reminders are manual."}
         </p>
       </div>
+      {fwa && document.return_expiry_window_available !== true && (
+        <p role="status">
+          Start and schedule changes are temporarily unavailable while WU Wizard
+          is being updated. Other reminder actions remain available.
+        </p>
+      )}
       {readonly && (
         <p className="muted">
           You have read-only access. Changes are unavailable.
@@ -272,17 +402,20 @@ export default function ReturnClanPanel(
                 {fwa &&
                   (status.state === "idle" ||
                     status.state === "paused" ||
+                    (status.state === "expired" && !expired) ||
                     running) &&
                   frequency}
-                {fwa && status.state === "idle" && (
-                  <button
-                    className="primary return-clan-main-action"
-                    disabled={actionDisabled("start")}
-                    onClick={() => void execute("start")}
-                  >
-                    Start reminders
-                  </button>
-                )}
+                {fwa &&
+                  (status.state === "idle" ||
+                    (status.state === "expired" && !expired)) && (
+                    <button
+                      className="primary return-clan-main-action"
+                      disabled={actionDisabled("start")}
+                      onClick={() => void execute("start")}
+                    >
+                      Start reminders
+                    </button>
+                  )}
                 {fwa && status.state === "paused" && (
                   <button
                     className="primary return-clan-main-action"
@@ -326,13 +459,8 @@ export default function ReturnClanPanel(
                   className={
                     fwa ? undefined : "primary return-clan-main-action"
                   }
-                  disabled={actionDisabled("send") || !channel}
-                  onClick={() =>
-                    void execute("send", {
-                      confirm: `Send to ${channelName} now?`,
-                      label: fwa ? "Send now" : "Send reminder now",
-                    })
-                  }
+                  disabled={actionDisabled("send") || !draft.destination}
+                  onClick={() => void send()}
                 >
                   {fwa ? "Send now" : "Send reminder now"}
                 </button>

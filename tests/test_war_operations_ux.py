@@ -20,8 +20,9 @@ from tests.test_lazy_cwl_store import _Mongo, _list_doc, NOW
 def active_return_clan(monkeypatch):
     # These lifecycle scenarios use a current family clan; inactive behavior has
     # separate fixtures in the Awaiting regression suite.
-    mongo = SimpleNamespace(clans=SimpleNamespace(find_one=AsyncMock(
-        return_value={'tag': '#ABC', 'name': 'Alpha', 'type': 'FWA'})))
+    mongo = _Mongo()
+    mongo.clans = SimpleNamespace(find_one=AsyncMock(
+        return_value={'tag': '#ABC', 'name': 'Alpha', 'type': 'FWA'}))
     monkeypatch.setattr(service, 'mongo_client', mongo)
 
 
@@ -99,44 +100,61 @@ def test_content_edit_does_not_apply_a_retained_timing_change(monkeypatch):
 
 def test_return_pause_resume_and_frequency_preserve_first_start():
     async def scenario():
-        mongo = _Mongo([_list_doc("one", expires_at=NOW + timedelta(days=12))])
+        original = _list_doc("one", expires_at=NOW + timedelta(days=12))
+        stop = NOW + timedelta(days=10)
+        original["reminders"]["schedule_end_at"] = stop
+        mongo = _Mongo([original])
         first = await store.set_reminders(mongo, "ABC", enabled=True, every_minutes=60, now=NOW)
         await store.record_reminder_sent(mongo, "one", now=NOW + timedelta(hours=1))
         await store.set_reminders(mongo, "ABC", enabled=False, every_minutes=None, now=NOW + timedelta(days=1))
         resumed = await store.set_reminders(mongo, "ABC", enabled=True, every_minutes=120, now=NOW + timedelta(days=2))
         assert resumed["reminders"]["started_at"] == first["reminders"]["started_at"] == NOW
         assert resumed["reminders"]["sent_count"] == 1
-        with pytest.raises(ValueError, match="seven-day"):
-            await store.set_reminders(mongo, "ABC", enabled=True, every_minutes=30, now=NOW + timedelta(days=7))
+        later = await store.set_reminders(mongo, "ABC", enabled=True, every_minutes=30, now=NOW + timedelta(days=8))
+        assert later["reminders"]["started_at"] == NOW
+        assert later["reminders"]["schedule_end_at"] == stop
+        assert later["reminders"]["sent_count"] == 1
+        with pytest.raises(ValueError, match="window has ended"):
+            await store.set_reminders(mongo, "ABC", enabled=True, every_minutes=30, now=stop)
     asyncio.run(scenario())
 
 
 def test_return_manual_send_refuses_expired_list(monkeypatch):
     doc = _list_doc("one", expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
-    monkeypatch.setattr(service.store, "get_active", AsyncMock(return_value=doc))
+    mongo = service.mongo_client
+    mongo.lazy_cwl_lists = _Mongo([doc]).lazy_cwl_lists
     lookup = AsyncMock()
+    send = AsyncMock()
     monkeypatch.setattr(service, "reminder_recipients", lookup)
+    monkeypatch.setattr(service, "_send_reminder_message", send)
     result = asyncio.run(service.remind_now("ABC"))
     assert not result["sent"] and "expired" in result["error"]
     lookup.assert_not_awaited()
+    send.assert_not_awaited()
+    saved = asyncio.run(store.get_by_id(mongo, "one"))
+    assert saved["reminders"]["last_result"] == "failed"
+    assert saved["reminders"]["last_run_at"] is not None
 
 
 def test_everyone_home_keeps_checking_then_pings_when_they_leave(monkeypatch):
     doc = _list_doc("one", expires_at=datetime.now(timezone.utc) + timedelta(days=5))
     doc["reminders"].update(enabled=True, every_minutes=60, started_at=datetime.now(timezone.utc))
-    monkeypatch.setattr(service.store, "get_by_id", AsyncMock(return_value=doc))
-    monkeypatch.setattr(service.store, "get_active", AsyncMock(return_value=doc))
+    service.mongo_client.lazy_cwl_lists = _Mongo([doc]).lazy_cwl_lists
     monkeypatch.setattr(service, "reminder_recipients", AsyncMock(side_effect=[[], [{"tag": "#P1"}]]))
     send = AsyncMock()
     stop = AsyncMock()
     monkeypatch.setattr(service, "_send_reminder_message", send)
-    monkeypatch.setattr(service.store, "record_reminder_sent", AsyncMock())
     monkeypatch.setattr(service.store, "set_reminders", stop)
     asyncio.run(service.reminder_job("one"))
     send.assert_not_awaited()
+    saved = asyncio.run(store.get_by_id(service.mongo_client, "one"))
+    assert saved["reminders"]["last_result"] == "nobody_away"
     asyncio.run(service.reminder_job("one"))
     assert send.await_count == 1
     stop.assert_not_awaited()
+    saved = asyncio.run(store.get_by_id(service.mongo_client, "one"))
+    assert saved["reminders"]["last_result"] == "sent"
+    assert saved["reminders"]["sent_count"] == 1
 
 
 def test_return_ui_opens_on_all_fwa_without_player_browser(monkeypatch):
@@ -172,23 +190,58 @@ def test_bulk_retry_only_retries_failed_clans(monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("blocker", ["expired", "paused", "seven_days"])
+@pytest.mark.parametrize("blocker", ["expired", "paused", "saved_end"])
 def test_scheduled_send_rechecks_cutoff_and_pause_after_player_lookup(monkeypatch, blocker):
     now = datetime.now(timezone.utc)
     doc = _list_doc("one", expires_at=now + timedelta(days=2))
-    doc["reminders"].update(enabled=True, started_at=now - timedelta(hours=1))
-    current = deepcopy(doc)
-    if blocker == "expired":
-        current["expires_at"] = now - timedelta(seconds=1)
-    elif blocker == "paused":
-        current["reminders"]["enabled"] = False
-    else:
-        current["reminders"]["started_at"] = now - timedelta(days=7)
-    monkeypatch.setattr(service.store, "get_active", AsyncMock(return_value=doc))
-    monkeypatch.setattr(service.store, "get_by_id", AsyncMock(return_value=current))
-    monkeypatch.setattr(service, "reminder_recipients", AsyncMock(return_value=[{"tag": "#P1"}]))
+    doc["reminders"].update(enabled=True, started_at=now - timedelta(days=8),
+                             schedule_end_at=now + timedelta(days=1))
+    mongo = service.mongo_client
+    mongo.lazy_cwl_lists = _Mongo([doc]).lazy_cwl_lists
+    async def lookup_then_staff_change(_):
+        current = mongo.lazy_cwl_lists.documents["one"]
+        if blocker == "expired":
+            current["expires_at"] = now - timedelta(seconds=1)
+        elif blocker == "paused":
+            current["reminders"]["enabled"] = False
+        else:
+            current["reminders"]["schedule_end_at"] = now - timedelta(seconds=1)
+        return [{"tag": "#P1"}]
+    monkeypatch.setattr(service, "reminder_recipients", lookup_then_staff_change)
     send = AsyncMock()
     monkeypatch.setattr(service, "_send_reminder_message", send)
     result = asyncio.run(service.remind_now("ABC", scheduled=True))
     assert not result["sent"]
     send.assert_not_awaited()
+    saved = asyncio.run(store.get_by_id(mongo, "one"))
+    if blocker == "expired":
+        assert result["stale"]
+        assert "last_result" not in saved["reminders"]
+    else:
+        assert saved["reminders"]["last_result"] == "failed"
+        assert saved["reminders"]["last_run_at"] is not None
+    assert saved["reminders"]["started_at"] == doc["reminders"]["started_at"]
+
+
+def test_scheduled_send_after_eight_days_keeps_valid_saved_window(monkeypatch):
+    now = datetime.now(timezone.utc)
+    doc = _list_doc("one", expires_at=now + timedelta(days=2))
+    start = now - timedelta(days=8)
+    stop = now + timedelta(days=1)
+    doc["reminders"].update(enabled=True, every_minutes=60, started_at=start,
+                             schedule_end_at=stop)
+    mongo = service.mongo_client
+    mongo.lazy_cwl_lists = _Mongo([doc]).lazy_cwl_lists
+    lookup = AsyncMock(return_value=[{"tag": "#P1"}])
+    send = AsyncMock()
+    monkeypatch.setattr(service, "reminder_recipients", lookup)
+    monkeypatch.setattr(service, "_send_reminder_message", send)
+    result = asyncio.run(service.remind_now("ABC", scheduled=True))
+    assert result["ok"] and result["sent"]
+    lookup.assert_awaited_once()
+    send.assert_awaited_once()
+    saved = asyncio.run(store.get_by_id(mongo, "one"))
+    assert saved["reminders"]["started_at"] == start
+    assert saved["reminders"]["schedule_end_at"] == stop
+    assert saved["reminders"]["last_result"] == "sent"
+    assert saved["reminders"]["sent_count"] == 1
